@@ -33,6 +33,7 @@ use crate::{
     list::spoken,
     menus, parts,
     tags::{tag_names, tag_pills},
+    undo::refuse_archived,
     view::note_bounds,
 };
 
@@ -140,10 +141,22 @@ impl Column {
     }
 
     pub fn scroll_to(&self, slot: usize) {
+        self.scroll_into(slot, px(0.));
+    }
+
+    pub fn scroll_into(&self, slot: usize, past: Pixels) {
         self.scroll.scroll_to(ListOffset {
             item_ix: slot.min(self.tasks.len()),
-            offset_in_item: px(0.),
+            offset_in_item: past,
         });
+    }
+
+    /// The card at the top and how much of it is out of sight. Nothing at the
+    /// start.
+    pub fn scrolled_to(&self) -> Option<(usize, Pixels)> {
+        let top = self.scroll.logical_scroll_top();
+        let is_start = top.item_ix == 0 && top.offset_in_item <= px(0.);
+        (!is_start).then_some((top.item_ix, top.offset_in_item))
     }
 
     /// Where a card dropped at this height would go.
@@ -595,7 +608,10 @@ impl TasksView {
         let workspace = self.workspace.clone();
         let undo = notice(move || words.clone())
             .id1::<Untagged>(("untagged", id.0))
-            .action(undo_button("undo-untag", move |_, cx| {
+            .action(undo_button("undo-untag", move |window, cx| {
+                if refuse_archived(&workspace, &[id], window, cx) {
+                    return;
+                }
                 menus::edit(&workspace, cx, |data| data.undo_tagging(id, &before, &now));
             }))
             .autohide(true);

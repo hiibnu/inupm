@@ -114,6 +114,7 @@ impl Shell {
             }),
         );
         self.tasks.insert(scope, tasks);
+        self.resume_tasks(scope, window, cx);
     }
 
     /// The task in the open right panel.

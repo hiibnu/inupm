@@ -254,7 +254,7 @@ impl Shell {
         let data = self.workspace.read(cx);
         let is_of_use = |id: &MeetingId| {
             let meeting = data.meeting(*id);
-            meeting.is_some_and(|it| it.end() <= data.now()) || data.can_join_meeting(*id)
+            meeting.is_some_and(|it| it.end() <= data.now()) || data.is_meeting_open(*id)
         };
         let (kept, gone) = std::mem::take(&mut self.live.reminders)
             .into_iter()

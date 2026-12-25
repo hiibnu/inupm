@@ -137,6 +137,7 @@ impl Workspace {
             arrangement: Arrangement::of(&[]),
             chat_log: ChatLog::default(),
             connection: Connection::Online,
+            has_lost_call: false,
             outbox: Vec::new(),
             saved: Vec::new(),
             drafts: Vec::new(),
@@ -203,6 +204,7 @@ impl Workspace {
 
     fn open(&mut self, mut next: Self) {
         self.hang_up();
+        self.has_lost_call = false;
         self.company.forget_moment();
         next.clock = self.clock;
         next.account = self.account.clone();
@@ -481,7 +483,9 @@ mod tests {
             ("Satu dua tiga empat", "SDT"),
             ("?", "PX"),
             ("2026 Rencana", "REN"),
-            ("Audit 2026", "A2"),
+            ("Audit 2026", "AUD"),
+            ("Toko 24 jam", "TJ"),
+            ("B2B", "BB"),
             ("Énergi", "NER"),
             ("X", "XX"),
         ] {

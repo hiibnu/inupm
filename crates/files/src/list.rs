@@ -25,9 +25,9 @@ use gpui_kit::{
 };
 use inupm_domain::{FileId, FileKind, FilePlace, FileScope, Query, Workspace};
 use inupm_ui::{
-    Choices, FILTER_VALUE, IconTile, TypeScale, app_tokens, choose,
+    Choices, FILTER_VALUE, IconTile, Returns, Sight, TypeScale, app_tokens, choose,
     files::{FILE_ROW, file_kind_label, file_label, file_menu, file_row, is_shown, open_file},
-    filter_button, soft_input, text, text_count,
+    filter_button, list_sight, return_list, soft_input, text, text_count,
 };
 
 use crate::{ClearSearch, Focus, LIST_CONTEXT, OpenFile, SelectNext, SelectPrevious, VisitFile};
@@ -63,6 +63,19 @@ impl EventEmitter<FilesEvent> for FilesView {}
 impl Focusable for FilesView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.field.focus_handle(cx)
+    }
+}
+
+impl Returns for FilesView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let id = |ix: usize| self.rows.get(ix).map(|(_, id)| id.0);
+        let sight = list_sight(&self.scroll, self.rows.len(), id);
+        sight.into_iter().collect()
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        return_list(&self.scroll, sights, self.rows.iter().map(|(_, id)| id.0));
+        cx.notify();
     }
 }
 

@@ -17,7 +17,9 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{CustomEmoji, Emoji, EmojiId, EmojiProblem, Picture, Workspace, emoji_name};
+use inupm_domain::{
+    CustomEmoji, Emoji, EmojiId, EmojiProblem, Permission, Picture, Workspace, emoji_name,
+};
 use inupm_ui::{
     EmojiGlyph, PictureGlyph, TypeScale, can_draw, notice, soft_input, text, text_with, undo_button,
 };
@@ -154,10 +156,13 @@ impl EmojiManager {
         let Some(name) = data.any_custom_emoji(id).map(|it| it.name.clone()) else {
             return;
         };
-        self.workspace.update(cx, |workspace, cx| {
-            workspace.delete_emoji(id);
+        let is_gone = self.workspace.update(cx, |workspace, cx| {
             cx.notify();
+            workspace.delete_emoji(id)
         });
+        if !is_gone {
+            return;
+        }
         // Its button is gone.
         self.focus.focus(window, cx);
         let workspace = self.workspace.clone();
@@ -169,7 +174,13 @@ impl EmojiManager {
                     workspace.restore_emoji(id)
                 });
                 if !is_back {
-                    let sorry = notice(|| text("emoji.not_back")).autohide(true);
+                    let may_manage = workspace.read(cx).may(Permission::ManageTeamsAndEmoji);
+                    let why = if may_manage {
+                        "emoji.not_back"
+                    } else {
+                        "name.not_allowed"
+                    };
+                    let sorry = notice(move || text(why)).autohide(true);
                     window.push_notification(sorry, cx);
                 }
             }))

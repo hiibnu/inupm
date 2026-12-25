@@ -107,7 +107,7 @@ fn call_asks(call: &Call, data: &Workspace) -> Vec<Choice> {
     let mut all = Vec::new();
     match call.state {
         _ if is_mine => all.push(choice("call-open", "call.open", true, Ask::ShowCall)),
-        CallState::Running if data.can_write(chat) => {
+        CallState::Running if data.can_join_call(call.id) => {
             all.push(choice("call-join", "call.join", true, Ask::Call(chat)));
         }
         CallState::Over(end) if data.can_call(chat) && data.call_in_chat(chat).is_none() => {

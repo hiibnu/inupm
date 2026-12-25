@@ -159,6 +159,7 @@ impl Shell {
             self.mark(cx, |workspace| workspace.set_chat_tab(id, tab));
             self.enter_conversation(id, cx);
             self.show_chat_page(id, window, cx);
+            self.come_back(cx);
         }
         self.focus_main(window, cx);
         cx.notify();
@@ -183,6 +184,9 @@ impl Shell {
 
     /// Someone sees the messages now.
     pub(super) fn enter_conversation(&self, id: ConversationId, cx: &mut Context<Self>) {
+        if self.returning.is_behind {
+            return;
+        }
         self.workspace.update(cx, |workspace, _| {
             if workspace.chat_tab(id) == ChatTab::Messages {
                 workspace.enter(id);

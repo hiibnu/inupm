@@ -3,8 +3,8 @@
 
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, Focusable, Global, IntoElement,
-    ParentElement, SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowId, WindowOptions,
+    ParentElement, Pixels, SharedString, Size, Styled, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowId, WindowOptions,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Root, TitleBar, WindowExt,
@@ -14,10 +14,14 @@ use gpui_kit::{
     div, point, px, rems, size,
 };
 use inupm_domain::{ConversationId, DocId, TaskId};
-use inupm_ui::{TypeScale, notice, text};
+use inupm_ui::{Sight, TypeScale, notice, text};
 
-use super::{Mode, Place, Shell};
-use crate::{APP_NAME, panel::Panel, task_panel::TaskPanel};
+use super::{
+    Mode, Place, Shell,
+    returning::Returning,
+    session::{display_of, is_there, on_screen, size_on_screen},
+};
+use crate::{APP_NAME, panel::Panel, store, task_panel::TaskPanel};
 
 /// What a window of its own is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +41,33 @@ impl Subject {
     }
 }
 
+/// How many windows return after a restart.
+pub(super) const MOST: usize = 8;
+const SMALLEST: Size<Pixels> = size(px(560.), px(480.));
+/// Between windows that have no place of their own.
+const STEP: Pixels = px(28.);
+
+/// A window as it was when the application ended.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Apart {
+    pub subject: Subject,
+    pub window: Option<WindowBounds>,
+    /// The screen that it was on, by the name the system gives it.
+    pub display: String,
+    pub sights: Vec<Sight>,
+}
+
+impl Apart {
+    pub fn new(subject: Subject) -> Self {
+        Self {
+            subject,
+            window: None,
+            display: String::new(),
+            sights: Vec::new(),
+        }
+    }
+}
+
 /// Every open window.
 #[derive(Default)]
 struct Windows {
@@ -45,6 +76,8 @@ struct Windows {
     apart: Vec<(Subject, Option<AnyWindowHandle>)>,
     /// What each window shows, also the main one.
     shells: Vec<(AnyWindowHandle, WeakEntity<Shell>)>,
+    /// Those that came back, as they were, until someone turns to them.
+    behind: Vec<Apart>,
 }
 
 impl Global for Windows {}
@@ -70,10 +103,14 @@ fn forget(id: WindowId, cx: &mut App) {
     windows
         .apart
         .retain(|(_, handle)| handle.is_none_or(|handle| handle.window_id() != id));
+    let apart = &windows.apart;
+    let is_open = |it: &Apart| apart.iter().any(|(subject, _)| *subject == it.subject);
+    windows.behind.retain(is_open);
     if windows.apart.len() < count
         && let Some(main) = main
     {
         activate(main, cx);
+        store::note_change(cx);
     }
 }
 
@@ -91,10 +128,50 @@ pub fn finish_windows(cx: &mut App) {
         _ = handle.update(cx, |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.finish(window, cx);
-                shell.note_session(window, cx);
             })
         });
     }
+}
+
+/// What the main window and the others show now, to save it. `None` once the
+/// main window is gone: closing it noted the last state.
+pub fn session_now(cx: &mut App) -> Option<String> {
+    let windows = cx.global::<Windows>();
+    let main = windows.main?;
+    let mut shells = windows.shells.iter();
+    let (_, shell) = shells.find(|(handle, _)| *handle == main)?;
+    let shell = shell.clone();
+    let session = main.update(cx, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.session(window, cx).encode())
+    });
+    // An error means it is gone already.
+    session.ok()?.ok()
+}
+
+/// Every window but the main one, in the order in which they were opened.
+pub(super) fn all_apart(cx: &mut App) -> Vec<Apart> {
+    let windows = cx.global::<Windows>();
+    let (apart, shells) = (windows.apart.clone(), windows.shells.clone());
+    let behind = windows.behind.clone();
+    let apart = apart.into_iter().take(MOST).map(|(subject, handle)| {
+        let shell = shells.iter().find(|(other, _)| Some(*other) == handle);
+        let known = shell.and_then(|(handle, shell)| {
+            // An error means it closes right now.
+            let state = handle.update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| Apart {
+                    subject,
+                    window: Some(window.window_bounds()),
+                    display: display_of(window, cx),
+                    sights: shell.sights_at(subject.place(), cx),
+                })
+            });
+            state.ok()?.ok()
+        });
+        // One that is still opening will be where it was.
+        let before = || behind.iter().find(|it| it.subject == subject).cloned();
+        known.or_else(before).unwrap_or_else(|| Apart::new(subject))
+    });
+    apart.collect()
 }
 
 /// Says one sentence in the main window.
@@ -126,18 +203,28 @@ pub(super) fn in_main(
     });
 }
 
-/// Whether a conversation is open in a window of its own.
+/// Whether someone reads a conversation in a window of its own. Nobody has seen
+/// one that came back until they turn to it.
 pub(super) fn is_apart(id: ConversationId, cx: &App) -> bool {
+    let chat = Subject::Conversation(id);
     let windows = cx.try_global::<Windows>();
     windows.is_some_and(|windows| {
-        let mut apart = windows.apart.iter();
-        apart.any(|(subject, _)| *subject == Subject::Conversation(id))
+        windows.apart.iter().any(|(subject, _)| *subject == chat)
+            && windows.behind.iter().all(|it| it.subject != chat)
     })
+}
+
+/// Someone turned to a window that came back.
+pub(super) fn note_seen(subject: Subject, cx: &mut App) {
+    let behind = &mut cx.global_mut::<Windows>().behind;
+    behind.retain(|it| it.subject != subject);
 }
 
 /// Closes every window but the main one, for what they show is going away.
 pub(super) fn close_apart(cx: &mut App) {
-    let apart = std::mem::take(&mut cx.global_mut::<Windows>().apart);
+    let windows = cx.global_mut::<Windows>();
+    windows.behind.clear();
+    let apart = std::mem::take(&mut windows.apart);
     for (_, handle) in apart {
         // The current window is busy until the update ends.
         cx.defer(move |cx| {
@@ -171,9 +258,64 @@ impl Shell {
         {
             self.close_panel(false, window, cx);
         }
+        let options = window_options(subject, self.title_of(subject, cx), cx);
+        self.open_window(subject, options, Returning::default(), cx)
+            .detach();
+    }
+
+    /// Opens the windows that were there when the application ended, behind
+    /// this one. What they were about may be gone.
+    pub(super) fn open_again(
+        &mut self,
+        apart: &[Apart],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.workspace.read(cx);
+        let is_known = |subject: Subject| match subject {
+            Subject::Task(id) => data.task(id).is_some(),
+            other => is_there(other.place(), data),
+        };
+        let apart = apart.iter().filter(|apart| is_known(apart.subject));
+        let apart: Vec<_> = apart.take(MOST).cloned().collect();
+        if apart.is_empty() {
+            return;
+        }
+        // This window has to be there first, or the others would lie above it.
+        cx.defer_in(window, move |this, _, cx| {
+            let mut opening = Vec::new();
+            for (ix, apart) in apart.into_iter().enumerate() {
+                let title = this.title_of(apart.subject, cx);
+                let options = window_options(apart.subject, title, cx);
+                let options = as_it_was(options, &apart, ix, cx);
+                cx.global_mut::<Windows>().behind.push(apart.clone());
+                let returning = Returning::behind(apart.subject.place(), apart.sights);
+                opening.push(this.open_window(apart.subject, options, returning, cx));
+            }
+            cx.spawn(async move |_, cx| {
+                for window in opening {
+                    window.await;
+                }
+                // The system puts a new window in front, even without the
+                // keyboard.
+                cx.update(|cx| {
+                    if let Some(main) = cx.global::<Windows>().main {
+                        activate(main, cx);
+                    }
+                });
+            })
+            .detach();
+        });
+    }
+
+    fn open_window(
+        &self,
+        subject: Subject,
+        options: WindowOptions,
+        returning: Returning,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         cx.global_mut::<Windows>().apart.push((subject, None));
-        let title = self.title_of(subject, cx);
-        let options = window_options(subject, title, cx);
         let workspace = self.workspace.clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             let handle = window.window_handle();
@@ -181,26 +323,40 @@ impl Shell {
             if let Some(known) = apart.find(|(other, _)| *other == subject) {
                 known.1 = Some(handle);
             }
-            cx.new(|cx| Self::apart(workspace, subject, window, cx))
+            cx.new(|cx| Self::apart(workspace, subject, returning, window, cx))
         });
         cx.spawn(async move |_, cx| {
-            if opening.await.is_err() {
-                cx.update(|cx| {
-                    let apart = &mut cx.global_mut::<Windows>().apart;
-                    apart.retain(|(other, _)| *other != subject);
-                });
-            }
+            let opened = opening.await;
+            cx.update(|cx| {
+                let apart = &mut cx.global_mut::<Windows>().apart;
+                match opened {
+                    // Someone signed out or went to another workspace while it
+                    // was opening.
+                    Ok((window, _)) if apart.iter().all(|(_, it)| *it != Some(window)) => {
+                        // An error means it is gone already.
+                        _ = window.update(cx, |_, window, _| window.remove_window());
+                    }
+                    Ok(_) => {}
+                    Err(_) => apart.retain(|(other, _)| *other != subject),
+                }
+                store::note_change(cx);
+            });
         })
-        .detach();
     }
 
     fn apart(
         workspace: gpui_kit::Entity<inupm_domain::Workspace>,
         subject: Subject,
+        returning: Returning,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut shell = Self::build(workspace, Some(subject), window, cx);
+        shell.returning = returning;
+        shell.subscriptions.extend([
+            Self::follow_bounds(window, cx),
+            cx.observe_window_activation(window, Self::look),
+        ]);
         shell.arrive(subject.place(), window, cx);
         Self::note_window(window, cx);
         shell
@@ -215,7 +371,12 @@ impl Shell {
             // An error means the window is closing already.
             _ = this.update(cx, |shell, cx| {
                 shell.finish(window, cx);
-                shell.note_session(window, cx);
+                if !shell.is_apart() {
+                    // The other windows close after this one, and nobody closed
+                    // them.
+                    let session = shell.session(window, cx).encode();
+                    store::note_session(session, cx);
+                }
             });
             true
         });
@@ -349,7 +510,9 @@ impl Shell {
             let (workspace, shell) = (self.workspace.clone(), cx.weak_entity());
             self.task_page = Some(cx.new(|cx| TaskPanel::new(task, workspace, shell, window, cx)));
         }
-        self.mark(cx, |workspace| workspace.read_task(task));
+        if !self.returning.is_behind {
+            self.mark(cx, |workspace| workspace.read_task(task));
+        }
     }
 
     pub(super) fn focus_task_page(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -435,6 +598,31 @@ impl Shell {
     }
 }
 
+/// Puts a window where it was, or near the middle if nobody could reach it
+/// there.
+fn as_it_was(options: WindowOptions, apart: &Apart, ix: usize, cx: &App) -> WindowOptions {
+    // One that fills a screen would take the place of the main window.
+    let window = apart.window.map(|window| match window {
+        WindowBounds::Fullscreen(bounds) => WindowBounds::Windowed(bounds),
+        other => other,
+    });
+    let place = window.and_then(|window| on_screen(window, &apart.display, SMALLEST, cx));
+    let (window_bounds, display_id) = place.unwrap_or_else(|| {
+        let usual = options.window_bounds.unwrap_or_default().get_bounds().size;
+        let room = window.map_or(usual, |it| it.get_bounds().size);
+        let mut bounds = Bounds::centered(None, size_on_screen(room, SMALLEST, cx), cx);
+        let step = STEP * f32::from(u8::try_from(ix).unwrap_or(0));
+        bounds.origin += point(step, step);
+        (WindowBounds::Windowed(bounds), None)
+    });
+    WindowOptions {
+        window_bounds: Some(window_bounds),
+        display_id,
+        focus: false,
+        ..options
+    }
+}
+
 fn window_options(subject: Subject, title: SharedString, cx: &App) -> WindowOptions {
     let room = match subject {
         Subject::Conversation(_) => size(px(780.), px(820.)),
@@ -443,7 +631,7 @@ fn window_options(subject: Subject, title: SharedString, cx: &App) -> WindowOpti
     };
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, room, cx))),
-        window_min_size: Some(size(px(560.), px(480.))),
+        window_min_size: Some(SMALLEST),
         titlebar: Some(TitlebarOptions {
             title: Some(title),
             appears_transparent: true,

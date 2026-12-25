@@ -144,6 +144,8 @@ Below 1240 the right panel covers the work card. Below 1080 the sidebar collapse
 
 **History.** A heading with its count that unfolds ten entries, then all of them. Each is a sentence with a small portrait: who, what, when. No icons or colours per kind of change.
 
+**Menus of a task.** A menu, month, or list of tags closes when what it belongs to scrolls, because it would no longer stand beside it.
+
 **Date picker.** One floating month, week from Monday. The chosen day is filled, today has a soft fill, the keyboard has a ring, so all three can meet on one day. It is always six weeks tall, so the arrows stay under the pointer. For a due date, a line below the month takes a time; for a start date, days after the due date are faded and the line names the due date.
 
 **Name of a conversation.** The number of members, or the state of the person, stands beside the name in small quiet text and never after the tabs, where it would read as one more. Without room it goes out of sight whole, before the name gets shorter.

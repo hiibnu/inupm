@@ -73,6 +73,14 @@ impl TasksView {
         is_fixed
     }
 
+    /// Closes what is open beside a task, once that has moved from under it.
+    pub(crate) fn close_floating(&self, cx: &mut Context<Self>) {
+        let open = [&self.menu, &self.calendar, &self.tag_picker];
+        for floating in open.into_iter().flatten() {
+            floating.close(cx);
+        }
+    }
+
     fn beside_selection(&mut self, window: &Window, cx: &mut Context<Self>) -> Point<Pixels> {
         let at = self.selected_bounds.get().map_or_else(
             || point(window.viewport_size().width / 2., px(200.)),

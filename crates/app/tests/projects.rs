@@ -125,9 +125,15 @@ async fn the_sidebar_makes_a_project_with_a_prefix_of_its_own(cx: &mut TestAppCo
     app.input("tk1");
     app.press("enter");
     app.settle();
+    // It would read like the first task of TK.
+    assert!(app.has_dialog() && app.named("Portal gerai").is_none());
+    app.press("cmd-a");
+    app.input("tko");
+    app.press("enter");
+    app.settle();
     assert!(!app.has_dialog());
     let made = app.named("Portal gerai").expect("a new project");
-    assert_eq!(made.1, "TK1");
+    assert_eq!(made.1, "TKO");
 }
 
 #[gpui_kit::test]

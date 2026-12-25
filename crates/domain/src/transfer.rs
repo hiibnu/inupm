@@ -18,6 +18,8 @@ pub(crate) struct Spot {
 pub struct PlaceChange {
     pub(crate) parents: Vec<usize>,
     pub(crate) spots: Vec<usize>,
+    /// See `Workspace::undo_stand_alone`.
+    pub(crate) stood: Option<usize>,
 }
 
 impl Task {
@@ -95,7 +97,19 @@ impl Workspace {
         let parents = change.parents.iter();
         ids.extend(parents.filter_map(|it| self.parent_log.undo(*it)));
         for id in &ids {
-            self.settle_place(*id);
+            self.settle_spot(*id);
+            self.settle_whole(*id);
+        }
+        if let Some(ticket) = change.stood {
+            self.undo_stand_alone(ticket);
+        }
+        // A whole may have waited for this part to leave.
+        let wholes = change.parents.iter();
+        let wholes: Vec<_> = wholes
+            .filter_map(|it| self.parent_log.target(*it))
+            .collect();
+        for whole in wholes.into_iter().flatten() {
+            self.rejoin_whole(whole);
         }
         !ids.is_empty()
     }
@@ -108,11 +122,19 @@ impl Workspace {
         origins.any(|(_, spot)| self.is_put_away(spot.project))
     }
 
-    /// Puts a task where it belongs after what was taken back.
+    /// Puts a task that returns where it belongs after what was taken back.
     pub(crate) fn settle_place(&mut self, id: TaskId) {
+        self.settle_spot(id);
+        self.rejoin_whole(id);
+    }
+
+    fn settle_spot(&mut self, id: TaskId) {
         if let Some(spot) = self.spot_log.outcome(id) {
             self.put_at(id, spot);
         }
+    }
+
+    pub(crate) fn settle_whole(&mut self, id: TaskId) {
         let Some(task) = self.task(id) else {
             return;
         };

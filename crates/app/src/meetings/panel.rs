@@ -137,7 +137,7 @@ fn facts(
         .children(by.map(|by| fact(label("meeting.by"), by, cx)))
 }
 
-/// The way in, or when it opens.
+/// The way in, or why it is shut.
 fn join(
     meeting: &Meeting,
     data: &Workspace,
@@ -150,12 +150,13 @@ fn join(
         "call.open"
     } else if data.can_join_meeting(id) {
         "meeting.join"
-    } else if meeting.at > data.now() {
-        let opens = text_with(
-            "meeting.opens",
-            "count",
-            &inupm_domain::REMINDER.to_string(),
-        );
+    } else if data.is_meeting_open(id) || meeting.at > data.now() {
+        let why = if data.is_meeting_open(id) {
+            text("call.cannot")
+        } else {
+            let count = inupm_domain::REMINDER.to_string();
+            text_with("meeting.opens", "count", &count)
+        };
         return Some(
             div()
                 .p_4()
@@ -163,7 +164,7 @@ fn join(
                 .bg(cx.theme().muted)
                 .type_row()
                 .text_color(cx.theme().muted_foreground)
-                .child(opens)
+                .child(why)
                 .into_any_element(),
         );
     } else {

@@ -18,6 +18,7 @@ use inupm_domain::{Permission, ProjectId, RuleHome, TaskId, TemplateId, Workspac
 use inupm_tasks::{
     ask_name, menus,
     project_setup::{ProjectSetup, Section, SetupEvent, template_words},
+    refuse_archived,
 };
 use inupm_ui::{RoomyDialog, date_label, notice, text, text_with, text_with_all, undo_button};
 
@@ -165,14 +166,11 @@ impl Shell {
         });
         let count = made.len().to_string();
         let words = text_with_all("template.made", &[("count", &count), ("name", &name)]);
-        let (shell, workspace) = (cx.weak_entity(), self.workspace.clone());
+        let workspace = self.workspace.clone();
         let undo = notice(move || words.clone())
             .id1::<SetMade>(("made", first.0))
             .action(undo_button("undo-template", move |window, cx| {
-                let is_refused =
-                    shell.update(cx, |shell, cx| shell.refuse_archived(first, window, cx));
-                // An error means the window closed.
-                if is_refused.unwrap_or(true) {
+                if refuse_archived(&workspace, &made, window, cx) {
                     return;
                 }
                 menus::edit(&workspace, cx, |data| {
@@ -219,8 +217,24 @@ impl Shell {
                 let undone = workspace.clone();
                 let undo = notice(move || words.clone())
                     .id1::<TemplateSaved>(("template", id.0))
-                    .action(undo_button("undo-save-template", move |_, cx| {
+                    .action(undo_button("undo-save-template", move |window, cx| {
+                        if refuse_archived(&undone, &[task], window, cx) {
+                            return;
+                        }
                         menus::edit(&undone, cx, |data| data.delete_template(id).is_some());
+                        // The task may have left the project that was put away.
+                        let data = undone.read(cx);
+                        if data.template(id).is_some() {
+                            let home = data.project(project);
+                            let is_away = home.is_some_and(|home| home.is_archived);
+                            let why = if is_away {
+                                "project.is_archived"
+                            } else {
+                                "name.not_allowed"
+                            };
+                            let sorry = notice(move || text(why)).autohide(true);
+                            window.push_notification(sorry, cx);
+                        }
                     }))
                     .autohide(true);
                 window.push_notification(undo, cx);
@@ -242,14 +256,12 @@ impl Shell {
             let day = next.due.map(|due| date_label(due.moment(), data.now()));
             let day = day.unwrap_or_default();
             let words = text_with_all("repeat.next", &[("key", &next.key), ("day", &day)]);
-            let (shell, workspace) = (cx.weak_entity(), self.workspace.clone());
+            let workspace = self.workspace.clone();
             let undo = notice(move || words.clone())
                 .id1::<CameBack>(("came-back", made.finished.0))
                 .action(undo_button("undo-repeat", move |window, cx| {
-                    let is_refused =
-                        shell.update(cx, |shell, cx| shell.refuse_archived(made.next, window, cx));
-                    // An error means the window closed.
-                    if is_refused.unwrap_or(true) {
+                    let both = [made.next, made.finished];
+                    if refuse_archived(&workspace, &both, window, cx) {
                         return;
                     }
                     menus::edit(&workspace, cx, |data| data.undo_repeat(made));

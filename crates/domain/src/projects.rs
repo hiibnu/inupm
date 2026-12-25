@@ -25,7 +25,7 @@ pub struct ProjectDraft {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefixProblem {
     Missing,
-    /// Anything but 2 to 5 letters and digits after a letter.
+    /// Anything but 2 to 5 plain letters.
     Unclear,
     Taken,
 }
@@ -36,11 +36,11 @@ pub enum ProjectProblem {
     Prefix(PrefixProblem),
 }
 
-/// The first letters of the words, or of the only word. Only plain letters and
-/// digits, because people type keys.
+/// The first letters of the words, or of the only word. Only plain letters,
+/// because people type keys, and a digit would run into the number: "pg21".
 pub(crate) fn prefix_of(name: &str) -> String {
     let plain = |word: &str| -> String {
-        let letters = word.chars().filter(char::is_ascii_alphanumeric);
+        let letters = word.chars().filter(char::is_ascii_alphabetic);
         letters.collect()
     };
     let words: Vec<_> = name
@@ -48,10 +48,7 @@ pub(crate) fn prefix_of(name: &str) -> String {
         .map(plain)
         .filter(|word| !word.is_empty())
         .collect();
-    let start = |letters: &str| -> String {
-        let letters = letters.trim_start_matches(|it: char| it.is_ascii_digit());
-        letters.chars().take(3).collect()
-    };
+    let start = |letters: &str| -> String { letters.chars().take(3).collect() };
     let initials: String = words
         .iter()
         .filter_map(|word| word.chars().next())
@@ -67,6 +64,17 @@ pub(crate) fn prefix_of(name: &str) -> String {
         prefix.push('X');
     }
     prefix.to_uppercase()
+}
+
+/// Every ending of so many letters, from "A" on.
+fn endings(len: u32) -> impl Iterator<Item = String> {
+    let letters = u32::from(b'A')..=u32::from(b'Z');
+    let count = 26_u32.pow(len);
+    (0..count).map(move |number| {
+        let places = (0..len).rev().map(|place| number / 26_u32.pow(place) % 26);
+        let letters = places.filter_map(|place| char::from_u32(letters.start() + place));
+        letters.collect()
+    })
 }
 
 impl Workspace {
@@ -133,11 +141,7 @@ impl Workspace {
         if prefix.is_empty() {
             return Err(PrefixProblem::Missing);
         }
-        let is_plain = prefix
-            .chars()
-            .all(|it| it.is_ascii_uppercase() || it.is_ascii_digit());
-        let is_clear = is_plain
-            && prefix.starts_with(|it: char| it.is_ascii_uppercase())
+        let is_clear = prefix.chars().all(|it| it.is_ascii_uppercase())
             && (SHORTEST_PREFIX..=LONGEST_PREFIX).contains(&prefix.len());
         if !is_clear {
             return Err(PrefixProblem::Unclear);
@@ -159,12 +163,11 @@ impl Workspace {
             return String::new();
         }
         let prefix = prefix_of(name);
-        let numbered = (2..=self.projects.len() + 2).map(|number| {
-            let end = number.to_string();
+        let longer = (1..=3).flat_map(endings).map(|end| {
             let start = prefix.len().min(LONGEST_PREFIX.saturating_sub(end.len()));
             format!("{}{end}", &prefix[..start])
         });
-        let mut all = iter::once(prefix.clone()).chain(numbered);
+        let mut all = iter::once(prefix.clone()).chain(longer);
         all.find(|prefix| !self.is_prefix_taken(prefix))
             .unwrap_or_default()
     }

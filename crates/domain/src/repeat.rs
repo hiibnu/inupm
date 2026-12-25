@@ -207,10 +207,7 @@ impl Workspace {
         if !follow.tasks.iter().all(|next| self.is_untouched(*next)) {
             return;
         }
-        for next in &follow.tasks {
-            // An error means it was deleted before.
-            _ = self.delete_task(*next);
-        }
+        self.unmake_tasks(&follow.tasks);
         if let Some(task) = self.tasks.get_mut(&id) {
             task.follow_up = None;
             task.repeat = Some(follow.repeat);

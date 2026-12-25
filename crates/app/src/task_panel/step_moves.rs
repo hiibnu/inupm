@@ -5,6 +5,7 @@ use gpui_kit::{
     Context, DragMoveEvent, IntoElement, Render, SharedString, Window, component::WindowExt,
 };
 use inupm_domain::{StepId, StepMove, StepTask, TaskId, Workspace};
+use inupm_tasks::refuse_archived;
 use inupm_ui::{notice, text, text_with, undo_button};
 
 use super::{Entry, TaskPanel};
@@ -149,7 +150,10 @@ impl TaskPanel {
         let panel = cx.weak_entity();
         let undo = notice(|| text("step.moved"))
             .id1::<StepMoved>(("step-moved", id.0))
-            .action(undo_button("undo-move-step", move |_, cx| {
+            .action(undo_button("undo-move-step", move |window, cx| {
+                if refuse_archived(&workspace, &[task], window, cx) {
+                    return;
+                }
                 // An error means the panel closed, which forgets the run anyway.
                 _ = panel.update(cx, |panel, _| panel.latest_move = None);
                 workspace.update(cx, |workspace, cx| {
@@ -191,7 +195,10 @@ impl TaskPanel {
         };
         let undo = notice(move || text_with(said, "key", &key))
             .id1::<StepBecameTask>(("step-task", made.made.0))
-            .action(undo_button("undo-step-task", move |_, cx| {
+            .action(undo_button("undo-step-task", move |window, cx| {
+                if refuse_archived(&workspace, &[made.made, task], window, cx) {
+                    return;
+                }
                 workspace.update(cx, |workspace, cx| {
                     if workspace.undo_step_task(&made) {
                         cx.notify();

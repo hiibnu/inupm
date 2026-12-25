@@ -46,7 +46,7 @@ use inupm_domain::{
 use inupm_tasks::{
     Calendar, ChangeDue, ChangeOwner, ChangePriority, ChangeRepeat, ChangeStatus, ChangeTags,
     CreateTask, DETAILS_CONTEXT, DateField, EditDescription, MoveTask, Spot, TagPicker, TaskAction,
-    menus::{self, Floating, Property},
+    menus::{self, Floating, Property, close_on_scroll},
 };
 use inupm_ui::{Tools, TypeScale, files::drop_area, soft_input, text, typing_line};
 
@@ -745,6 +745,7 @@ impl Render for TaskPanel {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .on_scroll(close_on_scroll)
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedStep>, _, cx| {
                     this.drag_near_edge(event, cx);

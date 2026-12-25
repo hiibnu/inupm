@@ -112,6 +112,7 @@ impl DraftsView {
                 )
                 .child(when)
                 .children(is_start.then(|| StartRing::new(&self.focus, rems(0.75))))
+                .child(self.marks.note(entry.number(), &self.scroll))
                 .into_any_element(),
         )
     }

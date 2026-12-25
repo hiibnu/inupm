@@ -185,6 +185,14 @@ impl Workspace {
         self.connection == Connection::Online && self.can_post(chat)
     }
 
+    /// Whether the current member could join a call that runs.
+    pub fn can_join_call(&self, id: CallId) -> bool {
+        self.connection != Connection::Offline
+            && self.call(id).is_some_and(|call| {
+                call.is_running() && call.chat.is_none_or(|chat| self.can_write(chat))
+            })
+    }
+
     /// Calls the other person of a chat, or opens a talk that everyone in a
     /// conversation can join. Joins the one that runs there already.
     pub fn start_call(&mut self, chat: ConversationId) -> Option<CallId> {
@@ -335,11 +343,7 @@ impl Workspace {
     /// Joins a call that runs. There is only one call at a time, so this leaves
     /// another one.
     pub fn join_call(&mut self, id: CallId) -> bool {
-        let can_join = |call: &Call| {
-            let is_open = call.chat.is_none_or(|chat| self.can_write(chat));
-            call.is_running() && is_open
-        };
-        if !self.call(id).is_some_and(can_join) {
+        if !self.can_join_call(id) {
             return false;
         }
         if self.my_call().is_some_and(|call| call.id == id) {
@@ -354,7 +358,7 @@ impl Workspace {
     /// which begins with the first person.
     pub fn enter_room(&mut self, room: RoomId) -> Option<CallId> {
         let place = self.floor.rooms.iter().find(|it| it.id == room)?;
-        if place.kind != RoomKind::Meeting {
+        if place.kind != RoomKind::Meeting || self.connection == Connection::Offline {
             return None;
         }
         let channel = place.channel.filter(|chat| self.can_call(*chat));
@@ -436,12 +440,11 @@ impl Workspace {
     }
 
     /// Leaves everything that needs the current member here: their call, and
-    /// the one that rings for them.
-    pub(crate) fn hang_up(&mut self) {
-        self.leave_call();
-        if let Some(id) = self.incoming_call().map(|call| call.id) {
-            self.stop_ringing(id);
-        }
+    /// the one that rings for them. Says whether there was any.
+    pub(crate) fn hang_up(&mut self) -> bool {
+        let has_left = self.leave_call();
+        let coming = self.incoming_call().map(|call| call.id);
+        coming.is_some_and(|id| self.stop_ringing(id)) || has_left
     }
 
     /// Takes someone who no longer works here out of the call they are in, or
@@ -883,9 +886,9 @@ mod tests {
         assert_eq!(data.start_call(ConversationId(5)), None, "announcements");
         data.set_connection(Connection::Offline);
         assert_eq!(data.start_call(WITH_RANI), None);
-        assert_eq!(
-            data.enter_room(RINJANI).and_then(|id| data.call(id)?.chat),
-            None
-        );
+        assert_eq!(data.enter_room(RINJANI), None);
+        data.set_connection(Connection::Failing);
+        let id = data.enter_room(RINJANI).expect("people sit there");
+        assert_eq!(data.call(id).and_then(|call| call.chat), None);
     }
 }

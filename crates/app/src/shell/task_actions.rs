@@ -72,13 +72,8 @@ impl Shell {
 
     /// Whether nothing about a task changes, because its project was archived
     /// while a dialog or a way back stood open. Says so.
-    pub(super) fn refuse_archived(&self, task: TaskId, window: &mut Window, cx: &mut App) -> bool {
-        let data = self.workspace.read(cx);
-        let is_fixed = data.task(task).is_some() && !data.can_change_task(task);
-        if is_fixed {
-            self.refuse("project.task_archived", task, window, cx);
-        }
-        is_fixed
+    pub(crate) fn refuse_archived(&self, task: TaskId, window: &mut Window, cx: &mut App) -> bool {
+        inupm_tasks::refuse_archived(&self.workspace, &[task], window, cx)
     }
 
     // People
@@ -299,10 +294,7 @@ impl Shell {
                 if is_refused.unwrap_or(true) {
                     return;
                 }
-                menus::edit(&workspace, cx, |data| {
-                    let deleted = copies.iter().filter_map(|copy| data.delete_task(*copy));
-                    deleted.count() > 0
-                });
+                menus::edit(&workspace, cx, |data| data.unmake_tasks(&copies));
             }))
             .autohide(true);
         window.push_notification(undo, cx);

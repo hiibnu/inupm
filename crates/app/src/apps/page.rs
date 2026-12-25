@@ -18,7 +18,10 @@ use gpui_kit::{
     relative, rems,
 };
 use inupm_domain::{AppId, Permission, Service, Workspace};
-use inupm_ui::{IconTile, TypeScale, robot_tint, service_icon, text, text_with, text_with_all};
+use inupm_ui::{
+    IconTile, Marks, Returns, Sight, TypeScale, robot_tint, service_icon, text, text_with,
+    text_with_all,
+};
 
 use super::words;
 use crate::{automation::chat_name, pages};
@@ -36,6 +39,7 @@ pub enum AppsEvent {
 pub struct AppsView {
     workspace: Entity<Workspace>,
     scroll: ScrollHandle,
+    marks: Marks,
     focus: FocusHandle,
     _subscription: Subscription,
 }
@@ -48,12 +52,26 @@ impl Focusable for AppsView {
     }
 }
 
+impl Returns for AppsView {
+    fn sights(&self, cx: &App) -> Vec<Sight> {
+        let apps = self.workspace.read(cx).apps().map(|app| app.id.0);
+        self.marks.sight(&self.scroll, apps)
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        let apps = self.workspace.read(cx).apps().map(|app| app.id.0);
+        self.marks.return_to(sights, apps);
+        cx.notify();
+    }
+}
+
 impl AppsView {
     pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&workspace, |_, _, cx| cx.notify());
         Self {
             workspace,
             scroll: ScrollHandle::new(),
+            marks: Marks::default(),
             focus: cx.focus_handle(),
             _subscription: subscription,
         }
@@ -99,6 +117,8 @@ impl AppsView {
                 .test_support()
                 .role(Role::Group)
                 .aria_label(format!("{name}, {below}"))
+                .relative()
+                .child(self.marks.note(id.0, &self.scroll))
                 .w_full()
                 .min_h(rems(4.25))
                 .px_3()

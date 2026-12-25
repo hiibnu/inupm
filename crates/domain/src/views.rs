@@ -2,7 +2,7 @@
 //! name.
 
 use crate::clock::MOST_DAYS;
-use crate::codec::stored;
+use crate::codec::{from_line, stored, to_line};
 use std::sync::Arc;
 
 use crate::{
@@ -276,6 +276,33 @@ impl ViewSetup {
         kept
     }
 
+    /// Everything in one line, in the words of the saved views.
+    pub fn to_line(&self) -> String {
+        to_line(self)
+    }
+
+    pub fn from_line(line: &str) -> Option<Self> {
+        from_line(line)
+    }
+
+    /// The same for a page that opens again, without what is gone by now.
+    #[must_use]
+    pub fn again(&self, scope: Scope, data: &Workspace) -> Self {
+        let mut setup = self.clone();
+        let is_active = |id: MemberId| data.members().iter().any(|it| it.id == id);
+        setup.filter = setup.filter.living(data);
+        let filter = &mut setup.filter;
+        filter.owner = filter.owner.filter(|id| is_active(*id));
+        filter.fields.retain(|(_, test)| match test {
+            FieldTest::Is(FieldValue::Person(id)) => is_active(*id),
+            _ => true,
+        });
+        if setup.layout == Layout::Overview && !matches!(scope, Scope::Project(_)) {
+            setup.layout = Layout::List;
+        }
+        setup
+    }
+
     /// Whether two pages look the same. Not every layout sorts and groups.
     pub fn is_like(&self, other: &Self) -> bool {
         let of_page = |setup: &Self| {
@@ -515,6 +542,48 @@ mod tests {
         assert!(!filter.living(&data).is_active());
         data.undo_setup(deleted);
         assert_eq!(filter.living(&data), filter);
+    }
+
+    #[test]
+    fn a_page_opens_again_without_what_is_gone() {
+        let mut data = mock::workspace();
+        let field = data.add_field(PROJECT, "Penanggung", FieldKind::Person);
+        let field = field.expect("free");
+        let mut setup = ViewSetup::first(PAGE);
+        setup.layout = Layout::Overview;
+        setup.sort = Sort::Priority;
+        setup.filter.query = "rak \n é".into();
+        setup.filter.priority = Some(Priority::High);
+        setup.filter.owner = Some(MemberId(3));
+        setup.filter.tag = data.tags.first().map(|tag| tag.id);
+        let review = data.stage_for(PROJECT, TaskStatus::InReview);
+        setup.filter.status = Some(StatusFilter::Stage(review));
+        let person = FieldTest::Is(FieldValue::Person(MemberId(3)));
+        setup.filter.set_field(field, Some(person));
+        let line = setup.to_line();
+        assert!(line.chars().all(|it| it.is_ascii_alphanumeric()));
+        let read = ViewSetup::from_line(&line).expect("the same");
+        assert_eq!(read, setup);
+        assert_eq!(read.again(PAGE, &data), setup);
+
+        let nobody = MemberId(9_999);
+        let mut gone = read.clone();
+        gone.filter.owner = Some(nobody);
+        gone.filter.tag = Some(TagId(9_999));
+        gone.filter.status = Some(StatusFilter::Stage(StageId(9_999)));
+        let person = FieldTest::Is(FieldValue::Person(nobody));
+        gone.filter.set_field(field, Some(person));
+        let rest = Filter {
+            query: "rak \n é".into(),
+            priority: Some(Priority::High),
+            ..Filter::default()
+        };
+        assert_eq!(gone.again(PAGE, &data).filter, rest);
+        assert_eq!(gone.again(Scope::Mine, &data).layout, Layout::List);
+
+        for damaged in ["", "0", "zz", "é", &line[2..], &line[..line.len() - 2]] {
+            assert_eq!(ViewSetup::from_line(damaged), None);
+        }
     }
 
     #[test]

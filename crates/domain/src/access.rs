@@ -22,7 +22,8 @@ impl Access {
             Permission::SeeOpenPlaces
             | Permission::CreateChannels
             | Permission::MakeRules
-            | Permission::SetUpProjects => !matches!(self, Self::Guest),
+            | Permission::SetUpProjects
+            | Permission::ManageTeamsAndEmoji => !matches!(self, Self::Guest),
             Permission::InvitePeople | Permission::ManageMembers | Permission::ConnectApps => {
                 matches!(self, Self::Owner | Self::Admin)
             }
@@ -37,6 +38,8 @@ pub enum Permission {
     SeeOpenPlaces,
     CreateChannels,
     SetUpProjects,
+    /// The teams that a message can call, and the emoji of the company.
+    ManageTeamsAndEmoji,
     MakeRules,
     InvitePeople,
     ConnectApps,
@@ -45,10 +48,11 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::SeeOpenPlaces,
         Self::CreateChannels,
         Self::SetUpProjects,
+        Self::ManageTeamsAndEmoji,
         Self::MakeRules,
         Self::InvitePeople,
         Self::ConnectApps,
@@ -132,6 +136,38 @@ mod tests {
         data.members[ix].access = Access::Member;
         assert!(data.create_channel(&draft).is_ok());
         assert!(data.recolor_stage(stage, Some(3)).is_some());
+    }
+
+    #[test]
+    fn a_guest_leaves_teams_and_emoji_alone() {
+        let mut data = mock::workspace();
+        let me = data.me;
+        let ix = data.member_ix[&me];
+        let team = data.teams()[0].id;
+        let emoji = data.custom_emoji()[0].id;
+        let picture = data.custom_emoji()[0].picture.clone();
+        let gone = data.custom_emoji()[1].id;
+        assert!(data.delete_emoji(gone));
+        let before = data.delete_team(team).expect("there");
+        data.members[ix].access = Access::Guest;
+        let refused = Err(NameProblem::NotAllowed);
+        let teams = data.teams.clone();
+        assert!(!data.restore_team(&before));
+        assert_eq!(data.create_team("baru", &[me]), refused);
+        let other = data.teams()[0].id;
+        assert!(data.change_team(other, "baru", &[me]).is_err());
+        assert!(data.delete_team(other).is_none());
+        assert_eq!(data.teams, teams);
+        let refused = Err(crate::EmojiProblem::NotAllowed);
+        assert_eq!(data.add_emoji("baru", picture.clone()), refused);
+        assert!(!data.delete_emoji(emoji) && !data.restore_emoji(gone));
+        assert_eq!(data.custom_emoji().len(), 1);
+
+        data.members[ix].access = Access::Member;
+        assert!(data.restore_team(&before) && data.restore_emoji(gone));
+        assert!(data.create_team("baru", &[me]).is_ok());
+        assert!(data.add_emoji("baru", picture).is_ok());
+        assert!(data.delete_team(team).is_some() && data.delete_emoji(emoji));
     }
 
     #[test]

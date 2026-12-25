@@ -5,9 +5,11 @@
 mod common;
 
 use common::TestApp;
-use gpui_kit::{Focusable, TestAppContext, component::WindowExt};
+use gpui_kit::{
+    Focusable, ScrollDelta, TestAppContext, component::WindowExt, point, px, test::TestWindowExt,
+};
 use inupm::Shell;
-use inupm_domain::{DocHome, ProjectId, Relation, Scope, TaskId, Workspace};
+use inupm_domain::{DocHome, ProjectId, Relation, Repeat, Scope, TaskId, TaskStatus, Workspace};
 use inupm_tasks::TaskAction;
 
 const PORTAL: ProjectId = ProjectId(1);
@@ -16,6 +18,8 @@ const SITE: ProjectId = ProjectId(2);
 const SEARCH: TaskId = TaskId(214);
 /// Stands alone in the portal.
 const PLAIN: TaskId = TaskId(218);
+/// Has a start and an end.
+const DATED: TaskId = TaskId(212);
 
 impl TestApp<'_> {
     fn shell(
@@ -63,6 +67,21 @@ impl TestApp<'_> {
             .read_with(self.cx, |shell, _| shell.tasks().cloned());
         let page = page.expect("the page of a project");
         self.step(|window, cx| page.focus_handle(cx).is_focused(window))
+    }
+
+    /// Brings the keyboard to a step of the task in the panel.
+    fn focus_step(&mut self, id: u64) {
+        for _ in 0..150 {
+            let is_there = self.step(|window, _| {
+                let step = window.try_find(("step", id));
+                step.is_some_and(|step| step.focused() == Some(true))
+            });
+            if is_there {
+                return;
+            }
+            self.press("tab");
+        }
+        panic!("the keyboard never gets to the step {id}");
     }
 
     /// Opens the page of the portal with a task selected.
@@ -248,4 +267,172 @@ async fn taking_a_link_back_says_when_a_project_is_put_away(cx: &mut TestAppCont
     app.click("undo-relation");
     assert_eq!(app.notices(), 1);
     assert_eq!(app.data(|data| data.relation(PLAIN, other)), relation);
+}
+
+/// Archives the project and takes the last change back, which says why it
+/// cannot and leaves the task alone.
+fn stays_with_a_reason(app: &mut TestApp, undo: &'static str, task: TaskId) {
+    app.archive(PORTAL);
+    let before = app.data(|data| format!("{:?}", data.task(task)));
+    app.click(undo);
+    app.settle();
+    assert_eq!(app.notices(), 1, "{undo}");
+    assert!(!app.is_shown(undo));
+    assert_eq!(
+        app.data(|data| format!("{:?}", data.task(task))),
+        before,
+        "{undo}"
+    );
+}
+
+#[gpui_kit::test]
+async fn taking_a_move_of_a_step_back_says_when_its_project_is_put_away(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.select(SEARCH);
+    app.shell(|shell, window, cx| shell.open_task(SEARCH, true, window, cx));
+    app.focus_step(21404);
+    app.press("alt-up");
+    app.settle();
+    stays_with_a_reason(&mut app, "undo-move-step", SEARCH);
+}
+
+#[gpui_kit::test]
+async fn taking_a_task_from_a_step_back_says_when_its_project_is_put_away(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.select(SEARCH);
+    app.shell(|shell, window, cx| shell.open_task(SEARCH, true, window, cx));
+    let row = ("step-row", 21403_u64);
+    let is_inside = (0..40).any(|_| {
+        let is_inside = app.step(|window, cx| {
+            let panel = window.find("task-details").bounds();
+            let row = window.find(row).bounds();
+            let is_inside = row.top() >= panel.top() && row.bottom() <= panel.bottom();
+            if !is_inside {
+                let by = ScrollDelta::Pixels(point(px(0.), px(-60.)));
+                window.scroll("task-details", by, cx);
+            }
+            is_inside
+        });
+        app.settle();
+        is_inside
+    });
+    assert!(is_inside);
+    app.step(|window, cx| window.right_click(row, cx));
+    app.settle();
+    // After the text, the places, the person, and the date.
+    app.pick(5);
+    assert!(app.data(|data| data.task(SEARCH).expect("there").steps.len() == 3));
+    stays_with_a_reason(&mut app, "undo-step-task", SEARCH);
+}
+
+#[gpui_kit::test]
+async fn taking_a_person_of_a_step_back_says_when_its_project_is_put_away(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.select(SEARCH);
+    app.shell(|shell, window, cx| shell.open_task(SEARCH, true, window, cx));
+    app.focus_step(21402);
+    app.press("a");
+    app.settle();
+    app.pick(2);
+    stays_with_a_reason(&mut app, "undo-step-detail", SEARCH);
+}
+
+#[gpui_kit::test]
+async fn taking_a_drop_on_a_tag_back_says_when_its_project_is_put_away(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.select(SEARCH);
+    app.click("layout-board");
+    app.settle();
+    app.click("task-grouping");
+    app.settle();
+    // Status, owner, priority, tag.
+    app.pick(4);
+    let tagged = app.data(|data| {
+        let mut tasks = data.tasks().filter(|task| task.project == PORTAL);
+        tasks
+            .find(|task| !data.tags_on(task).is_empty())
+            .map(|it| it.id)
+    });
+    let tagged = tagged.expect("a task with a tag");
+    let others = (0..6_usize).find(|column| {
+        app.step(|window, cx| {
+            let is_there = window.try_find(("card", tagged.0)).is_some()
+                && window.try_find(("board-column", *column)).is_some();
+            if is_there {
+                window.drag_to(("card", tagged.0), ("board-column", *column), cx);
+            }
+        });
+        app.settle();
+        app.is_shown("undo-untag")
+    });
+    assert!(others.is_some(), "a drop takes a tag off");
+    stays_with_a_reason(&mut app, "undo-untag", tagged);
+}
+
+#[gpui_kit::test]
+async fn taking_a_template_back_says_when_its_project_is_put_away(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.select(SEARCH);
+    app.shell(|shell, window, cx| {
+        shell.act_on_task(SEARCH, TaskAction::SaveAsTemplate, window, cx);
+    });
+    app.press("cmd-a");
+    app.input("Pencarian rak");
+    app.press("enter");
+    app.settle();
+    let templates = app.data(|data| data.templates(PORTAL).count());
+    stays_with_a_reason(&mut app, "undo-save-template", SEARCH);
+    assert_eq!(app.data(|data| data.templates(PORTAL).count()), templates);
+}
+
+#[gpui_kit::test]
+async fn taking_a_template_back_gives_a_reason_without_its_task(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.select(SEARCH);
+    app.shell(|shell, window, cx| {
+        shell.act_on_task(SEARCH, TaskAction::SaveAsTemplate, window, cx);
+    });
+    app.press("cmd-a");
+    app.input("Pencarian rak");
+    app.press("enter");
+    app.settle();
+    let templates = app.data(|data| data.templates(PORTAL).count());
+    assert!(app.elsewhere(|data| data.move_to_project(SEARCH, SITE).is_some()));
+    app.archive(PORTAL);
+    app.click("undo-save-template");
+    app.settle();
+    assert_eq!(app.notices(), 1);
+    assert!(!app.is_shown("undo-save-template"));
+    assert_eq!(app.data(|data| data.templates(PORTAL).count()), templates);
+}
+
+#[gpui_kit::test]
+async fn opening_a_task_again_says_when_only_it_was_put_away(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.elsewhere(|data| data.set_task_repeat(PLAIN, Some(Repeat::Daily)));
+    app.elsewhere(|data| data.set_task_status(PLAIN, TaskStatus::Done));
+    assert!(app.is_shown("undo-repeat"));
+    let next = app.data(|data| data.repeats().last().map(|made| made.next));
+    let next = next.expect("the next one");
+    app.elsewhere(|data| data.move_to_project(next, SITE));
+    stays_with_a_reason(&mut app, "undo-repeat", PLAIN);
+}
+
+#[gpui_kit::test]
+async fn a_menu_beside_a_row_closes_when_the_list_scrolls(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    let list = ("layout-list", ("task", SEARCH.0));
+    for (layout, area) in [list, ("layout-timeline", ("timeline-bar", DATED.0))] {
+        for delta in [point(px(0.), px(-40.)), point(px(-40.), px(0.))] {
+            app.select(SEARCH);
+            app.click(layout);
+            app.settle();
+            app.press("s");
+            app.settle();
+            assert!(!app.is_page_focused(), "a menu is open");
+            app.step(|window, cx| window.scroll(area, ScrollDelta::Pixels(delta), cx));
+            app.settle();
+            assert!(app.is_page_focused(), "{layout}, {delta:?}");
+        }
+    }
 }

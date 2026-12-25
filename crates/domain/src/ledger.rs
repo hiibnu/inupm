@@ -42,6 +42,11 @@ impl<K: Copy + PartialEq, V: Clone + PartialEq> Ledger<K, V> {
         Some((entry.of, entry.before.clone()))
     }
 
+    /// What a change made of it.
+    pub fn target(&self, ticket: usize) -> Option<V> {
+        self.entries.get(ticket).map(|entry| entry.after.clone())
+    }
+
     /// Takes a change back, and tells what it had changed. That happens once.
     pub fn undo(&mut self, ticket: usize) -> Option<K> {
         let entry = self.entries.get_mut(ticket)?;

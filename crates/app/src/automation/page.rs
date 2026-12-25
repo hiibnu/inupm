@@ -23,8 +23,8 @@ use gpui_kit::{
 };
 use inupm_domain::{Permission, Rule, RuleHome, RuleId, Workspace};
 use inupm_ui::{
-    Choices, FILTER_VALUE, IconTile, StartRing, TypeScale, app_tokens, choose, conversation_tile,
-    filter_button, robot_tint, text, text_count, text_with, when_label,
+    Choices, FILTER_VALUE, IconTile, Marks, Returns, Sight, StartRing, TypeScale, app_tokens,
+    choose, conversation_tile, filter_button, robot_tint, text, text_count, text_with, when_label,
 };
 
 use super::{recipes::Recipe, words::home_name, words::rule_sentence};
@@ -61,6 +61,7 @@ pub struct RulesView {
     groups: Vec<(RuleHome, Vec<RuleId>)>,
     selected: Option<RuleId>,
     scroll: ScrollHandle,
+    marks: Marks,
     /// The selection moved by key and may be out of sight.
     wants_sight: Rc<Cell<bool>>,
     focus: FocusHandle,
@@ -75,6 +76,19 @@ impl Focusable for RulesView {
     }
 }
 
+impl Returns for RulesView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        self.marks
+            .sight(&self.scroll, self.shown().iter().map(|id| id.0))
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        self.marks
+            .return_to(sights, self.shown().iter().map(|id| id.0));
+        cx.notify();
+    }
+}
+
 impl RulesView {
     pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&workspace, |this, _, cx| this.arrange(cx));
@@ -84,6 +98,7 @@ impl RulesView {
             groups: Vec::new(),
             selected: None,
             scroll: ScrollHandle::new(),
+            marks: Marks::default(),
             wants_sight: Rc::default(),
             focus: cx.focus_handle().tab_stop(true),
             _subscription: subscription,
@@ -107,7 +122,10 @@ impl RulesView {
     }
 
     pub fn show_place(&mut self, place: Option<RuleHome>, cx: &mut Context<Self>) {
-        self.place = place;
+        if place != self.place {
+            self.place = place;
+            self.marks.forget();
+        }
         self.arrange(cx);
     }
 
@@ -117,6 +135,7 @@ impl RulesView {
             self.show_place(None, cx);
         }
         self.selected = Some(id);
+        self.marks.forget();
         self.wants_sight.set(true);
         cx.notify();
     }
@@ -351,6 +370,7 @@ impl RulesView {
             )
             .children(is_start.then(|| StartRing::new(&self.focus, rems(0.75))))
             .children(is_selected.then(|| keep_in_sight(&self.scroll, &self.wants_sight)))
+            .child(self.marks.note(id.0, &self.scroll))
             .into_any_element()
     }
 

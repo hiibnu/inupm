@@ -121,6 +121,9 @@ pub struct OfficeView {
     talk: Entity<Talk>,
     /// Who sat where when the office last looked at the calls.
     pub(crate) seated: Vec<(MemberId, RoomId)>,
+    /// The room that the current member entered without a connection. Its call
+    /// begins once there is one.
+    pub(crate) waits_in: Option<RoomId>,
     /// The rows of the list, from top to bottom.
     pub(crate) stops: Vec<Stop>,
     pub(crate) scroll: ScrollHandle,
@@ -222,6 +225,7 @@ impl OfficeView {
             notice_timer: Task::ready(()),
             talk,
             seated,
+            waits_in: None,
             stops,
             scroll: ScrollHandle::new(),
             props,

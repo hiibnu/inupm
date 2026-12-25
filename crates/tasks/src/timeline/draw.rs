@@ -549,6 +549,7 @@ impl TasksView {
         let next = self.timeline.axis.panned(by);
         if next != self.timeline.axis {
             self.timeline.axis = next;
+            self.close_floating(cx);
             cx.notify();
         }
     }

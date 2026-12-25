@@ -2,6 +2,8 @@
 
 use std::{cmp::Reverse, sync::Arc};
 
+use crate::clock::MOST_DAYS;
+use crate::codec::stored;
 use crate::{
     CommentId, Doc, DocCommentId, DocHome, DocId, FileScope, FoundFile, Goal, GoalId, Message,
     MessageFilter, Moment, Query, TaskId, Workspace,
@@ -223,6 +225,16 @@ fn goal_words(goal: &Goal) -> String {
     let notes = goal.check_ins().map(|it| &*it.note);
     let words = std::iter::once(&*goal.plan.title).chain(results);
     words.chain(notes).collect::<Vec<_>>().join("\n")
+}
+
+stored! {
+    enum Days { Today, ThisWeek, ThisMonth, Between(from, to) } if (|it| {
+        let Days::Between(from, to) = it else {
+            return true;
+        };
+        [from, to].into_iter().flatten().all(|day| *day < MOST_DAYS)
+    })
+    enum Has { File, Link }
 }
 
 #[cfg(test)]

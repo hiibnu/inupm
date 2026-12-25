@@ -7,8 +7,8 @@ use std::time::Duration;
 use common::TestApp;
 use gpui_kit::{TestAppContext, component::WindowExt};
 use inupm_domain::{
-    Call, CallEnd, CallState, ChatLine, ConversationId, DraftPlace, Meeting, MeetingId, MemberId,
-    Presence, RoomId, Scope, Workspace, mock,
+    Call, CallEnd, CallState, ChatLine, Connection, ConversationId, DraftPlace, Meeting, MeetingId,
+    MemberId, Presence, RoomId, Scope, Workspace, mock,
 };
 
 const LAUNCH: ConversationId = ConversationId(1);
@@ -103,6 +103,21 @@ impl TestApp<'_> {
         self.settle();
         self.click("layout-calendar");
         self.settle();
+    }
+
+    /// Lets the character get where it goes.
+    fn walk(&mut self) {
+        for _ in 0..80 {
+            self.wait(100);
+        }
+    }
+
+    /// Knocks at a meeting room from the list of the office, and goes in.
+    fn enter_first_room(&mut self) {
+        for _ in 0..2 {
+            self.click(("room-entry", 1_u64));
+            self.walk();
+        }
     }
 
     /// Goes to a few minutes before the meeting of today.
@@ -370,15 +385,7 @@ async fn walking_into_a_room_is_the_same_call(cx: &mut TestAppContext) {
     app.press("cmd-shift-o");
     app.settle();
     app.press("l");
-    for _ in 0..2 {
-        app.step(|window, cx| {
-            use gpui_kit::test::TestWindowExt;
-            window.click(("room-entry", 1_u64), cx);
-        });
-        for _ in 0..80 {
-            app.wait(100);
-        }
-    }
+    app.enter_first_room();
     let place = app.data(|data| data.my_call().map(|it| (it.chat, it.room)));
     assert_eq!(place, Some((Some(LAUNCH), Some(RoomId(1)))));
     app.press("cmd-shift-j");
@@ -597,4 +604,88 @@ async fn a_reaction_is_never_a_gif(cx: &mut TestAppContext) {
     app.click("react-more");
     app.settle();
     assert!(app.is_shown("emoji-panel") && !app.is_shown("panel-gif"));
+}
+
+// Without a connection
+
+#[gpui_kit::test]
+async fn a_lost_connection_ends_the_call_and_says_so(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.visit(LAUNCH);
+    app.click("chat-call");
+    app.settle();
+    assert!(app.is_shown("call-page"));
+    app.change(|data| data.set_connection(Connection::Offline));
+    assert_eq!(app.state(), None);
+    assert!(!app.is_shown("call-page"));
+    assert_eq!(app.notices(), 1);
+    // The others go on, but the way in is only a menu now.
+    assert!(app.data(|data| data.call_in_chat(LAUNCH).is_some()));
+    app.click("chat-call");
+    app.settle();
+    assert_eq!(app.state(), None);
+    app.press("escape");
+    app.change(|data| data.set_connection(Connection::Online));
+    app.click("chat-call");
+    app.settle();
+    assert_eq!(app.state(), Some(CallState::Running));
+}
+
+#[gpui_kit::test]
+async fn nobody_rings_without_a_connection(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.change(|data| data.ring_by(RANI)).expect("she calls");
+    assert!(app.is_shown("answer-call"));
+    app.change(|data| data.set_connection(Connection::Offline));
+    assert!(!app.is_shown("answer-call"));
+    assert_eq!(
+        app.data(|data| data.incoming_call().map(|call| call.id)),
+        None
+    );
+    assert!(app.notices() > 0);
+}
+
+#[gpui_kit::test]
+async fn a_reminder_stays_until_the_connection_is_back(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    let id = app.soon();
+    app.change(|data| data.set_connection(Connection::Offline));
+    assert!(app.is_shown("show-reminder") && !app.is_shown("join-reminder"));
+    app.change(|data| data.set_connection(Connection::Online));
+    app.click("join-reminder");
+    app.settle();
+    let call = |app: &mut TestApp| app.data(|data| data.my_call().and_then(|call| call.meeting));
+    assert_eq!(call(&mut app), Some(id));
+
+    app.change(|data| data.set_connection(Connection::Offline));
+    assert_eq!(call(&mut app), None);
+    let shell = app.shell.clone();
+    app.step(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_meeting(id, true, window, cx));
+    });
+    app.settle();
+    assert!(!app.is_shown("join-meeting"));
+    app.change(|data| data.set_connection(Connection::Online));
+    app.click("join-meeting");
+    app.settle();
+    assert_eq!(call(&mut app), Some(id));
+}
+
+#[gpui_kit::test]
+async fn a_room_entered_offline_becomes_a_call_with_the_connection(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.press("cmd-shift-o");
+    app.settle();
+    app.press("l");
+    app.enter_first_room();
+    assert!(app.state().is_some());
+    // The end of the call sends the character back to the desk.
+    app.change(|data| data.set_connection(Connection::Offline));
+    app.walk();
+    assert_eq!(app.state(), None);
+    app.enter_first_room();
+    assert_eq!(app.state(), None);
+    app.change(|data| data.set_connection(Connection::Online));
+    let room = app.data(|data| data.my_call().and_then(|call| call.room));
+    assert_eq!(room, Some(RoomId(1)));
 }

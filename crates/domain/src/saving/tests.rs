@@ -43,6 +43,7 @@ fn picture(data: &Workspace) -> String {
     store_files(&mut data);
     data.clock = WorkClock::starting_at(Moment::new(0, 0, 0));
     data.company.forget_moment();
+    data.has_lost_call = false;
     let maps = (
         sorted(std::mem::take(&mut data.tasks)),
         sorted(std::mem::take(&mut data.step_log)),

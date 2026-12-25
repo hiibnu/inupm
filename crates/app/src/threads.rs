@@ -27,8 +27,8 @@ use inupm_domain::{
     Moment, SendPlace, Workspace,
 };
 use inupm_ui::{
-    Actor, Elevation, StartRing, TypeScale, app_tokens, files::FileGroup, notice, plan_label, text,
-    text_count, text_with, undo_button,
+    Actor, Elevation, Marks, Returns, Sight, StartRing, TypeScale, app_tokens, files::FileGroup,
+    notice, plan_label, text, text_count, text_with, undo_button,
 };
 
 use crate::{
@@ -85,6 +85,7 @@ pub struct ThreadsView {
     /// Threads left here, latest last.
     undo: Vec<Key>,
     scroll: ScrollHandle,
+    marks: Marks,
     /// The selection moved by key and may be out of sight.
     wants_sight: Rc<Cell<bool>>,
     focus: FocusHandle,
@@ -99,6 +100,23 @@ impl Focusable for ThreadsView {
     }
 }
 
+impl Returns for ThreadsView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        self.marks
+            .sight(&self.scroll, self.threads.iter().map(|it| it.1.0))
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        let ids = self.threads.iter().map(|it| it.1.0);
+        if let Some(ix) = sights.first().and_then(|sight| sight.find(ids)) {
+            self.shown = self.shown.max(ix + 1);
+        }
+        self.marks
+            .return_to(sights, self.threads.iter().map(|it| it.1.0));
+        cx.notify();
+    }
+}
+
 impl ThreadsView {
     pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&workspace, |this, _, cx| this.follow(cx));
@@ -110,6 +128,7 @@ impl ThreadsView {
             reply: None,
             undo: Vec::new(),
             scroll: ScrollHandle::new(),
+            marks: Marks::default(),
             wants_sight: Rc::default(),
             focus: cx.focus_handle().tab_stop(true),
             _subscription: subscription,
@@ -365,6 +384,7 @@ impl ThreadsView {
                 )
                 .children(is_start.then(|| StartRing::new(&self.focus, rems(1.))))
                 .children(is_selected.then(|| keep_in_sight(&self.scroll, &self.wants_sight)))
+                .child(self.marks.note(parent.0, &self.scroll))
                 .into_any_element(),
         )
     }

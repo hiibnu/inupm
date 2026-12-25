@@ -217,6 +217,10 @@ impl Walk {
     fn check(&self, what: &str) {
         let data = &self.data;
         let mut busy = HashSet::new();
+        if data.connection() == Connection::Offline {
+            let is_quiet = data.my_call().is_none() && data.incoming_call().is_none();
+            assert!(is_quiet, "{what}: a call without a connection");
+        }
         if let Some(call) = data.my_call() {
             let chat = call.chat;
             assert!(
@@ -415,4 +419,81 @@ fn the_end_of_a_meeting_is_noticed() {
     assert!(data.can_join_meeting(meeting.id));
     // Nothing else tells the window that the way in is closed.
     assert!(data.next_wake() <= meeting.minutes - 36);
+}
+
+#[test]
+fn a_lost_connection_ends_what_needs_one() {
+    let mut data = mock::workspace();
+    let way = data.member(data.me()).expect("me").presence;
+    let id = data.start_call(OPERATIONS).expect("a call");
+    assert!(data.let_one_join());
+    // A server that only refuses messages is still there.
+    data.set_connection(Connection::Failing);
+    assert!(data.my_call().is_some() && !data.take_lost_call());
+    assert!(data.set_connection(Connection::Offline));
+    assert!(data.my_call().is_none());
+    let state = data.call(id).map(|call| call.state);
+    assert_eq!(state, Some(CallState::Over(CallEnd::Talked)));
+    assert_eq!(data.member(data.me()).expect("me").presence, way);
+    // Told once, and nothing leads back until the connection returns.
+    assert!(data.take_lost_call() && !data.take_lost_call());
+    assert!(data.start_call(OPERATIONS).is_none() && data.enter_room(RoomId(2)).is_none());
+    data.set_connection(Connection::Online);
+    assert!(data.start_call(OPERATIONS).is_some());
+}
+
+#[test]
+fn a_call_of_others_goes_on_without_whoever_is_offline() {
+    let mut data = mock::workspace();
+    let id = data.call_in_chat(LAUNCH).expect("others talk there").id;
+    let people = data.call(id).expect("there").people.len();
+    assert!(people > 1);
+    assert!(data.join_call(id));
+    data.set_connection(Connection::Offline);
+    let call = data.call(id).expect("there");
+    assert!(call.is_running() && call.people.len() == people);
+    assert!(!data.can_join_call(id) && !data.join_call(id));
+    assert_eq!(data.start_call(LAUNCH), None);
+    data.set_connection(Connection::Online);
+    assert!(data.can_join_call(id) && data.join_call(id));
+}
+
+#[test]
+fn what_rings_stops_with_the_connection() {
+    let mut data = mock::workspace();
+    let chat = data.direct_with(RANI).expect("a chat");
+    let id = data.ring_by(RANI).expect("she calls");
+    data.set_connection(Connection::Offline);
+    assert!(data.incoming_call().is_none() && data.take_lost_call());
+    let state = |data: &Workspace, id| data.call(id).map(|call: &Call| call.state);
+    let unanswered = Some(CallState::Over(CallEnd::Unanswered));
+    assert_eq!(state(&data, id), unanswered);
+    // A missed call is news.
+    assert!(data.conversation(chat).expect("a chat").is_unread());
+    assert_eq!(data.ring_by(RANI), None);
+    data.set_connection(Connection::Online);
+    let id = data.start_call(chat).expect("it rings");
+    data.set_connection(Connection::Offline);
+    assert_eq!(state(&data, id), unanswered);
+    // Without a call there is nothing to tell.
+    assert!(data.take_lost_call());
+    data.set_connection(Connection::Online);
+    data.set_connection(Connection::Offline);
+    assert!(!data.take_lost_call());
+}
+
+#[test]
+fn a_meeting_waits_for_the_connection() {
+    let mut data = mock::workspace();
+    let meeting = data.meetings_ahead(LAUNCH)[0].clone();
+    let left = meeting.at.minutes_since(data.now());
+    mock::skip(&mut data, left + 1);
+    let first = data.join_meeting(meeting.id).expect("its call");
+    data.set_connection(Connection::Offline);
+    assert!(data.call(first).is_some_and(Call::is_over));
+    assert!(!data.can_join_meeting(meeting.id) && data.is_meeting_open(meeting.id));
+    assert_eq!(data.join_meeting(meeting.id), None);
+    data.set_connection(Connection::Online);
+    assert!(data.can_join_meeting(meeting.id));
+    assert!(data.join_meeting(meeting.id).is_some_and(|id| id != first));
 }

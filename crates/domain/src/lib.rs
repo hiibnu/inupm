@@ -135,7 +135,7 @@ pub use quiet::{Attention, QuietHours};
 pub use relations::{Relation, RelationChange, RelationProblem};
 pub use repeat::{NextTask, Repeat, Weekdays};
 pub use robots::Robot;
-pub use saving::{FileDamage, KeptFile, SavedFile, Snapshot};
+pub use saving::{FileDamage, KeptFile, NeededFiles, SavedFile, Snapshot, is_pasted_name};
 pub use scheduled::{Scheduled, SendPlace};
 pub use search::{Hit, MessageFilter, Query, Score};
 pub use search_more::{Days, Has};

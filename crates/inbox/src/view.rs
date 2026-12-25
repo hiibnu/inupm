@@ -16,8 +16,8 @@ use gpui_kit::{
 };
 use inupm_domain::{InboxGroup, InboxId, InboxItem, InboxReason, TaskId, Workspace};
 use inupm_ui::{
-    IconTile, StartRing, StatusGlyph, TypeScale, app_tokens, plan_title, switch_option,
-    task_status_label, text, text_with,
+    IconTile, Returns, Sight, StartRing, StatusGlyph, TypeScale, app_tokens, list_sight,
+    plan_title, return_list, switch_option, task_status_label, text, text_with,
 };
 
 use crate::{
@@ -66,7 +66,7 @@ pub enum Filter {
 }
 
 impl Filter {
-    const ALL: [Self; 4] = [Self::All, Self::Mentions, Self::Tasks, Self::Later];
+    pub const ALL: [Self; 4] = [Self::All, Self::Mentions, Self::Tasks, Self::Later];
 
     fn rows(self, data: &Workspace) -> Vec<InboxGroup> {
         match self {
@@ -98,6 +98,25 @@ impl EventEmitter<InboxEvent> for InboxView {}
 impl Focusable for InboxView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+impl Returns for InboxView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let id = |ix: usize| Some(self.rows.get(ix)?.lead.id.0);
+        let sight = list_sight(&self.scroll, self.rows.len(), id);
+        sight.into_iter().collect()
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        // Something newer may speak for the row by now.
+        let ids = self.rows.iter().map(|row| {
+            let mut items = row.items.iter().map(|id| id.0);
+            let same = items.find(|id| sights.first().is_some_and(|it| it.id == *id));
+            same.unwrap_or(row.lead.id.0)
+        });
+        return_list(&self.scroll, sights, ids);
+        cx.notify();
     }
 }
 
@@ -189,7 +208,7 @@ impl InboxView {
         self.arrange(cx);
     }
 
-    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+    pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.filter = filter;
         self.arrange(cx);
         if let Some(ix) = self.selected_row() {

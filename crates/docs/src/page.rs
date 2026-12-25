@@ -1,6 +1,9 @@
 //! One document: its name on top, its text, and what is said about it.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
@@ -26,8 +29,8 @@ use inupm_domain::{
     page::{Part, follow_part, parts},
 };
 use inupm_ui::{
-    Elevation, TypeScale, doc_changed_label, doc_home_label, doc_title, notice, text, text_count,
-    text_with, undo_button,
+    Elevation, Marks, Returns, Sight, TypeScale, doc_changed_label, doc_home_label, doc_title,
+    id_of_words, notice, text, text_count, text_with, undo_button,
 };
 
 use crate::{CloseSide, PAGE_CONTEXT, comments::About};
@@ -85,6 +88,7 @@ pub struct DocView {
     pub(crate) shows_resolved: bool,
     is_narrow: bool,
     pub(crate) scroll: ScrollHandle,
+    pub(crate) marks: Marks,
     pub(crate) side_scroll: ScrollHandle,
     pub(crate) reading: FocusHandle,
     _subscriptions: [Subscription; 4],
@@ -99,6 +103,31 @@ impl Focusable for DocView {
         } else {
             self.reading.clone()
         }
+    }
+}
+
+/// Tells the lines of a text apart. They have no ids, but words stay when
+/// other lines come and go.
+pub(crate) fn numbers(parts: &[Part]) -> Vec<u64> {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let numbers = parts.iter().map(|part| {
+        let turn = seen.entry(&part.text).or_default();
+        *turn += 1;
+        id_of_words(&format!("{turn} {}", part.text))
+    });
+    numbers.collect()
+}
+
+impl Returns for DocView {
+    fn sights(&self, cx: &App) -> Vec<Sight> {
+        let lines = numbers(&self.parts(cx));
+        self.marks.sight(&self.scroll, lines.into_iter())
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        let lines = numbers(&self.parts(cx));
+        self.marks.return_to(sights, lines.into_iter());
+        cx.notify();
     }
 }
 
@@ -144,6 +173,7 @@ impl DocView {
             shows_resolved: false,
             is_narrow: false,
             scroll: ScrollHandle::new(),
+            marks: Marks::default(),
             side_scroll: ScrollHandle::new(),
             reading: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,

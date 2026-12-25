@@ -135,9 +135,18 @@ impl Workspace {
         self.may(Permission::ManageMembers) || chat.is_some_and(|chat| self.can_manage(chat))
     }
 
-    /// Whether people can go there: from the reminder on until its end, or as
-    /// long as they still talk.
+    /// Whether the current member can go there now.
     pub fn can_join_meeting(&self, id: MeetingId) -> bool {
+        let can_go = match self.meeting_call(id) {
+            Some(call) => self.can_join_call(call),
+            None => self.connection == Connection::Online,
+        };
+        can_go && self.is_meeting_open(id)
+    }
+
+    /// Whether people go there: from the reminder on until its end, or as long
+    /// as they still talk. Without a connection the way in waits.
+    pub fn is_meeting_open(&self, id: MeetingId) -> bool {
         self.meeting(id)
             .is_some_and(|it| self.is_on(it) || self.meeting_call(it.id).is_some())
             && self.my_call().is_none_or(|call| call.meeting != Some(id))

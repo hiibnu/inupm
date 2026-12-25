@@ -20,8 +20,8 @@ use inupm_domain::{
     markup::one_line,
 };
 use inupm_ui::{
-    Actor, IconTile, PersonToken, StartRing, TypeScale, app_tokens, conversation_tile, notice,
-    text, text_count, text_with,
+    Actor, IconTile, Marks, PersonToken, Returns, Sight, StartRing, TypeScale, app_tokens,
+    conversation_tile, id_of_words, notice, text, text_count, text_with,
 };
 
 use crate::{
@@ -54,6 +54,16 @@ enum Entry {
     Waiting(ScheduledId),
 }
 
+impl Entry {
+    fn number(self) -> u64 {
+        let (kind, id) = match self {
+            Self::Draft(place) => key(place),
+            Self::Waiting(id) => ("waiting", id.0),
+        };
+        id_of_words(&format!("{kind} {id}"))
+    }
+}
+
 /// Something that was taken away here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Gone {
@@ -70,6 +80,7 @@ pub struct DraftsView {
     /// What was taken away here, latest last.
     undo: Vec<Gone>,
     scroll: ScrollHandle,
+    marks: Marks,
     focus: FocusHandle,
     _subscription: Subscription,
 }
@@ -82,6 +93,19 @@ impl Focusable for DraftsView {
     }
 }
 
+impl Returns for DraftsView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let rows = self.rows.iter().map(|entry| entry.number());
+        self.marks.sight(&self.scroll, rows)
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        let rows = self.rows.iter().map(|entry| entry.number());
+        self.marks.return_to(sights, rows);
+        cx.notify();
+    }
+}
+
 impl DraftsView {
     pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&workspace, |this, _, cx| this.arrange(cx));
@@ -91,6 +115,7 @@ impl DraftsView {
             selected: None,
             undo: Vec::new(),
             scroll: ScrollHandle::new(),
+            marks: Marks::default(),
             focus: cx.focus_handle().tab_stop(true),
             _subscription: subscription,
         };
@@ -409,6 +434,7 @@ impl DraftsView {
                 .child(words)
                 .child(Self::render_end(place, time, is_selected, group, cx))
                 .children(is_start.then(|| StartRing::new(&self.focus, rems(0.75))))
+                .child(self.marks.note(entry.number(), &self.scroll))
                 .into_any_element(),
         )
     }

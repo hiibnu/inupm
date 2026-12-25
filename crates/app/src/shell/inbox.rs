@@ -24,7 +24,12 @@ impl Shell {
         if self.inbox.is_some() {
             return;
         }
-        let inbox = cx.new(|cx| InboxView::new(self.workspace.clone(), cx));
+        let filter = self.returning.inbox;
+        let inbox = cx.new(|cx| {
+            let mut inbox = InboxView::new(self.workspace.clone(), cx);
+            inbox.set_filter(filter, cx);
+            inbox
+        });
         self.subscriptions.push(
             cx.subscribe_in(&inbox, window, |this, _, event, window, cx| match *event {
                 InboxEvent::Open { item, focus } => {

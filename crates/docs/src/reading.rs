@@ -36,7 +36,7 @@ use crate::{
     CommentPart, EditDoc, MakeTask, NextPart, OpenLink, PARTS_CONTEXT, PreviousPart, ShareDoc,
     ShowComments, ShowHistory, ToggleCheck,
     comments::About,
-    page::{COLUMN, DocEvent, DocView, Side},
+    page::{COLUMN, DocEvent, DocView, Side, numbers},
 };
 
 /// Where something in the text leads.
@@ -212,10 +212,13 @@ impl DocView {
         let count = parts.len();
         let rows: Vec<_> = parts
             .iter()
+            .zip(numbers(&parts))
             .enumerate()
-            .map(|(ix, part)| {
+            .map(|(ix, (part, number))| {
                 let follows = ix.checked_sub(1).map(|ix| parts[ix].kind);
-                self.render_part(ix, part, follows, cx)
+                let row = self.render_part(ix, part, follows, cx);
+                row.child(self.marks.note(number, &self.scroll))
+                    .into_any_element()
             })
             .collect();
         let empty = (count == 0).then(|| self.render_blank(cx));
@@ -349,7 +352,7 @@ impl DocView {
         part: &Part,
         follows: Option<PartKind>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let data = self.workspace.read(cx);
         let line = Line::new(part, data);
         let is_selected = self.selected == Some(ix);
@@ -426,10 +429,7 @@ impl DocView {
                     }),
             )
             .context_menu(menu);
-        column()
-            .pt(rems(gap(part, follows)))
-            .child(row)
-            .into_any_element()
+        column().relative().pt(rems(gap(part, follows))).child(row)
     }
 
     fn part_tools(ix: usize, part: &Part, cx: &Context<Self>) -> Div {

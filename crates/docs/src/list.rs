@@ -18,7 +18,8 @@ use gpui_kit::{
 };
 use inupm_domain::{DocHome, DocId, Query, Workspace};
 use inupm_ui::{
-    DOC_ROW, IconTile, TypeScale, app_tokens, doc_label, doc_row, soft_input, text, text_count,
+    DOC_ROW, IconTile, Returns, Sight, TypeScale, app_tokens, doc_label, doc_row, list_sight,
+    return_list, soft_input, text, text_count,
 };
 
 use crate::{ClearSearch, Focus, LIST_CONTEXT, NewDoc, OpenDoc, SelectNext, SelectPrevious};
@@ -49,6 +50,19 @@ impl EventEmitter<DocsEvent> for DocsView {}
 impl Focusable for DocsView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.field.focus_handle(cx)
+    }
+}
+
+impl Returns for DocsView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let id = |ix: usize| self.rows.get(ix).map(|id| id.0);
+        let sight = list_sight(&self.scroll, self.rows.len(), id);
+        sight.into_iter().collect()
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        return_list(&self.scroll, sights, self.rows.iter().map(|id| id.0));
+        cx.notify();
     }
 }
 

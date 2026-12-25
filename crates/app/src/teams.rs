@@ -18,7 +18,7 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_channels::PeoplePicker;
-use inupm_domain::{MemberId, NameProblem, Team, TeamId, Workspace, channel_name};
+use inupm_domain::{MemberId, NameProblem, Permission, Team, TeamId, Workspace, channel_name};
 use inupm_ui::{
     AvatarStack, PersonToken, TokenSize, TypeScale, notice, text, text_count, text_with,
     undo_button,
@@ -132,7 +132,13 @@ impl TeamManager {
                     workspace.restore_team(&before)
                 });
                 if !is_back {
-                    let sorry = notice(|| text("team.not_back")).autohide(true);
+                    let may_manage = workspace.read(cx).may(Permission::ManageTeamsAndEmoji);
+                    let why = if may_manage {
+                        "team.not_back"
+                    } else {
+                        "name.not_allowed"
+                    };
+                    let sorry = notice(move || text(why)).autohide(true);
                     window.push_notification(sorry, cx);
                 }
             }))
@@ -348,7 +354,8 @@ impl Render for TeamForm {
             Err(NameProblem::Missing) if self.is_checked => {
                 Some((danger, text("team.name_missing")))
             }
-            Err(NameProblem::Missing | NameProblem::NotAllowed) => None,
+            Err(NameProblem::NotAllowed) => Some((danger, text("name.not_allowed"))),
+            Err(NameProblem::Missing) => None,
             Ok(_) if channel_name(&typed) == *typed => None,
             Ok(name) => Some((muted, text_with("team.name_becomes", "name", &name))),
         };

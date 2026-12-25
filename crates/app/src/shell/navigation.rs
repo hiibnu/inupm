@@ -185,6 +185,7 @@ impl Shell {
             self.ensure_call(cx);
         }
         self.watch_call(window, cx);
+        self.come_back(cx);
         self.focus_main(window, cx);
         cx.notify();
     }

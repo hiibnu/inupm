@@ -10,6 +10,7 @@ use inupm_domain::{Dates, Due, MemberId, Step, StepId, TaskId, Workspace};
 use inupm_tasks::{
     Calendar, DateField, TaskAction,
     menus::{self, Floating, More},
+    refuse_archived,
 };
 use inupm_ui::{
     PersonToken, TokenSize, TypeScale, choose, due_date_label, notice, people, text, text_with,
@@ -88,7 +89,10 @@ impl TaskPanel {
         let words = to.said(workspace.read(cx));
         let undo = notice(move || words.clone())
             .id1::<StepChanged>(("step-changed", id.0))
-            .action(undo_button("undo-step-detail", move |_, cx| {
+            .action(undo_button("undo-step-detail", move |window, cx| {
+                if refuse_archived(&workspace, &[task], window, cx) {
+                    return;
+                }
                 menus::edit(&workspace, cx, |data| {
                     let step = data.task(task).and_then(|task| task.step(id));
                     // A later choice stays.

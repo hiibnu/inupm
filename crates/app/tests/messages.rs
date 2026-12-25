@@ -3,13 +3,13 @@
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, Entity, MouseButton, MouseDownEvent,
-    PlatformInput, Point, TestAppContext, Window, WindowBounds, WindowOptions, point, px, size,
-    test::TestWindowExt,
+    PlatformInput, Point, TestAppContext, Window, WindowBounds, WindowOptions,
+    component::WindowExt, point, px, size, test::TestWindowExt,
 };
 use inupm::Shell;
 use inupm_domain::{
-    ConversationId, DraftPlace, Emoji, MemberId, Message, MessageId, MessagePath, ReactionKind,
-    ScheduledId, SendPlace, TaskId, Workspace, mock,
+    Access, ConversationId, DraftPlace, Emoji, MemberId, Message, MessageId, MessagePath,
+    ReactionKind, ScheduledId, SendPlace, StaffChange, TaskId, Workspace, mock,
 };
 use inupm_settings::Section;
 
@@ -745,4 +745,72 @@ async fn reactions_to_my_message_are_one_item_in_the_inbox(cx: &mut TestAppConte
         label.contains("Dewi Kartika dan 1 orang lain bereaksi"),
         "{label}"
     );
+}
+
+/// Makes the current member a guest.
+fn become_guest(app: &mut TestApp) -> StaffChange {
+    let change = app.workspace.update(app.cx, |data, cx| {
+        cx.notify();
+        data.set_access(data.me(), Access::Guest)
+    });
+    app.settle();
+    change.expect("another owner")
+}
+
+#[gpui_kit::test]
+async fn a_guest_changes_no_team_and_no_emoji(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.open_settings(Section::Teams);
+    let team = app.data(|data| data.teams()[0].id);
+    app.go(("delete-team", team.0));
+    app.open_settings(Section::Emoji);
+    let emoji = app.data(|data| data.custom_emoji()[0].id);
+    app.go(("delete-emoji", emoji.0));
+    let left = app.data(|data| (data.teams().len(), data.custom_emoji().len()));
+
+    let change = become_guest(&mut app);
+    // The page that stood open is gone, and so are the ways to it.
+    for id in [
+        "emoji-manager",
+        "team-manager",
+        "settings-teams",
+        "settings-emoji",
+    ] {
+        assert!(!app.is_shown(id), "{id}");
+    }
+    app.open_settings(Section::Teams);
+    assert!(!app.is_shown("team-manager") && !app.is_shown("new-team"));
+    // Taking the changes back says why it cannot.
+    for undo in ["undo-emoji", "undo-team"] {
+        let notices = app.step(|window, cx| window.notifications(cx).len());
+        app.go(undo);
+        assert!(!app.is_shown(undo));
+        let now = app.step(|window, cx| window.notifications(cx).len());
+        assert_eq!(now, notices, "{undo} is replaced by a reason");
+    }
+    let now = app.data(|data| (data.teams().len(), data.custom_emoji().len()));
+    assert_eq!(now, left);
+
+    app.workspace.update(app.cx, |data, cx| {
+        assert!(data.undo_staff_change(&change));
+        cx.notify();
+    });
+    app.settle();
+    app.open_settings(Section::Teams);
+    assert!(app.is_shown("new-team"));
+    app.open_settings(Section::Emoji);
+    assert!(app.is_shown("choose-picture"));
+}
+
+#[gpui_kit::test]
+async fn a_team_form_says_that_the_role_changed(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.open_settings(Section::Teams);
+    app.go("new-team");
+    app.input("Tim Rilis");
+    become_guest(&mut app);
+    let teams = app.data(|data| data.teams().len());
+    app.go("confirm-form");
+    assert!(app.is_shown("confirm-form"), "what was typed stays");
+    assert_eq!(app.data(|data| data.teams().len()), teams);
 }

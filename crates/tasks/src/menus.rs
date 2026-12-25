@@ -3,11 +3,13 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyView, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement, Pixels, Point, Render, Subscription, Window, anchored,
-    base::{POPUP_PRIORITY, layer_priority},
+    AnyView, App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    HitboxBehavior, IntoElement, ParentElement, Pixels, Point, Render, ScrollEvent, Styled,
+    Subscription, Window, anchored,
+    base::{POPUP_PRIORITY, actions::Cancel, layer_priority},
+    canvas,
     component::menu::{PopupMenu, PopupMenuItem},
-    deferred, px,
+    deferred, div, px,
 };
 use inupm_domain::{
     Due, Moment, Priority, ProjectId, Repeat, StageId, Task, TaskStatus, Weekdays, Workspace,
@@ -16,6 +18,19 @@ pub(crate) use inupm_ui::{Choices, choose, people};
 use inupm_ui::{date_label, due_date_label, priority_label, stage_label, text};
 
 use crate::{DateField, labels::repeat_label};
+
+/// Closes the menu of a button once what holds the button scrolls. Such a menu
+/// moves with its button, also to where the button cannot be seen.
+pub fn close_on_scroll(event: &ScrollEvent, window: &mut Window, cx: &mut App) {
+    let mut focused = window.context_stack().into_iter();
+    if has_moved(event) && focused.any(|it| it.contains("PopupMenu")) {
+        window.dispatch_action(Box::new(Cancel), cx);
+    }
+}
+
+fn has_moved(event: &ScrollEvent) -> bool {
+    event.delta.pixel_delta(px(1.)) != Point::default()
+}
 
 /// The statuses of a project.
 pub(crate) fn stages(project: ProjectId, data: &Workspace) -> Choices<StageId> {
@@ -249,10 +264,12 @@ pub fn edit(
 }
 
 /// A menu or calendar opened at a point instead of from a button. It has the
-/// keyboard until it closes, and then returns it to `home`.
+/// keyboard until it closes, and then returns it to `home`. Scrolling beside it
+/// closes it, because what it belongs to would move away from under it.
 pub struct Floating {
     at: Point<Pixels>,
     content: AnyView,
+    close: Rc<dyn Fn(&mut App)>,
     _closed: Subscription,
 }
 
@@ -282,19 +299,46 @@ impl Floating {
                 cx.notify();
             },
         );
+        let shown = menu.downgrade();
+        let close = move |cx: &mut App| {
+            // An error means that it closed already.
+            _ = shown.update(cx, |_, cx| cx.emit(DismissEvent));
+        };
         Self {
             at,
             content: menu.into(),
+            close: Rc::new(close),
             _closed: closed,
         }
     }
 
+    pub(crate) fn close(&self, cx: &mut App) {
+        (self.close)(cx);
+    }
+
     pub fn render(&self) -> impl IntoElement + use<> {
+        let close = self.close.clone();
+        // Lies over the window and under the menu, and lets everything through.
+        let beside = canvas(
+            |_, window, _| {
+                let window_bounds = Bounds::new(Point::default(), window.viewport_size());
+                window.insert_hitbox(window_bounds, HitboxBehavior::Normal)
+            },
+            move |_, beside, window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase.bubble() && has_moved(event) && beside.should_handle_scroll(window) {
+                        close(cx);
+                    }
+                });
+            },
+        );
         deferred(
-            anchored()
-                .position(self.at)
-                .snap_to_window_with_margin(px(8.))
-                .child(self.content.clone()),
+            div().absolute().child(beside.absolute()).child(
+                anchored()
+                    .position(self.at)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(self.content.clone()),
+            ),
         )
         // Above a dialog that it was opened from.
         .with_priority(layer_priority(POPUP_PRIORITY))

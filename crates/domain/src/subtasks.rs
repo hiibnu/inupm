@@ -36,6 +36,12 @@ impl Workspace {
     /// Adds a part below its siblings, for whoever has the whole. A blank title
     /// creates nothing, and a part has no parts of its own.
     pub fn create_subtask(&mut self, id: TaskId, title: &str) -> Option<TaskId> {
+        self.add_part(id, title).map(|(part, _)| part)
+    }
+
+    /// Also returns the ticket of a whole out of reach that the task let go for
+    /// this.
+    pub(crate) fn add_part(&mut self, id: TaskId, title: &str) -> Option<(TaskId, Option<usize>)> {
         if self.parent_of(id).is_some() {
             return None;
         }
@@ -46,14 +52,14 @@ impl Workspace {
         };
         let part = self.create_task(&draft)?;
         let key = self.task(part)?.key.clone();
+        let stood = self.stand_alone(id);
         self.tasks.get_mut(&part)?.parent = Some(id);
         self.place_after_siblings(id, part);
-        self.stand_alone(id);
         self.change_task(id, |whole| {
             whole.subtasks.push(part);
             Some(ChangeKind::SubtaskAdded(key))
         });
-        Some(part)
+        Some((part, stood))
     }
 
     /// Whether a task can become part of another one. It cannot while it has
@@ -89,25 +95,55 @@ impl Workspace {
         if !is_possible {
             return None;
         }
-        if let Some(whole) = to {
-            self.stand_alone(whole);
-        }
+        let stood = to.and_then(|whole| self.stand_alone(whole));
         let ticket = self.parent_log.note(id, self.task(id)?.parent, to);
         self.put_under(id, to);
         Some(PlaceChange {
             parents: vec![ticket],
+            stood,
             ..PlaceChange::default()
         })
     }
 
     /// Forgets a whole that is out of reach. Otherwise a task with parts would
-    /// become a part when that whole returns.
-    fn stand_alone(&mut self, id: TaskId) {
-        let Some(parent @ Some(_)) = self.task(id).map(|task| task.parent) else {
-            return;
+    /// become a part when that whole returns. The ticket takes that back.
+    fn stand_alone(&mut self, id: TaskId) -> Option<usize> {
+        let parent @ Some(_) = self.task(id)?.parent else {
+            return None;
         };
-        self.parent_log.note(id, parent, None);
+        let ticket = self.parent_log.note(id, parent, None);
         self.put_under(id, None);
+        Some(ticket)
+    }
+
+    /// Takes [`Self::stand_alone`] back. The task waits while it has other
+    /// parts, see [`Self::rejoin_whole`].
+    pub(crate) fn undo_stand_alone(&mut self, ticket: usize) {
+        if let Some(id) = self.parent_log.undo(ticket) {
+            self.rejoin_whole(id);
+        }
+    }
+
+    /// Deletes tasks to take back that they were made. Says whether any was
+    /// still there.
+    pub fn unmake_tasks(&mut self, made: &[TaskId]) -> bool {
+        let mut is_changed = false;
+        for id in made {
+            let whole = self.task(*id).and_then(|task| task.parent);
+            is_changed |= self.delete_task(*id).is_some();
+            if let Some(whole) = whole {
+                self.rejoin_whole(whole);
+            }
+        }
+        is_changed
+    }
+
+    /// Puts a task without parts under the whole that it belongs to after what
+    /// was taken back.
+    pub(crate) fn rejoin_whole(&mut self, id: TaskId) {
+        if self.can_be_part(id) {
+            self.settle_whole(id);
+        }
     }
 
     /// Changes what a task is part of and tells both sides.
@@ -234,6 +270,70 @@ mod tests {
             parts(&workspace, part),
             below.into_iter().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_part_returns_once_everything_that_joined_it_left() {
+        let (first, second) = (TaskId(220), TaskId(216));
+        let mut workspace = mock::workspace();
+        let before = parts(&workspace, WHOLE);
+        let part = before[0];
+        let whole = workspace.delete_task(WHOLE).expect("it exists");
+        let joined = [first, second].map(|id| {
+            let change = workspace.set_parent(id, Some(part));
+            change.expect("the part stands alone")
+        });
+        assert!(workspace.restore_task(&whole));
+        // The other one still needs it as a whole.
+        assert!(workspace.undo_place(&joined[0]));
+        assert_eq!(parts(&workspace, part), [second]);
+        assert!(!parts(&workspace, WHOLE).contains(&part));
+        assert!(workspace.undo_place(&joined[1]));
+        assert_eq!(parts(&workspace, WHOLE), before);
+        assert_eq!(parts(&workspace, part), []);
+    }
+
+    #[test]
+    fn a_part_that_got_parts_waits_for_them_when_it_was_deleted_too() {
+        let (first, second) = (TaskId(220), TaskId(216));
+        let mut workspace = mock::workspace();
+        let before = parts(&workspace, WHOLE);
+        let part = before[0];
+        let whole = workspace.delete_task(WHOLE).expect("it exists");
+        let joined = [first, second].map(|id| {
+            let change = workspace.set_parent(id, Some(part));
+            change.expect("the part stands alone")
+        });
+        assert!(workspace.restore_task(&whole));
+        assert!(workspace.undo_place(&joined[0]));
+        let gone = workspace.delete_task(part).expect("it exists");
+        assert!(workspace.restore_task(&gone));
+        assert_eq!(parts(&workspace, part), [second]);
+        let gone = workspace.delete_task(second).expect("it exists");
+        assert!(workspace.undo_place(&joined[1]));
+        assert_eq!(parts(&workspace, WHOLE), before);
+        assert!(workspace.restore_task(&gone));
+        assert!(workspace.parent_of(second).is_none());
+        assert_eq!(parts(&workspace, WHOLE), before);
+    }
+
+    #[test]
+    fn a_part_that_got_a_series_returns_once_the_next_task_is_gone() {
+        let series = TaskId(220);
+        let mut workspace = mock::workspace();
+        let before = parts(&workspace, WHOLE);
+        let part = before[0];
+        let whole = workspace.delete_task(WHOLE).expect("it exists");
+        let joined = workspace.set_parent(series, Some(part)).expect("it can");
+        workspace.set_task_repeat(series, Some(crate::Repeat::Weekly));
+        assert!(workspace.set_task_status(series, TaskStatus::Done));
+        let made = *workspace.repeats().last().expect("the next one");
+        assert_eq!(parts(&workspace, part).len(), 2);
+        assert!(workspace.restore_task(&whole));
+        assert!(workspace.undo_place(&joined));
+        assert_eq!(parts(&workspace, part), [made.next]);
+        assert!(workspace.undo_repeat(made));
+        assert_eq!(parts(&workspace, WHOLE), before);
     }
 
     #[test]

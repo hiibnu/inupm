@@ -19,9 +19,9 @@ use inupm_domain::{
     Workspace,
 };
 use inupm_ui::{
-    DOC_ROW, IconTile, TypeScale, app_tokens, doc_label,
+    DOC_ROW, IconTile, Returns, Sight, TypeScale, app_tokens, doc_label,
     files::{FILE_ROW, file_label},
-    side_tab, side_tabs, soft_input, text, text_count,
+    list_sight, return_list, side_tab, side_tabs, soft_input, text, text_count,
 };
 
 use crate::{CONTEXT, ClearSearch, Focus, OpenResult, SelectNext, SelectPrevious, row::Found};
@@ -82,6 +82,18 @@ pub enum FoundRow {
     Goal(GoalId),
 }
 
+impl FoundRow {
+    fn number(&self) -> u64 {
+        match self {
+            Self::Message(path) => path.id.0,
+            Self::File(_, id) => id.0,
+            Self::Doc(id) => id.0,
+            Self::Comment(_, id) => id.0,
+            Self::Goal(id) => id.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SearchEvent {
     /// Go to a message or a reply.
@@ -128,6 +140,23 @@ impl EventEmitter<SearchEvent> for SearchView {}
 impl Focusable for SearchView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.field.focus_handle(cx)
+    }
+}
+
+impl Returns for SearchView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let id = |ix: usize| self.found.get(ix).map(FoundRow::number);
+        let sight = list_sight(&self.scroll, self.found.len(), id);
+        sight.into_iter().collect()
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        return_list(
+            &self.scroll,
+            sights,
+            self.found.iter().map(FoundRow::number),
+        );
+        cx.notify();
     }
 }
 
@@ -192,6 +221,10 @@ impl SearchView {
     pub fn show(&mut self, kind: SearchKind, cx: &mut Context<Self>) {
         self.kind = kind;
         self.start_over(cx);
+    }
+
+    pub fn words(&self, cx: &App) -> SharedString {
+        self.field.read(cx).value()
     }
 
     pub fn filter(&self) -> MessageFilter {

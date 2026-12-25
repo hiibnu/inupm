@@ -19,6 +19,7 @@ fn permission_label(what: Permission) -> SharedString {
         Permission::SeeOpenPlaces => "member.may_see",
         Permission::CreateChannels => "member.may_create",
         Permission::SetUpProjects => "member.may_set_up",
+        Permission::ManageTeamsAndEmoji => "member.may_manage_teams",
         Permission::MakeRules => "member.may_automate",
         Permission::InvitePeople => "member.may_invite",
         Permission::ConnectApps => "member.may_connect",

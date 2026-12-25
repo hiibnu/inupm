@@ -45,9 +45,7 @@ impl Undo {
     fn apply(&self, data: &mut Workspace) -> bool {
         match self {
             Self::Made(tasks) => {
-                for task in tasks {
-                    data.delete_task(*task);
-                }
+                data.unmake_tasks(tasks);
             }
             Self::Deleted(task) => {
                 data.restore_task(task);
@@ -594,4 +592,59 @@ fn a_move_that_changed_the_status_gives_it_back() {
         data.task(id).expect("a task").status,
         TaskStatus::InProgress
     );
+}
+
+/// Few tasks that lie close together, so that short walks tie them often.
+#[test]
+fn short_walks_among_few_tasks_are_taken_back_completely() {
+    let few = [214, 199, 207, 220].map(TaskId);
+    for seed in 1..=600 {
+        let (mut data, mut dice) = (mock::workspace(), Dice(seed * 7879));
+        for task in few {
+            data.add_step(task, "Langkah");
+        }
+        let family = |data: &Workspace| {
+            let tasks = data.tasks().map(|task| {
+                let parts: Vec<_> = data.subtasks(task.id).map(|part| part.id).collect();
+                (task.id, data.parent_of(task.id).map(|it| it.id), parts)
+            });
+            tasks.collect::<Vec<_>>()
+        };
+        let before = family(&data);
+        let (mut said, mut undos) = (Vec::new(), Vec::new());
+        for _ in 0..40 {
+            if undos.len() == 5 {
+                break;
+            }
+            let kind = [0, 0, 4, 4, 6, 9, 15][dice.roll(7)];
+            let (Some(task), Some(other)) = (dice.pick(&few), dice.pick(&few)) else {
+                continue;
+            };
+            let undo = match kind {
+                0 => data.delete_task(task).map(|it| Undo::Deleted(Box::new(it))),
+                4 => data.set_parent(task, Some(other)).map(Undo::Place),
+                6 => data.set_parent(task, None).map(Undo::Place),
+                9 => Some(Undo::Made(data.duplicate_task(task, "Salinan", false))),
+                _ => {
+                    let step = data.task(task).and_then(|it| Some(it.steps.first()?.id));
+                    step.and_then(|step| data.make_step_a_task(task, step, true))
+                        .map(Undo::StepTask)
+                }
+            };
+            if let Some(undo) = undo {
+                said.push(format!("{kind}: {task:?} {other:?}"));
+                undos.push(undo);
+            }
+        }
+        while !undos.is_empty() {
+            let ix = dice.roll(undos.len());
+            said.push(format!("undo {ix}"));
+            undos.remove(ix).apply(&mut data);
+            check(&data).unwrap_or_else(|problem| panic!("seed {seed}: {problem}\n{said:#?}"));
+        }
+        let after = family(&data);
+        let mut lost = before.iter().zip(&after).filter(|(a, b)| a != b);
+        assert_eq!(lost.next(), None, "seed {seed}\n{said:#?}");
+        assert_eq!(before.len(), after.len(), "seed {seed}\n{said:#?}");
+    }
 }

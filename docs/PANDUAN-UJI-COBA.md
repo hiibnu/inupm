@@ -333,8 +333,10 @@ Perintah lain: `/ingatkan`, `/persetujuan`, `/rapat`, `/panggil`, `/bisukan`, `/
 5. Di **Sistem**, ganti bahasa ke **English**, lalu kembali ke **Bahasa Indonesia**.
 6. Masih di **Sistem**, pilih **Terputus** pada **Simulasi koneksi**, lalu kirim sebuah pesan.
    Pesan **Menunggu koneksi**. Pilih **Terhubung** supaya pesan terkirim.
-7. **Jawaban rekan** di **Sistem** mengatur apakah rekan contoh membalas Anda.
-8. **Pintasan** memuat semua pintasan.
+7. Mulai sebuah panggilan, lalu pilih **Terputus** lagi.
+   Panggilan berakhir dengan pemberitahuan. Pilih **Terhubung** setelah itu, karena panggilan butuh koneksi.
+8. **Jawaban rekan** di **Sistem** mengatur apakah rekan contoh membalas Anda.
+9. **Pintasan** memuat semua pintasan.
 
 ## Penyimpanan dan membuka ulang
 
@@ -343,9 +345,16 @@ Tidak ada tombol simpan. Perubahan disimpan sekitar satu detik setelah terjadi, 
 1. Kirim sebuah pesan, lalu buka **Portal gudang** dalam bentuk **Papan**.
 2. Tekan Cmd+Q, lalu jalankan aplikasi lagi dengan perintah yang sama.
    Papan terbuka lagi, dan pesan Anda masih ada.
-3. Di **Pengaturan** > **Sistem** > **Data**, klik **Ekspor…** untuk membuat satu berkas cadangan. **Impor…** mengganti semua isi dengan berkas itu.
+3. Di papan itu, pasang sebuah filter. Buka kanal **operasional**, lalu gulir ke pesan lama. Klik kanan **desain** dan pilih **Buka di jendela baru**.
+4. Tekan Cmd+Q, lalu jalankan lagi.
+   Obrolan terbuka di pesan yang sama. Jendela kedua ada di tempatnya, di belakang jendela utama. Filter papan masih terpasang.
+5. Tutup jendela kedua, tekan Cmd+Q, lalu jalankan lagi.
+   Jendela itu tidak muncul lagi, karena Anda menutupnya sendiri.
+6. Di **Pengaturan** > **Sistem** > **Data**, klik **Ekspor…** untuk membuat satu berkas cadangan. **Impor…** mengganti semua isi dengan berkas itu.
 
 Pakai satu aplikasi saja untuk satu folder data. Kalau dibuka dua kali, hanya yang pertama yang menyimpan, dan yang kedua memberi tahu Anda.
+
+Jendela panggilan, isi panel kanan, dan riwayat Cmd+Z tidak kembali setelah aplikasi dibuka ulang.
 
 ## Pintasan yang paling berguna
 

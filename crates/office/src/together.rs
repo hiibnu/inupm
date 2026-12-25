@@ -2,7 +2,7 @@
 //! in that room, and walking into a room joins its call.
 
 use gpui_kit::{App, Context, Window};
-use inupm_domain::{MemberId, RoomId};
+use inupm_domain::{Connection, MemberId, RoomId};
 
 use crate::OfficeView;
 
@@ -25,6 +25,8 @@ impl OfficeView {
         if now == before {
             return;
         }
+        let is_offline = self.workspace.read(cx).connection() == Connection::Offline;
+        self.waits_in = now.filter(|_| is_offline);
         let is_changed = self.workspace.update(cx, |data, cx| {
             let has_left = before.is_some_and(|room| data.leave_room(room));
             let has_joined = now.is_some_and(|room| data.enter_room(room).is_some());
@@ -46,6 +48,13 @@ impl OfficeView {
     /// Lets everyone walk to the room of their call, or back to their desk. Out
     /// of sight they are just there.
     pub(crate) fn follow_calls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = self.workspace.read(cx);
+        if data.connection() != Connection::Offline
+            && self.waits_in.take().is_some()
+            && data.my_call().is_none()
+        {
+            self.follow_steps(None, cx);
+        }
         let data = self.workspace.read(cx);
         let (now, me) = (data.seated(), data.me());
         if now != self.seated {

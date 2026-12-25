@@ -5,6 +5,8 @@
 //! what was pasted, `preferences`, `session`, and `lock`. A workspace that
 //! could not be read, or that someone replaced, stays under a name of its own.
 
+mod tidy;
+
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -13,7 +15,7 @@ use std::{
     time::SystemTime,
 };
 
-use inupm_domain::{FileDamage, KeptFile, SavedFile, Workspace};
+use inupm_domain::{FileDamage, KeptFile, NeededFiles, SavedFile, Workspace};
 
 /// The ending of every file with workspaces.
 pub const ENDING: &str = "inupm";
@@ -70,6 +72,10 @@ pub struct Disk {
     texts: HashMap<&'static str, String>,
     /// The last turn that came with small files, and with a workspace.
     turns: (u64, u64),
+    /// Whether unused files may still go, see `tidy`.
+    may_tidy: bool,
+    /// The pasted files that came or were asked for since the start.
+    needed: NeededFiles,
 }
 
 enum Found {
@@ -84,24 +90,29 @@ impl Disk {
         // An error comes back with the first save, which can tell someone.
         _ = fs::create_dir_all(folder);
         let lock = File::create(folder.join(LOCK)).ok();
-        let is_busy = lock
-            .as_ref()
-            .is_some_and(|lock| matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)));
+        let held = lock.as_ref().map(File::try_lock);
+        let is_busy = matches!(held, Some(Err(fs::TryLockError::WouldBlock)));
+        // Not every disk has locks. Without one this copy still saves.
+        let has_lock = matches!(held, Some(Ok(())));
         Self {
             folder: folder.to_owned(),
-            lock: lock.filter(|_| !is_busy),
+            lock: lock.filter(|_| has_lock),
             is_busy,
             is_blocked: false,
             written: None,
             texts: HashMap::new(),
             turns: (0, 0),
+            may_tidy: false,
+            needed: NeededFiles::default(),
         }
     }
 
     /// One of the small files.
     pub fn text(&mut self, name: &'static str) -> Option<String> {
         // An error means there is none, as on the first start.
-        let text = fs::read_to_string(self.folder.join(name)).ok()?;
+        let bytes = fs::read(self.folder.join(name)).ok()?;
+        // One bad byte spoils only its own line.
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         self.texts.insert(name, text.clone());
         Some(text)
     }
@@ -135,6 +146,7 @@ impl Disk {
             other => other,
         };
         let trouble = trouble.map(|trouble| self.clear_the_way(trouble));
+        self.may_tidy = trouble.is_none() && file.is_some();
         let (workspace, sent) = file.map(|file| file.resume(now)).unzip();
         Loaded {
             workspace,
@@ -243,11 +255,12 @@ impl Disk {
     }
 
     /// Pasted files get their place before anything mentions it.
-    fn store_files(&self, files: &[KeptFile]) -> io::Result<()> {
+    fn store_files(&mut self, files: &[KeptFile]) -> io::Result<()> {
         for file in files {
             if let Some(bytes) = &file.bytes {
                 self.store_file(&file.name, bytes)?;
             }
+            self.needed.note_bytes(file.name.as_bytes());
         }
         Ok(())
     }
@@ -258,6 +271,13 @@ impl Disk {
         let is_there = fs::metadata(&path).is_ok_and(|it| it.len() == bytes.len() as u64);
         if !is_there {
             write_whole(&path, bytes)?;
+        } else if !self.needed.has(name) {
+            // It came again today, so `tidy` must not take it for an old one.
+            // An error means that it keeps its age.
+            _ = File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(SystemTime::now()));
         }
         Ok(())
     }
@@ -277,6 +297,7 @@ impl Disk {
     pub fn take_files(&mut self, file: &SavedFile) -> io::Result<()> {
         for (name, bytes) in &file.pasted {
             self.store_file(name, bytes)?;
+            self.needed.note_bytes(name.as_bytes());
         }
         Ok(())
     }

@@ -20,6 +20,7 @@ mod news;
 mod office;
 mod people;
 mod projects;
+mod returning;
 mod search;
 mod send;
 mod session;
@@ -69,9 +70,12 @@ use crate::{
 pub use navigation::Mode;
 pub use news::let_colleagues_answer;
 pub use session::{SMALLEST, Session};
-pub use windows::{Subject, finish_windows, init as follow_windows, tell_main};
+pub use windows::{Subject, finish_windows, init as follow_windows, session_now, tell_main};
 
-use self::{arrange::DropMark, beside::Split, navigation::Place, news::Live, tabs::Pages};
+use self::{
+    arrange::DropMark, beside::Split, navigation::Place, news::Live, returning::Returning,
+    tabs::Pages,
+};
 pub(crate) use arrange::{DraggedRow, DraggedSection, ROW_CONTEXT};
 pub(crate) use conversations::Form;
 pub(crate) use managing::DetailsAction;
@@ -120,6 +124,7 @@ pub struct Shell {
     /// Built on first visit, then kept with their scroll position and filters.
     tasks: HashMap<Scope, Entity<TasksView>>,
     pages: Pages,
+    returning: Returning,
     /// A task that has the whole window.
     task_page: Option<Entity<TaskPanel>>,
     mode: Mode,
@@ -227,6 +232,7 @@ impl Shell {
             threads: None,
             tasks: HashMap::new(),
             pages: Pages::default(),
+            returning: Returning::default(),
             task_page: None,
             mode: Mode::Work,
             place,

@@ -18,7 +18,7 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{Access, Permission, Workspace};
-use inupm_ui::{app_tokens, soft_input, switch_option, text, text_count};
+use inupm_ui::{Marks, Returns, Sight, app_tokens, soft_input, switch_option, text, text_count};
 
 use super::{audit, invite, open_invite, roles};
 use crate::pages;
@@ -36,7 +36,8 @@ pub struct MembersView {
     pub(super) workspace: Entity<Workspace>,
     pub(super) field: Entity<InputState>,
     side: Side,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
+    pub(super) marks: Marks,
     /// For the sides without a field.
     body: FocusHandle,
     _subscriptions: [Subscription; 2],
@@ -49,6 +50,21 @@ impl Focusable for MembersView {
         } else {
             self.body.clone()
         }
+    }
+}
+
+/// Only the people. The other sides are read once and left.
+impl Returns for MembersView {
+    fn sights(&self, cx: &App) -> Vec<Sight> {
+        if self.side != Side::People {
+            return Vec::new();
+        }
+        self.marks.sight(&self.scroll, self.everyone(cx))
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        self.marks.return_to(sights, self.everyone(cx));
+        cx.notify();
     }
 }
 
@@ -70,6 +86,7 @@ impl MembersView {
             field,
             side: Side::default(),
             scroll: ScrollHandle::new(),
+            marks: Marks::default(),
             body: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -80,8 +97,9 @@ impl MembersView {
     }
 
     pub fn show(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        if self.can_show(side, cx) {
+        if self.can_show(side, cx) && side != self.side {
             self.side = side;
+            self.marks.forget();
         }
         self.scroll = ScrollHandle::new();
         self.focus(window, cx);

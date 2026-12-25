@@ -87,6 +87,8 @@ pub struct Workspace {
     /// What people can take back about conversations.
     pub(crate) chat_log: ChatLog,
     pub(crate) connection: Connection,
+    /// Whether a call ended with the connection, until someone was told.
+    pub(crate) has_lost_call: bool,
     /// Messages on their way, the oldest first. Also holds deleted ones, which
     /// may return.
     pub(crate) outbox: Vec<MessagePath>,
@@ -656,7 +658,10 @@ stored! {
         chat_log, connection, outbox, saved, drafts, scheduled, docs, thread_marks, teams, emoji,
         recent_emoji, next_keep, setup, quiet, arrivals, company, calls, meetings, recent_searches,
         robots, parked, account,
-    } except { clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new() }
+    } except {
+        clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),
+        has_lost_call = false,
+    }
 }
 
 #[cfg(test)]

@@ -50,6 +50,7 @@ impl Shell {
             }),
         );
         self.search = Some(search);
+        self.resume_search(window, cx);
     }
 
     fn pick_day(

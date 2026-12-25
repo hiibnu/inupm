@@ -257,3 +257,29 @@ async fn restarts_in_either_workspace_lose_nothing(
         app.cx.quit();
     }
 }
+
+// It takes an old file, and only macOS moves the day a file was made back.
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+async fn a_start_removes_what_was_pasted_and_is_unused(
+    cx: &mut TestAppContext,
+    later: &mut TestAppContext,
+    last: &mut TestAppContext,
+) {
+    let folder = Folder::new();
+    // The second start has two versions, and the third finds the old file.
+    drop(after_quitting(cx, later, &folder, |app| app.send("satu")).await);
+    later.quit();
+    let files = folder.0.join("files");
+    let count = || fs::read_dir(&files).expect("the files").count();
+    let used = count();
+    assert!(used > 0);
+    let unused = files.join("0123456789abcdef-4.png");
+    fs::write(&unused, b"lama").expect("write");
+    let file = fs::File::options().write(true).open(&unused).expect("it");
+    file.set_modified(SystemTime::UNIX_EPOCH).expect("a time");
+    let app = start(last, &folder.0).await;
+    app.cx.run_until_parked();
+    assert!(!unused.exists());
+    assert_eq!(count(), used);
+}

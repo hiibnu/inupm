@@ -23,8 +23,19 @@ impl Workspace {
         self.connection
     }
 
+    /// Without a connection nobody talks, so the call of the current member
+    /// ends, and so does one that rings.
     pub fn set_connection(&mut self, connection: Connection) -> bool {
-        std::mem::replace(&mut self.connection, connection) != connection
+        let is_changed = std::mem::replace(&mut self.connection, connection) != connection;
+        if is_changed && connection == Connection::Offline {
+            self.has_lost_call |= self.hang_up();
+        }
+        is_changed
+    }
+
+    /// Hands over, once, that a call ended with the connection.
+    pub fn take_lost_call(&mut self) -> bool {
+        std::mem::take(&mut self.has_lost_call)
     }
 
     /// What a message is right after it was written.

@@ -38,7 +38,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 | Group channels into your own sidebar sections | Yes | Yes | Done |  | Also for chats. Sections can be renamed, moved, folded, sorted and deleted. Rows and sections move by dragging or keyboard, and a filter shows only what is unread. In Swit, folders are for starred channels. |
 | Limit who may post, and name channel managers | Yes | No | Done |  | Everyone or managers only. Managers edit the channel, remove people and name others. Mock only: nothing enforces it outside the app. |
 | Extra spaces in a channel for lasting content | Yes | Yes | Done |  | Messages, files, documents, and tasks as fixed sides, remembered per channel. No own tabs or folders. Slack: tabs and folders. Swit: Ideas tab. |
-| Two conversations side by side | Yes | Yes | Done |  | Two sides with their own composer, next to the right panel. Conversations, tasks and documents also open in windows of their own, which do not return after a restart. |
+| Two conversations side by side | Yes | Yes | Done |  | Two sides with their own composer, next to the right panel. Conversations, tasks and documents also open in windows of their own, which return after a restart. |
 | Channel linked to its project | No | Yes | Done |  | Chosen in the details of the channel. New tasks start there, and tasks, files, and documents of the project show in the channel. The overview of the project lists its channels. One project per channel. |
 
 ## Threads

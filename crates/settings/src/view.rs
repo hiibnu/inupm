@@ -17,12 +17,12 @@ use gpui_kit::{
         tooltip::Tooltip,
         v_flex,
     },
-    div,
+    div, point,
     prelude::FluentBuilder,
-    rems,
+    px, rems,
 };
 use inupm_domain::{Contact, Member, Permission, Workspace};
-use inupm_ui::{Preferences, Scheme, TypeScale, color, text, to_hex};
+use inupm_ui::{Preferences, Returns, Scheme, Sight, TypeScale, color, id_of_words, text, to_hex};
 
 use crate::{
     ShortcutGroup,
@@ -64,8 +64,13 @@ impl Section {
     /// Those that the current member has any use for.
     pub fn offered(data: &Workspace) -> impl Iterator<Item = Self> + use<> {
         let has_tags = data.may(Permission::SetUpProjects);
+        let has_teams = data.may(Permission::ManageTeamsAndEmoji);
         let all = Self::ALL.into_iter();
-        all.filter(move |section| has_tags || *section != Self::Tags)
+        all.filter(move |section| match section {
+            Self::Tags => has_tags,
+            Self::Teams | Self::Emoji => has_teams,
+            _ => true,
+        })
     }
 
     /// Names it in the saved session and in the locale files.
@@ -178,6 +183,23 @@ impl Focusable for SettingsView {
     }
 }
 
+/// A section is the same for everyone, so a distance is enough.
+impl Returns for SettingsView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let past = -self.scroll.offset().y;
+        let sight = Sight::new(id_of_words(self.section.code()), 0, past);
+        (past > px(0.)).then_some(sight).into_iter().collect()
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        let here = id_of_words(self.section.code());
+        if let Some(sight) = sights.first().filter(|sight| sight.id == here) {
+            self.scroll.set_offset(point(px(0.), px(-sight.past)));
+            cx.notify();
+        }
+    }
+}
+
 impl SettingsView {
     pub fn new(
         workspace: Entity<Workspace>,
@@ -274,6 +296,17 @@ impl SettingsView {
             self.section = section;
             self.scroll.set_offset(gpui_kit::Point::default());
             cx.notify();
+        }
+    }
+
+    /// The chosen section, or the first one once a role lost its use for it.
+    fn shown_section(&self, cx: &App) -> Section {
+        let mut offered = Section::offered(self.workspace.read(cx));
+        let is_offered = offered.any(|section| section == self.section);
+        if is_offered {
+            self.section
+        } else {
+            Section::Profile
         }
     }
 
@@ -405,6 +438,7 @@ impl SettingsView {
         let theme = cx.theme();
         let is_full = self.fit == Fit::Full;
         let sections = Section::offered(self.workspace.read(cx));
+        let shown = self.shown_section(cx);
         v_flex()
             .id("settings-nav")
             .role(Role::TabList)
@@ -424,7 +458,7 @@ impl SettingsView {
                     .child(text("nav.settings"))
             }))
             .children(sections.map(|section| {
-                let is_shown = section == self.section;
+                let is_shown = section == shown;
                 h_flex()
                     .id(SharedString::from(format!("settings-{}", section.code())))
                     .test_support()
@@ -466,7 +500,8 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match self.section {
+        let section = self.shown_section(cx);
+        let content = match section {
             Section::Profile => profile::render(&self.workspace, &self.fields, cx),
             Section::Status => status::render(&self.workspace, &self.status, self.span, cx),
             Section::Appearance => {
@@ -504,7 +539,7 @@ impl Render for SettingsView {
                     .vertical_scrollbar(&self.scroll)
                     .child(
                         div()
-                            .id(self.section.code())
+                            .id(section.code())
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
@@ -519,12 +554,12 @@ impl Render for SettingsView {
                                     .child(
                                         v_flex()
                                             .gap_1()
-                                            .child(div().type_title().child(self.section.title()))
+                                            .child(div().type_title().child(section.title()))
                                             .child(
                                                 div()
                                                     .type_message()
                                                     .text_color(cx.theme().muted_foreground)
-                                                    .child(self.section.hint()),
+                                                    .child(section.hint()),
                                             ),
                                     )
                                     .child(content),

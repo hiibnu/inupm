@@ -167,7 +167,8 @@ impl ChatView {
         let data = self.workspace.read(cx);
         let here = Some(self.conversation);
         let is_mine = data.my_call().is_some_and(|it| it.chat == here);
-        !is_mine && data.call_in_chat(self.conversation).is_some()
+        let running = data.call_in_chat(self.conversation);
+        !is_mine && running.is_some_and(|call| data.can_join_call(call.id))
     }
 
     /// Leads to the call that runs here, or starts one. Gone where nobody can
@@ -189,7 +190,7 @@ impl ChatView {
                     .into_any_element(),
             );
         }
-        if let Some(call) = running.filter(|_| data.can_write(id)) {
+        if let Some(call) = running.filter(|call| data.can_join_call(call.id)) {
             let count = call.people.len().to_string();
             let label = text_with("call.join_label", "count", &count);
             return Some(

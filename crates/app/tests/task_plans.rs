@@ -771,3 +771,30 @@ async fn my_tasks_have_a_board_and_an_order(cx: &mut TestAppContext) {
     let moved = app.selected().expect("a selection");
     assert_ne!(app.task(moved, |task| task.status), before);
 }
+
+#[gpui_kit::test]
+async fn a_menu_closes_when_the_panel_under_it_scrolls(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    let by = |y: f32| ScrollDelta::Pixels(point(px(0.), px(y)));
+    // Without a key the button opens its menu.
+    for key in ["s", "d", "t", ""] {
+        // Escape closes what is in front: the menu, or the panel without one.
+        for (moves, is_open) in [(0., true), (-30., false)] {
+            app.open_details(TASK);
+            app.scroll_to("task-status");
+            let before = app.bounds("task-status");
+            if key.is_empty() {
+                app.click("task-status");
+            } else {
+                app.press(key);
+            }
+            app.settle();
+            app.step(|window, cx| window.scroll("task-status", by(moves), cx));
+            app.settle();
+            assert_eq!(app.bounds("task-status") == before, is_open, "{key}");
+            app.press("escape");
+            app.settle();
+            assert_eq!(app.is_shown("task-details"), is_open, "{key}, {moves}");
+        }
+    }
+}

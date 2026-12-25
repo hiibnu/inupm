@@ -4,8 +4,8 @@ use crate::codec::stored;
 use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use crate::{
-    ConversationId, ConversationKind, Member, MemberId, NameProblem, Presence, TeamId, Workspace,
-    channels::channel_name,
+    ConversationId, ConversationKind, Member, MemberId, NameProblem, Permission, Presence, TeamId,
+    Workspace, channels::channel_name,
 };
 
 /// What calls everyone in the conversation, in Indonesian and in English.
@@ -206,6 +206,9 @@ impl Workspace {
     /// The name a team would get. It has to differ from everything else that
     /// can stand after an @.
     pub fn check_team_name(&self, typed: &str, own: Option<TeamId>) -> Result<String, NameProblem> {
+        if !self.may(Permission::ManageTeamsAndEmoji) {
+            return Err(NameProblem::NotAllowed);
+        }
         let name = channel_name(typed);
         if name.is_empty() {
             return Err(NameProblem::Missing);
@@ -255,6 +258,9 @@ impl Workspace {
 
     /// Its name stays in old messages and calls nobody.
     pub fn delete_team(&mut self, id: TeamId) -> Option<Team> {
+        if !self.may(Permission::ManageTeamsAndEmoji) {
+            return None;
+        }
         let before = self.team(id).cloned()?;
         let team = self.teams.iter_mut().find(|it| it.id == id)?;
         team.is_deleted = true;

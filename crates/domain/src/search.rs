@@ -1,5 +1,6 @@
 use std::{cmp::Reverse, ops::Range};
 
+use crate::codec::{from_line, stored, to_line};
 use crate::{
     Conversation, ConversationId, ConversationKind, Days, DocId, FileId, FilePlace, FileScope, Has,
     MemberId, Message, MessageId, MessagePath, Moment, ProjectId, Task, TaskId, TaskStatus,
@@ -31,6 +32,26 @@ pub struct MessageFilter {
 impl MessageFilter {
     pub fn is_active(self) -> bool {
         self != Self::default()
+    }
+
+    /// Everything in one line, for the next start.
+    pub fn to_line(self) -> String {
+        to_line(&self)
+    }
+
+    pub fn from_line(line: &str) -> Option<Self> {
+        from_line(line)
+    }
+
+    /// Without who or what is gone by now.
+    #[must_use]
+    pub fn living(self, data: &Workspace) -> Self {
+        let is_active = |id: MemberId| data.members().iter().any(|it| it.id == id);
+        Self {
+            author: self.author.filter(|id| is_active(*id)),
+            place: self.place.filter(|id| data.is_visible(*id)),
+            ..self
+        }
     }
 }
 
@@ -436,10 +457,40 @@ fn best(mut hits: Vec<(Hit, Score)>, limit: usize) -> Vec<(Hit, Score)> {
     hits
 }
 
+stored! {
+    struct MessageFilter { author, place, days, has }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mock;
+
+    #[test]
+    fn a_filter_returns_without_what_is_gone() {
+        let data = mock::workspace();
+        let filter = MessageFilter {
+            author: Some(MemberId(3)),
+            place: Some(ConversationId(1)),
+            days: Some(Days::ThisWeek),
+            has: Some(Has::File),
+        };
+        let again = MessageFilter::from_line(&filter.to_line());
+        assert_eq!(again, Some(filter));
+        assert_eq!(filter.living(&data), filter);
+        let gone = MessageFilter {
+            author: Some(MemberId(999)),
+            place: Some(ConversationId(999)),
+            ..filter
+        };
+        let rest = MessageFilter {
+            author: None,
+            place: None,
+            ..filter
+        };
+        assert_eq!(gone.living(&data), rest);
+        assert_eq!(MessageFilter::from_line("zz"), None);
+    }
 
     fn tasks(workspace: &Workspace, text: &str) -> Vec<TaskId> {
         workspace

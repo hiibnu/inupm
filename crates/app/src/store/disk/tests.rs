@@ -11,16 +11,16 @@ use super::*;
 const LAUNCH: ConversationId = ConversationId(1);
 
 /// A folder of this test alone, which goes with it.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         Self(env::temp_dir().join(format!("inupm-disk-{}-{number}", process::id())))
     }
 
-    fn names(&self) -> Vec<String> {
+    pub(super) fn names(&self) -> Vec<String> {
         let entries = fs::read_dir(&self.0).expect("the folder");
         let names = entries.map(|it| it.expect("an entry").file_name());
         let mut names: Vec<_> = names.map(|it| it.to_string_lossy().into_owned()).collect();
@@ -28,7 +28,7 @@ impl Folder {
         names
     }
 
-    fn damage(&self, name: &str) {
+    pub(super) fn damage(&self, name: &str) {
         let path = self.0.join(name);
         let mut bytes = fs::read(&path).expect("the file");
         let middle = bytes.len() / 2;
@@ -44,7 +44,7 @@ impl Drop for Folder {
     }
 }
 
-fn saying(words: &str) -> Workspace {
+pub(super) fn saying(words: &str) -> Workspace {
     let mut data = mock::workspace();
     data.post(LAUNCH, words).expect("a message");
     data
@@ -56,7 +56,7 @@ fn last_words(data: &Workspace) -> String {
     last.expect("a message").body.to_string()
 }
 
-fn work(workspace: Workspace, turn: u64) -> Work {
+pub(super) fn work(workspace: Workspace, turn: u64) -> Work {
     Work {
         workspace: Some(workspace),
         turn,
@@ -65,7 +65,7 @@ fn work(workspace: Workspace, turn: u64) -> Work {
 }
 
 /// Saves one version after the other, and lets the folder go.
-fn fill(folder: &Folder, words: &[&str]) {
+pub(super) fn fill(folder: &Folder, words: &[&str]) {
     let mut disk = Disk::open(&folder.0);
     for (turn, words) in (1..).zip(words) {
         disk.save(work(saying(words), turn)).expect("save");

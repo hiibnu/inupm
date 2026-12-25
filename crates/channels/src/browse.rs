@@ -22,8 +22,8 @@ use gpui_kit::{
 };
 use inupm_domain::{Conversation, ConversationId, Permission, Query, Workspace};
 use inupm_ui::{
-    IconTile, TypeScale, app_tokens, conversation_tile, member_count, soft_input, switch_option,
-    text, text_count, text_with,
+    IconTile, Returns, Sight, TypeScale, app_tokens, conversation_tile, list_sight, member_count,
+    return_list, soft_input, switch_option, text, text_count, text_with,
 };
 
 use crate::{
@@ -79,6 +79,19 @@ impl EventEmitter<ChannelsEvent> for ChannelsView {}
 impl Focusable for ChannelsView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.field.focus_handle(cx)
+    }
+}
+
+impl Returns for ChannelsView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let id = |ix: usize| self.rows.get(ix).map(|id| id.0);
+        let sight = list_sight(&self.scroll, self.rows.len(), id);
+        sight.into_iter().collect()
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        return_list(&self.scroll, sights, self.rows.iter().map(|id| id.0));
+        cx.notify();
     }
 }
 

@@ -128,6 +128,9 @@ impl Shell {
     /// Messages count as read once they go off screen. Until then the divider
     /// above the new ones stays.
     pub(super) fn leave_messages(&self, id: ConversationId, cx: &mut Context<Self>) {
+        if self.returning.is_behind {
+            return;
+        }
         if self.workspace.read(cx).chat_tab(id) == ChatTab::Messages {
             self.workspace.update(cx, |workspace, cx| {
                 workspace.leave(id);
@@ -204,6 +207,7 @@ impl Shell {
         self.show_chat_page(id, window, cx);
         self.mark_sides(cx);
         self.uncover(window, cx);
+        self.come_back(cx);
         self.focus_main(window, cx);
         cx.notify();
     }

@@ -305,6 +305,33 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// One value as letters and digits, for a file of plain lines.
+pub(crate) fn to_line<T: Stored>(value: &T) -> String {
+    let mut out = Writer::new(Path::new(""));
+    value.write(&mut out);
+    let (bytes, _) = out.finish();
+    bytes.iter().fold(String::new(), |mut line, byte| {
+        for half in [byte >> 4, byte & 0xF] {
+            line.extend(char::from_digit(half.into(), 16));
+        }
+        line
+    })
+}
+
+/// Reads what [`to_line`] wrote.
+pub(crate) fn from_line<T: Stored>(line: &str) -> Option<T> {
+    let digits: Option<Vec<_>> = line.chars().map(|it| it.to_digit(16)).collect();
+    let digits = digits?;
+    let (pairs, rest) = digits.as_chunks::<2>();
+    let bytes = pairs
+        .iter()
+        .map(|[high, low]| u8::try_from(high << 4 | low).ok());
+    let bytes: Vec<u8> = bytes.collect::<Option<_>>().filter(|_| rest.is_empty())?;
+    let mut reader = Reader::new(&bytes, Path::new("")).ok()?;
+    let value = T::read(&mut reader).ok()?;
+    reader.is_done().then_some(value)
+}
+
 /// Keeps records and enums, given the names of all their fields and variants.
 /// The fields of a tuple get a name here. A field can say what it is in a file
 /// that does not mention it (`name = value`), and what follows `except` is

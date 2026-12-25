@@ -219,6 +219,10 @@ impl Shell {
 
     /// Follows every call: who picks up, who comes, and who gives up.
     pub(super) fn follow_calls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.update(cx, |data, _| data.take_lost_call()) {
+            let why = notice(|| text("call.lost")).autohide(true);
+            window.push_notification(why, cx);
+        }
         self.follow_ring(cx);
         self.follow_coming(window, cx);
         self.await_others(cx);

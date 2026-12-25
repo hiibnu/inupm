@@ -123,6 +123,16 @@ pub fn watch(workspace: &Entity<Workspace>, cx: &mut App) {
     // The clock goes on from the first save.
     store.is_workspace_changed = true;
     wait(cx);
+    let (disk, data) = (
+        cx.global::<Store>().disk.clone(),
+        workspace.read(cx).clone(),
+    );
+    // Before anything can change, so that nobody can take back a change that
+    // needs one of these files.
+    cx.background_spawn(async move {
+        with(&disk, |disk| disk.tidy(&data, SystemTime::now()));
+    })
+    .detach();
     cx.observe(workspace, |_, cx| {
         cx.global_mut::<Store>().is_workspace_changed = true;
         wait(cx);
@@ -130,9 +140,17 @@ pub fn watch(workspace: &Entity<Workspace>, cx: &mut App) {
     .detach();
 }
 
-/// Notes what is on screen.
+/// Something on screen may have changed. What it is gets asked for only when it
+/// is saved, so this may be called for every frame of a scroll.
+pub fn note_change(cx: &mut App) {
+    if cx.has_global::<Store>() {
+        wait(cx);
+    }
+}
+
+/// Notes what is on screen, because nobody can ask the main window any more.
 pub fn note_session(session: String, cx: &mut App) {
-    if cx.has_global::<Store>() && cx.global::<Store>().session != session {
+    if cx.has_global::<Store>() {
         cx.global_mut::<Store>().session = session;
         wait(cx);
     }
@@ -174,6 +192,9 @@ fn save_last(cx: &mut App) {
 /// with the original, so it takes about a millisecond.
 fn work(is_last: bool, cx: &mut App) -> (Arc<Mutex<Disk>>, Work) {
     let preferences = Preferences::get(cx).encode();
+    if let Some(session) = shell::session_now(cx) {
+        cx.global_mut::<Store>().session = session;
+    }
     let store = cx.global_mut::<Store>();
     store.turn += 1;
     let is_changed = std::mem::take(&mut store.is_workspace_changed) || is_last;

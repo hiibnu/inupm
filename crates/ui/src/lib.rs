@@ -23,6 +23,7 @@ mod profile;
 mod reaction;
 mod scheme;
 mod side_tabs;
+mod sight;
 mod status;
 mod switch;
 mod talk;
@@ -78,6 +79,7 @@ pub use profile::{
 pub use reaction::{ReactionGlyph, reaction_label};
 pub use scheme::{Seeds, Swatch};
 pub use side_tabs::{side_tab, side_tabs};
+pub use sight::{Marks, Returns, Sight, id_of_words, list_sight, return_list};
 pub use status::{StatusGlyph, stage_label, stage_tint, status_tint, task_status_label};
 pub use switch::switch_option;
 pub use talk::Talk;

@@ -1,6 +1,7 @@
 //! The file that keeps every workspace of a person between two launches, and
 //! what the time in between means. Nothing here touches the disk.
 
+mod pasted;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,8 @@ use crate::{
     ids::MOST,
     task::MOST_NUMBER,
 };
+
+pub use pasted::{NeededFiles, is_pasted_name};
 
 const MAGIC: &[u8; 6] = b"inupm\0";
 /// Goes up only when an older version could not make sense of a file. A new

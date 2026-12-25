@@ -17,8 +17,8 @@ use gpui_kit::{
 };
 use inupm_domain::{Conversation, Message, MessagePath, Saved, Workspace, markup::one_line};
 use inupm_ui::{
-    Actor, IconTile, StartRing, TokenSize, TypeScale, app_tokens, notice, text, text_count,
-    text_with,
+    Actor, IconTile, Returns, Sight, StartRing, TokenSize, TypeScale, app_tokens, list_sight,
+    notice, return_list, text, text_count, text_with,
 };
 
 use crate::{
@@ -53,6 +53,19 @@ impl EventEmitter<SavedEvent> for SavedView {}
 impl Focusable for SavedView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+impl Returns for SavedView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        let id = |ix: usize| self.rows.get(ix).map(|path| path.id.0);
+        let sight = list_sight(&self.scroll, self.rows.len(), id);
+        sight.into_iter().collect()
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        return_list(&self.scroll, sights, self.rows.iter().map(|path| path.id.0));
+        cx.notify();
     }
 }
 

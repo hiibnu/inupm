@@ -7,6 +7,8 @@ use crate::{ChangeKind, DeletedStep, StepId, Task, TaskDraft, TaskId, TaskStatus
 pub struct StepTask {
     pub made: TaskId,
     step: DeletedStep,
+    /// See `Workspace::undo_stand_alone`.
+    stood: Option<usize>,
 }
 
 impl Workspace {
@@ -21,15 +23,15 @@ impl Workspace {
         let task = self.task(id)?;
         let found = task.step(step)?.clone();
         let (project, owner) = (task.project, found.owner.unwrap_or(task.owner));
-        let made = if is_part {
-            self.create_subtask(id, &found.text)?
+        let (made, stood) = if is_part {
+            self.add_part(id, &found.text)?
         } else {
             let made = self.create_task(&TaskDraft {
                 title: found.text.to_string(),
                 ..TaskDraft::blank(project, owner)
             })?;
             self.put_after(made, id);
-            made
+            (made, None)
         };
         let done = self.stage_for(project, TaskStatus::Done);
         let new: &mut Task = self.tasks.get_mut(&made)?;
@@ -38,7 +40,7 @@ impl Workspace {
             (new.stage, new.status) = (done, TaskStatus::Done);
         }
         let step = self.delete_step(id, step)?;
-        Some(StepTask { made, step })
+        Some(StepTask { made, step, stood })
     }
 
     /// Puts the step back in its place and deletes the task again, unless it
@@ -50,7 +52,12 @@ impl Workspace {
         }
         let whole = self.parent_of(change.made).map(|whole| whole.id);
         let is_back = self.restore_step(&change.step);
-        let Some(deleted) = self.delete_task(change.made) else {
+        let deleted = self.delete_task(change.made);
+        if let Some(ticket) = change.stood {
+            self.undo_stand_alone(ticket);
+        }
+        self.rejoin_whole(change.step.task);
+        let Some(deleted) = deleted else {
             return is_back;
         };
         if let Some(whole) = whole {
@@ -112,6 +119,22 @@ mod tests {
         assert_eq!(workspace.subtasks(TASK).count(), parts);
         let task = workspace.task(TASK).expect("it exists");
         assert_eq!(task.history, history);
+    }
+
+    #[test]
+    fn a_part_that_got_one_from_a_step_returns_to_its_whole_after_undo() {
+        let mut workspace = mock::workspace();
+        let parts = |data: &Workspace, id| data.subtasks(id).map(|it| it.id).collect::<Vec<_>>();
+        let before = parts(&workspace, TASK);
+        let part = before[0];
+        workspace.add_step(part, "Hubungi vendor");
+        let step = workspace.task(part).expect("it exists").steps[0].id;
+        let whole = workspace.delete_task(TASK).expect("it exists");
+        let change = workspace.make_step_a_task(part, step, true).expect("made");
+        assert!(workspace.restore_task(&whole));
+        assert!(workspace.parent_of(part).is_none());
+        assert!(workspace.undo_step_task(&change));
+        assert_eq!(parts(&workspace, TASK), before);
     }
 
     #[test]

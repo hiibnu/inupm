@@ -49,6 +49,11 @@ impl MembersView {
         (ids(data.members()), ids(data.former_members()))
     }
 
+    pub(super) fn everyone(&self, cx: &App) -> impl Iterator<Item = u64> + use<> {
+        let (active, former) = self.found(cx);
+        active.into_iter().chain(former).map(|id| id.0)
+    }
+
     pub(super) fn render_people(&self, cx: &mut Context<Self>) -> AnyElement {
         let (active, former) = self.found(cx);
         let muted = cx.theme().muted_foreground;
@@ -115,6 +120,8 @@ impl MembersView {
                 .test_support()
                 .role(Role::Group)
                 .aria_label(format!("{name}, {role}, {below}"))
+                .relative()
+                .child(self.marks.note(id.0, &self.scroll))
                 .min_h(rems(4.))
                 .px_3()
                 .gap_3()
@@ -236,6 +243,8 @@ impl MembersView {
                 .test_support()
                 .role(Role::Group)
                 .aria_label(format!("{name}, {}", text("member.former")))
+                .relative()
+                .child(self.marks.note(id.0, &self.scroll))
                 .min_h(rems(4.))
                 .px_3()
                 .gap_3()

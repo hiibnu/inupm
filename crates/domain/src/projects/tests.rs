@@ -1,7 +1,9 @@
+use std::{path::Path, time::UNIX_EPOCH};
+
 use super::*;
 use crate::{
     ConversationId, DocHome, Due, Group, MemberId, Placement, Priority, Query, Relation, RuleHome,
-    Scope, TaskDraft, TaskStatus, WorkspaceId, covers, mock,
+    Scope, TaskDraft, TaskStatus, WorkspaceId, covers, mock, saving::SavedFile, setup::Setup,
 };
 
 const PORTAL: ProjectId = ProjectId(1);
@@ -43,17 +45,17 @@ fn text_of(data: &Workspace) -> String {
 fn a_new_project_is_empty_and_ready_for_work() {
     let mut data = mock::workspace();
     let id = data
-        .create_project(&draft("  Gudang   Bekasi ", " gb2 "))
+        .create_project(&draft("  Gudang   Bekasi ", " gbk "))
         .expect("free");
     let project = data.project(id).expect("it is there");
-    assert_eq!((&*project.name, &*project.prefix), ("Gudang Bekasi", "GB2"));
+    assert_eq!((&*project.name, &*project.prefix), ("Gudang Bekasi", "GBK"));
     // The private one stays last.
     assert_eq!(open(&data), [PORTAL, SITE, AUDIT, id, PERSONAL]);
     assert_eq!(data.stages(id).count(), TaskStatus::ALL.len());
     assert!(data.tasks().all(|task| task.project != id));
 
     let task = add(&mut data, id).expect("a title");
-    assert_eq!(&*data.task(task).expect("there").key, "GB2-1");
+    assert_eq!(&*data.task(task).expect("there").key, "GBK-1");
     assert!(data.set_task_status(task, TaskStatus::Done));
     assert!(data.move_to_project(task, SITE).is_some());
 }
@@ -84,6 +86,7 @@ fn a_prefix_is_short_plain_and_its_own() {
         ("G", PrefixProblem::Unclear),
         ("GUDANG", PrefixProblem::Unclear),
         ("2G", PrefixProblem::Unclear),
+        ("PG2", PrefixProblem::Unclear),
         ("G-B", PrefixProblem::Unclear),
         ("ÉB", PrefixProblem::Unclear),
         ("pg", PrefixProblem::Taken),
@@ -91,7 +94,7 @@ fn a_prefix_is_short_plain_and_its_own() {
     ] {
         assert_eq!(data.check_prefix(typed), Err(problem), "{typed}");
     }
-    assert_eq!(data.check_prefix(" gdg26 ").as_deref(), Ok("GDG26"));
+    assert_eq!(data.check_prefix(" gdgbk ").as_deref(), Ok("GDGBK"));
 }
 
 #[test]
@@ -99,12 +102,14 @@ fn a_suggested_prefix_is_always_free() {
     let mut data = mock::workspace();
     assert_eq!(data.suggest_prefix("  "), "");
     assert_eq!(data.suggest_prefix("Gudang Bekasi"), "GB");
-    assert_eq!(data.suggest_prefix("Pesta gudang"), "PG2");
-    for number in 0..120 {
+    assert_eq!(data.suggest_prefix("Pesta gudang"), "PGA");
+    assert_eq!(data.suggest_prefix("Pasar 24 jam"), "PJ");
+    for number in 0..800 {
         let name = format!("Pesta gudang {}", "i".repeat(number % 20 + 1));
         for name in [name, "?".into(), "倉庫".into(), "7".into()] {
             let prefix = data.suggest_prefix(&name);
             assert_eq!(data.check_prefix(&prefix).as_deref(), Ok(&*prefix));
+            assert!(!prefix.contains(|it: char| it.is_ascii_digit()), "{prefix}");
         }
         let prefix = data.suggest_prefix("Pesta gudang");
         let made = data.create_project(&draft(&format!("Nomor {number}"), &prefix));
@@ -332,4 +337,26 @@ fn projects_stay_with_their_workspace_and_in_the_file() {
     };
     assert_eq!(keys(&read), keys(&data));
     assert_eq!(read.task_order, data.task_order);
+}
+
+#[test]
+fn a_project_with_a_digit_in_its_code_goes_on() {
+    let mut data = mock::workspace();
+    let id = ProjectId(90);
+    data.projects.push(Project::new(id, "Gudang lama", "PG2"));
+    data.setup = Setup::new(&data.projects);
+    let first = add(&mut data, id).expect("a title");
+    let files = Path::new("/files");
+    let file = data.snapshot(files).to_bytes(UNIX_EPOCH, &[]);
+    let mut data = SavedFile::read(&file, files)
+        .expect("it opens")
+        .resume(UNIX_EPOCH)
+        .0;
+    let project = data.project(id).expect("it is there");
+    assert_eq!(&*project.prefix, "PG2");
+    let second = add(&mut data, id).expect("a title");
+    let key = |task| data.task(task).expect("there").key.to_string();
+    assert_eq!([key(first), key(second)], ["PG2-1", "PG2-2"]);
+    let named = data.task_keys("Lihat pg2-1 dulu");
+    assert_eq!(named.first().map(|(_, task)| *task), Some(first));
 }

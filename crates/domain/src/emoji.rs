@@ -4,7 +4,7 @@
 use crate::codec::stored;
 use std::{cmp::Reverse, ops::Range, sync::Arc};
 
-use crate::{EmojiId, MemberId, Workspace, emoji_data::KNOWN};
+use crate::{EmojiId, MemberId, Permission, Workspace, emoji_data::KNOWN};
 
 /// How many of the ones used last are remembered.
 const RECENT: usize = 18;
@@ -112,6 +112,8 @@ pub enum EmojiProblem {
     TooLong,
     NoPicture,
     TooLarge,
+    /// The role of the current member adds none.
+    NotAllowed,
 }
 
 /// Lowercase letters, digits, and underscores. Everything between them becomes
@@ -173,7 +175,9 @@ impl Workspace {
 
     pub fn check_emoji_name(&self, typed: &str) -> Result<String, EmojiProblem> {
         let name = emoji_name(typed);
-        if name.is_empty() {
+        if !self.may(Permission::ManageTeamsAndEmoji) {
+            Err(EmojiProblem::NotAllowed)
+        } else if name.is_empty() {
             Err(EmojiProblem::Missing)
         } else if name.len() > LONGEST_NAME {
             Err(EmojiProblem::TooLong)
@@ -199,6 +203,9 @@ impl Workspace {
 
     /// Messages that used it show its name from now on.
     pub fn delete_emoji(&mut self, id: EmojiId) -> bool {
+        if !self.may(Permission::ManageTeamsAndEmoji) {
+            return false;
+        }
         let mut emoji = self.emoji.iter_mut();
         let found = emoji.find(|it| it.id == id && !it.is_deleted);
         found.is_some_and(|it| {
@@ -210,7 +217,8 @@ impl Workspace {
     /// Takes back [`Self::delete_emoji`], unless the name has a new owner.
     pub fn restore_emoji(&mut self, id: EmojiId) -> bool {
         let name = self.any_custom_emoji(id).map(|it| it.name.clone());
-        if name.is_none_or(|name| self.custom_named(&name).is_some()) {
+        let may_manage = self.may(Permission::ManageTeamsAndEmoji);
+        if !may_manage || name.is_none_or(|name| self.custom_named(&name).is_some()) {
             return false;
         }
         let emoji = self.emoji.iter_mut().find(|it| it.id == id);

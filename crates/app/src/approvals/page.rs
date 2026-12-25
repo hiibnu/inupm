@@ -21,8 +21,9 @@ use gpui_kit::{
 };
 use inupm_domain::{Approval, ApprovalId, ApprovalState, Workspace};
 use inupm_ui::{
-    Actor, IconTile, StartRing, TokenSize, TypeScale, app_tokens, approval_detail, approval_icon,
-    approval_state_label, approval_tint, text, text_count, when_label,
+    Actor, IconTile, Marks, Returns, Sight, StartRing, TokenSize, TypeScale, app_tokens,
+    approval_detail, approval_icon, approval_state_label, approval_tint, text, text_count,
+    when_label,
 };
 
 use crate::pages::{
@@ -64,6 +65,7 @@ pub struct ApprovalsView {
     /// on with the next.
     answered: Option<ApprovalId>,
     scroll: ScrollHandle,
+    marks: Marks,
     /// The selection moved by key and may be out of sight.
     wants_sight: Rc<Cell<bool>>,
     focus: FocusHandle,
@@ -78,6 +80,19 @@ impl Focusable for ApprovalsView {
     }
 }
 
+impl Returns for ApprovalsView {
+    fn sights(&self, _: &App) -> Vec<Sight> {
+        self.marks
+            .sight(&self.scroll, self.shown().iter().map(|id| id.0))
+    }
+
+    fn return_to(&mut self, sights: &[Sight], cx: &mut Context<Self>) {
+        self.marks
+            .return_to(sights, self.shown().iter().map(|id| id.0));
+        cx.notify();
+    }
+}
+
 impl ApprovalsView {
     pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&workspace, |this, _, cx| this.arrange(cx));
@@ -87,6 +102,7 @@ impl ApprovalsView {
             selected: None,
             answered: None,
             scroll: ScrollHandle::new(),
+            marks: Marks::default(),
             wants_sight: Rc::default(),
             focus: cx.focus_handle().tab_stop(true),
             _subscription: subscription,
@@ -318,6 +334,7 @@ impl ApprovalsView {
             .children(by.map(|by| by.token(TokenSize::Small)))
             .children(is_start.then(|| StartRing::new(&self.focus, rems(0.75))))
             .children(is_selected.then(|| keep_in_sight(&self.scroll, &self.wants_sight)))
+            .child(self.marks.note(id.0, &self.scroll))
             .into_any_element()
     }
 }
