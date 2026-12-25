@@ -1,0 +1,162 @@
+//! What people did to run the workspace, in words.
+
+use gpui_kit::{
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt,
+    component::{ActiveTheme, h_flex, v_flex},
+    div, rems,
+};
+use inupm_domain::{AppId, AuditEntry, AuditKind, MemberId, RuleId, Workspace};
+use inupm_ui::{Actor, TokenSize, TypeScale, text, text_with_all, when_label};
+
+use super::access_label;
+
+/// Entries that a page lists. Older ones say little.
+const MOST: usize = 100;
+
+pub fn render(data: &Workspace, cx: &App) -> AnyElement {
+    let entries = data.audit().take(MOST).enumerate();
+    let rows: Vec<_> = entries
+        .filter_map(|(ix, entry)| row(ix, entry, data, cx))
+        .collect();
+    let muted = cx.theme().muted_foreground;
+    v_flex()
+        .id("audit")
+        .test_support()
+        .gap_1()
+        .child(
+            div()
+                .px_3()
+                .pb_2()
+                .type_row()
+                .text_color(muted)
+                .child(text("member.audit_hint")),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+fn row(ix: usize, entry: &AuditEntry, data: &Workspace, cx: &App) -> Option<AnyElement> {
+    let by = Actor::of(entry.by, data)?;
+    let words = audit_words(entry, data);
+    let at = when_label(entry.at, data.now());
+    Some(
+        h_flex()
+            .id(("audit-entry", ix))
+            .test_support()
+            .aria_label(format!("{words}, {at}"))
+            .min_h(rems(3.))
+            .px_3()
+            .py_1p5()
+            .gap_3()
+            .child(by.token(TokenSize::Small))
+            .child(div().flex_1().min_w_0().type_row().child(words))
+            .child(
+                div()
+                    .flex_none()
+                    .type_meta()
+                    .tabular()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(at),
+            )
+            .into_any_element(),
+    )
+}
+
+pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
+    let by = if entry.by == data.me() {
+        text("line.you")
+    } else {
+        person(entry.by, data)
+    };
+    let say = |key: &str, more: &[(&str, &str)]| {
+        let mut values = vec![("by", &*by)];
+        values.extend_from_slice(more);
+        text_with_all(key, &values)
+    };
+    match &entry.what {
+        AuditKind::Created => say("member.did_create", &[]),
+        AuditKind::Access { who, from, to } => {
+            let (from, to) = (access_label(*from), access_label(*to));
+            let who = person(*who, data);
+            say(
+                "member.did_access",
+                &[("who", &who), ("from", &from), ("to", &to)],
+            )
+        }
+        AuditKind::Deactivated(who) => {
+            say("member.did_deactivate", &[("who", &person(*who, data))])
+        }
+        AuditKind::Restored(who) => say("member.did_restore", &[("who", &person(*who, data))]),
+        AuditKind::Invited(email, access) => say(
+            "member.did_invite",
+            &[("email", email), ("role", &access_label(*access))],
+        ),
+        AuditKind::InviteWithdrawn(email) => say("member.did_withdraw", &[("email", email)]),
+        AuditKind::Link(true) => say("member.did_link_on", &[]),
+        AuditKind::Link(false) => say("member.did_link_off", &[]),
+        AuditKind::LinkRenewed => say("member.did_link_new", &[]),
+        AuditKind::RuleMade(id) => say("member.did_rule", &[("name", &rule(*id, data))]),
+        AuditKind::RuleChanged(id) => say("member.did_edit_rule", &[("name", &rule(*id, data))]),
+        AuditKind::RuleSwitched(id, true) => {
+            say("member.did_rule_on", &[("name", &rule(*id, data))])
+        }
+        AuditKind::RuleSwitched(id, false) => {
+            say("member.did_rule_off", &[("name", &rule(*id, data))])
+        }
+        AuditKind::RuleDeleted(id) => say("member.did_drop_rule", &[("name", &rule(*id, data))]),
+        AuditKind::AppAdded(id) => say("member.did_app", &[("name", &app(*id, data))]),
+        AuditKind::AppRemoved(id) => say("member.did_drop_app", &[("name", &app(*id, data))]),
+    }
+}
+
+fn person(id: MemberId, data: &Workspace) -> SharedString {
+    data.member(id)
+        .map_or_default(|member| (&member.name).into())
+}
+
+/// Whoever may read this knows every place, but not what is in a private
+/// channel.
+fn rule(id: RuleId, data: &Workspace) -> SharedString {
+    let is_known = data.may_know_rule(id);
+    match data.rule_name(id).filter(|_| is_known) {
+        Some(name) => name.into(),
+        None => text("member.private_rule"),
+    }
+}
+
+fn app(id: AppId, data: &Workspace) -> SharedString {
+    match data.app(id).filter(|app| data.is_visible(app.chat)) {
+        Some(app) => (&app.name).into(),
+        None => text("member.private_app"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use inupm_domain::{AppDraft, ConversationId, Service, mock};
+
+    use super::*;
+
+    #[test]
+    fn an_app_in_a_closed_channel_is_not_named() {
+        const LAUNCH: ConversationId = ConversationId(1);
+        let mut data = mock::workspace();
+        let draft = AppDraft {
+            service: Service::Webhook,
+            name: "Pemantau gaji".into(),
+            chat: Some(LAUNCH),
+        };
+        data.add_app(&draft).expect("complete");
+        let words = |data: &Workspace| {
+            let entry = data.audit().next().expect("just added").clone();
+            audit_words(&entry, data)
+        };
+        assert!(words(&data).contains("Pemantau gaji"));
+        let mut settings = data.channel_settings(LAUNCH).expect("a channel");
+        settings.is_private = true;
+        data.edit_channel(LAUNCH, &settings).expect("the same name");
+        data.leave_chat(LAUNCH).expect("others stay");
+        assert!(!words(&data).contains("Pemantau gaji"));
+    }
+}

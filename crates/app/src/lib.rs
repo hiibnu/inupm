@@ -1,0 +1,224 @@
+//! The application: window, navigation, and the panels around chat and office.
+
+mod approvals;
+mod apps;
+mod automation;
+mod calls;
+mod conversation_panel;
+mod custom_emoji;
+mod data;
+mod goals;
+mod heading;
+mod icons;
+mod meetings;
+mod members;
+mod nav;
+mod pages;
+mod panel;
+#[cfg(feature = "perf")]
+mod perf;
+mod person_panel;
+mod person_row;
+mod pins;
+mod relate_form;
+mod reveal;
+mod room_panel;
+mod section_form;
+mod shell;
+mod shortcuts;
+mod store;
+mod switcher;
+mod task_panel;
+mod teams;
+mod threads;
+mod welcome;
+
+use std::path::Path;
+
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Entity, KeyBinding, Menu, MenuItem, Result, Task, TaskExt,
+    TitlebarOptions, WindowOptions, actions, component::TitleBar, point, px,
+};
+use inupm_chat::FindInChat;
+use inupm_domain::mock;
+use inupm_ui::{Preferences, text};
+
+pub use approvals::ApprovalsView;
+pub use apps::AppsView;
+pub use automation::RulesView;
+pub use calls::CallView;
+pub use goals::GoalsView;
+pub use members::{MembersView, Side};
+pub use shell::{Mode, Session, Shell, Subject, let_colleagues_answer};
+pub use shortcuts::SHORTCUTS;
+pub use switcher::{Choice, Command, Switcher};
+pub use threads::ThreadsView;
+
+/// Working name. Everything that shows the product name reads this.
+pub const APP_NAME: &str = "inupm";
+
+actions!(
+    inupm,
+    [
+        Quit,
+        ToggleSidebar,
+        ToggleOffice,
+        GoBack,
+        GoForward,
+        PreviousConversation,
+        NextConversation,
+        ClosePanel,
+        ToggleSwitcher,
+        OpenSettings,
+        SearchMessages,
+        NewChat,
+        BrowseChannels,
+        OpenThreads,
+        ShowMessages,
+        ShowFiles,
+        ShowDocs,
+        ShowTasks,
+        /// Closes the side or the window with the keyboard.
+        CloseView,
+        OpenBeside,
+        ToggleUnreadOnly,
+        RowUp,
+        RowDown,
+        /// Goes to what the latest notice was about.
+        OpenLatestNews,
+        /// Asks to be left alone for an hour, or ends that.
+        ToggleQuiet,
+    ]
+);
+
+pub fn run() {
+    #[cfg(feature = "perf")]
+    perf::begin();
+    gpui_kit::application()
+        .with_assets(icons::AppAssets)
+        .run(|cx| {
+            init(cx);
+            #[cfg(not(feature = "perf"))]
+            let_colleagues_answer(cx);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            start(store::folder().as_deref(), cx).detach_and_log_err(cx);
+            cx.activate(true);
+        });
+}
+
+/// Opens the main window with everything as it was left in a folder. Without a
+/// folder it shows the sample, and nothing is kept.
+pub fn start(
+    folder: Option<&Path>,
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    let left = folder.map(|folder| store::open(folder, cx));
+    let left = left.unwrap_or_default();
+    let session = Session::decode(&left.session);
+    let options = window_options(&session, cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        let workspace = left.workspace.unwrap_or_else(mock::workspace);
+        let workspace = cx.new(|_| workspace);
+        store::watch(&workspace, cx);
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(workspace, window, cx);
+            shell.take_up(&session, window, cx);
+            shell.tell_start(left.trouble, left.sent, window, cx);
+            shell
+        });
+        #[cfg(feature = "perf")]
+        perf::start(&shell, window, cx);
+        shell
+    })
+}
+
+/// Theme, language, and shortcuts. Shared with the interface tests.
+pub fn init(cx: &mut App) {
+    inupm_ui::init(cx);
+    shell::follow_windows(cx);
+    inupm_channels::init(cx);
+    inupm_chat::init(cx);
+    inupm_docs::init(cx);
+    inupm_files::init(cx);
+    inupm_inbox::init(cx);
+    inupm_office::init(cx);
+    inupm_search::init(cx);
+    inupm_tasks::init(cx);
+    pages::init(cx);
+    task_panel::init(cx);
+    calls::init(cx);
+    let shell = Some("Shell");
+    let row = Some(shell::ROW_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-,", OpenSettings, shell),
+        KeyBinding::new("cmd-k", ToggleSwitcher, shell),
+        KeyBinding::new("cmd-k", ToggleSwitcher, Some(switcher::CONTEXT)),
+        KeyBinding::new("cmd-shift-f", SearchMessages, shell),
+        KeyBinding::new("cmd-n", NewChat, shell),
+        KeyBinding::new("cmd-shift-l", BrowseChannels, shell),
+        KeyBinding::new("cmd-shift-t", OpenThreads, shell),
+        KeyBinding::new("cmd-1", ShowMessages, shell),
+        KeyBinding::new("cmd-2", ShowFiles, shell),
+        KeyBinding::new("cmd-3", ShowDocs, shell),
+        KeyBinding::new("cmd-4", ShowTasks, shell),
+        KeyBinding::new("cmd-f", FindInChat, shell),
+        // The kit searches inside the field with this, which matters only in code.
+        KeyBinding::new("cmd-f", FindInChat, Some("Shell > Input")),
+        KeyBinding::new("cmd-\\", ToggleSidebar, shell),
+        KeyBinding::new("cmd-shift-o", ToggleOffice, shell),
+        KeyBinding::new("cmd-[", GoBack, shell),
+        KeyBinding::new("cmd-]", GoForward, shell),
+        // The kit indents text with these, which matters only in code.
+        KeyBinding::new("cmd-[", GoBack, Some("Shell > Input")),
+        KeyBinding::new("cmd-]", GoForward, Some("Shell > Input")),
+        KeyBinding::new("alt-up", PreviousConversation, shell),
+        KeyBinding::new("alt-down", NextConversation, shell),
+        KeyBinding::new("escape", ClosePanel, shell),
+        KeyBinding::new("cmd-w", CloseView, shell),
+        KeyBinding::new("cmd-shift-u", ToggleUnreadOnly, shell),
+        KeyBinding::new("cmd-shift-i", OpenLatestNews, shell),
+        KeyBinding::new("cmd-shift-m", ToggleQuiet, shell),
+        KeyBinding::new("cmd-enter", OpenBeside, row),
+        // More specific than the bindings of the field itself.
+        KeyBinding::new("cmd-enter", OpenBeside, Some("Switcher > Input")),
+        KeyBinding::new("alt-shift-up", RowUp, row),
+        KeyBinding::new("alt-shift-down", RowDown, row),
+    ]);
+    set_menus(cx);
+    let mut shown = Preferences::get(cx).locale;
+    cx.observe_global::<Preferences>(move |cx| {
+        let locale = Preferences::get(cx).locale;
+        if locale != shown {
+            shown = locale;
+            set_menus(cx);
+        }
+    })
+    .detach();
+}
+
+fn set_menus(cx: &mut App) {
+    cx.set_menus(vec![Menu::new(APP_NAME).items([
+        MenuItem::action(text("settings.open"), OpenSettings),
+        MenuItem::separator(),
+        MenuItem::action(text("nav.quit"), Quit),
+    ])]);
+}
+
+fn window_options(session: &Session, cx: &App) -> WindowOptions {
+    let (bounds, display_id) = session.window(cx);
+    WindowOptions {
+        window_bounds: Some(bounds),
+        display_id,
+        // GPUI slows windows in the background, which would spoil a measurement.
+        #[cfg(feature = "perf")]
+        inactive_frame_interval: None,
+        window_min_size: Some(shell::SMALLEST),
+        titlebar: Some(TitlebarOptions {
+            title: Some(APP_NAME.into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(20.), px(19.))),
+        }),
+        ..TitleBar::window_options()
+    }
+}

@@ -1,0 +1,14 @@
+[package]
+name = "inupm-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+inupm-domain.workspace = true
+rust-i18n.workspace = true
+
+[lints]
+workspace = true

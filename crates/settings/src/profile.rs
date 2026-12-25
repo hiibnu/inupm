@@ -1,0 +1,304 @@
+use std::hash::{BuildHasher, RandomState};
+
+use gpui_kit::{
+    AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, TestSupportExt,
+    assets::IconName as AppIcon,
+    base::Radio,
+    component::{ActiveTheme, button::Button, h_flex, input::InputState, switch::Switch, v_flex},
+    div, rems,
+};
+use inupm_domain::{Hair, Look, Member, Workspace, Zone};
+use inupm_ui::{
+    Figure, PersonToken, TokenSize, TypeScale, app_tokens, look_colors, soft_input, text,
+    text_with, zone_label,
+};
+
+use crate::controls::{block, framed, option, row, rows, segments, set};
+
+pub struct Fields {
+    pub name: Entity<InputState>,
+    pub role: Entity<InputState>,
+    pub team: Entity<InputState>,
+    pub phone: Entity<InputState>,
+    pub email: Entity<InputState>,
+}
+
+pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyElement {
+    let data = workspace.read(cx);
+    let Some(me) = data.member(data.me()) else {
+        return div().into_any_element();
+    };
+    let is_nameless = fields.name.read(cx).value().trim().is_empty();
+    let details = rows(
+        [
+            row(
+                text("settings.name"),
+                Some(text("settings.name_hint")),
+                v_flex()
+                    .w(rems(18.))
+                    .max_w_full()
+                    .gap_2()
+                    .child(
+                        soft_input(&fields.name, cx)
+                            .id("settings-name")
+                            .aria_label(text("settings.name")),
+                    )
+                    .children(is_nameless.then(|| {
+                        div()
+                            .id("name-missing")
+                            .test_support()
+                            .type_meta()
+                            .text_color(cx.theme().danger)
+                            .child(text("settings.name_missing"))
+                    })),
+                cx,
+            ),
+            field_row("settings.role", &fields.role, cx),
+            field_row("settings.team", &fields.team, cx),
+        ],
+        cx,
+    );
+    let contact = rows(
+        [
+            field_row("settings.phone", &fields.phone, cx),
+            field_row("settings.email", &fields.email, cx),
+            row(
+                text("settings.zone"),
+                Some(text("settings.zone_hint")),
+                zones(me.contact.zone, workspace, cx),
+                cx,
+            ),
+        ],
+        cx,
+    );
+    v_flex()
+        .gap_10()
+        .child(preview(me, cx))
+        .child(details)
+        .child(block("settings.contact", None, cx).child(contact))
+        .child(
+            block("settings.look", Some("settings.look_hint"), cx)
+                .child(look_rows(workspace, me, cx)),
+        )
+        .into_any_element()
+}
+
+fn field_row(name: &'static str, field: &Entity<InputState>, cx: &App) -> Div {
+    let field = div()
+        .w(rems(18.))
+        .max_w_full()
+        .child(soft_input(field, cx).id(name).aria_label(text(name)));
+    row(text(name), None, field, cx)
+}
+
+fn zones(current: Zone, workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement + use<> {
+    let options = Zone::ALL.map(|zone| {
+        let (label, is_chosen) = (zone_label(zone), zone == current);
+        let workspace = workspace.clone();
+        let option = option(label.clone(), label.clone(), is_chosen, move |_, _, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.set_my_contact(|contact| contact.zone = zone);
+                cx.notify();
+            });
+        });
+        (option, label, is_chosen)
+    });
+    segments("zone", text("settings.zone"), options, cx)
+}
+
+/// The two places where others see the current member.
+fn preview(me: &Member, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    h_flex()
+        .flex_wrap()
+        .p_6()
+        .gap_5()
+        .rounded(rems(1.25))
+        .bg(app_tokens(cx).own_message)
+        .child(PersonToken::new(me).size(TokenSize::Hero))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(rems(9.))
+                .gap_1()
+                .child(
+                    div()
+                        .type_title()
+                        .truncate()
+                        .child(SharedString::from(&me.name)),
+                )
+                .child(
+                    div()
+                        .type_message()
+                        .truncate()
+                        .text_color(theme.muted_foreground)
+                        .child(SharedString::from(&me.role)),
+                ),
+        )
+        .child(Figure::new(me.look, 6.5))
+}
+
+fn look_rows(workspace: &Entity<Workspace>, me: &Member, cx: &App) -> impl IntoElement + use<> {
+    let look = me.look;
+    let colors = look_colors();
+    let hair = Hair::ALL.into_iter().enumerate().map(|(ix, hair)| {
+        let shown = Look { hair, ..look };
+        choice(
+            ("hair", ix),
+            text_with("settings.look_hair_option", "number", &(ix + 1).to_string()),
+            hair == look.hair,
+            workspace,
+            shown,
+            cx,
+        )
+        .rounded(rems(1.))
+        .child(PersonToken::new(me).look(shown))
+    });
+    // The darkest hair would vanish on a dark card, and the palest skin on a
+    // light one.
+    let outline = cx.theme().input;
+    let swatches =
+        |part: &'static str, colors: Vec<Hsla>, current: u8, with: fn(Look, u8) -> Look| {
+            set(part, text(&format!("settings.look_{part}")))
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children((0u8..).zip(colors).map(|(ix, color)| {
+                    let number = (ix + 1).to_string();
+                    choice(
+                        (part, usize::from(ix)),
+                        text_with(&format!("settings.look_{part}_option"), "number", &number),
+                        usize::from(ix) == usize::from(current),
+                        workspace,
+                        with(look, ix),
+                        cx,
+                    )
+                    .rounded_full()
+                    .child(
+                        div()
+                            .size(rems(1.625))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(outline)
+                            .bg(color),
+                    )
+                }))
+        };
+    rows(
+        [
+            v_flex()
+                .py_4()
+                .gap_3()
+                .child(
+                    div()
+                        .type_row()
+                        .font_weight(FontWeight::NORMAL)
+                        .child(text("settings.look_hair")),
+                )
+                .child(
+                    set("hair", text("settings.look_hair"))
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(hair),
+                ),
+            row(
+                text("settings.look_hair_color"),
+                None,
+                swatches("hair_color", colors.hair, look.hair_color, |look, ix| {
+                    Look {
+                        hair_color: ix,
+                        ..look
+                    }
+                }),
+                cx,
+            ),
+            row(
+                text("settings.look_skin"),
+                None,
+                swatches("skin", colors.skin, look.skin, |look, ix| Look {
+                    skin: ix,
+                    ..look
+                }),
+                cx,
+            ),
+            row(
+                text("settings.look_outfit"),
+                None,
+                swatches("outfit", colors.outfit, look.outfit, |look, ix| Look {
+                    outfit: ix,
+                    ..look
+                }),
+                cx,
+            ),
+            row(
+                text("settings.look_glasses"),
+                None,
+                glasses(workspace, look),
+                cx,
+            ),
+            row(text("settings.look_surprise"), None, shuffle(workspace), cx),
+        ],
+        cx,
+    )
+}
+
+fn glasses(workspace: &Entity<Workspace>, look: Look) -> Switch {
+    let workspace = workspace.clone();
+    Switch::new("glasses")
+        .checked(look.glasses)
+        .accessibility_label(text("settings.look_glasses"))
+        .on_change(move |glasses, _, cx| {
+            let glasses = *glasses;
+            set_look(&workspace, Look { glasses, ..look }, cx);
+        })
+}
+
+fn shuffle(workspace: &Entity<Workspace>) -> Button {
+    let workspace = workspace.clone();
+    Button::new("shuffle-look")
+        .outline()
+        .icon(AppIcon::Dices)
+        .label(text("settings.look_shuffle"))
+        .on_click(move |_, _, cx| set_look(&workspace, random_look(), cx))
+}
+
+/// Something that gives the current member the `shown` look.
+fn choice(
+    (part, ix): (&'static str, usize),
+    label: SharedString,
+    is_chosen: bool,
+    workspace: &Entity<Workspace>,
+    shown: Look,
+    cx: &App,
+) -> Radio {
+    let workspace = workspace.clone();
+    let option = option((part, ix), label, is_chosen, move |_, _, cx| {
+        set_look(&workspace, shown, cx);
+    });
+    framed(option, is_chosen, cx).p(rems(0.1875))
+}
+
+fn set_look(workspace: &Entity<Workspace>, look: Look, cx: &mut App) {
+    workspace.update(cx, |workspace, cx| {
+        workspace.set_my_look(look);
+        cx.notify();
+    });
+}
+
+fn random_look() -> Look {
+    // The standard library seeds every hasher differently, which is random
+    // enough for a face.
+    let [skin, hair, hair_color, outfit, glasses, ..] =
+        RandomState::new().hash_one(()).to_le_bytes();
+    let colors = look_colors();
+    let pick = |byte: u8, count: usize| u8::try_from(usize::from(byte) % count).unwrap_or(0);
+    Look {
+        skin: pick(skin, colors.skin.len()),
+        hair: Hair::ALL[usize::from(hair) % Hair::ALL.len()],
+        hair_color: pick(hair_color, colors.hair.len()),
+        outfit: pick(outfit, colors.outfit.len()),
+        glasses: glasses % 3 == 0,
+    }
+}

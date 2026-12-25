@@ -1,0 +1,14 @@
+[package]
+name = "inupm-channels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+inupm-domain.workspace = true
+inupm-ui.workspace = true
+
+[lints]
+workspace = true

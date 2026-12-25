@@ -1,0 +1,491 @@
+//! The workspaces of one person, and signing in to them. One of them is open at
+//! a time and holds the others.
+
+use crate::codec::stored;
+use std::{collections::HashMap, sync::Arc};
+
+use crate::{
+    Access, AuditKind, Conversation, ConversationKind, Floor, InviteDraft, InviteLink,
+    InviteProblem, Member, MemberId, NameProblem, Project, ProjectId, WorkClock, Workspace,
+    WorkspaceId, channel_name,
+    chat_changes::ChatLog,
+    colleagues::Company,
+    delivery::Connection,
+    invites::is_email,
+    ledger::Ledger,
+    projects::{self, prefix_of},
+    quiet::Quiet,
+    robots::Robots,
+    setup::{Setup, check_name},
+    shelves::Arrangement,
+    tags::TagLog,
+};
+
+/// In characters. It stands above the sidebar.
+const LONGEST_NAME: usize = 32;
+
+/// Whoever uses the application.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Account {
+    pub email: Arc<str>,
+    pub is_signed_in: bool,
+}
+
+/// What a list of workspaces shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceInfo {
+    pub id: WorkspaceId,
+    pub name: Arc<str>,
+    pub people: usize,
+    /// What the current member is there.
+    pub access: Access,
+    /// How many conversations have something new.
+    pub unread: usize,
+    pub is_open: bool,
+}
+
+/// What it takes to begin a workspace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceDraft {
+    pub name: String,
+    /// May be empty. See [`InviteDraft::emails`].
+    pub emails: String,
+    pub channel: String,
+    pub project: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceProblem {
+    Name(NameProblem),
+    Emails(InviteProblem),
+    Channel(NameProblem),
+    Project(NameProblem),
+}
+
+impl WorkspaceId {
+    /// Every ID in a workspace is above this one, so that an old one never
+    /// means something in another workspace.
+    pub(crate) const fn first(self) -> u64 {
+        self.0 * 10_000_000
+    }
+}
+
+impl WorkspaceDraft {
+    pub fn check_name(&self) -> Result<String, WorkspaceProblem> {
+        check_name(&self.name, LONGEST_NAME).map_err(WorkspaceProblem::Name)
+    }
+
+    fn check_channel(&self) -> Result<String, WorkspaceProblem> {
+        let name = channel_name(&self.channel);
+        if name.is_empty() {
+            return Err(WorkspaceProblem::Channel(NameProblem::Missing));
+        }
+        Ok(name)
+    }
+
+    fn check_project(&self) -> Result<String, WorkspaceProblem> {
+        check_name(&self.project, projects::LONGEST_NAME).map_err(WorkspaceProblem::Project)
+    }
+
+    /// Checks the first channel and the first project.
+    pub fn check_places(&self) -> Result<(), WorkspaceProblem> {
+        self.check_channel()?;
+        self.check_project()?;
+        Ok(())
+    }
+}
+
+impl Workspace {
+    /// A workspace with nothing and nobody in it.
+    pub(crate) fn empty(id: WorkspaceId, name: &str, me: MemberId, clock: WorkClock) -> Self {
+        let first = id.first();
+        Self {
+            id,
+            name: name.into(),
+            me,
+            clock,
+            members: Vec::new(),
+            member_ix: HashMap::new(),
+            former_members: Vec::new(),
+            staff_log: Ledger::default(),
+            invites: Vec::new(),
+            invite_link: InviteLink::default(),
+            audit: Vec::new(),
+            conversations: Vec::new(),
+            projects: Vec::new(),
+            tasks: HashMap::new(),
+            task_order: Vec::new(),
+            next_task: first + 1,
+            next_entry: first + 1,
+            tags: Vec::new(),
+            tag_log: TagLog::default(),
+            step_log: HashMap::new(),
+            spent_numbers: HashMap::new(),
+            task_claims: Vec::new(),
+            last_names: HashMap::new(),
+            late_steps: Vec::new(),
+            late_comments: Vec::new(),
+            bonds: Vec::new(),
+            bond_log: Ledger::default(),
+            spot_log: Ledger::default(),
+            parent_log: Ledger::default(),
+            inbox: Vec::new(),
+            floor: Arc::new(Floor::small(&[])),
+            next_message: first + 1,
+            sections: Vec::new(),
+            next_section: 1,
+            arrangement: Arrangement::of(&[]),
+            chat_log: ChatLog::default(),
+            connection: Connection::Online,
+            outbox: Vec::new(),
+            saved: Vec::new(),
+            drafts: Vec::new(),
+            scheduled: Vec::new(),
+            docs: Vec::new(),
+            thread_marks: Vec::new(),
+            teams: Vec::new(),
+            emoji: Vec::new(),
+            recent_emoji: Vec::new(),
+            next_keep: first,
+            setup: Setup::new(&[]),
+            quiet: Quiet::default(),
+            arrivals: Vec::new(),
+            company: Company::default(),
+            calls: Vec::new(),
+            meetings: Vec::new(),
+            recent_searches: Vec::new(),
+            robots: Robots::default(),
+            parked: Vec::new(),
+            account: Account {
+                email: "".into(),
+                is_signed_in: true,
+            },
+        }
+    }
+
+    pub fn id(&self) -> WorkspaceId {
+        self.id
+    }
+
+    fn info(&self, is_open: bool) -> WorkspaceInfo {
+        let chats = self.joined_conversations();
+        WorkspaceInfo {
+            id: self.id,
+            name: self.name.clone(),
+            people: self.members.len(),
+            access: self.access(),
+            unread: chats
+                .filter(|chat| chat.is_unread() && !chat.is_muted())
+                .count(),
+            is_open,
+        }
+    }
+
+    /// Every workspace of the current member, the oldest first.
+    pub fn workspaces(&self) -> Vec<WorkspaceInfo> {
+        let parked = self.parked.iter().map(|other| other.info(false));
+        let mut all: Vec<_> = parked.chain([self.info(true)]).collect();
+        all.sort_by_key(|it| it.id);
+        all
+    }
+
+    /// Opens another workspace in the place of this one. Nothing that points
+    /// into this one means anything afterwards. A call ends, because nobody
+    /// could hang up any more.
+    pub fn switch_workspace(&mut self, id: WorkspaceId) -> bool {
+        let Some(ix) = self.parked.iter().position(|other| other.id == id) else {
+            return false;
+        };
+        let next = self.parked.remove(ix);
+        self.open(next);
+        true
+    }
+
+    fn open(&mut self, mut next: Self) {
+        self.hang_up();
+        self.company.forget_moment();
+        next.clock = self.clock;
+        next.account = self.account.clone();
+        // It is that of the computer.
+        next.connection = self.connection;
+        next.parked = std::mem::take(&mut self.parked);
+        let old = std::mem::replace(self, next);
+        self.parked.push(old);
+        self.follow_clock();
+        // Nothing goes out of a workspace that is not open.
+        self.send_due();
+    }
+
+    /// Checks everything about a new workspace.
+    pub fn check_workspace(&self, draft: &WorkspaceDraft) -> Result<(), WorkspaceProblem> {
+        draft.check_name()?;
+        self.check_first_invites(draft)?;
+        draft.check_places()
+    }
+
+    /// Checks whom someone wants to ask into a new workspace, if anyone.
+    pub fn check_first_invites(&self, draft: &WorkspaceDraft) -> Result<(), WorkspaceProblem> {
+        if draft.emails.trim().is_empty() {
+            return Ok(());
+        }
+        let mut blank = Self::empty(WorkspaceId(0), "", MemberId(1), self.clock);
+        blank.members.extend(self.founder(MemberId(1)));
+        blank.index_members();
+        let invites = InviteDraft {
+            emails: draft.emails.clone(),
+            ..InviteDraft::default()
+        };
+        blank
+            .check_invite(&invites)
+            .map_err(WorkspaceProblem::Emails)?;
+        Ok(())
+    }
+
+    /// The current member as the owner of another workspace.
+    fn founder(&self, id: MemberId) -> Option<Member> {
+        let me = self.member(self.me)?.clone();
+        Some(Member {
+            id,
+            access: Access::Owner,
+            quiet_until: None,
+            status: None,
+            ..me
+        })
+    }
+
+    /// Makes a workspace with its first channel and project, and opens it.
+    pub fn create_workspace(
+        &mut self,
+        draft: &WorkspaceDraft,
+    ) -> Result<WorkspaceId, WorkspaceProblem> {
+        self.check_workspace(draft)?;
+        let name = draft.check_name()?;
+        let last = self.parked.iter().map(|other| other.id.0);
+        let id = WorkspaceId(last.chain([self.id.0]).max().unwrap_or_default() + 1);
+        let me = MemberId(id.first() + 1);
+        let mut new = Self::empty(id, &name, me, self.clock);
+        new.members.extend(self.founder(me));
+        new.index_members();
+        new.floor = Arc::new(Floor::small(&[me]));
+        let project = draft.check_project()?;
+        let prefix = prefix_of(&project);
+        let first = ProjectId(id.first() + 1);
+        new.projects.push(Project::new(first, project, prefix));
+        new.setup = Setup::new(&new.projects);
+        let chat = Conversation::new(
+            new.next_conversation(),
+            ConversationKind::Channel,
+            draft.check_channel()?,
+            vec![me],
+        );
+        new.start(Conversation {
+            managers: vec![me],
+            project: new.projects.first().map(|project| project.id),
+            ..chat
+        });
+        new.note_audit(AuditKind::Created);
+        if !draft.emails.trim().is_empty() {
+            let invites = InviteDraft {
+                emails: draft.emails.clone(),
+                ..InviteDraft::default()
+            };
+            new.invite(&invites).map_err(WorkspaceProblem::Emails)?;
+        }
+        self.open(new);
+        Ok(id)
+    }
+
+    // The account
+
+    /// The address that someone signed in with.
+    pub fn account_email(&self) -> &Arc<str> {
+        &self.account.email
+    }
+
+    pub fn is_signed_in(&self) -> bool {
+        self.account.is_signed_in
+    }
+
+    /// Closes everything until someone signs in again. Everything stays.
+    pub fn sign_out(&mut self) -> bool {
+        self.hang_up();
+        self.company.forget_moment();
+        std::mem::replace(&mut self.account.is_signed_in, false)
+    }
+
+    /// Whether someone could sign in with an address. In this mock everyone
+    /// can.
+    pub fn is_email(text: &str) -> bool {
+        is_email(text.trim())
+    }
+
+    /// Lets someone in after they typed the code. The code itself is no secret
+    /// in this mock, so nobody checks it.
+    pub fn sign_in(&mut self, email: &str) -> bool {
+        let email = email.trim().to_lowercase();
+        if !is_email(&email) {
+            return false;
+        }
+        self.account = Account {
+            email: email.into(),
+            is_signed_in: true,
+        };
+        // Nothing happened by the clock in the meantime.
+        self.follow_time();
+        true
+    }
+}
+
+stored! {
+    struct Account { email, is_signed_in }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DraftPlace, TaskDraft, mock};
+
+    const FIRST: WorkspaceId = WorkspaceId(0);
+    const SECOND: WorkspaceId = WorkspaceId(1);
+
+    fn draft() -> WorkspaceDraft {
+        WorkspaceDraft {
+            name: " Toko  Senja ".into(),
+            emails: "rina@contoh.id".into(),
+            channel: "Tim Toko".into(),
+            project: "Pembukaan toko".into(),
+        }
+    }
+
+    #[test]
+    fn switching_there_and_back_changes_nothing() {
+        let mut data = mock::workspace();
+        let chat = data.conversations()[0].id;
+        data.set_draft(DraftPlace::Chat(chat), "Setengah jadi");
+        let ids = |data: &Workspace| data.workspaces().iter().map(|it| it.id).collect::<Vec<_>>();
+        assert_eq!(ids(&data), [FIRST, SECOND]);
+        assert!(!data.switch_workspace(FIRST) && data.switch_workspace(SECOND));
+        assert_eq!((data.id(), ids(&data).len()), (SECOND, 2));
+        assert!(data.conversation(chat).is_none());
+        assert_eq!(data.access(), Access::Guest);
+        assert!(data.switch_workspace(FIRST));
+        let draft = data.draft(DraftPlace::Chat(chat));
+        assert_eq!(draft.map(|it| &*it.text), Some("Setengah jadi"));
+    }
+
+    #[test]
+    fn no_id_means_something_in_two_workspaces() {
+        let mut data = mock::workspace();
+        let chats: Vec<_> = data.conversations().iter().map(|it| it.id).collect();
+        let tasks: Vec<_> = data.tasks().map(|it| it.id).collect();
+        let members: Vec<_> = data.members().iter().map(|it| it.id).collect();
+        let projects: Vec<_> = data.projects().iter().map(|it| it.id).collect();
+        data.switch_workspace(SECOND);
+        assert!(data.tasks().count() > 0 && data.members().len() > 1);
+        assert!(chats.iter().all(|id| data.conversation(*id).is_none()));
+        assert!(tasks.iter().all(|id| data.task(*id).is_none()));
+        assert!(members.iter().all(|id| data.member(*id).is_none()));
+        assert!(projects.iter().all(|id| data.project(*id).is_none()));
+    }
+
+    #[test]
+    fn a_new_workspace_has_what_it_needs_to_begin() {
+        let mut data = mock::workspace();
+        let id = data.create_workspace(&draft()).expect("complete");
+        assert_eq!((data.id(), &**data.name()), (id, "Toko Senja"));
+        assert_eq!(data.access(), Access::Owner);
+        assert_eq!(data.workspaces().len(), 3);
+        assert_eq!(data.invites().count(), 1);
+        let chat = data.first_conversation().expect("a channel");
+        let project = data.projects()[0].id;
+        assert_eq!(data.channel_project(chat), Some(project));
+        assert!(data.post(chat, "Halo").is_some());
+        let task = TaskDraft {
+            title: "Cat dinding".into(),
+            ..TaskDraft::blank(project, data.me())
+        };
+        let task = data.create_task(&task).expect("a title");
+        assert_eq!(data.task(task).map(|it| &*it.key), Some("PT-1"));
+        assert!(
+            data.floor()
+                .desks
+                .iter()
+                .any(|it| it.owner == Some(data.me()))
+        );
+        let other = data.create_channel(&crate::ChannelDraft {
+            name: "kedua".into(),
+            ..Default::default()
+        });
+        assert!(other.is_ok());
+        assert!(data.switch_workspace(FIRST) && data.conversation(chat).is_none());
+    }
+
+    #[test]
+    fn an_incomplete_workspace_is_not_made() {
+        type Case = (fn(&mut WorkspaceDraft, &str), WorkspaceProblem);
+        let mut data = mock::workspace();
+        let me = data.member(data.me()).expect("me").contact.email.clone();
+        let cases: [Case; 5] = [
+            (
+                |it, _| it.name = " ".into(),
+                WorkspaceProblem::Name(NameProblem::Missing),
+            ),
+            (
+                |it, _| it.emails = "rina".into(),
+                WorkspaceProblem::Emails(InviteProblem::Wrong("rina".into())),
+            ),
+            (
+                |it, me| it.emails = me.into(),
+                WorkspaceProblem::Emails(InviteProblem::Member(me.to_lowercase())),
+            ),
+            (
+                |it, _| it.channel = "?".into(),
+                WorkspaceProblem::Channel(NameProblem::Missing),
+            ),
+            (
+                |it, _| it.project = String::new(),
+                WorkspaceProblem::Project(NameProblem::Missing),
+            ),
+        ];
+        for (change, problem) in cases {
+            let mut draft = draft();
+            change(&mut draft, &me);
+            assert_eq!(data.create_workspace(&draft), Err(problem));
+        }
+        assert_eq!((data.id(), data.workspaces().len()), (FIRST, 2));
+        let alone = WorkspaceDraft {
+            emails: "  ".into(),
+            ..draft()
+        };
+        assert!(data.create_workspace(&alone).is_ok());
+    }
+
+    #[test]
+    fn signing_out_keeps_everything() {
+        let mut data = mock::workspace();
+        assert!(data.is_signed_in());
+        assert!(data.sign_out() && !data.sign_out());
+        assert!(!data.sign_in("bima") && !data.is_signed_in());
+        assert!(data.sign_in(" Bima@Contoh.id "));
+        assert_eq!(&**data.account_email(), "bima@contoh.id");
+        data.switch_workspace(SECOND);
+        assert_eq!(&**data.account_email(), "bima@contoh.id");
+        assert!(data.tasks().count() > 0);
+    }
+
+    #[test]
+    fn a_key_begins_with_the_name_of_the_project() {
+        for (name, prefix) in [
+            ("Pembukaan toko", "PT"),
+            ("Gudang", "GUD"),
+            ("Satu dua tiga empat", "SDT"),
+            ("?", "PX"),
+            ("2026 Rencana", "REN"),
+            ("Audit 2026", "A2"),
+            ("Énergi", "NER"),
+            ("X", "XX"),
+        ] {
+            assert_eq!(prefix_of(name), prefix);
+        }
+    }
+}

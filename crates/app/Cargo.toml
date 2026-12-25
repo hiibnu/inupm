@@ -1,0 +1,31 @@
+[package]
+name = "inupm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+inupm-channels.workspace = true
+inupm-chat.workspace = true
+inupm-docs.workspace = true
+inupm-domain.workspace = true
+inupm-files.workspace = true
+inupm-inbox.workspace = true
+inupm-office.workspace = true
+inupm-search.workspace = true
+inupm-settings.workspace = true
+inupm-tasks.workspace = true
+inupm-ui.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[features]
+driver = ["gpui-kit/driver"]
+# Runs a scripted performance test instead of waiting for input.
+perf = []
+
+[lints]
+workspace = true

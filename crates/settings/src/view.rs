@@ -1,0 +1,603 @@
+use std::sync::Arc;
+
+use gpui_kit::{
+    AnyElement, AnyView, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
+    WeakEntity, Window,
+    assets::IconName as AppIcon,
+    base::input::InputEvent,
+    canvas,
+    component::{
+        ActiveTheme, Icon, Sizable, WindowExt,
+        color_picker::{ColorPickerEvent, ColorPickerState},
+        h_flex,
+        input::InputState,
+        scroll::ScrollableElement,
+        tooltip::Tooltip,
+        v_flex,
+    },
+    div,
+    prelude::FluentBuilder,
+    rems,
+};
+use inupm_domain::{Contact, Member, Permission, Workspace};
+use inupm_ui::{Preferences, Scheme, TypeScale, color, text, to_hex};
+
+use crate::{
+    ShortcutGroup,
+    appearance::{self, Pickers},
+    notifications,
+    profile::{self, Fields},
+    shortcuts,
+    status::{self, Span},
+    system::{self, Restored},
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    #[default]
+    Profile,
+    Status,
+    Appearance,
+    Notifications,
+    Teams,
+    Tags,
+    Emoji,
+    System,
+    Shortcuts,
+}
+
+impl Section {
+    pub const ALL: [Self; 9] = [
+        Self::Profile,
+        Self::Status,
+        Self::Appearance,
+        Self::Notifications,
+        Self::Teams,
+        Self::Tags,
+        Self::Emoji,
+        Self::System,
+        Self::Shortcuts,
+    ];
+
+    /// Those that the current member has any use for.
+    pub fn offered(data: &Workspace) -> impl Iterator<Item = Self> + use<> {
+        let has_tags = data.may(Permission::SetUpProjects);
+        let all = Self::ALL.into_iter();
+        all.filter(move |section| has_tags || *section != Self::Tags)
+    }
+
+    /// Names it in the saved session and in the locale files.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Profile => "profile",
+            Self::Status => "status",
+            Self::Appearance => "appearance",
+            Self::Notifications => "notifications",
+            Self::Teams => "teams",
+            Self::Tags => "tags",
+            Self::Emoji => "emoji",
+            Self::System => "system",
+            Self::Shortcuts => "shortcuts",
+        }
+    }
+
+    pub fn title(self) -> SharedString {
+        text(&format!("settings.page_{}", self.code()))
+    }
+
+    fn hint(self) -> SharedString {
+        text(&format!("settings.page_{}_hint", self.code()))
+    }
+
+    fn icon(self) -> AppIcon {
+        match self {
+            Self::Profile => AppIcon::UserRound,
+            Self::Status => AppIcon::Clock,
+            Self::Appearance => AppIcon::Palette,
+            Self::Notifications => AppIcon::Bell,
+            Self::Teams => AppIcon::UsersRound,
+            Self::Tags => AppIcon::Tag,
+            Self::Emoji => AppIcon::FaceSlightlySmiling,
+            Self::System => AppIcon::SlidersHorizontal,
+            Self::Shortcuts => AppIcon::Keyboard,
+        }
+    }
+}
+
+/// What the page tells about the application itself.
+#[derive(Clone, Copy)]
+pub struct About {
+    pub version: &'static str,
+    pub shortcuts: &'static [ShortcutGroup],
+}
+
+/// Lists that belong to other parts of the application, which know what their
+/// entries look like.
+pub struct Managers {
+    pub tags: AnyView,
+    pub teams: AnyView,
+    pub emoji: AnyView,
+    pub data: AnyView,
+}
+
+/// What the page has room for, in rem because the text size changes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Fit {
+    #[default]
+    Full,
+    /// Sections are icons.
+    Narrow,
+    /// Cards also stand in two columns.
+    Tight,
+}
+
+impl Fit {
+    fn of(width: Pixels, window: &Window) -> Self {
+        let width = width / window.rem_size();
+        if width >= 46. {
+            Self::Full
+        } else if width >= 39. {
+            Self::Narrow
+        } else {
+            Self::Tight
+        }
+    }
+}
+
+/// What the page asks the shell to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingsEvent {
+    /// Ask when the status ends, near this point.
+    PickStatusEnd(Point<Pixels>),
+}
+
+pub struct SettingsView {
+    pub(crate) workspace: Entity<Workspace>,
+    about: About,
+    section: Section,
+    fields: Fields,
+    status: Entity<InputState>,
+    span: Span,
+    /// The word that is about to count as a mention.
+    pub(crate) keyword: Entity<InputState>,
+    pickers: Pickers,
+    managers: Managers,
+    fit: Fit,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
+
+impl Focusable for SettingsView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl SettingsView {
+    pub fn new(
+        workspace: Entity<Workspace>,
+        about: About,
+        managers: Managers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let me = {
+            let data = workspace.read(cx);
+            data.member(data.me()).cloned()
+        };
+        let known = |part: fn(&Member) -> &Arc<str>| {
+            me.as_ref()
+                .map_or_default(|me| SharedString::from(part(me)))
+        };
+        let mut field =
+            |value: SharedString| cx.new(|cx| InputState::new(window, cx).default_value(value));
+        let fields = Fields {
+            name: field(known(|me| &me.name)),
+            role: field(known(|me| &me.role)),
+            team: field(known(|me| &me.contact.team)),
+            phone: field(known(|me| &me.contact.phone)),
+            email: field(known(|me| &me.contact.email)),
+        };
+        let status = field(SharedString::default());
+        let keyword = field(SharedString::default());
+        let custom = Preferences::get(cx).custom;
+        let mut picker =
+            |seed| cx.new(|cx| ColorPickerState::new(window, cx).default_value(color(seed)));
+        let pickers = Pickers {
+            accent: picker(custom.accent),
+            frame: picker(custom.frame),
+        };
+        let subscriptions = vec![
+            cx.observe(&workspace, |_, _, cx| cx.notify()),
+            cx.observe_global_in::<Preferences>(window, Self::follow_preferences),
+            cx.subscribe_in(&fields.name, window, Self::edit_name),
+            cx.subscribe(&fields.role, |this, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let role = input.read(cx).value();
+                    this.edit_profile(cx, |workspace| workspace.set_my_role(&role));
+                }
+            }),
+            follow_contact(&fields.team, |contact, team| contact.team = team, cx),
+            follow_contact(&fields.phone, |contact, phone| contact.phone = phone, cx),
+            follow_contact(&fields.email, |contact, email| contact.email = email, cx),
+            cx.subscribe_in(&keyword, window, |this, _, event, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.add_keyword(window, cx),
+                _ => {}
+            }),
+            cx.subscribe_in(&status, window, |this, _, event, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.set_status(window, cx),
+                _ => {}
+            }),
+            cx.subscribe_in(&pickers.accent, window, |_, picker, event, window, cx| {
+                pick(picker, event, window, cx, |preferences, seed| {
+                    preferences.custom.accent = seed;
+                });
+            }),
+            cx.subscribe_in(&pickers.frame, window, |_, picker, event, window, cx| {
+                pick(picker, event, window, cx, |preferences, seed| {
+                    preferences.custom.frame = seed;
+                });
+            }),
+        ];
+        let mut view = Self {
+            workspace,
+            about,
+            section: Section::default(),
+            fields,
+            status,
+            span: Span::default(),
+            keyword,
+            pickers,
+            managers,
+            fit: Fit::default(),
+            scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            _subscriptions: subscriptions,
+        };
+        view.refresh_text(window, cx);
+        view
+    }
+
+    pub fn section(&self) -> Section {
+        self.section
+    }
+
+    pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        if section != self.section {
+            self.section = section;
+            self.scroll.set_offset(gpui_kit::Point::default());
+            cx.notify();
+        }
+    }
+
+    fn refresh_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.status.update(cx, |input, cx| {
+            input.set_placeholder(text("settings.status_placeholder"), window, cx);
+        });
+        self.keyword.update(cx, |input, cx| {
+            input.set_placeholder(text("settings.keyword_placeholder"), window, cx);
+        });
+    }
+
+    fn follow_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_text(window, cx);
+        // Undoing would now also take back what was chosen since.
+        if *Preferences::get(cx) != Preferences::default() {
+            window.remove_notification::<Restored>(cx);
+        }
+        let custom = Preferences::get(cx).custom;
+        for (picker, seed) in [
+            (&self.pickers.accent, custom.accent),
+            (&self.pickers.frame, custom.frame),
+        ] {
+            // Setting the colour again would disturb the slider being dragged.
+            if picker.read(cx).value().map(to_hex) != Some(seed) {
+                picker.update(cx, |picker, cx| {
+                    picker.set_value(color(seed), window, cx);
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_name(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = input.read(cx).value();
+        match event {
+            InputEvent::Change => self.edit_profile(cx, |workspace| {
+                workspace.set_my_name(&name);
+            }),
+            InputEvent::Blur => self.restore_name(window, cx),
+            _ => {}
+        }
+    }
+
+    /// Nobody goes without a name, so an emptied field gets the last one back.
+    /// The shell calls this when the page opens again, because a field that
+    /// leaves together with the page is not told.
+    pub fn restore_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = &self.fields.name;
+        if !field.read(cx).value().trim().is_empty() {
+            return;
+        }
+        let data = self.workspace.read(cx);
+        let name = data
+            .member(data.me())
+            .map(|me| SharedString::from(&me.name));
+        if let Some(name) = name {
+            field.update(cx, |field, cx| field.set_value(name, window, cx));
+            cx.notify();
+        }
+    }
+
+    fn edit_profile(&self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Workspace)) {
+        self.workspace.update(cx, |workspace, cx| {
+            edit(workspace);
+            cx.notify();
+        });
+    }
+
+    pub fn set_span(&mut self, span: Span, cx: &mut Context<Self>) {
+        self.span = span;
+        cx.notify();
+    }
+
+    pub(crate) fn suggest_status(
+        &mut self,
+        words: SharedString,
+        span: Span,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.span = span;
+        self.status
+            .update(cx, |input, cx| input.set_value(words, window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn set_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.status.read(cx).value();
+        if words.trim().is_empty() {
+            return;
+        }
+        if let Span::Until(until) = self.span
+            && until <= self.workspace.read(cx).now()
+        {
+            // It was chosen for an earlier status, which is over.
+            self.span = Span::default();
+        }
+        let span = self.span;
+        self.edit_profile(cx, |workspace| {
+            let until = span.end(workspace.now());
+            workspace.set_my_status(&words, until);
+        });
+        self.empty_status(window, cx);
+    }
+
+    pub(crate) fn clear_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_profile(cx, |workspace| workspace.set_my_status("", None));
+        self.empty_status(window, cx);
+    }
+
+    /// The button that was pressed goes away or empties, so the field takes the
+    /// keyboard.
+    fn empty_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.status.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn render_nav(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let is_full = self.fit == Fit::Full;
+        let sections = Section::offered(self.workspace.read(cx));
+        v_flex()
+            .id("settings-nav")
+            .role(Role::TabList)
+            .flex_none()
+            .w(rems(if is_full { 14.5 } else { 4.5 }))
+            .h_full()
+            .px_3()
+            .pt_6()
+            .gap(rems(0.1875))
+            .border_r_1()
+            .border_color(theme.border)
+            .children(is_full.then(|| {
+                div()
+                    .px_3()
+                    .pb_4()
+                    .type_heading()
+                    .child(text("nav.settings"))
+            }))
+            .children(sections.map(|section| {
+                let is_shown = section == self.section;
+                h_flex()
+                    .id(SharedString::from(format!("settings-{}", section.code())))
+                    .test_support()
+                    .role(Role::Tab)
+                    .aria_label(section.title())
+                    .aria_selected(is_shown)
+                    .focusable()
+                    .tab_index(0)
+                    .h(rems(2.625))
+                    .px_3()
+                    .gap_3()
+                    .rounded(rems(0.75))
+                    .border_1()
+                    .border_color(theme.transparent)
+                    .focus_visible(|style| style.border_color(theme.ring))
+                    .type_row()
+                    .map(|row| {
+                        if is_shown {
+                            row.bg(theme.muted).font_weight(FontWeight::SEMIBOLD)
+                        } else {
+                            row.text_color(theme.muted_foreground)
+                                .hover(|style| style.bg(theme.muted))
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(section, cx)))
+                    .child(Icon::new(section.icon()).small())
+                    .map(|row| {
+                        if is_full {
+                            row.child(div().min_w_0().truncate().child(section.title()))
+                        } else {
+                            row.justify_center().tooltip(move |window, cx| {
+                                Tooltip::new(section.title()).build(window, cx)
+                            })
+                        }
+                    })
+            }))
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match self.section {
+            Section::Profile => profile::render(&self.workspace, &self.fields, cx),
+            Section::Status => status::render(&self.workspace, &self.status, self.span, cx),
+            Section::Appearance => {
+                let columns = if self.fit == Fit::Tight { 2 } else { 3 };
+                appearance::render(&self.pickers, columns, cx).into_any_element()
+            }
+            Section::Notifications => {
+                notifications::render(&self.workspace, &self.keyword, cx).into_any_element()
+            }
+            Section::Teams => manager(&self.managers.teams),
+            Section::Tags => manager(&self.managers.tags),
+            Section::Emoji => manager(&self.managers.emoji),
+            Section::System => {
+                let data = self.managers.data.clone();
+                system::render(self.about, data, &self.workspace, cx).into_any_element()
+            }
+            Section::Shortcuts => shortcuts::render(self.about.shortcuts, cx).into_any_element(),
+        };
+        h_flex()
+            .id("settings-page")
+            .key_context("Settings")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .items_start()
+            .child(self.render_nav(cx))
+            .child(watch_width(cx.entity().downgrade()))
+            // The kit scrolls to what Tab reaches only next to its scrollbar.
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .vertical_scrollbar(&self.scroll)
+                    .child(
+                        div()
+                            .id(self.section.code())
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .max_w(rems(46.))
+                                    .px_8()
+                                    .pt_6()
+                                    .pb_12()
+                                    .gap_8()
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(div().type_title().child(self.section.title()))
+                                            .child(
+                                                div()
+                                                    .type_message()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(self.section.hint()),
+                                            ),
+                                    )
+                                    .child(content),
+                            ),
+                    ),
+            )
+    }
+}
+
+/// Keeps one way to reach the current member up to date with its field.
+fn follow_contact(
+    field: &Entity<InputState>,
+    set: fn(&mut Contact, Arc<str>),
+    cx: &mut Context<SettingsView>,
+) -> Subscription {
+    cx.subscribe(field, move |this, input, event, cx| {
+        if matches!(event, InputEvent::Change) {
+            let value = input.read(cx).value();
+            this.edit_profile(cx, |workspace| {
+                workspace.set_my_contact(|contact| set(contact, value.trim().into()));
+            });
+        }
+    })
+}
+
+fn manager(view: &AnyView) -> AnyElement {
+    // The rows have a margin of their own.
+    div().mx(rems(-0.75)).child(view.clone()).into_any_element()
+}
+
+/// Adapts the page when it gets wider or narrower. The width is known only
+/// while drawing, so the change waits for the next frame.
+fn watch_width(view: WeakEntity<SettingsView>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let fit = Fit::of(bounds.size.width, window);
+            // An error means the view is gone.
+            let is_new = view
+                .read_with(cx, |view, _| view.fit != fit)
+                .unwrap_or(false);
+            if is_new {
+                window.on_next_frame(move |_, cx| {
+                    _ = view.update(cx, |view, cx| {
+                        view.fit = fit;
+                        cx.notify();
+                    });
+                });
+            }
+        },
+        |_, (), _, _| (),
+    )
+    .absolute()
+    .size_full()
+}
+
+fn pick(
+    picker: &Entity<ColorPickerState>,
+    event: &ColorPickerEvent,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+    set: impl FnOnce(&mut Preferences, u32),
+) {
+    let ColorPickerEvent::Change(Some(chosen)) = event else {
+        return;
+    };
+    let chosen: Hsla = *chosen;
+    // A scheme has no see-through colours, and the kit cannot hide the slider.
+    if chosen.a < 1. {
+        let solid = Hsla { a: 1., ..chosen };
+        picker.update(cx, |picker, cx| picker.set_value(solid, window, cx));
+    }
+    Preferences::change(cx, |preferences| {
+        preferences.scheme = Scheme::Custom;
+        set(preferences, to_hex(chosen));
+    });
+}

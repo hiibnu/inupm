@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+gpui-kit = "=1.1.0"
+rust-i18n = "4.2"
+inupm-channels = { path = "crates/channels" }
+inupm-chat = { path = "crates/chat" }
+inupm-docs = { path = "crates/docs" }
+inupm-domain = { path = "crates/domain" }
+inupm-files = { path = "crates/files" }
+inupm-inbox = { path = "crates/inbox" }
+inupm-office = { path = "crates/office" }
+inupm-search = { path = "crates/search" }
+inupm-settings = { path = "crates/settings" }
+inupm-tasks = { path = "crates/tasks" }
+inupm-ui = { path = "crates/ui" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+doc_markdown = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
