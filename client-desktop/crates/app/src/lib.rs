@@ -101,19 +101,37 @@ pub fn run() {
             #[cfg(not(feature = "perf"))]
             let_colleagues_answer(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
-            start(store::folder().as_deref(), cx).detach_and_log_err(cx);
+            launch(store::folder().as_deref(), cx).detach_and_log_err(cx);
             cx.activate(true);
         });
 }
 
-/// Opens the main window with everything as it was left in a folder. Without a
-/// folder it shows the sample, and nothing is kept.
+/// Opens the main window as the application does: a folder without anything in
+/// it means that nobody signed in yet, and one that cannot be read does not say
+/// who did.
+pub fn launch(
+    folder: Option<&Path>,
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    let mut left = folder.map(|folder| store::open(folder, cx));
+    if let Some(left) = &mut left {
+        left.workspace.get_or_insert_with(mock::first_start);
+    }
+    show(left.unwrap_or_default(), cx)
+}
+
+/// Opens the main window with everything as it was left in a folder. Without
+/// anything there it shows the sample to the one it belongs to, and without a
+/// folder nothing is kept.
 pub fn start(
     folder: Option<&Path>,
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let left = folder.map(|folder| store::open(folder, cx));
-    let left = left.unwrap_or_default();
+    show(left.unwrap_or_default(), cx)
+}
+
+fn show(left: store::Left, cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let session = Session::decode(&left.session);
     let options = window_options(&session, cx);
     gpui_kit::open_window(options, cx, move |window, cx| {

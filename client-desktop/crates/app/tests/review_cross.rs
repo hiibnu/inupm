@@ -8,7 +8,7 @@ use std::time::Duration;
 use common::TestApp;
 use gpui_kit::TestAppContext;
 use inupm::{Shell, let_colleagues_answer};
-use inupm_domain::{CallState, Connection, ConversationId, MemberId, TalkPlace, Workspace};
+use inupm_domain::{CallState, Connection, ConversationId, MemberId, TalkPlace, Workspace, mock};
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -65,7 +65,7 @@ async fn nobody_types_for_ever_after_signing_out(cx: &mut TestAppContext) {
     let place = TalkPlace::Chat(rani);
     assert_eq!(app.data(|data| data.typing_in(place)), Some(RANI));
     app.act(Shell::sign_out);
-    app.change(|data| data.sign_in("bima@contoh.example"));
+    app.change(|data| mock::sign_in(data, mock::ACCOUNT));
     app.wait(10_000);
     assert_eq!(app.data(|data| data.typing_in(place)), None);
 }

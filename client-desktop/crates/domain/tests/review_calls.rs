@@ -333,7 +333,7 @@ fn a_call_that_rings_does_not_outlive_the_workspace_on_screen() {
 
     let id = data.ring_by(RANI).expect("she calls again");
     data.sign_out();
-    assert!(data.sign_in("ibnu@contoh.example"));
+    assert!(mock::sign_in(&mut data, mock::ACCOUNT));
     assert!(data.call(id).is_some_and(Call::is_over));
 }
 

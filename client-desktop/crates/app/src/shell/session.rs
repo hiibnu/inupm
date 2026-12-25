@@ -83,6 +83,21 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn workspace(&self) -> Option<WorkspaceId> {
+        self.workspace
+    }
+
+    /// Where someone was, without anything that they typed or chose there. It
+    /// waits while others may sign in.
+    #[must_use]
+    pub fn place_alone(&self) -> Self {
+        Self {
+            workspace: self.workspace,
+            place: self.place,
+            ..Self::default()
+        }
+    }
+
     /// Reads what [`Self::encode`] wrote, and leaves out what makes no sense.
     pub fn decode(source: &str) -> Self {
         let mut found = Self::default();
@@ -393,6 +408,14 @@ pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
 impl Shell {
     /// What is on screen, also in the windows that were opened from here.
     pub(super) fn session(&self, window: &Window, cx: &mut Context<Self>) -> Session {
+        // While nobody is in, whoever left is the one who comes back.
+        if let Some(left) = self.left_session(cx) {
+            return Session {
+                window: Some(window.window_bounds()),
+                display: display_of(window, cx),
+                ..left.clone()
+            };
+        }
         let apart = windows::all_apart(cx);
         Session {
             window: Some(window.window_bounds()),
@@ -431,6 +454,7 @@ impl Shell {
     pub fn take_up(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.workspace.read(cx);
         if !data.is_signed_in() {
+            self.keep_left(session.place_alone());
             self.show_sign_in(window, cx);
             return;
         }

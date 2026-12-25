@@ -6,12 +6,11 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     Access, AuditKind, Conversation, ConversationKind, Floor, InviteDraft, InviteLink,
-    InviteProblem, Member, MemberId, NameProblem, Project, ProjectId, WorkClock, Workspace,
-    WorkspaceId, channel_name,
+    InviteProblem, Member, MemberId, NameProblem, Project, ProjectId, Verified, WorkClock,
+    Workspace, WorkspaceId, channel_name,
     chat_changes::ChatLog,
     colleagues::Company,
     delivery::Connection,
-    invites::is_email,
     ledger::Ledger,
     projects::{self, prefix_of},
     quiet::Quiet,
@@ -56,6 +55,8 @@ pub struct WorkspaceDraft {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceProblem {
+    /// Whoever makes it has no name yet.
+    Founder(NameProblem),
     Name(NameProblem),
     Emails(InviteProblem),
     Channel(NameProblem),
@@ -157,6 +158,9 @@ impl Workspace {
             recent_searches: Vec::new(),
             robots: Robots::default(),
             parked: Vec::new(),
+            owner: "".into(),
+            origin: None,
+            opened: 0,
             account: Account {
                 email: "".into(),
                 is_signed_in: true,
@@ -168,7 +172,7 @@ impl Workspace {
         self.id
     }
 
-    fn info(&self, is_open: bool) -> WorkspaceInfo {
+    pub(crate) fn info(&self, is_open: bool) -> WorkspaceInfo {
         let chats = self.joined_conversations();
         WorkspaceInfo {
             id: self.id,
@@ -182,10 +186,11 @@ impl Workspace {
         }
     }
 
-    /// Every workspace of the current member, the oldest first.
+    /// Every workspace of the account that is in, the oldest first. What others
+    /// on this computer have stays out of it.
     pub fn workspaces(&self) -> Vec<WorkspaceInfo> {
-        let parked = self.parked.iter().map(|other| other.info(false));
-        let mut all: Vec<_> = parked.chain([self.info(true)]).collect();
+        let own = self.owned_by(&self.account.email);
+        let mut all: Vec<_> = own.map(|it| it.info(it.id == self.id)).collect();
         all.sort_by_key(|it| it.id);
         all
     }
@@ -194,7 +199,11 @@ impl Workspace {
     /// into this one means anything afterwards. A call ends, because nobody
     /// could hang up any more.
     pub fn switch_workspace(&mut self, id: WorkspaceId) -> bool {
-        let Some(ix) = self.parked.iter().position(|other| other.id == id) else {
+        let is_own = self
+            .owned_by(&self.account.email)
+            .any(|other| other.id == id);
+        let ix = self.parked.iter().position(|other| other.id == id);
+        let Some(ix) = ix.filter(|_| is_own) else {
             return false;
         };
         let next = self.parked.remove(ix);
@@ -202,10 +211,11 @@ impl Workspace {
         true
     }
 
-    fn open(&mut self, mut next: Self) {
+    pub(crate) fn open(&mut self, mut next: Self) {
         self.hang_up();
         self.has_lost_call = false;
         self.company.forget_moment();
+        next.opened = self.next_opening();
         next.clock = self.clock;
         next.account = self.account.clone();
         // It is that of the computer.
@@ -221,17 +231,38 @@ impl Workspace {
     /// Checks everything about a new workspace.
     pub fn check_workspace(&self, draft: &WorkspaceDraft) -> Result<(), WorkspaceProblem> {
         draft.check_name()?;
-        self.check_first_invites(draft)?;
+        self.check_first_invites(draft, None)?;
         draft.check_places()
     }
 
-    /// Checks whom someone wants to ask into a new workspace, if anyone.
-    pub fn check_first_invites(&self, draft: &WorkspaceDraft) -> Result<(), WorkspaceProblem> {
+    /// Checks whom someone wants to ask into a new workspace, if anyone. `who`
+    /// makes it, or else the current member does.
+    pub fn check_first_invites(
+        &self,
+        draft: &WorkspaceDraft,
+        who: Option<&Verified>,
+    ) -> Result<(), WorkspaceProblem> {
+        match who {
+            Some(who) => self.check_invites_of(self.person_or_nobody(who), who.email(), draft),
+            None => match self.member(self.me) {
+                Some(me) => self.check_invites_of(me.clone(), &self.owner, draft),
+                None => Ok(()),
+            },
+        }
+    }
+
+    fn check_invites_of(
+        &self,
+        founder: Member,
+        owner: &Arc<str>,
+        draft: &WorkspaceDraft,
+    ) -> Result<(), WorkspaceProblem> {
         if draft.emails.trim().is_empty() {
             return Ok(());
         }
         let mut blank = Self::empty(WorkspaceId(0), "", MemberId(1), self.clock);
-        blank.members.extend(self.founder(MemberId(1)));
+        blank.owner = owner.clone();
+        blank.members.push(founder.founding(MemberId(1)));
         blank.index_members();
         let invites = InviteDraft {
             emails: draft.emails.clone(),
@@ -243,30 +274,34 @@ impl Workspace {
         Ok(())
     }
 
-    /// The current member as the owner of another workspace.
-    fn founder(&self, id: MemberId) -> Option<Member> {
-        let me = self.member(self.me)?.clone();
-        Some(Member {
-            id,
-            access: Access::Owner,
-            quiet_until: None,
-            status: None,
-            ..me
-        })
-    }
-
     /// Makes a workspace with its first channel and project, and opens it.
     pub fn create_workspace(
         &mut self,
         draft: &WorkspaceDraft,
     ) -> Result<WorkspaceId, WorkspaceProblem> {
-        self.check_workspace(draft)?;
+        let founder = self.member(self.me).cloned();
+        let founder = founder.ok_or(WorkspaceProblem::Founder(NameProblem::Missing))?;
+        let new = self.new_workspace(founder, self.account.email.clone(), draft)?;
+        let id = new.id;
+        self.open(new);
+        Ok(id)
+    }
+
+    /// A workspace with its first channel and project, which nobody opened yet.
+    pub(crate) fn new_workspace(
+        &self,
+        founder: Member,
+        owner: Arc<str>,
+        draft: &WorkspaceDraft,
+    ) -> Result<Self, WorkspaceProblem> {
         let name = draft.check_name()?;
-        let last = self.parked.iter().map(|other| other.id.0);
-        let id = WorkspaceId(last.chain([self.id.0]).max().unwrap_or_default() + 1);
+        self.check_invites_of(founder.clone(), &owner, draft)?;
+        draft.check_places()?;
+        let id = self.next_workspace();
         let me = MemberId(id.first() + 1);
         let mut new = Self::empty(id, &name, me, self.clock);
-        new.members.extend(self.founder(me));
+        new.owner = owner;
+        new.members.push(founder.founding(me));
         new.index_members();
         new.floor = Arc::new(Floor::small(&[me]));
         let project = draft.check_project()?;
@@ -293,8 +328,7 @@ impl Workspace {
             };
             new.invite(&invites).map_err(WorkspaceProblem::Emails)?;
         }
-        self.open(new);
-        Ok(id)
+        Ok(new)
     }
 
     // The account
@@ -314,27 +348,18 @@ impl Workspace {
         self.company.forget_moment();
         std::mem::replace(&mut self.account.is_signed_in, false)
     }
+}
 
-    /// Whether someone could sign in with an address. In this mock everyone
-    /// can.
-    pub fn is_email(text: &str) -> bool {
-        is_email(text.trim())
-    }
-
-    /// Lets someone in after they typed the code. The code itself is no secret
-    /// in this mock, so nobody checks it.
-    pub fn sign_in(&mut self, email: &str) -> bool {
-        let email = email.trim().to_lowercase();
-        if !is_email(&email) {
-            return false;
+impl Member {
+    /// The same person as the owner of a new workspace.
+    fn founding(self, id: MemberId) -> Self {
+        Self {
+            id,
+            access: Access::Owner,
+            quiet_until: None,
+            status: None,
+            ..self
         }
-        self.account = Account {
-            email: email.into(),
-            is_signed_in: true,
-        };
-        // Nothing happened by the clock in the meantime.
-        self.follow_time();
-        true
     }
 }
 
@@ -467,11 +492,11 @@ mod tests {
         let mut data = mock::workspace();
         assert!(data.is_signed_in());
         assert!(data.sign_out() && !data.sign_out());
-        assert!(!data.sign_in("bima") && !data.is_signed_in());
-        assert!(data.sign_in(" Bima@Contoh.id "));
-        assert_eq!(&**data.account_email(), "bima@contoh.id");
+        assert!(!mock::sign_in(&mut data, "bima") && !data.is_signed_in());
+        assert!(mock::sign_in(&mut data, " Bima.Saputra@Arunika.example "));
+        assert_eq!(&**data.account_email(), mock::ACCOUNT);
         data.switch_workspace(SECOND);
-        assert_eq!(&**data.account_email(), "bima@contoh.id");
+        assert_eq!(&**data.account_email(), mock::ACCOUNT);
         assert!(data.tasks().count() > 0);
     }
 

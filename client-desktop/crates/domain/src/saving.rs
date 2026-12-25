@@ -1,4 +1,4 @@
-//! The file that keeps every workspace of a person between two launches, and
+//! The file that keeps every workspace on this computer between two launches, and
 //! what the time in between means. Nothing here touches the disk.
 
 mod pasted;
@@ -24,7 +24,7 @@ pub use pasted::{NeededFiles, is_pasted_name};
 const MAGIC: &[u8; 6] = b"inupm\0";
 /// Goes up only when an older version could not make sense of a file. A new
 /// field does not need that.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// No version will ever get here, so a number from here on is damage.
 const LAST_FORMAT: u32 = 1000;
 
@@ -141,6 +141,7 @@ impl SavedFile {
         }
         let mut body = Reader::new(body, files)?;
         let mut workspace = Workspace::read(&mut body)?;
+        workspace.settle_accounts();
         let is_whole = from.is_done() && body.is_done();
         if !is_whole || seconds > LAST_SECOND || !workspace.repair_and_check() {
             return Err(Damage);
@@ -153,10 +154,11 @@ impl SavedFile {
         })
     }
 
-    /// The names of the workspaces in it, the open one first.
-    pub fn names(&self) -> Vec<Arc<str>> {
-        let all = [&self.workspace].into_iter().chain(&self.workspace.parked);
-        all.map(|it| it.name.clone()).collect()
+    /// The names of the workspaces in it that belong to an account, the open
+    /// one first. What others have there is none of its business.
+    pub fn names(&self, account: &str) -> Vec<Arc<str>> {
+        let own = self.workspace.owned_by(account);
+        own.map(|it| it.name.clone()).collect()
     }
 
     /// Goes on after a break. Returns the workspace and how many messages went
@@ -311,6 +313,7 @@ impl Workspace {
             self.next_section,
             self.next_keep,
             self.robots.next_run,
+            self.opened,
         ];
         self.member(self.me).is_some()
             && !self.conversations.is_empty()

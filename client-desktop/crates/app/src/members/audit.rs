@@ -93,6 +93,14 @@ pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
             &[("email", email), ("role", &access_label(*access))],
         ),
         AuditKind::InviteWithdrawn(email) => say("member.did_withdraw", &[("email", email)]),
+        AuditKind::InviteDeclined(email) => say("member.did_decline", &[("email", email)]),
+        AuditKind::Joined(who, access) => text_with_all(
+            "member.did_join",
+            &[
+                ("who", &person(*who, data)),
+                ("role", &access_label(*access)),
+            ],
+        ),
         AuditKind::Link(true) => say("member.did_link_on", &[]),
         AuditKind::Link(false) => say("member.did_link_off", &[]),
         AuditKind::LinkRenewed => say("member.did_link_new", &[]),

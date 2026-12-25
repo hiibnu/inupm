@@ -24,6 +24,10 @@ pub enum AuditKind {
     Restored(MemberId),
     Invited(Arc<str>, Access),
     InviteWithdrawn(Arc<str>),
+    /// Whoever was asked turned it down. It is on record for whoever sent it.
+    InviteDeclined(Arc<str>),
+    /// Someone accepted an invitation.
+    Joined(MemberId, Access),
     /// Whether the link for new members works from now on.
     Link(bool),
     LinkRenewed,
@@ -60,5 +64,6 @@ stored! {
         Created, Access { who, from, to }, Deactivated(it), Restored(it), Invited(one, two),
         InviteWithdrawn(it), Link(it), LinkRenewed, RuleMade(it), RuleChanged(it),
         RuleSwitched(one, two), RuleDeleted(it), AppAdded(it), AppRemoved(it),
+        InviteDeclined(it), Joined(one, two),
     }
 }

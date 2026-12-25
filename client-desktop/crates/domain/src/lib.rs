@@ -1,6 +1,7 @@
 //! Product data and rules, independent of the UI framework.
 
 mod access;
+mod accounts;
 mod approvals;
 mod apps;
 mod arrange;
@@ -75,6 +76,7 @@ mod workspace;
 mod workspaces;
 
 pub use access::{Access, Permission};
+pub use accounts::{CODE_DIGITS, Found, Invitation, Profile, SignInCode, SignInProblem, Verified};
 pub use approvals::{
     Answer, Approval, ApprovalDraft, ApprovalKind, ApprovalProblem, ApprovalState, Approver,
     AskedFor,

@@ -357,12 +357,13 @@ impl SettingsView {
         }
     }
 
-    /// Nobody goes without a name, so an emptied field gets the last one back.
+    /// Nobody goes without a name, so a field with none, or with one that is too
+    /// long, gets the last one back.
     /// The shell calls this when the page opens again, because a field that
     /// leaves together with the page is not told.
     pub fn restore_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = &self.fields.name;
-        if !field.read(cx).value().trim().is_empty() {
+        if Member::check_name(&field.read(cx).value()).is_ok() {
             return;
         }
         let data = self.workspace.read(cx);

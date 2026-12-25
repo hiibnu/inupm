@@ -350,7 +350,7 @@ impl Render for TeamForm {
         let typed = self.name.read(cx).value();
         let note = match self.check(cx) {
             Err(NameProblem::Taken) => Some((danger, text("team.name_taken"))),
-            Err(NameProblem::TooLong) => Some((danger, text("channel.name_too_long"))),
+            Err(NameProblem::TooLong) => Some((danger, text("team.name_too_long"))),
             Err(NameProblem::Missing) if self.is_checked => {
                 Some((danger, text("team.name_missing")))
             }

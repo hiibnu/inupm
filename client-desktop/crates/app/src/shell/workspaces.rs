@@ -3,12 +3,14 @@
 
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, SharedString, Styled, Window,
+    IntoElement, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Window,
     component::{
         ActiveTheme, Icon, IconName, Sizable, TitleBar, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
         menu::{DropdownMenu, PopupMenuItem},
+        scroll::ScrollableElement,
         v_flex,
     },
     div,
@@ -18,12 +20,12 @@ use gpui_kit::{
 use inupm_domain::{Access, Permission, Workspace, WorkspaceDraft, WorkspaceId};
 use inupm_ui::{TypeScale, text, text_count, text_with_all};
 
-use super::{Place, Shell, TITLE_BAR, slash::Running, windows};
+use super::{Place, Session, Shell, TITLE_BAR, slash::Running, windows};
 use crate::{
     apps::AppsView,
     automation::RulesView,
     members::{MembersView, Side, access_label, open_invite},
-    welcome::{NewWorkspace, NewWorkspaceEvent, SignIn, SignInEvent, initial},
+    welcome::{Arrival, NewWorkspace, NewWorkspaceEvent, SignIn, SignInEvent, initial},
 };
 
 /// The pages that run the workspace, each built on first visit.
@@ -33,6 +35,9 @@ pub(super) struct Manage {
     pub apps: Option<Entity<AppsView>>,
     pub members: Option<Entity<MembersView>>,
     cover: Option<Cover>,
+    cover_scroll: ScrollHandle,
+    /// Where someone was when they signed out, for each workspace.
+    left: Vec<Session>,
     /// A command of the composer whose form is open.
     pub running: Option<Running>,
 }
@@ -149,8 +154,10 @@ impl Shell {
             change(workspace);
             cx.notify();
         });
+        let left = std::mem::take(&mut self.manage.left);
         // Takes every view, panel, and step of the history with it.
         *self = Self::build(workspace, None, window, cx);
+        self.manage.left = left;
         self.follow_session(window, cx);
         self.focus_main(window, cx);
         self.name_window(window, cx);
@@ -168,9 +175,12 @@ impl Shell {
     // The account
 
     pub fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Before anything closes.
+        let session = self.session(window, cx).place_alone();
         self.replace_workspace(window, cx, |workspace| {
             workspace.sign_out();
         });
+        self.keep_left(session);
         self.show_sign_in(window, cx);
     }
 
@@ -190,28 +200,53 @@ impl Shell {
     }
 
     pub(super) fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let known = SharedString::from(self.workspace.read(cx).account_email());
-        let view = cx.new(|cx| SignIn::new(known, window, cx));
+        let view = cx.new(|cx| SignIn::new(self.workspace.clone(), window, cx));
         cx.subscribe_in(&view, window, |this, _, event, window, cx| {
-            let SignInEvent::Done(email) = event;
-            let email = email.clone();
-            this.manage.cover = None;
-            this.workspace.update(cx, |workspace, cx| {
-                workspace.sign_in(&email);
-                cx.notify();
-            });
-            this.focus_main(window, cx);
-            cx.notify();
+            let SignInEvent::Done(arrival) = event;
+            this.come_in(arrival, window, cx);
         })
         .detach();
         view.focus_handle(cx).focus(window, cx);
         self.manage.cover = Some(Cover::SignIn(view));
+        self.manage.cover_scroll = ScrollHandle::new();
         cx.notify();
+    }
+
+    /// Shows the workspace that someone chose, as they left it.
+    fn come_in(&mut self, arrival: &Arrival, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_workspace(window, cx, |workspace| arrival.arrive(workspace));
+        let data = self.workspace.read(cx);
+        let (id, is_in) = (data.id(), data.is_signed_in());
+        if !is_in {
+            self.show_sign_in(window, cx);
+            return;
+        }
+        let left = &mut self.manage.left;
+        if let Some(ix) = left.iter().position(|it| it.workspace() == Some(id)) {
+            let session = left.swap_remove(ix);
+            self.take_up(&session, window, cx);
+            self.focus_main(window, cx);
+        }
+    }
+
+    /// Keeps where someone was until they are back.
+    pub(super) fn keep_left(&mut self, session: Session) {
+        let left = &mut self.manage.left;
+        left.retain(|it| it.workspace() != session.workspace());
+        left.push(session);
+    }
+
+    /// Where whoever signed out of the open workspace was.
+    pub(super) fn left_session(&self, cx: &App) -> Option<&Session> {
+        let id = self.workspace.read(cx).id();
+        let is_out = matches!(self.manage.cover, Some(Cover::SignIn(_)));
+        let mut left = self.manage.left.iter().filter(|_| is_out);
+        left.find(|it| it.workspace() == Some(id))
     }
 
     /// Asks for what a new workspace needs, in three steps.
     pub fn open_new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| NewWorkspace::new(self.workspace.clone(), window, cx));
+        let view = cx.new(|cx| NewWorkspace::new(self.workspace.clone(), None, window, cx));
         cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
             NewWorkspaceEvent::Cancelled => {
                 this.manage.cover = None;
@@ -223,6 +258,7 @@ impl Shell {
         .detach();
         view.focus_handle(cx).focus(window, cx);
         self.manage.cover = Some(Cover::New(view));
+        self.manage.cover_scroll = ScrollHandle::new();
         cx.notify();
     }
 
@@ -264,15 +300,30 @@ impl Shell {
                         .border_b_0()
                         .bg(cx.theme().transparent),
                 )
+                // The kit scrolls to what Tab reaches only next to its scrollbar.
                 .child(
-                    v_flex()
+                    div()
+                        .relative()
                         .flex_1()
                         .min_h_0()
-                        .items_center()
-                        .justify_center()
-                        .px_6()
-                        .pb(TITLE_BAR)
-                        .child(view),
+                        .vertical_scrollbar(&self.manage.cover_scroll)
+                        .child(
+                            div()
+                                .id("cover-scroll")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.manage.cover_scroll)
+                                .child(
+                                    v_flex()
+                                        .min_h_full()
+                                        .items_center()
+                                        .justify_center()
+                                        .px_6()
+                                        .pt_2()
+                                        .pb(TITLE_BAR)
+                                        .child(view),
+                                ),
+                        ),
                 )
                 .into_any_element(),
         )

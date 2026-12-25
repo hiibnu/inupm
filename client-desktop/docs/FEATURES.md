@@ -147,7 +147,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
-| Accounts, roles, guests and several workspaces | Yes | Yes | Partial | Needed | Four roles that the interface follows, invitations, member management with undo, two sample workspaces, making a new one, and a sign-in screen. Missing: real accounts and email, and sync. |
+| Accounts, roles, guests and several workspaces | Yes | Yes | Partial | Needed | Four roles that the interface follows, invitations, member management with undo, two sample workspaces, making a new one, and one way to sign up and sign in with a code, for several accounts on one computer. Missing: real accounts and email, and sync. |
 
 ## Suggested order
 

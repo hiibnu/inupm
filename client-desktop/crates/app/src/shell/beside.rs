@@ -128,7 +128,8 @@ impl Shell {
     /// Messages count as read once they go off screen. Until then the divider
     /// above the new ones stays.
     pub(super) fn leave_messages(&self, id: ConversationId, cx: &mut Context<Self>) {
-        if self.returning.is_behind {
+        // Behind the screen for signing in nobody saw them.
+        if self.returning.is_behind || !self.workspace.read(cx).is_signed_in() {
             return;
         }
         if self.shows_messages(id, cx) {

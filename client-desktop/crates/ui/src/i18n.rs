@@ -273,7 +273,7 @@ pub fn when_label(at: Moment, now: Moment) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::{collections::BTreeSet, fs, path::Path};
 
     const INDONESIAN: &str = include_str!("../../../locales/id.yml");
     const ENGLISH: &str = include_str!("../../../locales/en.yml");
@@ -324,6 +324,46 @@ mod tests {
         ] {
             assert!(!INDONESIAN.contains(word), "{word}");
         }
+    }
+
+    /// A name without a text would stand on screen as it is in the code.
+    #[test]
+    fn every_text_in_the_code_exists() {
+        let known = keys(INDONESIAN);
+        let groups: BTreeSet<_> = known.iter().filter_map(|it| it.split_once('.')).collect();
+        let groups: BTreeSet<_> = groups.into_iter().map(|(group, _)| group).collect();
+        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..")];
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).expect("a folder") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|it| it != "rs") {
+                    continue;
+                }
+                let source = fs::read_to_string(&path).expect("a source file");
+                for words in source.split('"') {
+                    let Some((group, key)) = words.split_once('.') else {
+                        continue;
+                    };
+                    let is_name = |it: char| it.is_ascii_lowercase() || it == '_';
+                    // The file of the workspace is called `workspace.inupm`.
+                    if key.is_empty()
+                        || key == "inupm"
+                        || !key.chars().all(is_name)
+                        || !groups.contains(group)
+                    {
+                        continue;
+                    }
+                    assert!(known.contains(words), "{words} in {}", path.display());
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 1_000, "{seen}");
     }
 
     #[test]

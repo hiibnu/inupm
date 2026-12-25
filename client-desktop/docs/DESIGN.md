@@ -224,7 +224,7 @@ Below 1240 the right panel covers the work card. Below 1080 the sidebar collapse
 
 **Rule form.** One sentence, word by word: a quiet label on the left (Di, Ketika, Kalau, Maka) and its choices on the right. No arrows, boxes, or graph.
 
-**Covers.** Signing in and making a workspace take the whole window: one card on the frame, one filled button, and a way back on the left. Three short bars and words tell the step.
+**Covers.** Signing in and making a workspace take the whole window: one card on the frame, one filled button, and a way back on the left. Three short bars and words tell the step. Where the step is a choice, the rows are the way on: the selected one has the usual soft fill, and there is no filled button. What belongs only to the demo stands below the card in meta text, never in it. When the window is too low, the whole cover scrolls.
 
 **Commands.** The list above the composer is the one of `@`, with a tile, the command, and what it does.
 

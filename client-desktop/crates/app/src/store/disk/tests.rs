@@ -230,7 +230,7 @@ fn an_export_carries_what_was_pasted() {
     let mut disk = Disk::open(&there.0);
     let bytes = fs::read(export_file).expect("the export");
     let file = SavedFile::read(&bytes, &files_in(&there.0)).expect("an export");
-    assert_eq!(file.names().len(), 2);
+    assert_eq!(file.names(mock::ACCOUNT).len(), 2);
     disk.take_files(&file).expect("the files");
     let (data, _) = file.resume(UNIX_EPOCH);
     assert_eq!(last_words(&data), "satu");

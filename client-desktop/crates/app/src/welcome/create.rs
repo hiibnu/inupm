@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{NameProblem, Workspace, WorkspaceDraft, WorkspaceProblem};
+use inupm_domain::{NameProblem, Verified, Workspace, WorkspaceDraft, WorkspaceProblem};
 use inupm_ui::{TypeScale, text, text_with_all};
 
 use super::{card, complaint, heading, ways};
@@ -49,6 +49,8 @@ impl Step {
 
 pub struct NewWorkspace {
     workspace: Entity<Workspace>,
+    /// Who makes it, unless that is the current member.
+    who: Option<Verified>,
     step: Step,
     name: Entity<InputState>,
     emails: Entity<TextareaState>,
@@ -72,7 +74,12 @@ impl Focusable for NewWorkspace {
 }
 
 impl NewWorkspace {
-    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        workspace: Entity<Workspace>,
+        who: Option<Verified>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut field = |hint: &str, value: SharedString| {
             let hint = text(hint);
             cx.new(|cx| {
@@ -102,6 +109,7 @@ impl NewWorkspace {
         });
         Self {
             workspace,
+            who,
             step: Step::Name,
             name,
             emails,
@@ -127,7 +135,7 @@ impl NewWorkspace {
         let checked = match self.step {
             Step::Name => draft.check_name().map(|_| Some(Step::People)),
             Step::People => data
-                .check_first_invites(&draft)
+                .check_first_invites(&draft, self.who.as_ref())
                 .map(|()| Some(Step::Places)),
             Step::Places => draft.check_places().map(|()| None),
         };
@@ -163,6 +171,7 @@ impl NewWorkspace {
 
     fn problem_words(&self) -> Option<SharedString> {
         Some(match self.problem.as_ref()? {
+            WorkspaceProblem::Founder(_) => text("welcome.person_missing"),
             WorkspaceProblem::Name(NameProblem::TooLong) => text("welcome.name_long"),
             WorkspaceProblem::Name(_) => text("welcome.name_missing"),
             WorkspaceProblem::Emails(problem) => invite_problem(problem),
@@ -248,6 +257,12 @@ impl Render for NewWorkspace {
             Step::Places => ["places_title", "places_hint", "create", "back"],
         }
         .map(|key| text(&format!("welcome.{key}")));
+        // On the way in there is a step before the first.
+        let back = if self.who.is_some() {
+            text("welcome.back")
+        } else {
+            back
+        };
         let back = Button::new("step-back")
             .ghost()
             .large()
@@ -270,7 +285,10 @@ impl Render for NewWorkspace {
                     .child(progress(self.step, cx))
                     .child(heading(title, hint, cx))
                     .child(self.render_fields(cx))
-                    .child(ways(Some(back.into_any_element()), next.into_any_element())),
+                    .child(ways(
+                        Some(back.into_any_element()),
+                        Some(next.into_any_element()),
+                    )),
             )
     }
 }

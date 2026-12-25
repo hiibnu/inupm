@@ -1017,7 +1017,7 @@ fn nothing_goes_out_while_nobody_is_signed_in() {
     assert_eq!((sent, data.scheduled.len()), (0, 1));
     // No timer waits for a time that has passed.
     assert_eq!(data.next_send(), None);
-    assert!(data.sign_in("bima@contoh.id"));
+    assert!(mock::sign_in(&mut data, mock::ACCOUNT));
     assert_eq!(data.scheduled.len(), 0);
 }
 
@@ -1045,4 +1045,71 @@ fn many_days_away_do_not_flood_anyone() {
             assert_eq!(count(&after(&late, 60).0), then);
         }
     }
+}
+
+#[test]
+fn a_file_from_before_accounts_belongs_to_the_sample() {
+    let mut data = mock::workspace();
+    data.create_workspace(&WorkspaceDraft {
+        name: "Toko".into(),
+        emails: String::new(),
+        channel: "umum".into(),
+        project: "Satu".into(),
+    })
+    .expect("a workspace");
+    let open = data.id();
+    // Such a file has none of this, and any address could be in.
+    data.owner = "".into();
+    data.opened = 0;
+    data.account.email = "siapa@contoh.example".into();
+    for other in &mut data.parked {
+        (other.owner, other.opened) = ("".into(), 0);
+    }
+    let mut file = file_of(&data);
+    let end = file.len() - 8;
+    file[MAGIC.len()] = 1;
+    let told = sum(&file[..end]).to_le_bytes();
+    file[end..].copy_from_slice(&told);
+
+    let next = SavedFile::read(&file, files()).expect("a file").workspace;
+    assert_eq!((next.id(), next.is_signed_in()), (open, true));
+    assert_eq!(&**next.account_email(), mock::ACCOUNT);
+    assert_eq!(next.workspaces().len(), 3);
+}
+
+#[test]
+fn every_account_comes_back_with_its_own() {
+    let mut data = mock::workspace();
+    let sekar = "sekar@studiokemasan.example";
+    let code = data.request_code(sekar, None, Instant::now());
+    let who = data.check_code(&mut code.expect("a code"), "123456");
+    let who = who.expect("a proof");
+    let invitation = data.found_by(&who).invitations[0].id;
+    let profile = crate::Profile {
+        name: "Sekar".into(),
+        look: data.members[2].look,
+    };
+    data.accept_invitation(&who, invitation, Some(&profile), "umum")
+        .expect("a workspace");
+    let mut next = back(&data);
+    assert_eq!(picture(&next), picture(&data));
+    assert!(next.is_signed_in());
+    assert_eq!(&**next.account_email(), sekar);
+    next.sign_out();
+    let mut next = back(&next);
+    assert!(!next.is_signed_in());
+    assert!(mock::sign_in(&mut next, mock::ACCOUNT));
+    assert_eq!(next.workspaces().len(), 2);
+}
+
+#[test]
+fn a_count_without_room_for_another_is_damage() {
+    let mut data = mock::workspace();
+    data.opened = u64::MAX;
+    let read = SavedFile::read(&file_of(&data), files());
+    assert_eq!(read.err(), Some(FileDamage::Broken));
+    let mut data = mock::workspace();
+    data.parked[0].opened = u64::MAX;
+    let read = SavedFile::read(&file_of(&data), files());
+    assert_eq!(read.err(), Some(FileDamage::Broken));
 }

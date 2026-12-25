@@ -2,7 +2,7 @@
 
 Panduan ini menemani Anda mencoba inupm sendirian untuk pertama kali. Mulailah dari [Memulai](#memulai) dan [Tur 10 menit](#tur-10-menit). Setelah itu, bagian lain boleh dibaca dalam urutan apa pun.
 
-Anda masuk sebagai **Bima Saputra**, Product Manager sekaligus Pemilik ruang kerja **Arunika Logistik**. Semua orang, pesan, dan tugas di dalamnya adalah contoh.
+Sebagian besar panduan ini memakai akun contoh **Bima Saputra**, Product Manager sekaligus Pemilik ruang kerja **Arunika Logistik**. Semua orang, pesan, dan tugas di dalamnya adalah contoh.
 
 Kata yang dicetak **tebal** sama persis dengan yang tertulis di layar. Beberapa tombol hanya berupa ikon. Namanya muncul saat penunjuk diam di atasnya.
 
@@ -37,7 +37,12 @@ Anda perlu macOS dan Rust 1.100 atau lebih baru. Xcode tidak diperlukan. Periksa
    cargo run --release
    ```
 
-3. Tunggu sampai jendela inupm terbuka di kanal **peluncuran-q1**.
+3. Tunggu sampai jendela inupm terbuka dengan layar **Masuk ke inupm**.
+4. Di bawah kartu, klik `bima.saputra@arunika.example`. Itu akun contoh yang sudah terdaftar.
+5. Ketik `123456` sebagai kode. Tidak ada email yang dikirim.
+6. Pilih **Arunika Logistik**. Aplikasi terbuka di kanal **peluncuran-q1**.
+
+Layar masuk hanya muncul pada pembukaan pertama, setelah Anda keluar dari akun, atau kalau data tersimpan tidak bisa dibaca. Kalau Anda sudah punya data dari versi sebelumnya, aplikasi langsung terbuka seperti biasa.
 
 Build pertama perlu beberapa menit. Di Mac M1 Pro waktunya 8 menit 17 detik, diukur dengan dua proses saja dan saat komputer sibuk mengerjakan hal lain. Paket Rust sudah terunduh waktu itu, jadi tambahkan waktu unduh bila komputer Anda belum memilikinya. Berikutnya aplikasi terbuka jauh lebih cepat, selama kodenya tidak berubah.
 
@@ -55,13 +60,15 @@ Pakai folder lain lewat `INUPM_DATA`:
 INUPM_DATA="$HOME/inupm-coba" cargo run --release
 ```
 
-Folder itu dibuat sendiri dan dimulai dengan data contoh. Data di tempat biasa tidak berubah. Pakai perintah yang sama untuk melanjutkan percobaan.
+Folder itu dibuat sendiri dan dimulai dari layar masuk, dengan data contoh. Data di tempat biasa tidak berubah. Pakai perintah yang sama untuk melanjutkan percobaan.
 
 ### Mengulang dari data contoh
 
 1. Tekan Cmd+, lalu pilih **Sistem**.
 2. Gulir ke **Data**, lalu klik **Kembalikan data contoh…**
 3. Klik **Ganti dengan contoh**. Muncul kabar **Data contoh sudah kembali.**
+
+Hanya akun contoh Bima Saputra yang kembali ke awal. Akun lain yang Anda buat tidak berubah. Kalau ada akun lain, tanggal di aplikasi juga tidak mundur, jadi sebagian tugas contoh bisa tampak terlambat.
 
 Data sebelumnya tetap ada sebagai salinan di folder data dan bisa diimpor lagi.
 
@@ -319,8 +326,43 @@ Perintah lain: `/ingatkan`, `/persetujuan`, `/rapat`, `/panggil`, `/bisukan`, `/
 4. Klik **Buat ruang kerja…** kalau ingin mulai dari ruang kerja kosong.
 5. Klik **Keluar dari akun**.
    Layar **Masuk ke inupm** muncul dengan email yang sudah terisi.
-6. Klik **Lanjut**, lalu ketik enam angka apa pun.
-   Anda langsung masuk lagi setelah angka keenam.
+
+### Mendaftar dan masuk
+
+Mendaftar dan masuk memakai alur yang sama, tanpa kata sandi: email, kode enam angka, lalu langkah yang sesuai dengan alamatnya. Di bawah kartu ada satu alamat contoh untuk setiap cara. Mulailah setiap percobaan dari layar masuk, lewat **Keluar dari akun**.
+
+**Alamat yang sudah terdaftar**
+
+1. Klik `bima.saputra@arunika.example`, lalu ketik `123456`.
+2. Pilih ruang kerja dengan panah dan Enter, atau klik.
+   Ruang kerja yang terakhir dibuka ada di urutan pertama.
+
+**Alamat yang diundang**
+
+1. Klik alamat bertanda **diundang**, lalu ketik `123456`. Kalau Anda tadi mengundang `coba@contoh.example`, alamat itulah yang muncul.
+2. Isi nama. **Acak** mengganti karakter. **Pilihan lain** membuka pilihan untuk menolak undangan atau membuat ruang kerja sendiri.
+3. Klik **Gabung**.
+   Anda masuk ke ruang kerja dengan nama dan orang yang sama, tetapi hanya ada satu kanal kosong. Tanpa server, akun belum berbagi data.
+4. Keluar, lalu masuk lagi sebagai Bima. Di **Anggota dan peran**, orang baru itu ada di **Anggota**, dan **Riwayat pengelolaan** mencatat bahwa ia bergabung.
+
+**Alamat baru**
+
+1. Klik `baru@contoh.example`, atau tulis alamat lain, lalu ketik `123456`.
+2. Isi nama, lalu ikuti tiga langkah untuk membuat ruang kerja.
+   Anda menjadi **Pemilik**, dan data Bima tidak terlihat dari akun ini.
+
+**Kode dan kesalahan**
+
+| Yang dicoba | Hasil |
+| --- | --- |
+| `000000` | Kode salah. Setelah lima kali, kode tidak berlaku lagi |
+| `111111` | Kode sudah kedaluwarsa |
+| Enam angka lain | Kode benar |
+| Salin kode, lalu Cmd+V | Kode terisi dan langsung diperiksa |
+| **Kirim ulang kode** | Bisa dipakai setelah 30 detik |
+| Escape | Mundur satu langkah. Yang sudah ditulis tetap ada |
+
+Untuk mencoba tanpa koneksi, pilih **Terputus** di **Pengaturan** > **Sistem** > **Simulasi koneksi**, lalu keluar dari akun. Kode tidak bisa dikirim, dan catatan di bawah kartu punya tombol **Sambungkan lagi**.
 
 ## Pengaturan dan tampilan
 
@@ -393,7 +435,7 @@ Tahap ini menguji tampilan dan alur kerja. Belum ada server.
 - **Panggilan:** tanpa suara, gambar, atau layar sungguhan.
 - **Aplikasi:** Google Calendar, Google Drive, GitHub, dan webhook belum tersambung.
 - **Undangan:** tidak mengirim email.
-- **Masuk akun:** hanya demo dan tidak melindungi data. Siapa pun yang memakai Mac Anda bisa membukanya.
+- **Masuk akun:** hanya demo dan tidak melindungi data. Kode tidak dikirim, dan akun belum berbagi data karena belum ada server. Siapa pun yang memakai Mac Anda bisa membukanya.
 - **Satu komputer:** data tidak tersinkron ke perangkat atau orang lain.
 - **File biasa:** hanya lokasinya yang dicatat. Kalau file dipindahkan, inupm tidak menemukannya lagi. Gambar yang ditempel ikut disimpan.
 - **Jam contoh:** dimulai Jumat, 8 Januari 2027 pukul 10.24, lalu maju mengikuti waktu sungguhan, juga saat aplikasi ditutup. Setelah beberapa hari, tugas contoh menjadi terlambat dan "hari ini" bergeser. Kembalikan data contoh kalau ingin keadaan yang sama dengan panduan ini.

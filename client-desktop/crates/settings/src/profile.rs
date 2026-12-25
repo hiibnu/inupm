@@ -2,13 +2,13 @@ use std::hash::{BuildHasher, RandomState};
 
 use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt,
+    SharedString, Styled, TestSupportExt, Window,
     assets::IconName as AppIcon,
     base::Radio,
     component::{ActiveTheme, button::Button, h_flex, input::InputState, switch::Switch, v_flex},
     div, rems,
 };
-use inupm_domain::{Hair, Look, Member, Workspace, Zone};
+use inupm_domain::{Hair, Look, Member, NameProblem, Workspace, Zone};
 use inupm_ui::{
     Figure, PersonToken, TokenSize, TypeScale, app_tokens, look_colors, soft_input, text,
     text_with, zone_label,
@@ -29,7 +29,11 @@ pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyEl
     let Some(me) = data.member(data.me()) else {
         return div().into_any_element();
     };
-    let is_nameless = fields.name.read(cx).value().trim().is_empty();
+    let problem = Member::check_name(&fields.name.read(cx).value()).err();
+    let problem = problem.map(|problem| match problem {
+        NameProblem::TooLong => "settings.name_long",
+        _ => "settings.name_missing",
+    });
     let details = rows(
         [
             row(
@@ -44,13 +48,13 @@ pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyEl
                             .id("settings-name")
                             .aria_label(text("settings.name")),
                     )
-                    .children(is_nameless.then(|| {
+                    .children(problem.map(|problem| {
                         div()
                             .id("name-missing")
                             .test_support()
                             .type_meta()
                             .text_color(cx.theme().danger)
-                            .child(text("settings.name_missing"))
+                            .child(text(problem))
                     })),
                 cx,
             ),
@@ -257,11 +261,16 @@ fn glasses(workspace: &Entity<Workspace>, look: Look) -> Switch {
 
 fn shuffle(workspace: &Entity<Workspace>) -> Button {
     let workspace = workspace.clone();
+    shuffle_look(move |look, _, cx| set_look(&workspace, look, cx))
+}
+
+/// A button that offers another look each time.
+pub fn shuffle_look(take: impl Fn(Look, &mut Window, &mut App) + 'static) -> Button {
     Button::new("shuffle-look")
         .outline()
         .icon(AppIcon::Dices)
         .label(text("settings.look_shuffle"))
-        .on_click(move |_, _, cx| set_look(&workspace, random_look(), cx))
+        .on_click(move |_, window, cx| take(random_look(), window, cx))
 }
 
 /// Something that gives the current member the `shown` look.
@@ -287,7 +296,7 @@ fn set_look(workspace: &Entity<Workspace>, look: Look, cx: &mut App) {
     });
 }
 
-fn random_look() -> Look {
+pub fn random_look() -> Look {
     // The standard library seeds every hasher differently, which is random
     // enough for a face.
     let [skin, hair, hair_color, outfit, glasses, ..] =

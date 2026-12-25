@@ -123,9 +123,18 @@ pub struct Workspace {
     /// The words searched for before, the newest first.
     pub(crate) recent_searches: Vec<Arc<str>>,
     pub(crate) robots: Robots,
-    /// The other workspaces of the same person. Only the open one has any.
+    /// The other workspaces on this computer, also those of other accounts.
+    /// Only the open one has any.
     pub(crate) parked: Vec<Workspace>,
+    /// Whoever is in, or was in last. Only that of the open workspace counts.
     pub(crate) account: Account,
+    /// The address of the account that this workspace belongs to. It is blank
+    /// in a file from before there were several.
+    pub(crate) owner: Arc<str>,
+    /// The workspace on this computer that this one was joined from.
+    pub(crate) origin: Option<WorkspaceId>,
+    /// The higher one was opened later.
+    pub(crate) opened: u64,
 }
 
 impl Workspace {
@@ -480,13 +489,15 @@ impl Workspace {
         self.edit_me(|me| me.look = look);
     }
 
-    /// Everyone needs a name, so an empty one changes nothing.
+    /// Everyone needs a name, so an empty one changes nothing, and neither does
+    /// one that is too long.
     pub fn set_my_name(&mut self, name: &str) -> bool {
-        let name = name.trim();
-        if !name.is_empty() {
+        let name = Member::check_name(name);
+        let is_good = name.is_ok();
+        if let Ok(name) = name {
             self.edit_me(|me| me.name = name.into());
         }
-        !name.is_empty()
+        is_good
     }
 
     pub fn set_my_role(&mut self, role: &str) {
@@ -657,7 +668,7 @@ stored! {
         spot_log, parent_log, inbox, floor, next_message, sections, next_section, arrangement,
         chat_log, connection, outbox, saved, drafts, scheduled, docs, thread_marks, teams, emoji,
         recent_emoji, next_keep, setup, quiet, arrivals, company, calls, meetings, recent_searches,
-        robots, parked, account,
+        robots, parked, account, owner, origin, opened,
     } except {
         clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),
         has_lost_call = false,

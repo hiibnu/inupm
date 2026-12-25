@@ -1,7 +1,9 @@
 //! Signing in, and beginning a workspace. Both take the whole window, and
 //! nothing they ask for leaves the computer.
 
+mod choose;
 mod create;
+mod profile;
 mod sign_in;
 
 use gpui_kit::{
@@ -13,7 +15,7 @@ use gpui_kit::{
 use inupm_ui::{Elevation, TypeScale};
 
 pub use create::{NewWorkspace, NewWorkspaceEvent};
-pub use sign_in::{SignIn, SignInEvent};
+pub use sign_in::{Arrival, SignIn, SignInEvent};
 
 /// The one card on an empty window.
 fn card(cx: &App) -> Div {
@@ -72,10 +74,11 @@ fn complaint(words: SharedString, cx: &App) -> AnyElement {
 }
 
 /// Buttons at the bottom of the card: what goes back, and what goes on.
-fn ways(back: Option<AnyElement>, next: AnyElement) -> Div {
+fn ways(back: Option<AnyElement>, next: Option<AnyElement>) -> Div {
     h_flex()
         .justify_between()
         .gap_3()
-        .child(div().children(back))
-        .child(next)
+        // Its words line up with those above.
+        .child(div().ml(rems(-0.75)).children(back))
+        .children(next)
 }

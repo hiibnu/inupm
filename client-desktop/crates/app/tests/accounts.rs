@@ -180,6 +180,9 @@ async fn signing_out_covers_everything_until_a_code_is_typed(cx: &mut TestAppCon
     assert!(app.is_shown("welcome-problem"));
     app.input("3456");
     app.settle();
+    // Two workspaces, and the one that was open comes first.
+    app.press("enter");
+    app.settle();
     assert!(!app.shell(Shell::is_covered));
     assert!(app.data(Workspace::is_signed_in));
     // The keyboard is in the composer again.

@@ -28,6 +28,10 @@ actions!(
         MarkRead,
         CloseEntry,
         UndoEntry,
+        /// Takes a code from the clipboard.
+        PasteCode,
+        /// Tab backwards out of the code.
+        LeaveCode,
     ]
 );
 
@@ -37,6 +41,11 @@ pub const APPROVALS_CONTEXT: &str = "ApprovalList";
 pub const APPROVAL_CONTEXT: &str = "ApprovalPanel";
 pub const RULES_CONTEXT: &str = "RuleList";
 pub const THREADS_CONTEXT: &str = "ThreadList";
+/// What an address leads to, on the way in.
+pub const CHOICES_CONTEXT: &str = "SignInChoices";
+/// The buttons of one of them, which have a use for Enter.
+pub const CHOICE_CONTEXT: &str = "SignInChoice";
+pub const CODE_CONTEXT: &str = "SignInCode";
 
 /// Registers the shortcuts. Call once at startup.
 pub fn init(cx: &mut App) {
@@ -46,6 +55,8 @@ pub fn init(cx: &mut App) {
     let approval = Some(approval.as_str());
     let threads = Some(THREADS_CONTEXT);
     let rules = Some(RULES_CONTEXT);
+    let choices = format!("{CHOICES_CONTEXT} && !{CHOICE_CONTEXT}");
+    let choices = Some(choices.as_str());
     // What is open in the field closes first.
     let written = format!("{THREADS_CONTEXT} > (Input && !Mentioning && !Asking && !EmojiPanel)");
     let emoji = format!("{} > Input", crate::custom_emoji::EMOJI_CONTEXT);
@@ -57,6 +68,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("e", EditEntry, rules),
         KeyBinding::new("escape", CloseEntry, Some("SignIn")),
         KeyBinding::new("escape", CloseEntry, Some("SignIn > Input")),
+        KeyBinding::new("enter", OpenEntry, Some(CODE_CONTEXT)),
+        KeyBinding::new("cmd-v", PasteCode, Some(CODE_CONTEXT)),
+        KeyBinding::new("shift-tab", LeaveCode, Some(CODE_CONTEXT)),
         KeyBinding::new("u", CheckIn, goals),
         KeyBinding::new("a", Approve, approvals),
         KeyBinding::new("d", Decline, approvals),
@@ -68,7 +82,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CloseEntry, threads),
         KeyBinding::new("escape", CloseEntry, Some(written.as_str())),
     ];
-    for list in [goals, approvals, threads, rules] {
+    for list in [goals, approvals, threads, rules, choices] {
         keys.extend([
             KeyBinding::new("down", SelectNext, list),
             KeyBinding::new("up", SelectPrevious, list),

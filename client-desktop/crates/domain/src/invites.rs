@@ -20,6 +20,8 @@ pub struct Invite {
     /// When it was sent last.
     pub at: Moment,
     is_withdrawn: bool,
+    /// Whether someone accepted it or turned it down.
+    is_answered: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -94,7 +96,13 @@ impl Workspace {
     /// Those that wait for an answer, the newest first.
     pub fn invites(&self) -> impl Iterator<Item = &Invite> {
         let invites = self.invites.iter().rev();
-        invites.filter(|invite| !invite.is_withdrawn)
+        invites.filter(|invite| !invite.is_withdrawn && !invite.is_answered)
+    }
+
+    pub(crate) fn end_invite(&mut self, id: InviteId) {
+        if let Some(invite) = self.invites.iter_mut().find(|it| it.id == id) {
+            invite.is_answered = true;
+        }
     }
 
     /// Checks the addresses that someone typed.
@@ -109,15 +117,13 @@ impl Workspace {
         if emails.len() > MOST {
             return Err(InviteProblem::TooMany);
         }
-        let mut people = self.members.iter().chain(&self.former_members);
         for email in &emails {
             if !is_email(email) {
                 return Err(InviteProblem::Wrong(email.clone()));
             }
-            if people.any(|it| it.contact.email.to_lowercase() == *email) {
+            if self.is_known_address(email) {
                 return Err(InviteProblem::Member(email.clone()));
             }
-            people = self.members.iter().chain(&self.former_members);
             if self.invites().any(|it| *it.email == **email) {
                 return Err(InviteProblem::Waiting(email.clone()));
             }
@@ -127,6 +133,12 @@ impl Workspace {
             return Err(InviteProblem::NoChannel);
         }
         Ok(emails)
+    }
+
+    /// Whether someone who works here, or did, has an address.
+    fn is_known_address(&self, email: &str) -> bool {
+        let mut people = self.members.iter().chain(&self.former_members);
+        *self.owner == *email || people.any(|it| it.contact.email.to_lowercase() == email)
     }
 
     pub fn invite(&mut self, draft: &InviteDraft) -> Result<Vec<InviteId>, InviteProblem> {
@@ -142,6 +154,7 @@ impl Workspace {
                 by: self.me,
                 at: self.now(),
                 is_withdrawn: false,
+                is_answered: false,
             });
             self.note_audit(AuditKind::Invited(email, draft.access));
             ids.push(id);
@@ -150,15 +163,17 @@ impl Workspace {
     }
 
     /// Withdraws an invitation, or lets it count again. That fails while the
-    /// same address has another one.
+    /// same address has another one, or once whoever has it works here.
     pub fn set_invite_withdrawn(&mut self, id: InviteId, is_withdrawn: bool) -> bool {
         let Some(ix) = self.invites.iter().position(|it| it.id == id) else {
             return false;
         };
         let (email, access) = (self.invites[ix].email.clone(), self.invites[ix].access);
         let is_waiting = self.invites().any(|it| it.email == email);
+        let is_known = self.is_known_address(&email);
         if self.invites[ix].is_withdrawn == is_withdrawn
-            || !is_withdrawn && is_waiting
+            || self.invites[ix].is_answered
+            || !is_withdrawn && (is_waiting || is_known)
             || !self.may(Permission::InvitePeople)
         {
             return false;
@@ -177,7 +192,7 @@ impl Workspace {
         let now = self.now();
         let is_allowed = self.may(Permission::InvitePeople);
         let invite = self.invites.iter_mut().find(|it| it.id == id);
-        let invite = invite.filter(|it| is_allowed && !it.is_withdrawn);
+        let invite = invite.filter(|it| is_allowed && !it.is_withdrawn && !it.is_answered);
         invite.is_some_and(|invite| {
             invite.at = now;
             true
@@ -238,7 +253,7 @@ impl Workspace {
 }
 
 stored! {
-    struct Invite { id, email, access, chat, by, at, is_withdrawn }
+    struct Invite { id, email, access, chat, by, at, is_withdrawn, is_answered }
     struct InviteLink { is_on, turn }
 }
 

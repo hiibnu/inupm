@@ -14,7 +14,7 @@ use gpui_kit::{
     component::{ActiveTheme, Disableable, WindowExt, button::Button},
     div,
 };
-use inupm_domain::{FileDamage, SavedFile, Workspace, mock};
+use inupm_domain::{FileDamage, SavedFile, Workspace};
 use inupm_settings::{block, note, row, rows};
 use inupm_ui::{TypeScale, notice, text, text_count, text_with, text_with_all};
 
@@ -140,8 +140,14 @@ impl DataManager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let names = file.names().join(", ");
-        let words = text_with_all("data.import_body", &[("file", name), ("names", &names)]);
+        let names = file
+            .names(self.workspace.read(cx).account_email())
+            .join(", ");
+        let words = if names.is_empty() {
+            text_with("data.import_others", "file", name)
+        } else {
+            text_with_all("data.import_body", &[("file", name), ("names", &names)])
+        };
         let next = Next::File(Box::new(file));
         self.confirm(
             "data.import_title",
@@ -203,7 +209,12 @@ impl Shell {
                 let words = match ready {
                     Ok(file) => {
                         let next = file.map(|file| file.resume(SystemTime::now()).0);
-                        shell.show_data(next.unwrap_or_else(mock::workspace), window, cx);
+                        let now = shell.workspace().read(cx);
+                        let next = match next {
+                            Some(next) => now.succeeded_by(next),
+                            None => now.clone().with_fresh_sample(),
+                        };
+                        shell.show_data(next, window, cx);
                         done
                     }
                     Err(_) => "data.copy_failed",

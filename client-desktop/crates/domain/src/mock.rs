@@ -10,6 +10,7 @@ mod goals;
 mod news;
 mod robots;
 mod second;
+mod signing;
 mod staff;
 mod talk;
 
@@ -28,6 +29,11 @@ use crate::{
 
 pub const TODAY: u32 = 99;
 pub const LARGE_CONVERSATION_LEN: usize = 10_000;
+
+pub use signing::{Example, examples, first_start, sign_in};
+
+/// The account that the sample belongs to.
+pub const ACCOUNT: &str = "bima.saputra@arunika.example";
 
 const ME: MemberId = MemberId(1);
 /// Above every ID in the sample tasks.
@@ -157,8 +163,6 @@ pub fn workspace() -> Workspace {
         )
     };
     workspace.index_members();
-    let mine = workspace.member(ME).map(|me| me.contact.email.to_string());
-    workspace.sign_in(&mine.unwrap_or_default());
     // Every name here is short and free, and every picture is one.
     _ = talk::set_teams(&mut workspace);
     _ = talk::set_emoji(&mut workspace);
@@ -177,6 +181,9 @@ pub fn workspace() -> Workspace {
     // Every rule and every app here is complete.
     _ = robots::set_robots(&mut workspace);
     workspace.parked = vec![second::workspace(workspace.clock)];
+    // Everything here belongs to one account, which is in.
+    workspace.settle_accounts();
+    workspace.let_in(&ACCOUNT.into());
     workspace
 }
 

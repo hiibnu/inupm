@@ -12,6 +12,7 @@ mod system;
 mod view;
 
 pub use controls::{block, note, row, rows};
+pub use profile::{random_look, shuffle_look};
 pub use shortcuts::ShortcutGroup;
 pub use status::Span;
 pub use view::{About, Managers, Section, SettingsEvent, SettingsView};

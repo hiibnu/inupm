@@ -310,11 +310,12 @@ impl Shell {
     }
 
     /// How much waits, for the name of the window. It says nothing while the
-    /// current member wants to be left alone.
+    /// current member wants to be left alone, or while nobody is in.
     pub(super) fn waiting_count(&self, cx: &App) -> usize {
         let data = self.workspace.read(cx);
         let wanted = Preferences::get(cx).news;
-        if data.quiet_until(data.me()).is_some() || wanted == News::Nothing {
+        let is_quiet = data.quiet_until(data.me()).is_some() || wanted == News::Nothing;
+        if is_quiet || !data.is_signed_in() {
             return 0;
         }
         let rows = data.inbox_rows(|item| {
