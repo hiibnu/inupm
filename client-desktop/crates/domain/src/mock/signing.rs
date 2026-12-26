@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Instant};
 
 use super::{ACCOUNT, workspace};
-use crate::Workspace;
+use crate::{GoogleReply, Workspace};
 
 /// What an example address leads to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,19 @@ pub fn examples(data: &Workspace) -> Vec<(Example, Arc<str>)> {
         .chain(invited)
         .chain(new.map(|email| (Example::New, email.into())))
         .collect()
+}
+
+/// What Google would answer for one of them.
+pub fn google_account(example: Example, email: Arc<str>) -> GoogleReply {
+    let name = match example {
+        Example::Registered => "Bima Saputra",
+        Example::Invited => "Sekar Ayu",
+        Example::New => "Raka Wibawa",
+    };
+    GoogleReply::Account {
+        email,
+        name: name.into(),
+    }
 }
 
 /// Goes through every step for an address that has a workspace, into the one

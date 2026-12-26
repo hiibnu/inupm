@@ -25,10 +25,10 @@ use inupm_domain::{Contact, Member, Permission, Workspace};
 use inupm_ui::{Preferences, Returns, Scheme, Sight, TypeScale, color, id_of_words, text, to_hex};
 
 use crate::{
-    ShortcutGroup,
+    PhotoChosen, PhotoPicker, ShortcutGroup,
     appearance::{self, Pickers},
     notifications,
-    profile::{self, Fields},
+    profile::{self, Fields, PhotoRemoved},
     shortcuts,
     status::{self, Span},
     system::{self, Restored},
@@ -216,6 +216,7 @@ impl SettingsView {
             me.as_ref()
                 .map_or_default(|me| SharedString::from(part(me)))
         };
+        let photo = cx.new(|_| PhotoPicker::default());
         let mut field =
             |value: SharedString| cx.new(|cx| InputState::new(window, cx).default_value(value));
         let fields = Fields {
@@ -224,6 +225,7 @@ impl SettingsView {
             team: field(known(|me| &me.contact.team)),
             phone: field(known(|me| &me.contact.phone)),
             email: field(known(|me| &me.contact.email)),
+            photo: photo.clone(),
         };
         let status = field(SharedString::default());
         let keyword = field(SharedString::default());
@@ -237,6 +239,12 @@ impl SettingsView {
         let subscriptions = vec![
             cx.observe(&workspace, |_, _, cx| cx.notify()),
             cx.observe_global_in::<Preferences>(window, Self::follow_preferences),
+            cx.observe(&photo, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&photo, window, |this, _, PhotoChosen(photo), window, cx| {
+                // There is nothing left to bring back.
+                window.remove_notification::<PhotoRemoved>(cx);
+                this.edit_profile(cx, |workspace| workspace.set_my_photo(photo.clone()));
+            }),
             cx.subscribe_in(&fields.name, window, Self::edit_name),
             cx.subscribe(&fields.role, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {

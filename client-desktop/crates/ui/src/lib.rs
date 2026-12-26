@@ -19,8 +19,10 @@ mod field;
 pub mod files;
 mod found;
 mod goal;
+mod google;
 mod i18n;
 mod person;
+mod photo;
 mod preferences;
 mod profile;
 mod reaction;
@@ -66,6 +68,7 @@ pub use goal::{
     ProgressLine, goal_status_icon, goal_status_label, goal_status_mark, goal_status_tint,
     quarter_label, result_label,
 };
+pub use google::GoogleMark;
 pub use i18n::{
     Locale, date_label, days_label, decimal_mark, due_date_label, due_label, full_date_label,
     length_label, moment_label, month_label, plan_label, plan_title, presence_label,
@@ -75,6 +78,7 @@ pub use i18n::{
 pub use person::{
     AvatarStack, Figure, PersonToken, PresenceDot, TokenSize, paint_presence, paint_quiet,
 };
+pub use photo::{Crop, PhotoProblem, read_photo};
 pub use preferences::{
     Answers, Appearance, Chime, Clock, Motion, News, Preferences, Scheme, Setting, Start, TextSize,
 };

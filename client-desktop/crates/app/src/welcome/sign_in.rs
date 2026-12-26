@@ -1,4 +1,5 @@
-//! The one way in: an address, a code, and then whatever the address leads to.
+//! The one way in: an address, proved by a code or by Google, and then whatever
+//! the address leads to.
 //! Nothing is stored before the last step, which leaves with [`Arrival`].
 
 mod demo;
@@ -8,7 +9,7 @@ mod tests;
 use std::time::Duration;
 
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     component::{
@@ -23,17 +24,17 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    CODE_DIGITS, Invitation, InviteId, Profile, SignInCode, SignInProblem, Verified, Workspace,
-    WorkspaceDraft, WorkspaceId,
+    CODE_DIGITS, GoogleAnswer, GoogleProblem, GoogleRequest, Invitation, InviteId, Profile,
+    SignInCode, SignInProblem, Verified, Workspace, WorkspaceDraft, WorkspaceId,
 };
-use inupm_ui::{TypeScale, text, text_count, text_with};
+use inupm_ui::{GoogleMark, TypeScale, text, text_count, text_with};
 
 use super::{
     card,
     choose::{Choice, Choose, ChooseEvent},
     complaint,
     create::{NewWorkspace, NewWorkspaceEvent},
-    heading, letter_tile,
+    heading, letter_tile, news,
     profile::{ProfileEvent, ProfileForm},
     ways,
 };
@@ -90,6 +91,8 @@ impl Arrival {
 enum Step {
     Email,
     Code,
+    /// Someone answers in the browser.
+    Google,
     Choose,
     Profile,
     Create,
@@ -102,12 +105,18 @@ pub struct SignIn {
     code: Entity<OtpState>,
     /// The code that was sent last.
     sent: Option<SignInCode>,
+    /// The question that Google has not answered yet, only during that step.
+    google: Option<GoogleRequest>,
+    waiting: FocusHandle,
     problem: Option<SharedString>,
+    google_problem: Option<GoogleProblem>,
     /// Something went well that nothing else shows.
     news: Option<SharedString>,
     /// Whose steps follow. They stay as they are until another address is
     /// proven.
     who: Option<Verified>,
+    /// Whether Google proved it, which leaves no code to go back to.
+    is_by_google: bool,
     choose: Option<Entity<Choose>>,
     profile: Option<Entity<ProfileForm>>,
     create: Option<Entity<NewWorkspace>>,
@@ -125,6 +134,7 @@ impl Focusable for SignIn {
         let next = match self.step {
             Step::Email => None,
             Step::Code => Some(self.code.focus_handle(cx)),
+            Step::Google => Some(self.waiting.clone()),
             Step::Choose => self.choose.as_ref().map(|it| it.focus_handle(cx)),
             Step::Profile => self.profile.as_ref().map(|it| it.focus_handle(cx)),
             Step::Create => self.create.as_ref().map(|it| it.focus_handle(cx)),
@@ -148,6 +158,7 @@ impl SignIn {
                 InputEvent::PressEnter { .. } => this.send(window, cx),
                 InputEvent::Change => {
                     this.problem = None;
+                    this.google_problem = None;
                     cx.notify();
                 }
                 _ => {}
@@ -167,9 +178,13 @@ impl SignIn {
             email,
             code,
             sent: None,
+            google: None,
+            waiting: cx.focus_handle(),
             problem: None,
+            google_problem: None,
             news: None,
             who: None,
+            is_by_google: false,
             choose: None,
             profile: None,
             create: None,
@@ -182,7 +197,11 @@ impl SignIn {
     fn go(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.step = step;
         self.problem = None;
+        self.google_problem = None;
         self.news = None;
+        if step != Step::Google {
+            self.google = None;
+        }
         self.count_down(cx);
         self.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -208,6 +227,7 @@ impl SignIn {
                     SignInProblem::Failing => text("welcome.send_failing"),
                     _ => text("welcome.email_wrong"),
                 });
+                self.google_problem = None;
                 self.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }
@@ -274,6 +294,7 @@ impl SignIn {
         self.news = None;
         let problem = match self.workspace.read(cx).check_code(code, &typed) {
             Ok(who) => {
+                self.is_by_google = false;
                 self.find(&who, window, cx);
                 return;
             }
@@ -321,10 +342,43 @@ impl SignIn {
         }
     }
 
+    // Google
+
+    fn ask_google(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.workspace.read(cx).request_google() {
+            Ok(request) => {
+                self.google = Some(request);
+                self.go(Step::Google, window, cx);
+            }
+            Err(problem) => {
+                self.problem = None;
+                self.google_problem = Some(problem);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Takes what came back from the browser, however late.
+    fn hear_google(&mut self, answer: &GoogleAnswer, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = self.google.as_ref();
+        match self.workspace.read(cx).check_google(waiting, answer) {
+            Ok(who) => {
+                self.google = None;
+                self.is_by_google = true;
+                self.find(&who, window, cx);
+            }
+            Err(GoogleProblem::Unasked) => {}
+            Err(problem) => {
+                self.go(Step::Email, window, cx);
+                self.google_problem = Some(problem);
+            }
+        }
+    }
+
     // What the address leads to
 
     fn find(&mut self, who: &Verified, window: &mut Window, cx: &mut Context<Self>) {
-        if self.who.as_ref() != Some(who) {
+        if self.who.as_ref().map(Verified::email) != Some(who.email()) {
             (self.choose, self.profile, self.create) = (None, None, None);
             self.said = None;
         }
@@ -364,7 +418,7 @@ impl SignIn {
         let choice = match event {
             ChooseEvent::Chosen(choice) => *choice,
             ChooseEvent::Back => {
-                self.go(Step::Code, window, cx);
+                self.go(self.before_proof(), window, cx);
                 return;
             }
         };
@@ -411,7 +465,13 @@ impl SignIn {
             .detach();
             form
         });
-        form.update(cx, |form, cx| form.set_invitation(invitation, cx));
+        let name = self.who.as_ref().and_then(Verified::name);
+        form.update(cx, |form, cx| {
+            form.set_invitation(invitation, cx);
+            if let Some(name) = name {
+                form.suggest_name(name, window, cx);
+            }
+        });
         self.profile = Some(form);
         self.go(Step::Profile, window, cx);
     }
@@ -444,17 +504,26 @@ impl SignIn {
         }));
     }
 
+    /// Where someone goes back to from the first step behind the proof.
+    fn before_proof(&self) -> Step {
+        if self.is_by_google {
+            Step::Email
+        } else {
+            Step::Code
+        }
+    }
+
     /// One step back. Whatever was typed stays for coming here again.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = if self.choose.is_some() {
             Step::Choose
         } else {
-            Step::Code
+            self.before_proof()
         };
         let step = match self.step {
             Step::Email => return,
-            Step::Code => Step::Email,
-            Step::Choose => Step::Code,
+            Step::Code | Step::Google => Step::Email,
+            Step::Choose => self.before_proof(),
             Step::Create if self.said.is_some() => Step::Profile,
             Step::Profile | Step::Create => before,
         };
@@ -488,20 +557,70 @@ impl SignIn {
                     .children(problem),
             )
             .child(ways(None, Some(next.into_any_element())))
+            .child(self.render_google(cx))
+            .into_any_element()
+    }
+
+    /// The other way to prove an address.
+    fn render_google(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let line = || div().flex_1().h_px().bg(theme.border);
+        let divider = h_flex()
+            .gap_3()
+            .type_meta()
+            .text_color(theme.muted_foreground)
+            .child(line())
+            .child(text("welcome.or"))
+            .child(line());
+        let words = self.google_problem.map(|problem| match problem {
+            GoogleProblem::Offline => complaint(text("welcome.google_offline"), cx),
+            GoogleProblem::Failing => complaint(text("welcome.google_failing"), cx),
+            // It was their own choice, so nothing is wrong.
+            GoogleProblem::Cancelled => news(text("welcome.google_cancelled"), cx),
+            GoogleProblem::Failed | GoogleProblem::Unasked => {
+                complaint(text("welcome.google_failed"), cx)
+            }
+        });
+        let button = Button::new("ask-google")
+            .outline()
+            .large()
+            .w_full()
+            .accessibility_label(text("welcome.google"))
+            .child(
+                h_flex()
+                    .gap_2p5()
+                    .child(GoogleMark::new(1.25))
+                    .child(text("welcome.google")),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.ask_google(window, cx)));
+        v_flex()
+            .gap_6()
+            .child(divider)
+            .child(v_flex().gap_2().child(button).children(words))
+    }
+
+    fn render_browser(&self, cx: &mut Context<Self>) -> AnyElement {
+        let cancel = Button::new("leave-google")
+            .ghost()
+            .large()
+            .label(text("welcome.cancel"))
+            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)));
+        let [title, hint] = ["welcome.google_title", "welcome.google_hint"].map(text);
+        card(cx)
+            .id("google")
+            .test_support()
+            .track_focus(&self.waiting)
+            .role(Role::Group)
+            .aria_label(format!("{title}. {hint}"))
+            .child(letter_tile(APP_NAME.chars().take(1).collect(), 3., cx).type_heading())
+            .child(heading(title, hint, cx))
+            .child(ways(Some(cancel.into_any_element()), None))
             .into_any_element()
     }
 
     fn render_code(&self, cx: &mut Context<Self>) -> AnyElement {
         let problem = self.problem.clone().map(|words| complaint(words, cx));
-        let news = self.news.clone().map(|words| {
-            div()
-                .id("welcome-news")
-                .test_support()
-                .role(Role::Status)
-                .type_meta()
-                .text_color(cx.theme().muted_foreground)
-                .child(words)
-        });
+        let news = self.news.clone().map(|words| news(words, cx));
         let email = self.sent.as_ref().map_or_default(|it| it.email().clone());
         let wait = self.wait(cx);
         let again = Button::new("send-again")
@@ -577,6 +696,7 @@ impl Render for SignIn {
         let step = match self.step {
             Step::Email => Some(self.render_email(cx)),
             Step::Code => Some(self.render_code(cx)),
+            Step::Google => Some(self.render_browser(cx)),
             Step::Choose => self.choose.clone().map(IntoElement::into_any_element),
             Step::Profile => self.profile.clone().map(IntoElement::into_any_element),
             Step::Create => self.create.clone().map(IntoElement::into_any_element),

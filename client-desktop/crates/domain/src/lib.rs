@@ -44,6 +44,7 @@ pub mod mock;
 mod news;
 mod overview;
 pub mod page;
+mod photo;
 mod place;
 mod private;
 mod projects;
@@ -76,7 +77,10 @@ mod workspace;
 mod workspaces;
 
 pub use access::{Access, Permission};
-pub use accounts::{CODE_DIGITS, Found, Invitation, Profile, SignInCode, SignInProblem, Verified};
+pub use accounts::{
+    CODE_DIGITS, Found, GoogleAnswer, GoogleProblem, GoogleReply, GoogleRequest, Invitation,
+    Profile, SignInCode, SignInProblem, Verified,
+};
 pub use approvals::{
     Answer, Approval, ApprovalDraft, ApprovalKind, ApprovalProblem, ApprovalState, Approver,
     AskedFor,
@@ -131,6 +135,7 @@ pub use member::{Contact, Hair, Look, Member, Presence, Status, Zone};
 pub use mentions::{EVERYONE, MentionGroup, Mentioned, Team, WHO_IS_HERE};
 pub use messages::{DeletedMessage, MessagePath};
 pub use overview::{Concern, Load, Overview, Week};
+pub use photo::RemovedPhoto;
 pub use place::{Decor, DecorKind, Desk, Floor, Rect, Room, RoomKind, Vec2};
 pub use projects::{PrefixProblem, ProjectDraft, ProjectProblem};
 pub use quiet::{Attention, QuietHours};

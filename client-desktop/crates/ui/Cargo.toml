@@ -10,5 +10,8 @@ gpui-kit.workspace = true
 inupm-domain.workspace = true
 rust-i18n.workspace = true
 
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

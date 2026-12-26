@@ -16,6 +16,7 @@ fn sekar() -> Profile {
     Profile {
         name: " Sekar  ".into(),
         look,
+        photo: None,
     }
 }
 
@@ -338,6 +339,28 @@ fn whoever_was_deactivated_does_not_find_the_workspace() {
 }
 
 #[test]
+fn google_finds_what_the_address_was_invited_to_and_no_more() {
+    let mut data = mock::workspace();
+    data.sign_out();
+    let shouted = INVITED.to_uppercase();
+    let who = google_says(&data, known_as(&shouted, "Sekar Ayu")).expect("a proof");
+    let found = data.found_by(&who);
+    assert_eq!((found.workspaces.len(), found.invitations.len()), (0, 1));
+    let id = data
+        .accept_invitation(&who, found.invitations[0].id, Some(&sekar()), "umum")
+        .expect("a workspace");
+    assert_eq!(&**data.account_email(), INVITED);
+
+    mock::sign_in(&mut data, mock::ACCOUNT);
+    let member = data.members().last().expect("a member").id;
+    let _: StaffChange = data.deactivate(member).expect("a change");
+    data.sign_out();
+    let who = google_says(&data, known_as(&shouted, "Sekar Ayu")).expect("a proof");
+    assert_eq!(data.found_by(&who), Found::default());
+    assert!(!data.sign_in(&who, id) && !data.is_signed_in());
+}
+
+#[test]
 fn an_account_can_be_asked_to_come_along_too() {
     let mut data = mock::workspace();
     join(&mut data, INVITED, "Sekar");
@@ -375,6 +398,27 @@ fn a_fresh_sample_leaves_other_accounts_alone() {
     let data = data.with_fresh_sample();
     assert_eq!((data.id(), data.is_signed_in()), (WorkspaceId(0), true));
     assert_eq!(data.found_by(&prove(&data, INVITED)).workspaces.len(), 1);
+}
+
+#[test]
+fn everyone_keeps_their_own_photo_when_data_is_replaced() {
+    let photo = |last| Picture::read(vec![0xFF, 0xD8, 0xFF, last]).expect("a picture");
+    let mine = |data: &Workspace| data.member(data.me()).and_then(|me| me.photo.clone());
+    let mut data = mock::workspace();
+    data.set_my_photo(photo(1));
+    join(&mut data, INVITED, "Sekar");
+    data.set_my_photo(photo(2));
+
+    // The sample of one account goes, and the other one notices nothing.
+    let mut fresh = data.clone().with_fresh_sample();
+    assert_eq!(mine(&fresh), Some(photo(2)));
+    mock::sign_in(&mut fresh, mock::ACCOUNT);
+    assert_eq!(mine(&fresh), None);
+
+    let mut imported = mock::workspace().succeeded_by(data);
+    assert_eq!(mine(&imported), Some(photo(1)));
+    mock::sign_in(&mut imported, INVITED);
+    assert_eq!(mine(&imported), Some(photo(2)));
 }
 
 #[test]
@@ -513,4 +557,109 @@ fn a_guest_joins_even_if_the_channel_was_archived() {
     // Nothing is accepted twice.
     let who = prove(&data, INVITED);
     assert_eq!(data.found_by(&who).workspaces[0].id, id);
+}
+
+#[test]
+fn a_photo_goes_along_to_whoever_sent_the_invitation() {
+    let mut data = mock::workspace();
+    let photo = Picture::read(vec![0xFF, 0xD8, 0xFF, 7]).expect("a picture");
+    let who = prove(&data, INVITED);
+    let invitation = data.found_by(&who).invitations[0].clone();
+    let profile = Profile {
+        photo: Some(photo.clone()),
+        ..sekar()
+    };
+    data.accept_invitation(&who, invitation.id, Some(&profile), "umum")
+        .expect("a workspace");
+    let copies = data
+        .all()
+        .flat_map(|it| &it.members)
+        .filter(|it| *it.contact.email == *INVITED);
+    let photos: Vec<_> = copies.map(|it| it.photo.as_ref()).collect();
+    assert_eq!(photos, [Some(&photo); 2]);
+}
+
+fn google_says(data: &Workspace, reply: GoogleReply) -> Result<Verified, GoogleProblem> {
+    let request = data.request_google().expect("a request");
+    data.check_google(Some(&request), &request.answer(reply))
+}
+
+fn known_as(email: &str, name: &str) -> GoogleReply {
+    GoogleReply::Account {
+        email: email.into(),
+        name: name.into(),
+    }
+}
+
+#[test]
+fn google_and_a_code_open_the_same_account() {
+    let mut data = mock::workspace();
+    data.sign_out();
+    let by_google = google_says(
+        &data,
+        known_as(" Bima.Saputra@Arunika.example", " Bima\n  S. "),
+    );
+    let by_google = by_google.expect("a proof");
+    let by_code = prove(&data, mock::ACCOUNT);
+    assert_eq!(by_google.email(), by_code.email());
+    assert_eq!(by_google.name().map(|it| &**it), Some("Bima S."));
+    assert_eq!(by_code.name(), None);
+    let found = data.found_by(&by_google);
+    assert_eq!(found, data.found_by(&by_code));
+    assert_eq!(found.workspaces.len(), 2);
+
+    assert!(data.sign_in(&by_google, found.workspaces[0].id));
+    assert_eq!(&**data.account_email(), mock::ACCOUNT);
+    // Google names only those who have no name here.
+    let me = data.member(data.me()).expect("me");
+    assert_eq!(&*me.name, "Bima Saputra");
+
+    // The other way round, too.
+    let new = google_says(&data, known_as("baru@contoh.example", "Raka")).expect("a proof");
+    let id = data
+        .create_workspace_for(&new, Some(&sekar()), &draft("Toko"))
+        .expect("a workspace");
+    data.sign_out();
+    let found = data.found_by(&prove(&data, "baru@contoh.example"));
+    assert_eq!(found.workspaces.first().map(|it| it.id), Some(id));
+}
+
+#[test]
+fn only_the_question_that_waits_can_be_answered() {
+    let data = mock::workspace();
+    let first = data.request_google().expect("a request");
+    let second = data.request_google().expect("a request");
+    let late = first.answer(known_as(mock::ACCOUNT, "Bima"));
+    let unasked = Err(GoogleProblem::Unasked);
+    assert_eq!(data.check_google(None, &late), unasked);
+    assert_eq!(data.check_google(Some(&second), &late), unasked);
+    // Nor does a refusal that nobody waits for say anything.
+    let refusal = first.answer(GoogleReply::Cancelled);
+    assert_eq!(data.check_google(None, &refusal), unasked);
+    assert!(data.check_google(Some(&first), &late).is_ok());
+}
+
+#[test]
+fn google_proves_nothing_when_it_fails() {
+    let mut data = mock::workspace();
+    for (reply, problem) in [
+        (GoogleReply::Cancelled, GoogleProblem::Cancelled),
+        (GoogleReply::Failed, GoogleProblem::Failed),
+        (known_as("bima", "Bima"), GoogleProblem::Failed),
+    ] {
+        assert_eq!(google_says(&data, reply), Err(problem));
+    }
+    let nameless = google_says(&data, known_as("ani@contoh.example", "  "));
+    assert_eq!(nameless.expect("a proof").name(), None);
+
+    let request = data.request_google().expect("a request");
+    let answer = request.answer(known_as(mock::ACCOUNT, "Bima"));
+    for (connection, problem) in [
+        (Connection::Offline, GoogleProblem::Offline),
+        (Connection::Failing, GoogleProblem::Failing),
+    ] {
+        data.set_connection(connection);
+        assert_eq!(data.request_google(), Err(problem));
+        assert_eq!(data.check_google(Some(&request), &answer), Err(problem));
+    }
 }

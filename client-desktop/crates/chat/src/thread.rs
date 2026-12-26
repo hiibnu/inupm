@@ -412,7 +412,7 @@ impl Render for ThreadView {
                 }
             }));
         if can_write {
-            drop_area(frame, "thread-drop", text("files.drop_reply"), drop, cx)
+            drop_area(frame, text("files.drop_reply"), drop, cx)
         } else {
             frame
         }

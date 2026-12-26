@@ -5,10 +5,12 @@ use gpui_kit::{
     RenderImage, RenderOnce, SharedString, Styled, Window, canvas, component::ActiveTheme, div,
     fill, img, point, prelude::FluentBuilder, px, quad, rems, size, transparent_black,
 };
-use inupm_domain::{Look, Member, MemberId, Presence, Workspace};
+use inupm_domain::{Look, Member, MemberId, Picture, Presence, Workspace};
 
 use crate::{
-    FIGURE_HEIGHT, FIGURE_WIDTH, Facing, Step, TypeScale, app_tokens, figure_svg, portrait_svg,
+    FIGURE_HEIGHT, FIGURE_WIDTH, Facing, Step, TypeScale, app_tokens, figure_svg,
+    photo::{self, Face},
+    portrait_svg,
 };
 
 /// Largest avatar drawn from the small raster, in rem.
@@ -23,6 +25,9 @@ pub enum TokenSize {
 }
 
 impl TokenSize {
+    /// The corner of a portrait, as a part of its side.
+    pub const ROUNDNESS: f32 = 0.32;
+
     pub(crate) fn rems(self) -> f32 {
         match self {
             Self::Small => 1.5,
@@ -133,22 +138,49 @@ impl RenderOnce for Figure {
     }
 }
 
-/// A person's portrait on the tint that follows their ID.
+/// A person's photo, or their portrait on the tint that follows their ID.
 #[derive(IntoElement)]
 pub struct PersonToken {
     member: MemberId,
-    look: Look,
+    shown: Shown,
     initials: SharedString,
     size: TokenSize,
     presence: Option<(PresenceDot, Hsla)>,
+}
+
+enum Shown {
+    Photo(Look, Picture),
+    Look(Look),
+    /// Only to choose from, so it says nothing about a photo.
+    Offer(Look),
+}
+
+impl Shown {
+    fn of(look: Look, photo: Option<&Picture>) -> Self {
+        match photo {
+            Some(photo) => Self::Photo(look, photo.clone()),
+            None => Self::Look(look),
+        }
+    }
 }
 
 impl PersonToken {
     pub fn new(member: &Member) -> Self {
         Self {
             member: member.id,
-            look: member.look,
+            shown: Shown::of(member.look, member.photo.as_ref()),
             initials: member.initials().into(),
+            size: TokenSize::Large,
+            presence: None,
+        }
+    }
+
+    /// Someone who is about to become a member.
+    pub fn newcomer(look: Look, photo: Option<&Picture>) -> Self {
+        Self {
+            member: MemberId(0),
+            shown: Shown::of(look, photo),
+            initials: SharedString::default(),
             size: TokenSize::Large,
             presence: None,
         }
@@ -157,7 +189,7 @@ impl PersonToken {
     /// Shows another look than the person has, for choosing one.
     #[must_use]
     pub fn look(mut self, look: Look) -> Self {
-        self.look = look;
+        self.shown = Shown::Offer(look);
         self
     }
 
@@ -182,13 +214,33 @@ impl RenderOnce for PersonToken {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let tint = app_tokens(cx).person(self.member);
         let length = self.size.rems();
-        let radius = rems(length * 0.32);
-        let drawing = if length <= SMALL_PORTRAIT {
-            Drawing::SmallPortrait
-        } else {
-            Drawing::Portrait
+        let radius = rems(length * TokenSize::ROUNDNESS);
+        let is_small = length <= SMALL_PORTRAIT;
+        let (look, face) = match &self.shown {
+            Shown::Photo(look, photo) => {
+                let face = photo::face(self.member, photo, is_small, window, cx);
+                (*look, Some(face))
+            }
+            Shown::Look(look) => {
+                photo::forget(self.member, window, cx);
+                (*look, None)
+            }
+            Shown::Offer(look) => (*look, None),
         };
-        let portrait = draw(self.look, drawing, window, cx);
+        let (portrait, is_photo) = match face {
+            Some(Face::Photo(image)) => (Some(image), true),
+            Some(Face::Coming) => (None, true),
+            Some(Face::Unreadable) | None => {
+                let drawing = if is_small {
+                    Drawing::SmallPortrait
+                } else {
+                    Drawing::Portrait
+                };
+                (draw(look, drawing, window, cx), false)
+            }
+        };
+        // A photo can have the colour of what is behind it.
+        let line = is_photo.then(|| cx.theme().border);
         let mark = (length * 0.3).max(0.6875);
         div()
             .relative()
@@ -204,9 +256,19 @@ impl RenderOnce for PersonToken {
                     .bg(tint)
                     .map(|token| match portrait {
                         Some(image) => token.child(img(image).size_full().rounded(radius)),
+                        // Another face for a moment would only flash.
+                        None if is_photo => token,
                         None => token.type_micro().child(self.initials),
                     }),
             )
+            .children(line.map(|line| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(line)
+            }))
             .children(self.presence.map(|(dot, surface)| {
                 div()
                     .absolute()

@@ -15,7 +15,7 @@ Roomy, soft, and illustrated. White cards float on a pale gradient, people are d
 
 ## Colour
 
-Source of truth: `themes/inupm.json` for kit tokens and `crates/ui/src/tokens.rs` for app tokens. Views never contain raw colours. The drawings in `character.rs`, `reaction.rs`, and `art.rs`, and the building in `paint.rs`, carry their own colours because they are pictures.
+Source of truth: `themes/inupm.json` for kit tokens and `crates/ui/src/tokens.rs` for app tokens. Views never contain raw colours. The drawings in `character.rs`, `reaction.rs`, and `art.rs`, and the building in `paint.rs`, carry their own colours because they are pictures. The mark of Google (`crates/ui/assets/google.svg`) has the colours that Google gives it.
 
 - `crates/ui/src/scheme.rs` turns both into other colour schemes. A scheme has two seeds: the accent, and the hue of the frame and of all greys. It moves hue and saturation and keeps luminance, so contrast does not depend on the scheme. Red, amber, green, tiles, and presence never move.
 - Where this document says cobalt, a view uses the accent from the theme.
@@ -60,7 +60,9 @@ Below 1240 the right panel covers the work card. Below 1080 the sidebar collapse
 
 ## Components
 
-**Portrait.** An original drawing of the person on a rounded square. The look belongs to the member, so chat, tasks, and the office show the same face. The person's name is always available as text or label.
+**Portrait.** An original drawing of the person on a rounded square. The look belongs to the member, so chat, tasks, and the office show the same face. The person's name is always available as text or label. A photo of the person takes the place of the drawing, in the same shape and with a thin line around it, because it can have the colour of what is behind it. Until it is decoded only the tint shows. The office and a camera that is on keep the character.
+
+**Photo dialog.** The picture in a large portrait shape, with nothing but the part that stays: no grid and no dark edges. Below it a slider for the size, then the one filled button. The square shrinks in a low window, so that the buttons stay in sight.
 
 **Presence.** A badge on the corner of a portrait. The shape differs per state, so it works without colour: disc, disc with a bar, disc with two dots, thick ring, thin ring. Do not disturb replaces it with a moon. It appears in direct messages, profiles, and the office, never in message history.
 
@@ -224,7 +226,7 @@ Below 1240 the right panel covers the work card. Below 1080 the sidebar collapse
 
 **Rule form.** One sentence, word by word: a quiet label on the left (Di, Ketika, Kalau, Maka) and its choices on the right. No arrows, boxes, or graph.
 
-**Covers.** Signing in and making a workspace take the whole window: one card on the frame, one filled button, and a way back on the left. Three short bars and words tell the step. Where the step is a choice, the rows are the way on: the selected one has the usual soft fill, and there is no filled button. What belongs only to the demo stands below the card in meta text, never in it. When the window is too low, the whole cover scrolls.
+**Covers.** Signing in and making a workspace take the whole window: one card on the frame, one filled button, and a way back on the left. Three short bars and words tell the step. Where the step is a choice, the rows are the way on: the selected one has the usual soft fill, and there is no filled button. Another way to prove who someone is follows below a quiet divider as an outlined button. The mark of Google on it is the one logo of another company; its form and colours never change, and no page of Google is imitated. What belongs only to the demo stands below the card in meta text, never in it. When the window is too low, the whole cover scrolls.
 
 **Commands.** The list above the composer is the one of `@`, with a tile, the command, and what it does.
 

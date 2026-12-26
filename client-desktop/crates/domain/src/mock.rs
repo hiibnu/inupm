@@ -20,17 +20,17 @@ use crate::{
     Access, Amount, Change, ChangeKind, Comment, CommentId, Contact, Conversation, ConversationId,
     ConversationKind, Decor, DecorKind, Delivery, Desk, DeskId, Due, DueFilter, FieldId, FieldKind,
     FieldValue, Filter, Floor, Grouping, Hair, InboxId, InboxItem, InboxReason, InboxSource, KeyIn,
-    Look, Member, MemberId, Message, MessageId, MessagePath, Moment, NameProblem, Presence,
-    Priority, Project, ProjectId, Reaction, ReactionKind, Rect, Relation, Repeat, Room, RoomId,
-    RoomKind, Scope, SharedTask, Sort, Status, StatusFilter, Step, StepId, Tag, TagId, Task,
-    TaskDraft, TaskId, TaskStatus, Vec2, ViewSetup, WorkClock, Workspace, WorkspaceId, Zone,
+    Look, Member, MemberId, Message, MessageId, MessagePath, Moment, NameProblem, Picture,
+    Presence, Priority, Project, ProjectId, Reaction, ReactionKind, Rect, Relation, Repeat, Room,
+    RoomId, RoomKind, Scope, SharedTask, Sort, Status, StatusFilter, Step, StepId, Tag, TagId,
+    Task, TaskDraft, TaskId, TaskStatus, Vec2, ViewSetup, WorkClock, Workspace, WorkspaceId, Zone,
     messages::react, setup::Setup, shelves::Arrangement, stages::standard_stage, task::FormerKey,
 };
 
 pub const TODAY: u32 = 99;
 pub const LARGE_CONVERSATION_LEN: usize = 10_000;
 
-pub use signing::{Example, examples, first_start, sign_in};
+pub use signing::{Example, examples, first_start, google_account, sign_in};
 
 /// The account that the sample belongs to.
 pub const ACCOUNT: &str = "bima.saputra@arunika.example";
@@ -134,6 +134,7 @@ pub fn workspace() -> Workspace {
                 outfit: look.3,
                 glasses: look.4,
             },
+            photo: None,
         })
         .collect();
     let mut ids = MessageIds(1);
@@ -1209,6 +1210,13 @@ fn comment(author: u64, at: Moment, body: &str) -> Comment {
         is_edited: false,
         answers: None,
         reactions: Vec::new(),
+    }
+}
+
+/// Gives everyone a photo, to measure how long showing them takes.
+pub fn give_photos(workspace: &mut Workspace, photo: impl Fn(MemberId) -> Option<Picture>) {
+    for member in &mut workspace.members {
+        member.photo = photo(member.id);
     }
 }
 

@@ -811,7 +811,7 @@ impl Render for TaskPanel {
                 .children(self.render_answering(task, data, cx))
                 .child(self.comment.clone()),
         );
-        drop_area(root, "task-drop", words, drop, cx)
+        drop_area(root, words, drop, cx)
     }
 }
 

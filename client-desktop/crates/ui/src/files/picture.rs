@@ -86,7 +86,7 @@ impl Asset for Loader {
 
 /// The same picture with a longer side of `longest`. `None` if it is small
 /// enough or moves.
-fn reduced(image: &RenderImage, longest: usize) -> Option<Image> {
+pub(crate) fn reduced(image: &RenderImage, longest: usize) -> Option<Image> {
     let shape = image.size(0);
     let (width, height) = (
         usize::try_from(shape.width.0).ok()?,

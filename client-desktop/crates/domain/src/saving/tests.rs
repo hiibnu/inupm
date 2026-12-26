@@ -1088,6 +1088,7 @@ fn every_account_comes_back_with_its_own() {
     let profile = crate::Profile {
         name: "Sekar".into(),
         look: data.members[2].look,
+        photo: Some(photo()),
     };
     data.accept_invitation(&who, invitation, Some(&profile), "umum")
         .expect("a workspace");
@@ -1112,4 +1113,22 @@ fn a_count_without_room_for_another_is_damage() {
     data.parked[0].opened = u64::MAX;
     let read = SavedFile::read(&file_of(&data), files());
     assert_eq!(read.err(), Some(FileDamage::Broken));
+}
+
+fn photo() -> crate::Picture {
+    crate::Picture::read(b"\xff\xd8\xffFOTO-SEKAR".to_vec()).expect("a picture")
+}
+
+#[test]
+fn a_photo_is_kept_until_it_is_removed() {
+    let mut data = mock::workspace();
+    data.set_my_photo(photo());
+    let file = file_of(&data);
+    let holds = |file: &[u8]| file.windows(10).any(|it| it == b"FOTO-SEKAR");
+    assert!(holds(&file));
+    let mut next = back(&data);
+    let me = next.member(next.me()).expect("me");
+    assert_eq!(me.photo, Some(photo()));
+    next.remove_my_photo().expect("a photo");
+    assert!(!holds(&file_of(&next)));
 }

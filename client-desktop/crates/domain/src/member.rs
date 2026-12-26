@@ -1,7 +1,7 @@
 use crate::codec::stored;
 use std::sync::Arc;
 
-use crate::{Access, MemberId, Moment};
+use crate::{Access, MemberId, Moment, Picture};
 
 /// What a person has chosen to tell others. Always set by the person, never
 /// derived from activity.
@@ -116,6 +116,9 @@ pub struct Member {
     /// Read it through [`crate::Workspace::quiet_until`], which knows the time.
     pub(crate) quiet_until: Option<Moment>,
     pub look: Look,
+    /// Shown instead of the character wherever there is no figure. A small
+    /// square; see [`crate::Workspace::set_my_photo`].
+    pub photo: Option<Picture>,
     pub contact: Contact,
 }
 
@@ -135,7 +138,7 @@ impl Member {
 }
 
 stored! {
-    struct Member { id, name, role, access, presence, status, quiet_until, look, contact }
+    struct Member { id, name, role, access, presence, status, quiet_until, look, photo, contact }
     struct Status { text, until }
     struct Look { skin, hair, hair_color, outfit, glasses }
     struct Contact { team, phone, email, zone }

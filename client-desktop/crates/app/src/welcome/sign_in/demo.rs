@@ -2,7 +2,7 @@
 //! try every way in. All of it goes when there is a server.
 
 use gpui_kit::{
-    AnyElement, Context, Div, Focusable, InteractiveElement, IntoElement, ParentElement, Role,
+    App, Context, Div, Focusable, InteractiveElement, IntoElement, ParentElement, Role,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     component::{
         ActiveTheme, Icon, IconName, Sizable,
@@ -11,7 +11,7 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{Connection, mock, mock::Example};
+use inupm_domain::{Connection, GoogleReply, GoogleRequest, mock, mock::Example};
 use inupm_ui::{TypeScale, text, text_with_all};
 
 use super::{SignIn, Step};
@@ -25,6 +25,7 @@ impl SignIn {
         let words = match self.step {
             Step::Email => "welcome.demo_email",
             Step::Code => "welcome.demo_code",
+            Step::Google => "welcome.demo_google",
             Step::Profile if is_joining() => "welcome.demo_join",
             _ => "welcome.demo_hint",
         };
@@ -33,7 +34,10 @@ impl SignIn {
             Connection::Offline => Some("settings.connection_offline"),
             Connection::Failing => Some("settings.connection_failing"),
         };
-        let addresses = (self.step == Step::Email).then(|| self.render_addresses(cx));
+        let examples = match &self.google {
+            Some(request) => Some(self.render_answers(request, cx)),
+            None => (self.step == Step::Email).then(|| self.render_addresses(cx)),
+        };
         v_flex()
             .id("demo-note")
             .test_support()
@@ -46,7 +50,7 @@ impl SignIn {
             .text_color(cx.theme().muted_foreground)
             .child(div().child(text(words)))
             .children(cut.map(|state| Self::render_connection(state, cx)))
-            .children(addresses)
+            .children(examples)
     }
 
     /// The settings that cut the connection are out of reach here.
@@ -61,6 +65,7 @@ impl SignIn {
                     .label(text("welcome.demo_connect"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.problem = None;
+                        this.google_problem = None;
                         this.workspace.update(cx, |workspace, cx| {
                             workspace.set_connection(Connection::Online);
                             cx.notify();
@@ -71,10 +76,8 @@ impl SignIn {
             )
     }
 
-    fn render_addresses(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_addresses(&self, cx: &mut Context<Self>) -> Div {
         let examples = mock::examples(self.workspace.read(cx));
-        let muted = cx.theme().muted_foreground;
-        let ink = cx.theme().foreground;
         let rows = examples.into_iter().map(|(example, email)| {
             let (id, state) = match example {
                 Example::Registered => ("try-registered", "welcome.demo_registered"),
@@ -83,44 +86,48 @@ impl SignIn {
             };
             let (email, state) = (SharedString::from(email), text(state));
             let label = [("email", &*email), ("state", &*state)];
-            Button::new(id)
-                .ghost()
-                .w_full()
-                .px_3()
-                .accessibility_label(text_with_all("welcome.demo_try", &label))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .justify_between()
-                        .gap_3()
-                        .type_meta()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(ink)
-                                .child(email.clone()),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_none()
-                                .gap_2()
-                                .text_color(muted)
-                                .child(state)
-                                .child(Icon::new(IconName::ChevronRight).xsmall()),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
+            let label = text_with_all("welcome.demo_try", &label);
+            row(id, label, email.clone(), state, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.try_address(email.clone(), window, cx);
-                }))
+                },
+            ))
         });
-        let rows: Vec<_> = rows.collect();
-        v_flex()
-            // The words in the buttons line up with those above.
-            .mx(rems(-0.75))
-            .children(rows)
-            .into_any_element()
+        // The words in the buttons line up with those above.
+        v_flex().mx(rems(-0.75)).children(rows)
+    }
+
+    /// What the browser could bring back.
+    fn render_answers(&self, request: &GoogleRequest, cx: &mut Context<Self>) -> Div {
+        let examples = mock::examples(self.workspace.read(cx));
+        let accounts = examples.into_iter().map(|(example, email)| {
+            let (id, state) = match example {
+                Example::Registered => ("google-registered", "welcome.demo_registered"),
+                Example::Invited => ("google-invited", "welcome.demo_invited"),
+                Example::New => ("google-new", "welcome.demo_new"),
+            };
+            let state = text(state);
+            let label = [("email", &*email), ("state", &*state)];
+            let label = text_with_all("welcome.demo_google_try", &label);
+            let reply = mock::google_account(example, email.clone());
+            (id, label, SharedString::from(email), state, reply)
+        });
+        let cancelled = text("welcome.demo_google_cancel");
+        let cancelled = (
+            "google-cancelled",
+            cancelled.clone(),
+            cancelled,
+            SharedString::default(),
+            GoogleReply::Cancelled,
+        );
+        let rows = accounts.chain([cancelled]);
+        let rows = rows.map(|(id, label, words, state, reply)| {
+            let answer = request.answer(reply);
+            row(id, label, words, state, cx).on_click(cx.listener(move |this, _, window, cx| {
+                this.hear_google(&answer, window, cx);
+            }))
+        });
+        v_flex().mx(rems(-0.75)).children(rows)
     }
 
     fn try_address(&mut self, email: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -128,4 +135,37 @@ impl SignIn {
             .update(cx, |field, cx| field.set_value(email, window, cx));
         self.send(window, cx);
     }
+}
+
+/// Something to try, and what it stands for.
+fn row(
+    id: &'static str,
+    label: SharedString,
+    words: SharedString,
+    state: SharedString,
+    cx: &App,
+) -> Button {
+    let (ink, muted) = (cx.theme().foreground, cx.theme().muted_foreground);
+    Button::new(id)
+        .ghost()
+        .w_full()
+        .px_3()
+        .accessibility_label(label)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .justify_between()
+                .gap_3()
+                .type_meta()
+                .child(div().min_w_0().truncate().text_color(ink).child(words))
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .text_color(muted)
+                        .child(state)
+                        .child(Icon::new(IconName::ChevronRight).xsmall()),
+                ),
+        )
 }

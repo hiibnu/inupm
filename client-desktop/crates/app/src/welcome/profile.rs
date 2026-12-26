@@ -13,11 +13,17 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{Invitation, InviteId, Look, NameProblem, Profile};
-use inupm_settings::{random_look, shuffle_look};
-use inupm_ui::{Figure, TypeScale, app_tokens, text, text_with};
+use inupm_domain::{Invitation, InviteId, Look, NameProblem, Picture, Profile};
+use inupm_settings::{PhotoChosen, PhotoPicker, random_look, remove_photo_button, shuffle_look};
+use inupm_ui::{
+    FIGURE_HEIGHT, FIGURE_WIDTH, Figure, PersonToken, TypeScale, app_tokens, text, text_with,
+};
 
 use super::{card, choose::invited_words, complaint, heading, ways};
+
+/// Of the figure, in rem.
+const HEIGHT: f32 = 5.5;
+const WIDTH: f32 = HEIGHT * FIGURE_WIDTH / FIGURE_HEIGHT;
 
 pub enum ProfileEvent {
     /// The name was checked.
@@ -28,12 +34,14 @@ pub enum ProfileEvent {
 pub struct ProfileForm {
     name: Entity<InputState>,
     look: Look,
+    photo: Option<Picture>,
+    picker: Entity<PhotoPicker>,
     /// What someone joins with it, unless they make a workspace.
     invitation: Option<Invitation>,
     /// Whether there was something else to choose.
     has_choice: bool,
     problem: Option<NameProblem>,
-    _changes: Subscription,
+    _changes: [Subscription; 3],
 }
 
 impl EventEmitter<ProfileEvent> for ProfileForm {}
@@ -48,7 +56,8 @@ impl ProfileForm {
     pub fn new(has_choice: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(text("welcome.person_hint")));
-        let changes = cx.subscribe(&name, |this, _, event, cx| match event {
+        let picker = cx.new(|_| PhotoPicker::default());
+        let typed = cx.subscribe(&name, |this, _, event, cx| match event {
             InputEvent::PressEnter { .. } => this.go_on(cx),
             InputEvent::Change => {
                 this.problem = None;
@@ -56,9 +65,19 @@ impl ProfileForm {
             }
             _ => {}
         });
+        let changes = [
+            typed,
+            cx.observe(&picker, |_, _, cx| cx.notify()),
+            cx.subscribe(&picker, |this, _, PhotoChosen(photo), cx| {
+                this.photo = Some(photo.clone());
+                cx.notify();
+            }),
+        ];
         Self {
             name,
             look: random_look(),
+            photo: None,
+            picker,
             invitation: None,
             has_choice,
             problem: None,
@@ -71,6 +90,16 @@ impl ProfileForm {
         cx.notify();
     }
 
+    /// Fills in a name while there is none, selected so that typing replaces it.
+    pub fn suggest_name(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.name.update(cx, |field, cx| {
+            if field.value().trim().is_empty() {
+                field.set_value(name.to_owned(), window, cx);
+                field.select_all(window, cx);
+            }
+        });
+    }
+
     pub fn joins(&self) -> Option<InviteId> {
         self.invitation.as_ref().map(|it| it.id)
     }
@@ -79,6 +108,7 @@ impl ProfileForm {
         Profile {
             name: self.name.read(cx).value().into(),
             look: self.look,
+            photo: self.photo.clone(),
         }
     }
 
@@ -101,17 +131,13 @@ impl ProfileForm {
             });
         });
         h_flex()
-            .px_5()
-            .py_3()
             .gap_5()
-            .rounded(rems(1.25))
-            .bg(app_tokens(cx).own_message)
             .child(
                 div()
                     .id("your-look")
                     .role(Role::Image)
                     .aria_label(text("welcome.look"))
-                    .child(Figure::new(self.look, 5.5)),
+                    .child(Figure::new(self.look, HEIGHT)),
             )
             .child(
                 v_flex()
@@ -122,6 +148,40 @@ impl ProfileForm {
                     .child(div().type_row().child(text("welcome.look")))
                     .child(shuffle),
             )
+    }
+}
+
+impl ProfileForm {
+    fn render_photo(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let remove = self.photo.is_some().then(|| {
+            remove_photo_button().on_click(cx.listener(|this, _, window, cx| {
+                this.photo = None;
+                this.picker.update(cx, PhotoPicker::clear);
+                // The button is gone.
+                window.focus_prev(cx);
+                cx.notify();
+            }))
+        });
+        let (label, change) = if self.photo.is_some() {
+            ("photo.yours", "photo.change")
+        } else {
+            ("photo.none", "photo.add")
+        };
+        let controls = PhotoPicker::controls(&self.picker, change, Some("photo.hint"), remove, cx);
+        h_flex()
+            .gap_5()
+            .child(
+                // As wide as the figure above it.
+                h_flex().w(rems(WIDTH)).justify_center().child(
+                    div()
+                        .id("your-photo")
+                        .test_support()
+                        .role(Role::Image)
+                        .aria_label(text(label))
+                        .child(PersonToken::newcomer(self.look, self.photo.as_ref())),
+                ),
+            )
+            .child(controls.flex_1().min_w_0())
     }
 }
 
@@ -186,7 +246,18 @@ impl Render for ProfileForm {
                     )
                     .children(problem),
             )
-            .child(self.render_look(cx))
+            .child(PhotoPicker::drop_on(
+                &self.picker,
+                v_flex()
+                    .px_5()
+                    .py_4()
+                    .gap_4()
+                    .rounded(rems(1.25))
+                    .bg(app_tokens(cx).own_message)
+                    .child(self.render_look(cx))
+                    .child(self.render_photo(cx)),
+                cx,
+            ))
             .child(ways(
                 Some(back.into_any_element()),
                 Some(next.into_any_element()),

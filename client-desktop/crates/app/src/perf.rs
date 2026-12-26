@@ -2,10 +2,12 @@
 //! long conversation, scrolls 5,000 tasks as a list, a board, and a timeline,
 //! idles after some of them, types into the quick switcher and the message search,
 //! changes something after many pages were visited, walks through a crowded
-//! office, prints what each part cost, and quits.
+//! office, prints what each part cost, and quits. With a picture in
+//! `INUPM_PERF_PHOTO`, everyone has a photo.
 
 use std::{
     cell::Cell,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -18,6 +20,7 @@ use inupm_domain::{
 };
 use inupm_office::Direction;
 use inupm_tasks::{Layout, Scope};
+use inupm_ui::{Crop, read_photo};
 
 use crate::{Mode, Shell};
 
@@ -100,12 +103,33 @@ pub fn start(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
         behind: 0,
         idle: None,
     });
+    if let Some(path) = std::env::var_os("INUPM_PERF_PHOTO") {
+        give_photos(path.as_ref(), &shell.read(cx).workspace().clone(), cx);
+    }
     shell.update(cx, |shell, cx| {
         shell.open_conversation(LARGE_CONVERSATION, window, cx);
     });
     probe.update(cx, |_, cx| cx.on_next_frame(window, Probe::tick));
     // The probe has no owner in the interface, and lives until the app quits.
     std::mem::forget(probe);
+}
+
+/// Everyone gets another part of the same picture.
+fn give_photos(path: &Path, workspace: &Entity<Workspace>, cx: &mut App) {
+    let Ok(image) = read_photo(path, &cx.svg_renderer()) else {
+        println!("the photo could not be read");
+        return;
+    };
+    workspace.update(cx, |workspace, cx| {
+        mock::give_photos(workspace, |member| {
+            let mut crop = Crop::new(&image);
+            crop.set_zoom(2.);
+            let place = u16::try_from(member.0 % 9).unwrap_or(0);
+            crop.drag(f32::from(place % 3) - 1., f32::from(place / 3) - 1.);
+            crop.cut(&image)
+        });
+        cx.notify();
+    });
 }
 
 impl Probe {

@@ -329,7 +329,7 @@ Perintah lain: `/ingatkan`, `/persetujuan`, `/rapat`, `/panggil`, `/bisukan`, `/
 
 ### Mendaftar dan masuk
 
-Mendaftar dan masuk memakai alur yang sama, tanpa kata sandi: email, kode enam angka, lalu langkah yang sesuai dengan alamatnya. Di bawah kartu ada satu alamat contoh untuk setiap cara. Mulailah setiap percobaan dari layar masuk, lewat **Keluar dari akun**.
+Mendaftar dan masuk memakai alur yang sama, tanpa kata sandi: email dan kode enam angka, atau akun Google, lalu langkah yang sesuai dengan alamatnya. Di bawah kartu ada satu alamat contoh untuk setiap cara. Mulailah setiap percobaan dari layar masuk, lewat **Keluar dari akun**.
 
 **Alamat yang sudah terdaftar**
 
@@ -340,7 +340,7 @@ Mendaftar dan masuk memakai alur yang sama, tanpa kata sandi: email, kode enam a
 **Alamat yang diundang**
 
 1. Klik alamat bertanda **diundang**, lalu ketik `123456`. Kalau Anda tadi mengundang `coba@contoh.example`, alamat itulah yang muncul.
-2. Isi nama. **Acak** mengganti karakter. **Pilihan lain** membuka pilihan untuk menolak undangan atau membuat ruang kerja sendiri.
+2. Isi nama. **Acak** mengganti karakter, dan **Tambah foto…** bersifat opsional. **Pilihan lain** membuka pilihan untuk menolak undangan atau membuat ruang kerja sendiri.
 3. Klik **Gabung**.
    Anda masuk ke ruang kerja dengan nama dan orang yang sama, tetapi hanya ada satu kanal kosong. Tanpa server, akun belum berbagi data.
 4. Keluar, lalu masuk lagi sebagai Bima. Di **Anggota dan peran**, orang baru itu ada di **Anggota**, dan **Riwayat pengelolaan** mencatat bahwa ia bergabung.
@@ -350,6 +350,17 @@ Mendaftar dan masuk memakai alur yang sama, tanpa kata sandi: email, kode enam a
 1. Klik `baru@contoh.example`, atau tulis alamat lain, lalu ketik `123456`.
 2. Isi nama, lalu ikuti tiga langkah untuk membuat ruang kerja.
    Anda menjadi **Pemilik**, dan data Bima tidak terlihat dari akun ini.
+
+**Dengan Google**
+
+1. Klik **Lanjutkan dengan Google**.
+   Kartu berganti menjadi **Lanjutkan di browser**. Ini demo, jadi browser tidak dibuka dan Google tidak dihubungi.
+2. Di bawah kartu, pilih jawaban Google: salah satu dari tiga alamat contoh.
+   Langkah berikutnya sama seperti dengan kode, dan alamat yang sama membuka akun yang sama. Untuk orang baru, nama dari Google sudah terisi dan terpilih, jadi bisa langsung diganti dengan mengetik.
+3. Ulangi, lalu pilih **Dibatalkan di browser**.
+   Anda kembali ke kolom email dengan penjelasan di bawah tombol Google.
+4. Tulis sebuah alamat, klik **Lanjutkan dengan Google**, lalu klik **Batal** atau tekan Escape.
+   Alamat yang Anda tulis masih ada.
 
 **Kode dan kesalahan**
 
@@ -362,23 +373,29 @@ Mendaftar dan masuk memakai alur yang sama, tanpa kata sandi: email, kode enam a
 | **Kirim ulang kode** | Bisa dipakai setelah 30 detik |
 | Escape | Mundur satu langkah. Yang sudah ditulis tetap ada |
 
-Untuk mencoba tanpa koneksi, pilih **Terputus** di **Pengaturan** > **Sistem** > **Simulasi koneksi**, lalu keluar dari akun. Kode tidak bisa dikirim, dan catatan di bawah kartu punya tombol **Sambungkan lagi**.
+Untuk mencoba tanpa koneksi, pilih **Terputus** di **Pengaturan** > **Sistem** > **Simulasi koneksi**, lalu keluar dari akun. Kode tidak bisa dikirim, Google tidak bisa dihubungi, dan catatan di bawah kartu punya tombol **Sambungkan lagi**.
 
 ## Pengaturan dan tampilan
 
 1. Tekan Cmd+, untuk membuka **Pengaturan**.
 2. Di **Profil**, ubah nama atau karakter Anda. **Acak** memilih rupa secara acak.
    Karakter di kantor ikut berubah.
-3. Di **Status**, klik **Fokus**, lalu **Pasang status**.
-4. Di **Tampilan**, coba **Terang**, **Gelap**, dan warna seperti **Laguna** atau **Senja**. Ukuran teks juga ada di sini.
+3. Masih di **Profil**, klik **Ganti foto…** dan pilih gambar PNG, JPEG, atau WebP. Anda juga bisa menjatuhkan gambar di atas foto.
+   Geser foto dan atur **Ukuran**, lalu klik **Pakai foto**. Dengan keyboard, pakai tombol panah, + dan -, lalu Enter. Foto tampil di pesan, tugas, dan daftar orang. Di kantor tetap karakter Anda.
+4. Klik **Hapus foto**, lalu **Urungkan**.
+   Foto yang sama kembali.
+5. Pilih file lain, misalnya GIF.
+   Aplikasi menjelaskan kenapa file itu tidak bisa dipakai, dan foto Anda tidak berubah.
+6. Di **Status**, klik **Fokus**, lalu **Pasang status**.
+7. Di **Tampilan**, coba **Terang**, **Gelap**, dan warna seperti **Laguna** atau **Senja**. Ukuran teks juga ada di sini.
    Perubahan langsung terlihat.
-5. Di **Sistem**, ganti bahasa ke **English**, lalu kembali ke **Bahasa Indonesia**.
-6. Masih di **Sistem**, pilih **Terputus** pada **Simulasi koneksi**, lalu kirim sebuah pesan.
+8. Di **Sistem**, ganti bahasa ke **English**, lalu kembali ke **Bahasa Indonesia**.
+9. Masih di **Sistem**, pilih **Terputus** pada **Simulasi koneksi**, lalu kirim sebuah pesan.
    Pesan **Menunggu koneksi**. Pilih **Terhubung** supaya pesan terkirim.
-7. Mulai sebuah panggilan, lalu pilih **Terputus** lagi.
-   Panggilan berakhir dengan pemberitahuan. Pilih **Terhubung** setelah itu, karena panggilan butuh koneksi.
-8. **Jawaban rekan** di **Sistem** mengatur apakah rekan contoh membalas Anda.
-9. **Pintasan** memuat semua pintasan.
+10. Mulai sebuah panggilan, lalu pilih **Terputus** lagi.
+    Panggilan berakhir dengan pemberitahuan. Pilih **Terhubung** setelah itu, karena panggilan butuh koneksi.
+11. **Jawaban rekan** di **Sistem** mengatur apakah rekan contoh membalas Anda.
+12. **Pintasan** memuat semua pintasan.
 
 ## Penyimpanan dan membuka ulang
 
@@ -435,7 +452,7 @@ Tahap ini menguji tampilan dan alur kerja. Belum ada server.
 - **Panggilan:** tanpa suara, gambar, atau layar sungguhan.
 - **Aplikasi:** Google Calendar, Google Drive, GitHub, dan webhook belum tersambung.
 - **Undangan:** tidak mengirim email.
-- **Masuk akun:** hanya demo dan tidak melindungi data. Kode tidak dikirim, dan akun belum berbagi data karena belum ada server. Siapa pun yang memakai Mac Anda bisa membukanya.
+- **Masuk akun:** hanya demo dan tidak melindungi data. Kode tidak dikirim, tombol Google tidak menghubungi Google, dan akun belum berbagi data karena belum ada server. Siapa pun yang memakai Mac Anda bisa membukanya.
 - **Satu komputer:** data tidak tersinkron ke perangkat atau orang lain.
 - **File biasa:** hanya lokasinya yang dicatat. Kalau file dipindahkan, inupm tidak menemukannya lagi. Gambar yang ditempel ikut disimpan.
 - **Jam contoh:** dimulai Jumat, 8 Januari 2027 pukul 10.24, lalu maju mengikuti waktu sungguhan, juga saat aplikasi ditutup. Setelah beberapa hari, tugas contoh menjadi terlambat dan "hari ini" bergeser. Kembalikan data contoh kalau ingin keadaan yang sama dengan panduan ini.

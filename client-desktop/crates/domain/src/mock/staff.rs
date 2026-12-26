@@ -28,6 +28,7 @@ pub(super) fn set_staff(data: &mut Workspace) {
             outfit: 5,
             glasses: false,
         },
+        photo: None,
         contact: Contact {
             team: "Gudang Cikarang".into(),
             phone: "".into(),

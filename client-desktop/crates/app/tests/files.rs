@@ -6,7 +6,8 @@ use std::{fs, path::PathBuf};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ClipboardEntry, ClipboardItem, ElementId, Entity,
     ExternalPaths, FileDropEvent, Image, ImageFormat, PlatformInput, Point, ScrollDelta,
-    TestAppContext, Window, WindowBounds, WindowOptions, point, px, size, test::TestWindowExt,
+    TestAppContext, Window, WindowBounds, WindowOptions, point, px, size,
+    test::{ElementSnapshot, TestWindowExt},
 };
 use inupm::Shell;
 use inupm_domain::{
@@ -171,11 +172,23 @@ impl<'a> TestApp<'a> {
         panic!("it cannot be reached");
     }
 
+    /// Whether a surface says that what is held above it can be dropped there.
+    fn is_drop_offered(&mut self) -> bool {
+        self.step(|window, _| {
+            window
+                .find_all("drop-hint")
+                .iter()
+                .any(ElementSnapshot::visible)
+        })
+    }
+
     /// Holds a file above an element and lets it go there.
     fn drop_on(&mut self, id: impl Into<ElementId>, path: PathBuf) {
+        // Whoever used the keyboard last has not moved the pointer since.
+        self.press("shift-tab");
         let id = id.into();
         self.step(|window, cx| {
-            let position = window.find(id).bounds().center();
+            let position = window.find(id.clone()).bounds().center();
             let paths = ExternalPaths([path].into_iter().collect());
             window.dispatch_event(
                 PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
@@ -185,11 +198,16 @@ impl<'a> TestApp<'a> {
                 PlatformInput::FileDrop(FileDropEvent::Pending { position }),
                 cx,
             );
+        });
+        assert!(self.is_drop_offered());
+        self.step(|window, cx| {
+            let position = window.find(id).bounds().center();
             window.dispatch_event(
                 PlatformInput::FileDrop(FileDropEvent::Submit { position }),
                 cx,
             );
         });
+        assert!(!self.is_drop_offered());
         self.settle();
     }
 

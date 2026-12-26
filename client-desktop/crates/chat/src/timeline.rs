@@ -440,7 +440,6 @@ impl ChatView {
         let words = text_with("files.drop_in", "name", &self.title(cx));
         drop_area(
             frame,
-            "chat-drop",
             words,
             move |paths, window, cx| drop(&paths, window, cx),
             cx,

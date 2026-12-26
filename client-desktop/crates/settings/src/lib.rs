@@ -4,6 +4,7 @@
 mod appearance;
 mod controls;
 mod notifications;
+mod photo;
 mod profile;
 mod quiet;
 mod shortcuts;
@@ -12,6 +13,7 @@ mod system;
 mod view;
 
 pub use controls::{block, note, row, rows};
+pub use photo::{PhotoChosen, PhotoPicker, remove_photo_button};
 pub use profile::{random_look, shuffle_look};
 pub use shortcuts::ShortcutGroup;
 pub use status::Span;

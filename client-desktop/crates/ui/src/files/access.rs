@@ -8,8 +8,8 @@ use std::{
 
 use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, Image, ImageFormat,
-    InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString, Styled,
-    Window,
+    InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, PathPromptOptions,
+    PlatformInput, SharedString, Styled, TestSupportExt, Window, canvas,
     component::{ActiveTheme, WindowExt, h_flex},
     div,
     prelude::FluentBuilder,
@@ -344,32 +344,51 @@ pub fn remove_file(
     window.push_notification(undo, cx);
 }
 
+/// After a key was pressed nothing counts as below the pointer until it moves,
+/// and files that are held above the window do not count as moving it. This moves
+/// it for them, so that they can be dropped.
+fn wake_pointer() -> impl IntoElement {
+    let listen = |_, (), window: &mut Window, _: &mut App| {
+        window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
+            if phase.bubble() && cx.has_active_drag() && window.last_input_was_keyboard() {
+                let event = event.clone();
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_event(PlatformInput::MouseMove(event), cx);
+                });
+            }
+        });
+    };
+    canvas(|_, _, _| {}, listen).absolute().size_0()
+}
+
 /// Lets files be dropped anywhere on a surface, and says so while they are held
 /// above it. The surface has to be relative and complete, because what is added
 /// later would lie above the sentence.
 pub fn drop_area<E: InteractiveElement + ParentElement + Styled + FluentBuilder>(
     surface: E,
-    group: &'static str,
     words: SharedString,
     drop: impl Fn(Vec<PathBuf>, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> E {
     let theme = cx.theme();
     surface
-        .group(group)
         .on_drop(move |paths: &ExternalPaths, window, cx| {
             drop(paths.paths().to_vec(), window, cx);
         })
+        .child(wake_pointer())
         .child(
             div()
+                .id("drop-hint")
+                .test_support()
                 .absolute()
                 .inset_0()
                 .p_3()
                 // The corners of the page, which clips nothing.
                 .rounded(rems(1.25))
                 .bg(theme.background.opacity(0.86))
-                .opacity(0.)
-                .group_drag_over::<ExternalPaths>(group, |style| style.opacity(1.))
+                .invisible()
+                // Not by group: that style alone never notices the pointer.
+                .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
                 .child(
                     div()
                         .size_full()

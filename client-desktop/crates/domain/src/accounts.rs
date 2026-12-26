@@ -1,6 +1,7 @@
 //! Getting in without a password: an address asks for a code, the code proves
-//! the address, and the address finds its workspaces and invitations. There is
-//! no server yet, so everything here stands for one. Nothing but the last step
+//! the address, and the address finds its workspaces and invitations. Google
+//! can prove an address too. There is no server yet, so everything here stands
+//! for one. Nothing but the last step
 //! ([`Workspace::sign_in`], [`Workspace::accept_invitation`], or
 //! [`Workspace::create_workspace_for`]) changes anything.
 
@@ -11,14 +12,18 @@ use std::{
 
 use crate::{
     Access, AuditEntry, AuditKind, ChatLine, Connection, Contact, Conversation, ConversationKind,
-    Floor, Hair, Invite, InviteId, Look, Member, MemberId, NameProblem, Presence, Workspace,
-    WorkspaceDraft, WorkspaceId, WorkspaceInfo, WorkspaceProblem, channel_name,
+    Floor, Hair, Invite, InviteId, Look, Member, MemberId, NameProblem, Picture, Presence,
+    Workspace, WorkspaceDraft, WorkspaceId, WorkspaceInfo, WorkspaceProblem, channel_name,
     chat_changes::{Fact, Value},
     invites::is_email,
     mock,
     setup::check_name,
     workspaces::Account,
 };
+
+mod google;
+
+pub use google::{GoogleAnswer, GoogleProblem, GoogleReply, GoogleRequest};
 
 /// Digits of a code.
 pub const CODE_DIGITS: usize = 6;
@@ -61,16 +66,23 @@ impl SignInCode {
     }
 }
 
-/// The proof that someone reads what is sent to an address. Only
-/// [`Workspace::check_code`] makes one.
+/// The proof that an address belongs to someone. Only [`Workspace::check_code`]
+/// and [`Workspace::check_google`] make one, and an address is one account
+/// however it was proved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verified {
     email: Arc<str>,
+    name: Option<Arc<str>>,
 }
 
 impl Verified {
     pub fn email(&self) -> &Arc<str> {
         &self.email
+    }
+
+    /// The name that Google knows. A code tells none.
+    pub fn name(&self) -> Option<&Arc<str>> {
+        self.name.as_ref()
     }
 }
 
@@ -119,6 +131,7 @@ pub struct Invitation {
 pub struct Profile {
     pub name: String,
     pub look: Look,
+    pub photo: Option<Picture>,
 }
 
 impl Profile {
@@ -133,7 +146,7 @@ impl Member {
         check_name(typed, LONGEST_PERSON)
     }
 
-    fn newcomer(email: Arc<str>, name: &str, look: Look) -> Self {
+    fn newcomer(email: Arc<str>, name: &str, look: Look, photo: Option<Picture>) -> Self {
         Self {
             id: MemberId(0),
             name: name.into(),
@@ -143,6 +156,7 @@ impl Member {
             status: None,
             quiet_until: None,
             look,
+            photo,
             contact: Contact {
                 email,
                 ..Contact::default()
@@ -210,6 +224,7 @@ impl Workspace {
             EXPIRED => Err(SignInProblem::Expired),
             _ => Ok(Verified {
                 email: code.email.clone(),
+                name: None,
             }),
         }
     }
@@ -375,13 +390,19 @@ impl Workspace {
         }
         let profile = profile.ok_or(NameProblem::Missing)?;
         let name = profile.check_name()?;
-        Ok(Member::newcomer(who.email.clone(), &name, profile.look))
+        let photo = profile.photo.clone();
+        Ok(Member::newcomer(
+            who.email.clone(),
+            &name,
+            profile.look,
+            photo,
+        ))
     }
 
     /// The same for a check, before someone gave a name.
     pub(crate) fn person_or_nobody(&self, who: &Verified) -> Member {
         self.person(who, None)
-            .unwrap_or_else(|_| Member::newcomer(who.email.clone(), "", PLAIN))
+            .unwrap_or_else(|_| Member::newcomer(who.email.clone(), "", PLAIN, None))
     }
 
     pub(crate) fn let_in(&mut self, email: &Arc<str>) {

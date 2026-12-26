@@ -104,6 +104,7 @@ fn member((id, name, role, access, presence, look): Person) -> Member {
             outfit: look.3,
             glasses: look.4,
         },
+        photo: None,
         contact: Contact {
             team: "".into(),
             phone: "".into(),

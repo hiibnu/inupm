@@ -2,19 +2,28 @@ use std::hash::{BuildHasher, RandomState};
 
 use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt, Window,
+    Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     assets::IconName as AppIcon,
     base::Radio,
-    component::{ActiveTheme, button::Button, h_flex, input::InputState, switch::Switch, v_flex},
+    component::{
+        ActiveTheme, WindowExt, button::Button, h_flex, input::InputState, switch::Switch, v_flex,
+    },
     div, rems,
 };
 use inupm_domain::{Hair, Look, Member, NameProblem, Workspace, Zone};
 use inupm_ui::{
-    Figure, PersonToken, TokenSize, TypeScale, app_tokens, look_colors, soft_input, text,
-    text_with, zone_label,
+    Figure, PersonToken, TokenSize, TypeScale, app_tokens, look_colors, notice, soft_input, text,
+    text_with, undo_button, zone_label,
 };
 
-use crate::controls::{block, framed, option, row, rows, segments, set};
+use crate::{
+    PhotoPicker,
+    controls::{block, framed, option, row, rows, segments, set},
+    photo::remove_photo_button,
+};
+
+/// Identifies the notification that offers undo.
+pub struct PhotoRemoved;
 
 pub struct Fields {
     pub name: Entity<InputState>,
@@ -22,6 +31,7 @@ pub struct Fields {
     pub team: Entity<InputState>,
     pub phone: Entity<InputState>,
     pub email: Entity<InputState>,
+    pub photo: Entity<PhotoPicker>,
 }
 
 pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyElement {
@@ -78,7 +88,11 @@ pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyEl
     );
     v_flex()
         .gap_10()
-        .child(preview(me, cx))
+        .child(PhotoPicker::drop_on(
+            &fields.photo,
+            preview(me, workspace, &fields.photo, cx),
+            cx,
+        ))
         .child(details)
         .child(block("settings.contact", None, cx).child(contact))
         .child(
@@ -112,15 +126,39 @@ fn zones(current: Zone, workspace: &Entity<Workspace>, cx: &App) -> impl IntoEle
 }
 
 /// The two places where others see the current member.
-fn preview(me: &Member, cx: &App) -> impl IntoElement + use<> {
+fn preview(
+    me: &Member,
+    workspace: &Entity<Workspace>,
+    photo: &Entity<PhotoPicker>,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
+    let remove = me.photo.is_some().then(|| {
+        let (workspace, photo) = (workspace.clone(), photo.clone());
+        remove_photo_button().on_click(move |_, window, cx| {
+            photo.update(cx, PhotoPicker::clear);
+            remove_photo(&workspace, window, cx);
+        })
+    });
+    let has_photo = me.photo.is_some();
     h_flex()
         .flex_wrap()
         .p_6()
         .gap_5()
         .rounded(rems(1.25))
         .bg(app_tokens(cx).own_message)
-        .child(PersonToken::new(me).size(TokenSize::Hero))
+        .child(
+            div()
+                .id("profile-photo")
+                .test_support()
+                .role(Role::Image)
+                .aria_label(text(if has_photo {
+                    "photo.yours"
+                } else {
+                    "photo.none"
+                }))
+                .child(PersonToken::new(me).size(TokenSize::Hero)),
+        )
         .child(
             v_flex()
                 .flex_1()
@@ -138,9 +176,35 @@ fn preview(me: &Member, cx: &App) -> impl IntoElement + use<> {
                         .truncate()
                         .text_color(theme.muted_foreground)
                         .child(SharedString::from(&me.role)),
-                ),
+                )
+                .child(PhotoPicker::controls(photo, "photo.change", None, remove, cx).pt_3()),
         )
         .child(Figure::new(me.look, 6.5))
+}
+
+/// Takes the photo away and offers to undo it.
+fn remove_photo(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
+    let removed = workspace.update(cx, |workspace, cx| {
+        cx.notify();
+        workspace.remove_my_photo()
+    });
+    let Some(removed) = removed else {
+        return;
+    };
+    // The button is gone, and what stands before it is next.
+    window.focus_prev(cx);
+    let workspace = workspace.clone();
+    let undo = notice(|| text("photo.removed"))
+        .id::<PhotoRemoved>()
+        .action(undo_button("undo-remove-photo", move |_, cx| {
+            workspace.update(cx, |workspace, cx| {
+                if workspace.restore_my_photo(removed.clone()) {
+                    cx.notify();
+                }
+            });
+        }))
+        .autohide(true);
+    window.push_notification(undo, cx);
 }
 
 fn look_rows(workspace: &Entity<Workspace>, me: &Member, cx: &App) -> impl IntoElement + use<> {

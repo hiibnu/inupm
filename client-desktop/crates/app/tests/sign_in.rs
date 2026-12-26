@@ -720,9 +720,126 @@ async fn tab_scrolls_to_what_a_low_window_hides(cx: &mut TestAppContext) {
     let bottom =
         |app: &mut TestApp<'_>| app.step(|window, _| window.find("try-new").bounds().bottom());
     assert!(bottom(&mut app) > px(420.));
-    for _ in 0..4 {
+    for _ in 0..5 {
         app.press("tab");
     }
     app.settle();
     assert!(bottom(&mut app) <= px(420.));
+}
+
+#[gpui_kit::test]
+async fn google_and_a_code_lead_to_the_same_place(cx: &mut TestAppContext) {
+    let mut app = TestApp::signed_out(cx).await;
+    app.click("ask-google");
+    assert!(app.is_shown("google") && !app.is_shown("ask-google"));
+    app.click("google-registered");
+    assert!(app.is_shown("sign-in-choices") && !app.is_in());
+    // There is no code to go back to.
+    app.click("back-to-code");
+    assert!(app.is_shown("ask-google"));
+    app.ask(mock::ACCOUNT);
+    app.code("123456");
+    app.press("escape");
+    app.settle();
+    assert!(app.is_shown("code"));
+    app.press("escape");
+    app.settle();
+    app.click("ask-google");
+    app.click("google-registered");
+    app.press("enter");
+    app.settle();
+    assert!(app.is_in());
+    assert_eq!(
+        (app.account(), app.my_name()),
+        (mock::ACCOUNT.into(), "Bima Saputra".into())
+    );
+}
+
+#[gpui_kit::test]
+async fn google_fills_in_a_name_that_typing_replaces(cx: &mut TestAppContext) {
+    let mut app = TestApp::signed_out(cx).await;
+    app.click("ask-google");
+    app.click("google-invited");
+    assert!(app.is_shown("your-profile"));
+    app.press("enter");
+    app.settle();
+    assert!(app.is_in());
+    assert_eq!(
+        (app.account(), app.my_name()),
+        (INVITED.into(), "Sekar Ayu".into())
+    );
+    app.sign_out();
+
+    app.click("ask-google");
+    app.click("google-new");
+    app.input("Raka");
+    // Going back and asking again does not undo what was typed.
+    app.press("escape");
+    app.settle();
+    assert!(app.is_shown("ask-google"));
+    app.click("ask-google");
+    app.click("google-new");
+    app.press("enter");
+    app.settle();
+    app.input("Toko Melati");
+    app.press("enter");
+    app.settle();
+    app.click("step-on");
+    app.press("tab");
+    app.input("Pembukaan toko");
+    app.press("enter");
+    app.settle();
+    assert!(app.is_in());
+    assert_eq!(app.my_name(), "Raka");
+}
+
+#[gpui_kit::test]
+async fn going_back_from_google_keeps_the_address(cx: &mut TestAppContext) {
+    let mut app = TestApp::signed_out(cx).await;
+    app.write("ani@contoh.example");
+    app.click("ask-google");
+    app.press("escape");
+    app.settle();
+    assert!(app.is_shown("ask-google") && !app.is_shown("welcome-news"));
+    // Tab finds the button without a pointer.
+    app.press("tab");
+    app.press("tab");
+    app.press("enter");
+    app.settle();
+    assert!(app.is_shown("google"));
+    app.press("tab");
+    app.press("enter");
+    app.settle();
+    assert!(app.is_shown("ask-google"));
+
+    app.click("ask-google");
+    app.click("google-cancelled");
+    assert!(app.is_shown("welcome-news") && !app.is_shown("welcome-problem"));
+    // The keyboard is back in the field, with the address still there.
+    app.press("enter");
+    app.settle();
+    assert!(app.is_shown("code"));
+    app.code("123456");
+    app.input("Ani");
+    app.press("enter");
+    app.settle();
+    assert!(app.is_shown("new-workspace"));
+}
+
+#[gpui_kit::test]
+async fn google_needs_a_connection(cx: &mut TestAppContext) {
+    let mut app = TestApp::signed_out(cx).await;
+    app.connect(Connection::Offline);
+    app.click("ask-google");
+    assert!(app.is_shown("welcome-problem") && !app.is_shown("google"));
+    app.click("connect-again");
+    assert!(!app.is_shown("welcome-problem"));
+    app.click("ask-google");
+    app.connect(Connection::Failing);
+    app.click("google-registered");
+    assert!(app.is_shown("welcome-problem") && app.is_shown("ask-google"));
+    assert!(!app.is_in());
+    // Writing an address leaves that behind.
+    app.write("ani@contoh.example");
+    assert!(!app.is_shown("welcome-problem"));
 }

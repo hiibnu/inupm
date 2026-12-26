@@ -73,6 +73,17 @@ fn complaint(words: SharedString, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+fn news(words: SharedString, cx: &App) -> AnyElement {
+    div()
+        .id("welcome-news")
+        .test_support()
+        .role(Role::Status)
+        .type_meta()
+        .text_color(cx.theme().muted_foreground)
+        .child(words)
+        .into_any_element()
+}
+
 /// Buttons at the bottom of the card: what goes back, and what goes on.
 fn ways(back: Option<AnyElement>, next: Option<AnyElement>) -> Div {
     h_flex()

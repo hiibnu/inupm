@@ -77,7 +77,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
 | Indonesian and English interface | Yes | Yes | Done |  | Switches at once and is remembered. |
-| Editable name, role, and avatar | Yes | Yes | Done |  | The avatar is a character the user draws from parts. Swit does not let people change their name. |
+| Editable name, role, and avatar | Yes | Yes | Done |  | The avatar is a photo, placed in a dialog, or a character the user draws from parts. Swit does not let people change their name. |
 | Status message with an end time | Yes | Yes | Done |  | Four suggestions or your own words. The end time is documented for Slack only. |
 | Light, dark, or system | Yes | Yes | Done |  | Remembered. |
 | Colour schemes, and one of your own | Yes | No | Done |  | Eight schemes, or two colours of your own with contrast kept. |
@@ -147,7 +147,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
-| Accounts, roles, guests and several workspaces | Yes | Yes | Partial | Needed | Four roles that the interface follows, invitations, member management with undo, two sample workspaces, making a new one, and one way to sign up and sign in with a code, for several accounts on one computer. Missing: real accounts and email, and sync. |
+| Accounts, roles, guests and several workspaces | Yes | Yes | Partial | Needed | Four roles that the interface follows, invitations, member management with undo, two sample workspaces, making a new one, and one way to sign up and sign in with a code or with Google, for several accounts on one computer. Missing: real accounts, email, and connection to Google, and sync. |
 
 ## Suggested order
 

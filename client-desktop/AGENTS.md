@@ -31,7 +31,7 @@ Native desktop app for team chat and project management, with a virtual office. 
 
 ## Rules
 
-- Colours come from the theme or `AppTokens`, never from literals in a view. Emoji that people type or react with are content and use the system font; the interface has drawn icons only. Only drawings (`character.rs`, `reaction.rs`, `art.rs`, the building in `paint.rs`) carry their own. Presence colours only ever describe a person.
+- Colours come from the theme or `AppTokens`, never from literals in a view. Emoji that people type or react with are content and use the system font; the interface has drawn icons only. Only drawings (`character.rs`, `reaction.rs`, `art.rs`, the building in `paint.rs`) and the mark of Google (`google.svg`) carry their own. Presence colours only ever describe a person.
 - User preferences live in the `Preferences` global and change through `Preferences::change`.
 - `crates/app/src/store.rs` is the only code that reads or writes the data of the user. Tests and the `driver` and `perf` builds never touch the real folder: they stay in memory or use the folder in `INUPM_DATA`.
 - Data in a `Workspace` is listed in the `stored!` block of its module, and a new field does not compile without it. Give a field without an obvious blank value a default there (`field = value`), so that older files still open. Never rename or reuse a stored name.
