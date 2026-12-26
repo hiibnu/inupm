@@ -24,6 +24,7 @@ mod emoji;
 mod emoji_data;
 mod fields;
 mod files;
+mod finds;
 mod forward;
 mod goals;
 mod helpers;
@@ -47,6 +48,7 @@ pub mod page;
 mod photo;
 mod place;
 mod private;
+mod profile;
 mod projects;
 mod quiet;
 mod reactions;
@@ -74,7 +76,9 @@ mod task;
 mod templates;
 mod threads;
 mod transfer;
+mod uploads;
 mod views;
+mod windows;
 mod workspace;
 mod workspaces;
 
@@ -97,7 +101,7 @@ pub use automation::{
 pub use calls::{Call, CallEnd, CallState, Caller};
 pub use channels::{ChannelDraft, NameProblem, channel_name};
 pub use chat_changes::{ChatChange, ChatLine};
-pub use clock::{Moment, Month, WorkClock};
+pub use clock::{Moment, Month, WorkClock, real_time};
 pub use colleagues::{Cue, TalkPlace};
 pub use comments::{Comment, DeletedComment};
 pub use conversation::{
@@ -116,6 +120,7 @@ pub use files::{
     Attachment, FileKind, FilePlace, FileProblem, FileScope, FileSource, FoundFile, LARGEST_FILE,
     MOST_FILES, NewFile, RemovedFile, TaskFile,
 };
+pub use finds::{FindState, Findable, Finder, Findings, LooksAt, Question, Reach, Results};
 pub use forward::{Destination, Quote};
 pub use goals::{
     CheckIn, Goal, GoalPlan, GoalProblem, GoalStatus, KeyResult, MOST_RESULTS, Measure, Quarter,
@@ -134,7 +139,7 @@ pub use links::SharedTask;
 pub use managing::ChannelSettings;
 pub use meetings::{LENGTHS, Meeting, MeetingPlan, MeetingProblem, REMINDER};
 pub use member::{Contact, Hair, Look, Member, Presence, Status, Zone};
-pub use mentions::{EVERYONE, MentionGroup, Mentioned, Team, WHO_IS_HERE};
+pub use mentions::{EVERYONE, MentionGroup, Mentioned, Team, WHO_IS_HERE, called};
 pub use messages::{DeletedMessage, MessagePath};
 pub use overview::{Concern, Load, Overview, Week};
 pub use photo::RemovedPhoto;
@@ -162,8 +167,10 @@ pub use task::{DeletedTask, Handoff, Placement, Priority, Project, Task, TaskDra
 pub use templates::Template;
 pub use threads::Followed;
 pub use transfer::PlaceChange;
+pub use uploads::{UploadChoice, UploadProblem, Uploading};
 pub use views::{
     DueFilter, FieldTest, Filter, Grouping, Layout, SavedView, Scope, Sort, StatusFilter, ViewSetup,
 };
+pub use windows::{Going, OnScreen, Row as MessageRow, Thread, Window};
 pub use workspace::Workspace;
 pub use workspaces::{WorkspaceDraft, WorkspaceInfo, WorkspaceProblem};

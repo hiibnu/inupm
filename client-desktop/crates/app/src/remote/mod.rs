@@ -10,6 +10,8 @@
 mod account;
 mod address;
 mod ask;
+mod cache;
+mod find;
 mod invites;
 mod keys;
 mod line;
@@ -18,14 +20,17 @@ mod mailbox;
 mod network;
 mod pause;
 mod places;
+mod sha256;
+mod talk;
 #[cfg(test)]
 mod tests;
+mod uploads;
 
 use std::collections::HashMap;
 
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use inupm_domain::{
-    InviteId, Workspace, WorkspaceId,
+    ConversationId, InviteId, MessagePath, Workspace, WorkspaceId,
     sync::{Refused, Replica, Unsent},
 };
 use inupm_protocol::{CommandId, Invitation, Membership, Secret, SignedIn, Ways};
@@ -63,6 +68,14 @@ pub enum RemoteEvent {
         refused: Refused,
         words: Vec<Unsent>,
     },
+    /// A conversation that was started here was there already, so it goes on
+    /// under the ID of that one. Comes before anything else hears of it.
+    Moved {
+        from: ConversationId,
+        to: ConversationId,
+    },
+    /// The message that somebody went to is not there any more.
+    Missed(MessagePath),
     Stopped(Stop),
     /// The account is in no workspace that could be opened by itself.
     Choose,
@@ -136,8 +149,17 @@ pub struct Remote {
     /// A delivery up to here ends what was missed.
     behind: Option<u64>,
     saving: Option<Task<()>>,
+    /// Waits until nobody writes any more. Only there while somebody does.
+    typing: Option<Task<()>>,
+    /// When the server last heard that this person writes.
+    said: talk::Said,
     /// The words that waited from before were shown.
     has_told_unsent: Vec<WorkspaceId>,
+
+    // Files, pictures, and what is looked for
+    uploads: uploads::Uploads,
+    shelf: cache::Shelf,
+    finding: find::Finding,
 
     // The account
     asker: Asker,
@@ -303,7 +325,12 @@ impl Remote {
             is_stale: false,
             behind: None,
             saving: None,
+            typing: None,
+            said: None,
             has_told_unsent: Vec::new(),
+            uploads: uploads::Uploads::default(),
+            shelf: cache::Shelf::default(),
+            finding: find::Finding::default(),
             asker: Asker::new(address.clone()),
             keys: KeyRing::new(&address, folder),
             kept: None,
@@ -349,6 +376,7 @@ impl Remote {
         });
         (self.phase, self.sending) = (Phase::Idle, Sending::Nothing);
         self.pauses = Default::default();
+        self.uploads = uploads::Uploads::default();
         self.go_on(cx);
     }
 
@@ -402,6 +430,23 @@ impl Remote {
         }
         self.has_told_unsent.push(id);
         replica.unsent().to_vec()
+    }
+
+    /// Puts words that were not taken back where they were written, with their
+    /// files. False if that place is gone.
+    pub fn go_on_with(&mut self, words: &Unsent, cx: &mut Context<Self>) -> bool {
+        let Some(replica) = &mut self.replica else {
+            return false;
+        };
+        let is_back = self.workspace.update(cx, |data, cx| {
+            let is_back = replica.go_on_with(data, words);
+            if is_back {
+                cx.notify();
+            }
+            is_back
+        });
+        self.keep(cx);
+        is_back
     }
 
     /// The person has these words now.

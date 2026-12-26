@@ -1,14 +1,14 @@
 //! Finds what this person changed on the screen, and says it in commands. Only
-//! what is named here is ever sent.
+//! what is named here is ever sent. What people say is in `diff_talk.rs`.
 
 use std::collections::{HashMap, HashSet};
 
 use inupm_protocol as wire;
 use serde::{Deserialize, Serialize};
-use wire::{Command, RecordKey, TaskField, Timestamp, limits};
+use wire::{Capability, ChannelField, Command, RecordKey, TaskField, Timestamp};
 
-use super::{bin::Bin, convert, order, view::View};
-use crate::{Conversation, Message, MessageId, Task, TaskId, Workspace};
+use super::{bin::Bin, convert, order, uploads::Upload, view::View};
+use crate::{Task, TaskId, Workspace};
 
 /// The last change that this person made to a field of a task. Whoever goes
 /// back exactly wants to take it back, not to decide again.
@@ -23,17 +23,30 @@ pub(super) struct Own {
     pub instead: Option<TaskField>,
 }
 
+/// The same for something that is set about a channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct OwnSetting {
+    pub conversation: wire::ConversationId,
+    pub before: ChannelField,
+    pub after: ChannelField,
+}
+
 /// Older changes can still be taken back, but then nobody asks whether someone
 /// else changed the same meanwhile.
-const MOST_OWN: usize = 500;
+pub(super) const MOST_OWN: usize = 500;
 
 /// Collects commands, and does each one in the view at once.
 pub(super) struct Diff<'a> {
     pub view: &'a mut View,
     pub bin: &'a mut Bin,
     pub own: &'a mut Vec<Own>,
+    pub settings: &'a mut Vec<OwnSetting>,
+    /// What the server can do.
+    pub offers: &'a [Capability],
     pub made: Timestamp,
     pub commands: Vec<Command>,
+    /// The files that they name and that only this computer has.
+    pub files: HashMap<wire::FileId, Upload>,
 }
 
 impl Diff<'_> {
@@ -43,18 +56,13 @@ impl Diff<'_> {
         self.changed_tasks(screen);
         self.placed_tasks(screen, &restored);
         self.deleted_tasks(screen);
-        for chat in &screen.conversations {
-            self.messages(chat);
-        }
-        for chat in &screen.conversations {
-            self.read_mark(chat);
-        }
-        for chat in &screen.conversations {
-            self.members(chat);
-        }
+        self.talk(screen);
     }
 
-    fn push(&mut self, command: Command) {
+    pub(super) fn push(&mut self, command: Command) {
+        if needs(&command).any(|it| !self.offers.contains(&it)) {
+            return;
+        }
         let deleted = match &command {
             Command::DeleteTask { task } => Some(RecordKey::Task { id: *task }),
             Command::DeleteMessage { message } => Some(RecordKey::Message { id: *message }),
@@ -222,131 +230,35 @@ impl Diff<'_> {
             self.push(Command::DeleteTask { task });
         }
     }
+}
 
-    // Conversations
-
-    fn messages(&mut self, screen: &Conversation) {
-        let Some(chat) = self.view.chats.get(&screen.id) else {
-            return;
-        };
-        let me = self.view.me;
-        let mut known = chat.lines.iter().filter(|line| line.is_shown()).peekable();
-        let mut there = screen.messages.iter().peekable();
-        let mut edits = Vec::new();
-        let mut compare = |line: &super::view::Line, message: &Message| {
-            let is_own = message.author == me && line.record.author.get() == me.0;
-            if let Some(body) = line.body()
-                && *message.body != **body
-                && is_own
-                && message.event.is_none()
-                && !message.body.is_empty()
-            {
-                edits.push((line.record.id, message.body.to_string()));
-            }
-        };
-        // Nearly always both are the same, except for something at the end.
-        while let (Some(line), Some(message)) = (known.peek(), there.peek()) {
-            if line.id != message.id || message.is_deleted {
-                break;
-            }
-            compare(line, message);
-            known.next();
-            there.next();
+/// What a server has to be able to do for a command. What it cannot do is put
+/// back on the screen like any other mistake.
+fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
+    let has_files = match command {
+        Command::SendMessage(message) => !message.files.is_empty(),
+        Command::RemoveFile { .. } | Command::RestoreFile { .. } => true,
+        _ => false,
+    };
+    let (first, second) = match command {
+        Command::SendMessage(message) => (
+            message.thread.map(|_| Capability::Threads),
+            message.forwards.map(|_| Capability::Forwarding),
+        ),
+        Command::CreateChannel(_) | Command::ChangeChannel { .. } | Command::SetManager { .. } => {
+            (Some(Capability::Channels), None)
         }
-        let mut rest: HashMap<MessageId, &Message> = HashMap::new();
-        let mut new = Vec::new();
-        for message in there.filter(|it| !it.is_deleted) {
-            rest.insert(message.id, message);
-            new.push(message);
+        Command::StartChat { .. } => (Some(Capability::DirectMessages), None),
+        Command::React { .. } => (Some(Capability::Reactions), None),
+        Command::PinMessage { .. }
+        | Command::UnpinMessage { .. }
+        | Command::SaveMessage { .. }
+        | Command::UnsaveMessage { .. } => (Some(Capability::Pins), None),
+        Command::MarkThreadRead { .. } | Command::FollowThread { .. } => {
+            (Some(Capability::Threads), None)
         }
-        let mut gone = Vec::new();
-        let mut kept = HashSet::new();
-        for line in known {
-            if let Some(message) = rest.get(&line.id) {
-                kept.insert(line.id);
-                compare(line, message);
-            } else if line.body().is_some() && line.record.author.get() == me.0 {
-                gone.push(line.record.id);
-            }
-        }
-        new.retain(|message| !kept.contains(&message.id));
-
-        let conversation = chat.about.id;
-        let mut commands = Vec::new();
-        for message in new {
-            let is_mine = message.author == me && message.event.is_none();
-            // What a message brings along has no server yet.
-            let is_plain = !message.brings_something() && !message.body.is_empty();
-            let Some(id) = message.id.on_wire().filter(|_| is_mine && is_plain) else {
-                continue;
-            };
-            let is_known = self.bin.holds(RecordKey::Message { id });
-            commands.push(if is_known || self.view.lost_message(message.id) {
-                Command::RestoreMessage { message: id }
-            } else {
-                Command::SendMessage {
-                    id,
-                    conversation,
-                    body: message.body.to_string(),
-                }
-            });
-        }
-        let edits = edits.into_iter();
-        commands.extend(edits.map(|(message, body)| Command::EditMessage { message, body }));
-        let gone = gone.into_iter();
-        commands.extend(gone.map(|message| Command::DeleteMessage { message }));
-        for command in commands {
-            self.push(command);
-        }
-    }
-
-    /// The person saw everything that is here now.
-    fn read_mark(&mut self, screen: &Conversation) {
-        if screen.first_unread.is_some() || screen.mine.is_kept_unread {
-            return;
-        }
-        let me = self.view.me;
-        let chat = self.view.chats.get(&screen.id);
-        let Some(chat) = chat.filter(|chat| chat.first_unread(me).is_some()) else {
-            return;
-        };
-        let command = Command::MarkRead {
-            conversation: chat.about.id,
-            seen: wire::Position(chat.last_position()),
-        };
-        self.push(command);
-    }
-
-    fn members(&mut self, screen: &Conversation) {
-        let Some(chat) = self.view.chats.get(&screen.id) else {
-            return;
-        };
-        if convert::are_same(&screen.members, &chat.about.members) {
-            return;
-        }
-        let me = self.view.me;
-        let conversation = chat.about.id;
-        let new = screen.members.iter().filter(|id| !chat.has(**id));
-        let (own, others): (Vec<_>, Vec<_>) = new
-            .filter_map(|id| id.on_wire())
-            .partition(|id| id.get() == me.0);
-        let gone = chat.about.members.iter().copied();
-        let gone = gone.filter(|id| !screen.members.contains(&(*id).into()));
-        let mut gone: Vec<_> = gone.collect();
-        // Whoever left can take nobody else out.
-        gone.sort_by_key(|id| id.get() == me.0);
-        let own = own.chunks(limits::ADDED_MEMBERS);
-        for members in own.chain(others.chunks(limits::ADDED_MEMBERS)) {
-            self.push(Command::AddToChannel {
-                conversation,
-                members: members.to_vec(),
-            });
-        }
-        for member in gone {
-            self.push(Command::RemoveFromChannel {
-                conversation,
-                member,
-            });
-        }
-    }
+        _ => (None, None),
+    };
+    let third = has_files.then_some(Capability::Files);
+    first.into_iter().chain(second).chain(third)
 }

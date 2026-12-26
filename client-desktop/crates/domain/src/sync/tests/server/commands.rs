@@ -49,11 +49,12 @@ impl Data {
 
     fn one(&mut self, by: MemberId, command: &Command) -> Outcomes {
         match command {
-            Command::SendMessage {
+            Command::SendMessage(wire::NewMessage {
                 id,
                 conversation,
                 body,
-            } => {
+                ..
+            }) => {
                 let body = text(body, limits::MESSAGE)?;
                 let chat = self.can_write(by, *conversation)?;
                 let may_post = chat.posting == Posting::Everyone || chat.managers.contains(&by);
@@ -114,13 +115,8 @@ impl Data {
                 conversation,
                 member,
             } => self.remove(by, *conversation, *member),
-            // The server of step 1. That of step 2 is tested in backend/.
-            Command::RenameWorkspace { .. }
-            | Command::ChangeProfile { .. }
-            | Command::SetAccess { .. }
-            | Command::DeactivateMember { .. }
-            | Command::RestoreMember { .. }
-            | Command::Unknown => Err(Unsupported),
+            // The server of step 1. Those after it are tested in backend/.
+            _ => Err(Unsupported),
         }
     }
 
@@ -136,14 +132,8 @@ impl Data {
         let last = self.last_positions.entry(conversation).or_insert(0);
         *last += 1;
         let position = *last;
-        let it = Message {
-            id,
-            conversation,
-            position: Position(position),
-            author: by,
-            at: real_time(),
-            content,
-        };
+        let at = real_time();
+        let it = Message::new(id, conversation, Position(position), by, at, content);
         let is_deleted = false;
         self.messages.insert(id, Kept { it, is_deleted });
         let scope = Scope::Conversation { id: conversation };

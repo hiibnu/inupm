@@ -83,6 +83,7 @@ impl TaskPanel {
                     ComposerEvent::EditLast
                     | ComposerEvent::Later(_)
                     | ComposerEvent::Run(_)
+                    | ComposerEvent::Writing(_)
                     | ComposerEvent::ShowPicture(..) => return,
                 }
                 this.passages.remove(&passage);

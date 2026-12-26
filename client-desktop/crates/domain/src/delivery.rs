@@ -75,9 +75,14 @@ impl Workspace {
         if !self.is_on_server() {
             return self.queued().count();
         }
-        let messages = self.conversations.iter().flat_map(|chat| &chat.messages);
+        // A reply that is also in its conversation is one message.
+        let chats = self.conversations.iter();
+        let messages = chats.flat_map(|chat| chat.messages.iter().chain(&chat.apart));
+        let messages = messages.flat_map(|it| std::iter::once(it).chain(&it.replies));
         messages
-            .filter(|it| it.delivery == Delivery::Sending)
+            .filter(|it| {
+                it.delivery == Delivery::Sending && (it.said_in.is_none() || it.is_stray())
+            })
             .count()
     }
 

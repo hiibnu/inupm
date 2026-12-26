@@ -4,17 +4,18 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use axum::extract::ws::{Message, WebSocket};
 use inupm_protocol::{
-    Capability, ClientFrame, Epoch, GoodbyeReason, Hello, PROTOCOL, Resume, Seq, ServerFrame,
+    ClientFrame, Epoch, GoodbyeReason, Hello, PROTOCOL, Resume, Seq, ServerFrame,
 };
 use time::OffsetDateTime;
 use tokio::{
-    sync::{mpsc, watch},
+    sync::watch,
     time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
 
 use super::{
-    epoch, look,
-    sender::{Hub, Outgoing},
+    CAPABILITIES, epoch,
+    hub::{Hub, Outgoing, Seat},
+    look,
 };
 use crate::{
     Result,
@@ -29,6 +30,8 @@ const PING: Duration = Duration::from_secs(20);
 /// After this long without a sign, nobody is there any more.
 const SILENCE: Duration = Duration::from_secs(60);
 const CLOSING: Duration = Duration::from_secs(5);
+/// Between two signs of writing. Applications wait a little longer.
+const WRITING: Duration = Duration::from_secs(2);
 /// With more than this many events to catch up on, a snapshot is cheaper.
 const EVENTS_TO_RELOAD: i64 = 5_000;
 
@@ -95,11 +98,11 @@ async fn talk(app: &Arc<App>, reader: Reader, session: Session, socket: &mut Web
     // A cursor that the database cannot hold was not one to continue from.
     match (resume, i64::try_from(cursor.0)) {
         (Resume::Continue, Ok(cursor)) => {
-            let news = Hub::join(app, reader, session.id, cursor);
+            let seat = Hub::join(app, reader, session.id, cursor);
             let left = session.expires_at - OffsetDateTime::now_utc();
             let left = left.try_into().unwrap_or(Duration::ZERO);
             tokio::select! {
-                end = listen(socket, news, is_stopping) => end,
+                end = listen(socket, seat, is_stopping) => end,
                 () = sleep(left) => End::Say(Some(GoodbyeReason::SignedOut)),
             }
         }
@@ -121,7 +124,7 @@ async fn start(socket: &mut WebSocket) -> Option<ClientFrame> {
             continue;
         };
         match serde_json::from_str(&text).ok()? {
-            ClientFrame::Unknown => {}
+            ClientFrame::Load { .. } | ClientFrame::Typing { .. } | ClientFrame::Unknown => {}
             start @ ClientFrame::Start { .. } => return Some(start),
         }
     }
@@ -172,35 +175,38 @@ async fn hello(
         epoch,
         seq: Seq(counter.seq.try_into()?),
         me: reader.member,
-        capabilities: Capability::STEP_2.to_vec(),
+        capabilities: CAPABILITIES.to_vec(),
         resume,
     }))
 }
 
 async fn listen(
     socket: &mut WebSocket,
-    mut news: mpsc::Receiver<Outgoing>,
+    mut seat: Seat,
     mut is_stopping: watch::Receiver<bool>,
 ) -> End {
     let mut ping = interval(PING);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut heard = Instant::now();
+    let mut wrote = None;
     loop {
         let message = tokio::select! {
             () = stopped(&mut is_stopping) => return End::Say(Some(GoodbyeReason::ComeBack)),
-            frame = news.recv() => match frame {
+            frame = seat.news.recv() => match frame {
                 Some(Outgoing::Frame(frame, place)) => {
                     drop(place);
-                    Message::Text(frame.into())
+                    Message::Text(frame.as_ref().into())
                 }
                 Some(Outgoing::Goodbye(reason)) => return End::Say(Some(reason)),
                 None => return End::Say(Some(GoodbyeReason::ComeBack)),
             },
             heard_now = socket.recv() => match heard_now {
-                // Nothing an application says after its start means anything yet.
-                Some(Ok(_)) => {
+                Some(Ok(message)) => {
                     heard = Instant::now();
-                    continue;
+                    if hear(&seat, &mut wrote, heard, &message) {
+                        continue;
+                    }
+                    return End::Say(Some(GoodbyeReason::ComeBack));
                 }
                 Some(Err(_)) | None => return End::Gone,
             },
@@ -215,6 +221,25 @@ async fn listen(
             return End::Gone;
         }
     }
+}
+
+/// Passes on what an application asks or says after its start. Anything else is
+/// skipped. Returns whether it keeps the rules.
+fn hear(seat: &Seat, wrote: &mut Option<Instant>, now: Instant, message: &Message) -> bool {
+    let Message::Text(text) = message else {
+        return true;
+    };
+    match serde_json::from_str(text) {
+        Ok(ClientFrame::Load { request, load }) => return seat.ask(request, load),
+        Ok(ClientFrame::Typing { lane }) => {
+            if wrote.is_none_or(|it| now - it >= WRITING) {
+                *wrote = Some(now);
+                seat.write(lane);
+            }
+        }
+        Ok(ClientFrame::Start { .. } | ClientFrame::Unknown) | Err(_) => {}
+    }
+    true
 }
 
 /// Whether the application is still there.

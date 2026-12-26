@@ -12,23 +12,6 @@ use inupm_protocol::{
 use inupm_server::MIGRATOR;
 use sqlx::PgPool;
 
-/// Small and always the same, so that a failure can be repeated.
-struct Dice(u64);
-
-impl Dice {
-    fn roll(&mut self, sides: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        usize::try_from(self.0 >> 33).unwrap() % sides
-    }
-
-    fn pick<T: std::marker::Copy>(&mut self, from: &[T]) -> Option<T> {
-        (!from.is_empty()).then(|| from[self.roll(from.len())])
-    }
-}
-
 fn add(conversation: ConversationId, member: MemberId) -> Command {
     Command::AddToChannel {
         conversation,
@@ -573,6 +556,7 @@ async fn too_far_behind_means_loading_again(pool: PgPool) {
         listener,
         world.pool.clone(),
         accounts(&[]),
+        world.storage(),
         std::future::pending(),
     );
     let server = tokio::spawn(server);

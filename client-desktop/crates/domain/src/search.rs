@@ -90,6 +90,12 @@ impl Query {
         }
     }
 
+    /// Folded, in the order they were typed. A server looks for these in texts
+    /// that it folded the same way.
+    pub fn words(&self) -> &[String] {
+        &self.words
+    }
+
     /// Whether there is no word to search for.
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()

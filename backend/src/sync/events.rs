@@ -115,6 +115,10 @@ impl Columns {
             Some(RecordKey::Project { id }) => ("project", Some(id.into())),
             Some(RecordKey::Task { id }) => ("task", Some(id.into())),
             Some(RecordKey::ReadMark { conversation }) => ("read_mark", Some(conversation.into())),
+            Some(RecordKey::ThreadMark { thread }) => ("thread_mark", Some(thread.into())),
+            Some(RecordKey::Pin { message }) => ("pin", Some(message.into())),
+            Some(RecordKey::Saved { message }) => ("saved", Some(message.into())),
+            Some(RecordKey::Emoji { id }) => ("emoji", Some(id.into())),
             Some(RecordKey::Unknown) => return Err(Error::Bug("an event about nothing")),
         };
         self.kinds.push(kind);
@@ -155,8 +159,8 @@ pub struct Event {
 #[derive(Clone, Copy, Debug)]
 pub enum What {
     Record(RecordKey),
-    /// The read mark in the scope, of one person.
-    Mark(MemberId),
+    /// Only this person ever hears of it.
+    Personal(RecordKey, MemberId),
     /// Someone may have gained or lost the scope in `after`.
     Access(MemberId),
 }
@@ -192,7 +196,23 @@ pub async fn load(
 fn event(row: &EventRow) -> Result<Event> {
     let what = match (row.kind.as_str(), row.record_id, row.member_id) {
         ("access", None, Some(member)) => What::Access(member.try_into()?),
-        ("read_mark", Some(_), Some(member)) => What::Mark(member.try_into()?),
+        ("read_mark", Some(id), Some(member)) => {
+            let conversation = id.try_into()?;
+            What::Personal(RecordKey::ReadMark { conversation }, member.try_into()?)
+        }
+        ("thread_mark", Some(id), Some(member)) => {
+            let thread = id.try_into()?;
+            What::Personal(RecordKey::ThreadMark { thread }, member.try_into()?)
+        }
+        ("saved", Some(id), Some(member)) => {
+            let message = id.try_into()?;
+            What::Personal(RecordKey::Saved { message }, member.try_into()?)
+        }
+        ("pin", Some(id), None) => {
+            let message = id.try_into()?;
+            What::Record(RecordKey::Pin { message })
+        }
+        ("emoji", Some(id), None) => What::Record(RecordKey::Emoji { id: id.try_into()? }),
         ("workspace", Some(_), None) => What::Record(RecordKey::Workspace),
         ("member", Some(id), None) => What::Record(RecordKey::Member { id: id.try_into()? }),
         ("conversation", Some(id), None) => {

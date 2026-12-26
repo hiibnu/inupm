@@ -1,7 +1,10 @@
 mod attack;
 mod client;
 mod cost;
+mod files;
+mod leftovers;
 mod server;
+mod talk;
 mod walk;
 mod wishes;
 
@@ -690,17 +693,17 @@ fn records_of_another_version_wait_for_a_snapshot_and_keep_the_queue() {
 fn ids_of_the_server_fit_and_the_file_opens_again() {
     let (mut server, mut rani, _) = company();
     let most = wire::ContentId::LIMIT - 1;
-    let message = wire::Message {
-        id: wire::MessageId::new(most).expect("the last one"),
-        conversation: server::conversation(GENERAL),
-        position: wire::Position(5),
-        author: server::member(DEWI),
-        at: Timestamp::from_unix_millis(MORNING),
-        content: wire::MessageContent::Text {
+    let message = wire::Message::new(
+        wire::MessageId::new(most).expect("the last one"),
+        server::conversation(GENERAL),
+        wire::Position(5),
+        server::member(DEWI),
+        Timestamp::from_unix_millis(MORNING),
+        wire::MessageContent::Text {
             body: "paling akhir".into(),
             is_edited: false,
         },
-    };
+    );
     server.put(wire::Record::Message(message));
     rani.settle(&mut server);
     let task = rani.plan("Hitung stok");

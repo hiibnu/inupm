@@ -1,17 +1,16 @@
 use crate::codec::stored;
 use std::{collections::HashMap, sync::Arc};
 
-use inupm_protocol::{Command, ProfileField};
-
 use crate::{
-    Arrival, Attachment, AuditEntry, Call, Change, ChangeKind, Connection, Contact, Conversation,
+    Arrival, Attachment, AuditEntry, Call, Change, ChangeKind, Connection, Conversation,
     ConversationId, ConversationKind, Cue, CustomEmoji, Dates, DeletedComment, DeletedStep,
-    DeletedTask, Doc, Draft, Emoji, Floor, Group, InboxItem, Invite, InviteLink, Look, Meeting,
-    Member, MemberId, Message, MessageId, MessagePath, Moment, Placement, Presence, Priority,
-    Project, ProjectId, Relation, Saved, Scheduled, Section, SharedTask, Status, Tag, Task,
-    TaskDraft, TaskId, TaskStatus, Team, WorkClock, WorkspaceId,
+    DeletedTask, Doc, Draft, Emoji, Floor, Group, InboxItem, Invite, InviteLink, Meeting, Member,
+    MemberId, Message, MessageId, MessagePath, Moment, Placement, Priority, Project, ProjectId,
+    Relation, Saved, Scheduled, Section, SharedTask, Tag, Task, TaskDraft, TaskId, TaskStatus,
+    Team, WorkClock, WorkspaceId,
     chat_changes::ChatLog,
     colleagues::Company,
+    finds::Finds,
     ledger::Ledger,
     links::Claim,
     quiet::Quiet,
@@ -25,6 +24,8 @@ use crate::{
     tags::TagLog,
     threads::ThreadMark,
     transfer::Spot,
+    uploads::Uploads,
+    windows::Windows,
     workspaces::Account,
 };
 
@@ -149,6 +150,12 @@ pub struct Workspace {
     pub(crate) link: Option<Link>,
     /// What only a server decides, on its way there.
     pub(crate) wishes: Wishes,
+    /// What is on screen, and what is missing there.
+    pub(crate) windows: Windows,
+    /// Files on their way to the server.
+    pub(crate) uploads: Uploads,
+    /// What someone looks for on the server.
+    pub(crate) finds: Finds,
 }
 
 impl Workspace {
@@ -492,71 +499,8 @@ impl Workspace {
         &self.floor
     }
 
-    pub(crate) fn edit_me(&mut self, edit: impl FnOnce(&mut Member)) {
-        if let Some(&ix) = self.member_ix.get(&self.me) {
-            edit(&mut self.members[ix]);
-        }
-    }
-
-    pub fn set_my_presence(&mut self, presence: Presence) {
-        self.edit_me(|me| me.presence = presence);
-    }
-
-    pub fn set_my_look(&mut self, look: Look) {
-        self.edit_me(|me| me.look = look);
-    }
-
-    /// Everyone needs a name, so an empty one changes nothing, and neither does
-    /// one that is too long.
-    pub fn set_my_name(&mut self, name: &str) -> bool {
-        let Ok(name) = Member::check_name(name) else {
-            return false;
-        };
-        let is_other = self.member(self.me).is_some_and(|it| *it.name != name);
-        let to = ProfileField::Name {
-            value: name.clone(),
-        };
-        if is_other && self.decides(|| Command::ChangeProfile { to }) {
-            self.edit_me(|me| me.name = name.into());
-        }
-        true
-    }
-
-    pub fn set_my_role(&mut self, role: &str) {
-        let role = role.trim();
-        let is_other = self.member(self.me).is_some_and(|it| *it.role != *role);
-        let to = ProfileField::Job { value: role.into() };
-        if is_other && self.decides(|| Command::ChangeProfile { to }) {
-            self.edit_me(|me| me.role = role.into());
-        }
-    }
-
-    /// Changes how others reach the current member.
-    pub fn set_my_contact(&mut self, edit: impl FnOnce(&mut Contact)) {
-        self.edit_me(|me| edit(&mut me.contact));
-    }
-
-    /// Tells others what the current member is doing. Without a text the status
-    /// goes away.
-    pub fn set_my_status(&mut self, text: &str, until: Option<Moment>) {
-        let text = text.trim();
-        let status = (!text.is_empty()).then(|| Status {
-            text: text.into(),
-            until,
-        });
-        self.edit_me(|me| me.status = status);
-    }
-
-    /// What someone says they are doing, unless its time has passed.
-    pub fn status(&self, id: MemberId) -> Option<&Status> {
-        let status = self.member(id)?.status.as_ref()?;
-        (!status.is_over(self.now())).then_some(status)
-    }
-
     pub fn message(&self, chat: ConversationId, id: MessageId) -> Option<&Message> {
-        // Most lookups are for something recent.
-        let mut messages = self.conversation(chat)?.messages.iter().rev();
-        messages.find(|message| message.id == id)
+        self.conversation(chat)?.root(id)
     }
 
     /// Adds a message from the current member. Blank text is ignored.
@@ -617,9 +561,7 @@ impl Workspace {
         message.files.clone_from(&files);
         let id = message.id;
         self.conversation_mut(chat)?
-            .messages
-            .iter_mut()
-            .find(|message| message.id == parent)?
+            .root_mut(parent)?
             .replies
             .push(message);
         let path = MessagePath {
@@ -652,7 +594,7 @@ impl Workspace {
 
     pub fn mark_read(&mut self, id: ConversationId) {
         if let Some(chat) = self.conversation_mut(id) {
-            chat.first_unread = None;
+            (chat.first_unread, chat.unread) = (None, 0);
             chat.mine.is_kept_unread = false;
         }
         self.read_mentions(id);
@@ -698,6 +640,7 @@ stored! {
     } except {
         clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),
         has_lost_call = false, link = None, wishes = Wishes::default(),
+        windows = Windows::default(), uploads = Uploads::default(), finds = Finds::default(),
     }
 }
 

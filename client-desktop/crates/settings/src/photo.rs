@@ -23,8 +23,8 @@ use gpui_kit::{
 };
 use inupm_domain::Picture;
 use inupm_ui::{
-    Crop, PhotoProblem, RoomyDialog, TokenSize, TypeScale, files::drop_area, focus_ring,
-    read_photo, text,
+    Crop, PhotoProblem, RoomyDialog, TokenSize, TypeScale, ask_for_paths, files::drop_area,
+    focus_ring, read_photo, text,
 };
 
 /// The square on screen, in rem.
@@ -57,15 +57,16 @@ impl EventEmitter<PhotoChosen> for PhotoPicker {}
 impl PhotoPicker {
     /// Asks for a file with the window of the system.
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
+        let options = PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some(text("photo.choose")),
-        });
+        };
+        let paths = ask_for_paths(options, cx);
         self.asking = Some(cx.spawn_in(window, async move |this, cx| {
             // Without an answer the person changed their mind.
-            let Ok(Ok(Some(paths))) = paths.await else {
+            let Some(paths) = paths.await else {
                 return;
             };
             // An error means the window closed.

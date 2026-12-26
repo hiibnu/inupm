@@ -2,25 +2,23 @@
 //! what was not taken, and why it no longer goes on.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     component::{
         ActiveTheme, WindowExt,
         button::{Button, ButtonVariants},
-        notification::Notification,
         v_flex,
     },
     div, rems,
 };
-use inupm_domain::{
-    Connection, Workspace,
-    sync::{Refused, Unsent},
-};
-use inupm_protocol::{Command, RefusalReason};
+use inupm_domain::{Connection, Workspace};
 use inupm_ui::{TypeScale, notice, text, text_count};
 
-use super::{Shell, workspaces::Cover};
+use super::{
+    Shell,
+    refused::{tell_refused, with_words},
+    workspaces::Cover,
+};
 use crate::{
     APP_NAME,
     remote::{self, Remote, RemoteEvent, Stop},
@@ -29,9 +27,6 @@ use crate::{
 
 /// Identifies the notification about the end of the connection.
 struct Stopped;
-
-/// In characters. The button copies all of it.
-const PREVIEW: usize = 160;
 
 impl Shell {
     /// Shows whatever the server brings from now on.
@@ -281,99 +276,4 @@ fn tell_with_sign_in(words: &'static str, window: &mut Window, cx: &mut Context<
         })
         .autohide(false);
     window.push_notification(words, cx);
-}
-
-fn tell_refused(
-    refused: &Refused,
-    words: &[Unsent],
-    remote: &Entity<Remote>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let mut commands = refused.batches.iter().flat_map(|batch| &batch.commands);
-    let first = commands.find(|it| !matches!(it, Command::MarkRead { .. }));
-    let what = match first {
-        Some(Command::SendMessage { .. }) => "server.refused_message",
-        Some(Command::EditMessage { .. }) => "server.refused_edit",
-        Some(Command::SetAccess { .. }) => "server.refused_access",
-        Some(Command::DeactivateMember { .. }) => "server.refused_deactivate",
-        Some(Command::RestoreMember { .. }) => "server.refused_restore",
-        Some(Command::ChangeProfile { .. }) => "server.refused_profile",
-        Some(Command::RenameWorkspace { .. }) => "server.refused_rename",
-        Some(Command::CreateTask(_)) => "server.refused_task",
-        Some(
-            Command::ChangeTask { .. }
-            | Command::PlaceTask { .. }
-            | Command::DeleteTask { .. }
-            | Command::RestoreTask { .. },
-        ) => "server.refused_task_change",
-        _ => "server.refused_change",
-    };
-    let is_about_people = matches!(
-        first,
-        Some(
-            Command::SetAccess { .. }
-                | Command::DeactivateMember { .. }
-                | Command::RestoreMember { .. }
-        )
-    );
-    let why = match refused.reason {
-        RefusalReason::Unavailable if is_about_people => "server.why_people",
-        RefusalReason::Unavailable => "server.why_unavailable",
-        RefusalReason::Invalid => "server.why_invalid",
-        RefusalReason::Unsupported | RefusalReason::Unknown => "server.why_unsupported",
-    };
-    let title = move || SharedString::from(format!("{} {}", text(what), text(why)));
-    if words.is_empty() {
-        // Nobody may be looking while their change is taken back.
-        window.push_notification(notice(title).autohide(false), cx);
-    } else {
-        window.push_notification(with_words(title, words.to_vec(), remote), cx);
-    }
-}
-
-/// Says something about words and hands them back. It stays until someone
-/// decides, and until they are copied they stay on the disk as well.
-fn with_words(
-    title: impl Fn() -> SharedString + 'static,
-    words: Vec<Unsent>,
-    remote: &Entity<Remote>,
-) -> Notification {
-    let all: Vec<_> = words.iter().map(|it| it.text.as_str()).collect();
-    let all = all.join("\n\n");
-    let preview: SharedString = match all.char_indices().nth(PREVIEW) {
-        Some((end, _)) => format!("{}…", all[..end].trim_end()).into(),
-        None => all.clone().into(),
-    };
-    let remote = remote.downgrade();
-    Notification::new()
-        .content(move |_, _, cx| {
-            v_flex()
-                .gap_2()
-                .text_sm()
-                .line_height(rems(1.25))
-                .child(title())
-                .child(
-                    div()
-                        .pl_3()
-                        .border_l_2()
-                        .border_color(cx.theme().border)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(preview.clone()),
-                )
-                .into_any_element()
-        })
-        .action(move |_, _, cx| {
-            let (all, words, remote) = (all.clone(), words.clone(), remote.clone());
-            Button::new("copy-refused")
-                .outline()
-                .border_color(cx.theme().border)
-                .label(text("server.copy"))
-                .on_click(cx.listener(move |note, _, window, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(all.clone()));
-                    // An error means that the application ends.
-                    _ = remote.update(cx, |remote, cx| remote.let_go(&words, cx));
-                    note.dismiss(window, cx);
-                }))
-        })
 }

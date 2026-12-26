@@ -4,6 +4,7 @@
 mod account;
 mod screen;
 mod server;
+mod talk;
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -210,6 +211,7 @@ fn a_refused_message_leaves_the_screen_and_gives_its_words_back(cx: &mut TestApp
             command: 0,
             reason: RefusalReason::Unavailable,
         }),
+        replaced: Vec::new(),
         seq: inupm_protocol::Seq(5),
     };
     heard.hear(News::Answer(id, Ok(answer)), cx);

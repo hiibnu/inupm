@@ -120,6 +120,12 @@ impl Moment {
         self.0.saturating_sub(earlier.0)
     }
 
+    /// The real time at which the wall shows this.
+    pub(crate) fn real(self, utc_offset: i64) -> Timestamp {
+        let first = i64::from(Day::FIRST_IN_APP.get()) * i64::from(MINUTES_PER_DAY);
+        Timestamp::from_unix_millis((i64::from(self.0) + first - utc_offset) * 60_000)
+    }
+
     /// What the wall shows at a real time, given how much it shows more than
     /// UTC. Nothing is earlier than the first day.
     pub(crate) fn of(at: Timestamp, utc_offset: i64) -> Self {
@@ -132,7 +138,7 @@ impl Moment {
 }
 
 /// The real time by the clock of the computer.
-pub(crate) fn real_time() -> Timestamp {
+pub fn real_time() -> Timestamp {
     #[cfg(test)]
     if let Some(time) = still::TIME.get() {
         return time;

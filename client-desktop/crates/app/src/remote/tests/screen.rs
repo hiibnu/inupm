@@ -12,10 +12,10 @@ const SECRET: ConversationId = ConversationId(2);
 const PROJECT: u64 = 1;
 const TASK: TaskId = TaskId(70);
 
-struct Seen {
-    heard: Heard,
-    shell: Entity<Shell>,
-    main: AnyWindowHandle,
+pub(super) struct Seen {
+    pub heard: Heard,
+    pub shell: Entity<Shell>,
+    pub main: AnyWindowHandle,
 }
 
 /// In sight from now on: a channel with a message, and a project with a task.
@@ -58,7 +58,7 @@ fn lost(from: u64) -> ServerFrame {
 }
 
 impl Seen {
-    async fn open(cx: &mut TestAppContext) -> Self {
+    pub async fn open(cx: &mut TestAppContext) -> Self {
         cx.update(crate::init);
         let heard = Heard::online(cx);
         let (workspace, remote) = (heard.workspace.clone(), heard.remote.clone());
@@ -82,7 +82,7 @@ impl Seen {
         seen
     }
 
-    fn act(
+    pub fn act(
         &self,
         cx: &mut TestAppContext,
         act: impl FnOnce(&mut Shell, &mut gpui_kit::Window, &mut Context<Shell>),
@@ -95,7 +95,7 @@ impl Seen {
     }
 
     /// Every window, until nothing moves.
-    fn draw(cx: &mut TestAppContext) {
+    pub fn draw(cx: &mut TestAppContext) {
         for _ in 0..4 {
             cx.run_until_parked();
             for window in cx.update(|cx| cx.windows()) {
@@ -110,7 +110,7 @@ impl Seen {
         cx.run_until_parked();
     }
 
-    fn here(&self, cx: &mut TestAppContext) -> ConversationId {
+    pub fn here(&self, cx: &mut TestAppContext) -> ConversationId {
         self.shell
             .read_with(cx, |shell, cx| shell.active_chat().read(cx).conversation())
     }

@@ -132,7 +132,13 @@ impl Workspace {
         if name.is_empty() {
             return Err(NameProblem::Missing);
         }
-        let mut channels = self.conversations.iter().filter(|chat| chat.is_channel());
+        // Two private ones that nobody is in at once may share a name, and only
+        // their server knows of both.
+        let is_known = |chat: &&Conversation| {
+            let counts = !self.is_on_server() || !chat.is_private || self.is_in(chat);
+            chat.is_channel() && counts
+        };
+        let mut channels = self.conversations.iter().filter(is_known);
         if channels.any(|chat| *chat.name == *name && Some(chat.id) != renamed) {
             return Err(NameProblem::Taken);
         }

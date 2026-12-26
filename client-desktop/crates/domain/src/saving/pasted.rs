@@ -30,6 +30,13 @@ impl NeededFiles {
         }
     }
 
+    /// Notes the sums of contents.
+    pub fn note_sums(&mut self, sums: &[u64]) {
+        let digits = sums.iter().map(|sum| format!("{sum:016x}"));
+        self.0
+            .extend(digits.filter_map(|it| it.as_bytes().first_chunk().copied()));
+    }
+
     /// Notes what a workspace and those beside it need.
     pub fn note_workspace(&mut self, data: &Workspace, files: &Path) {
         let snapshot = data.snapshot(files);

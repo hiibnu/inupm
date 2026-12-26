@@ -105,6 +105,13 @@ pub enum ErrorCode {
     Outdated,
     /// 429: a limit is reached. Which one is not told.
     TooMany,
+    /// 507: the workspace has no room left for files.
+    OverQuota,
+    /// 507: the server takes no more files for now.
+    NoRoom,
+    /// 409: this part is there with other bytes, so the file is not the one that
+    /// the upload began with.
+    Changed,
     /// 500 and 503: try again later.
     Failed,
     #[serde(other)]

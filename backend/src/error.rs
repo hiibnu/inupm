@@ -12,6 +12,8 @@ pub enum Error {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error("the network failed: {0}")]
     Network(#[from] std::io::Error),
+    #[error("the folder of files failed: {}", Kind(.0))]
+    Files(#[from] object_store::Error),
     #[error("the operating system gave no random bytes: {0}")]
     Random(#[from] getrandom::Error),
     #[error("a frame could not be written: {0}")]
@@ -34,6 +36,8 @@ pub enum Error {
     Busy(&'static str),
     #[error("a task of the server ended early: {0}")]
     Ended(#[from] tokio::sync::oneshot::error::RecvError),
+    #[error("work on the disk ended early")]
+    Broken(#[from] tokio::task::JoinError),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -56,5 +60,21 @@ impl fmt::Display for Quiet<'_> {
             sqlx::Error::Encode(_) => f.write_str("a value cannot be sent"),
             other => other.fmt(f),
         }
+    }
+}
+
+/// Only what went wrong, without the path that it happened at.
+struct Kind<'a>(&'a object_store::Error);
+
+impl fmt::Display for Kind<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut cause = std::error::Error::source(self.0);
+        while let Some(error) = cause {
+            if let Some(error) = error.downcast_ref::<std::io::Error>() {
+                return write!(f, "{}", error.kind());
+            }
+            cause = error.source();
+        }
+        f.write_str("not a fault of the disk")
     }
 }

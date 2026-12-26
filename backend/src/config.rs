@@ -4,6 +4,7 @@ use std::{
     env,
     fmt::{self, Debug},
     net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
 };
 
 use inupm_protocol::limits;
@@ -23,6 +24,10 @@ const PUBLIC_URL: &str = "INUPM_PUBLIC_URL";
 const SMTP_URL: &str = "INUPM_SMTP_URL";
 const MAIL_FROM: &str = "INUPM_MAIL_FROM";
 const BEHIND_PROXY: &str = "INUPM_BEHIND_PROXY";
+/// Holds the bytes of all files.
+pub const FOLDER: &str = "INUPM_FILES";
+const QUOTA: &str = "INUPM_FILES_QUOTA_GB";
+const KEEP_FREE: &str = "INUPM_FILES_KEEP_FREE_GB";
 const GOOGLE_ID: &str = "GOOGLE_CLIENT_ID";
 const GOOGLE_SECRET: &str = "GOOGLE_CLIENT_SECRET";
 
@@ -44,6 +49,8 @@ pub enum ConfigError {
     Unclear(&'static str),
     #[error("{0} is not 32 random bytes in hex, as from `openssl rand -hex 32`")]
     Weak(&'static str),
+    #[error("the folder in {0} {1}")]
+    Folder(&'static str, &'static str),
 }
 
 impl Config {
@@ -74,6 +81,38 @@ impl Debug for Config {
             .field("listen", &self.listen)
             .field("connections", &self.connections)
             .finish_non_exhaustive()
+    }
+}
+
+/// Where the bytes of files are, and how many there may be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Storage {
+    pub(crate) folder: PathBuf,
+    /// Bytes for each workspace.
+    pub(crate) quota: u64,
+    /// Bytes that stay free on the disk.
+    pub(crate) keep_free: u64,
+}
+
+impl Storage {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::read(|name| env::var(name).ok())
+    }
+
+    /// From anything that knows values by the names of the environment.
+    pub fn read(value: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let value = |name| value(name).filter(|it| !it.is_empty());
+        let gigabytes = |name, default, least| {
+            let count = value(name).map_or(Ok(default), |it| it.parse::<u64>());
+            // What no disk has cannot be counted in the database either.
+            let count = count.ok().filter(|it| (least..1 << 32).contains(it));
+            count.map(|it| it << 30).ok_or(ConfigError::Unclear(name))
+        };
+        Ok(Self {
+            folder: value(FOLDER).unwrap_or_else(|| "files".to_owned()).into(),
+            quota: gigabytes(QUOTA, 10, 1)?,
+            keep_free: gigabytes(KEEP_FREE, 2, 0)?,
+        })
     }
 }
 
@@ -211,6 +250,31 @@ mod tests {
             error(&[(DATABASE, "x"), (CONNECTIONS, "0")]),
             ConfigError::Unclear(CONNECTIONS)
         );
+    }
+
+    #[test]
+    fn an_older_configuration_has_room_for_files() {
+        let read = |values: &[(&str, &str)]| {
+            Storage::read(|name| {
+                let found = values.iter().find(|(known, _)| *known == name);
+                found.map(|(_, value)| (*value).to_owned())
+            })
+        };
+        let usual = read(&[]).unwrap();
+        assert_eq!(usual.folder, PathBuf::from("files"));
+        assert_eq!((usual.quota, usual.keep_free), (10 << 30, 2 << 30));
+        let own = read(&[(FOLDER, "/srv/it"), (QUOTA, "1"), (KEEP_FREE, "0")]).unwrap();
+        assert_eq!(own.folder, PathBuf::from("/srv/it"));
+        assert_eq!((own.quota, own.keep_free), (1 << 30, 0));
+        for (name, wrong) in [
+            (QUOTA, "0"),
+            (QUOTA, "1.5"),
+            (QUOTA, "10 GB"),
+            (KEEP_FREE, "-1"),
+            (KEEP_FREE, "99999999999"),
+        ] {
+            assert_eq!(read(&[(name, wrong)]), Err(ConfigError::Unclear(name)));
+        }
     }
 
     const GOOD: [(&str, &str); 4] = [

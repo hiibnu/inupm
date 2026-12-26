@@ -58,6 +58,13 @@ impl Arrangement {
         self.rows.retain(|row| *row != id);
     }
 
+    /// The row stays where it is.
+    pub fn rename(&mut self, from: ConversationId, to: ConversationId) {
+        for row in self.rows.iter_mut().filter(|row| **row == from) {
+            *row = to;
+        }
+    }
+
     fn place_of(&self, id: ConversationId) -> usize {
         let place = self.rows.iter().position(|row| *row == id);
         place.unwrap_or(self.rows.len())

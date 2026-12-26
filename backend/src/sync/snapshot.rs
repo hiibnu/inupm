@@ -1,9 +1,10 @@
-use std::collections::BTreeSet;
-
-use inupm_protocol::{Capability, Seq, Snapshot};
+use inupm_protocol::{Seq, Snapshot};
 use sqlx::PgPool;
 
-use super::{epoch, look, news::Records};
+use super::{
+    CAPABILITIES, epoch, look,
+    news::{Records, Wanted},
+};
 use crate::{Result, api::Reader, workspaces::visible};
 
 /// Everything that a reader sees at one moment. `None` if they are not in the
@@ -16,9 +17,11 @@ pub async fn snapshot(pool: &PgPool, reader: Reader) -> Result<Option<Snapshot>>
         return Ok(None);
     }
     let scopes = visible.all();
-    let keys = BTreeSet::new();
-    let marked = BTreeSet::new();
-    let records = Records::load(&mut tx, workspace, &[member], &keys, &scopes, &marked).await?;
+    let wanted = Wanted {
+        scopes: scopes.clone(),
+        ..Wanted::default()
+    };
+    let records = Records::load(&mut tx, workspace, &[member], &wanted).await?;
     let epoch = epoch(&mut tx).await?;
     tx.commit().await?;
     let content = |scope| records.content(member, scope, &visible);
@@ -26,7 +29,7 @@ pub async fn snapshot(pool: &PgPool, reader: Reader) -> Result<Option<Snapshot>>
         epoch,
         seq: Seq(counter.seq.try_into()?),
         me: member,
-        capabilities: Capability::STEP_2.to_vec(),
+        capabilities: CAPABILITIES.to_vec(),
         scopes: scopes.into_iter().map(content).collect(),
     }))
 }

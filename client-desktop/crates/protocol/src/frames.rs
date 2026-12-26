@@ -3,15 +3,35 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Epoch, MemberId, Record, RecordKey, Scope, ScopeContent, Seq};
+use crate::{Epoch, Lane, Load, MemberId, Page, Record, RecordKey, Scope, ScopeContent, Seq};
 
-/// Typing and presence come later as further variants.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
 pub enum ServerFrame {
     /// The answer to [`ClientFrame::Start`], and always the first frame.
     Hello(Hello),
     Delivery(Delivery),
+    /// The answer to [`ClientFrame::Load`].
+    Page(Page),
+    /// Someone else is writing there. It counts for
+    /// [`limits::TYPING_COUNTS`](crate::limits::TYPING_COUNTS) seconds, or until
+    /// their message is there. Has no number, and may be lost.
+    Typing {
+        lane: Lane,
+        member: MemberId,
+    },
+    /// Who has the application open. Has no number and is stored nowhere, on
+    /// both sides. Whoever is not named is not there.
+    Presence {
+        /// Forget what was told before. Always so for the first one after
+        /// [`ServerFrame::Hello`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_whole: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        came: Vec<MemberId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left: Vec<MemberId>,
+    },
     /// The last frame before the server closes the connection.
     Goodbye {
         reason: GoodbyeReason,
@@ -20,16 +40,25 @@ pub enum ServerFrame {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
 pub enum ClientFrame {
-    /// The first frame, and the only one in step 1. Both values come from the
-    /// same saved copy.
+    /// The first frame, and only once. Both values come from the same saved
+    /// copy.
     Start {
         protocol: u32,
         epoch: Epoch,
         cursor: Seq,
     },
+    /// Asks for messages that the copy does not hold.
+    Load {
+        /// Any number that tells the answers of one connection apart.
+        request: u32,
+        load: Load,
+    },
+    /// The member is writing there. Sent at most every
+    /// [`limits::TYPING_EVERY`](crate::limits::TYPING_EVERY) seconds.
+    Typing { lane: Lane },
     #[serde(other)]
     Unknown,
 }
@@ -110,7 +139,6 @@ pub enum Capability {
     /// Tasks with their title, description, status, owner, priority, dates, and
     /// order.
     Tasks,
-    // From here to `Office` nothing has a server yet.
     /// Making channels, and changing what is set about them.
     Channels,
     /// Direct messages and groups.
@@ -154,6 +182,20 @@ pub enum Capability {
     Profile,
     /// Changing the name of the workspace.
     WorkspaceName,
+    // Parts of `People` and `TeamsAndEmoji`, from step 3 on.
+    /// Who is writing.
+    Typing,
+    /// Who is there, whether they want to be reached, and what they say they
+    /// are doing.
+    Presence,
+    /// How to be reached outside the application.
+    Contact,
+    Look,
+    Photo,
+    /// Adding, deleting, and showing emoji of the workspace.
+    Emoji,
+    /// Looking for messages and files on the server.
+    Search,
     #[serde(other)]
     Unknown,
 }
@@ -170,5 +212,29 @@ impl Capability {
         Self::Invitations,
         Self::Profile,
         Self::WorkspaceName,
+    ];
+    /// What the server of step 3 announces.
+    pub const STEP_3: [Self; 21] = [
+        Self::Messages,
+        Self::ChannelMembers,
+        Self::Tasks,
+        Self::Members,
+        Self::Invitations,
+        Self::Profile,
+        Self::WorkspaceName,
+        Self::Channels,
+        Self::DirectMessages,
+        Self::Threads,
+        Self::Reactions,
+        Self::Pins,
+        Self::Forwarding,
+        Self::Typing,
+        Self::Presence,
+        Self::Contact,
+        Self::Files,
+        Self::Look,
+        Self::Photo,
+        Self::Emoji,
+        Self::Search,
     ];
 }

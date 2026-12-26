@@ -14,6 +14,7 @@ mod inbox;
 mod keep;
 mod kept_panel;
 mod later;
+mod looks;
 mod managing;
 mod managing_projects;
 mod meetings;
@@ -22,6 +23,7 @@ mod news;
 mod office;
 mod people;
 mod projects;
+mod refused;
 mod returning;
 mod search;
 mod send;
@@ -206,7 +208,7 @@ impl Shell {
         let (first, place) = Self::start_place(subject, first);
         let chat = cx.new(|cx| ChatView::new(workspace.clone(), first, window, cx));
         let layout = cx.new(|_| ResizableState::default());
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_window_bounds(window, Self::size_panel),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.follow_workspace(window, cx);
@@ -224,6 +226,7 @@ impl Shell {
             }),
             cx.observe_global_in::<Preferences>(window, Self::follow_preferences),
         ];
+        subscriptions.extend(Self::follow_talk(window, cx));
         let told_repeats = workspace.read(cx).repeats().len();
         let shell = Self {
             workspace,

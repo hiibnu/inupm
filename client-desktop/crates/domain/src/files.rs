@@ -1,5 +1,6 @@
-//! Files that people send with a message or keep on a task. They stay on this
-//! computer: a file is known by its path, or by its bytes if it never had one.
+//! Files that people send with a message or keep on a task. Without a server they
+//! stay on this computer: a file is known by its path, or by its bytes if it
+//! never had one. A server has the files that others sent.
 
 use crate::codec::stored;
 use std::{borrow::Cow, cmp::Reverse, collections::HashSet, path::Path, sync::Arc};
@@ -62,6 +63,11 @@ pub enum FileSource {
     Path(Arc<Path>),
     /// For what was pasted, which has no place on the disk.
     Bytes(Arc<[u8]>),
+    /// Only a server has it.
+    Server {
+        /// Width and height, if it is one that can be shown.
+        picture: Option<(u32, u32)>,
+    },
 }
 
 /// A file that was read but belongs nowhere yet.
@@ -93,6 +99,10 @@ pub enum FileProblem {
     TooLarge,
     /// The message holds as many as it can.
     TooMany,
+    /// It is on a server that does not answer now.
+    Offline,
+    /// It is on a server, and not there or not for this person any more.
+    Gone,
 }
 
 impl FileProblem {
@@ -206,8 +216,8 @@ impl Workspace {
     /// Gives files a number each, so that a message can hold them.
     pub fn name_files(&mut self, files: Vec<NewFile>) -> Vec<Attachment> {
         let named = files.into_iter().map(|file| Attachment {
-            id: FileId(self.next_keep()),
-            name: file.name,
+            id: self.next_file_id(),
+            name: self.file_name(file.name),
             size: file.size,
             source: file.source,
         });
@@ -340,8 +350,13 @@ impl Workspace {
     pub fn files_at(&self, place: FilePlace) -> Vec<&Attachment> {
         match place {
             FilePlace::Message(path) => {
-                let message = self.message_at(path).filter(|_| self.is_visible(path.chat));
-                message.map_or_default(|message| message.all_files().collect())
+                if !self.is_visible(path.chat) {
+                    return Vec::new();
+                }
+                match self.message_at(path) {
+                    Some(message) => message.all_files().collect(),
+                    None => self.kept_files(path).iter().map(|it| it.file).collect(),
+                }
             }
             FilePlace::Comment(task, comment) => {
                 let comment = self.task(task).and_then(|task| task.comment(comment));
@@ -366,7 +381,10 @@ impl Workspace {
     pub fn found_file(&self, place: FilePlace, id: FileId) -> Option<FoundFile<'_>> {
         let (by, at) = match place {
             FilePlace::Message(path) => {
-                let message = self.message_at(path)?;
+                let Some(message) = self.message_at(path) else {
+                    let mut kept = self.kept_files(path).into_iter();
+                    return kept.find(|it| it.file.id == id && self.is_visible(path.chat));
+                };
                 (message.author, message.at)
             }
             FilePlace::Comment(task, comment) => {

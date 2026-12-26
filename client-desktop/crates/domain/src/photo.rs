@@ -1,5 +1,7 @@
 //! The photo that people choose for their profile.
 
+use inupm_protocol::{Capability, ProfileField, files::FilePurpose};
+
 use crate::{MemberId, Picture, Workspace};
 
 /// A photo that its member took away, to undo that.
@@ -13,10 +15,20 @@ impl Workspace {
     /// Like the name, it changes only in this workspace. The next one that the
     /// account makes or joins begins with it.
     pub fn set_my_photo(&mut self, photo: Picture) {
-        self.edit_me(|me| me.photo = Some(photo));
+        if !self.offers(Capability::Photo) {
+            return;
+        }
+        let file = self.offer_picture(&photo, FilePurpose::Photo);
+        if self.tells(Capability::Photo, ProfileField::Photo { file }) {
+            self.edit_me(|me| me.photo = Some(photo));
+        }
     }
 
     pub fn remove_my_photo(&mut self) -> Option<RemovedPhoto> {
+        self.member(self.me)?.photo.as_ref()?;
+        if !self.tells(Capability::Photo, ProfileField::Photo { file: None }) {
+            return None;
+        }
         let mut photo = None;
         self.edit_me(|me| photo = me.photo.take());
         photo.map(|photo| RemovedPhoto {
@@ -31,6 +43,7 @@ impl Workspace {
         let me = self.member(self.me);
         let may_return = me.is_some_and(|me| me.id == removed.member && me.photo.is_none());
         if may_return {
+            // A server may have thrown it away meanwhile, so it goes there again.
             self.set_my_photo(removed.photo);
         }
         may_return

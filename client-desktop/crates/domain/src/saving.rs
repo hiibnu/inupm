@@ -175,10 +175,12 @@ impl SavedFile {
 enum Place {
     Path(String),
     Kept(Arc<str>),
+    /// Its copy says all about it as soon as it is open.
+    Server,
 }
 
 stored! {
-    enum Place { Path(it), Kept(it) }
+    enum Place { Path(it), Kept(it), Server }
 }
 
 impl Stored for Attachment {
@@ -203,6 +205,7 @@ impl Stored for Attachment {
                 // A path on macOS is always UTF-8.
                 None => Place::Path(path.to_string_lossy().into_owned()),
             },
+            FileSource::Server { .. } => Place::Server,
         };
         id.write(out);
         name.write(out);
@@ -215,11 +218,14 @@ impl Stored for Attachment {
             id: FileId::read(from)?,
             name: Arc::read(from)?,
             size: u64::read(from)?,
-            source: FileSource::Path(match Place::read(from)? {
-                Place::Path(path) => Path::new(&path).into(),
-                Place::Kept(name) if is_kept_name(&name) => from.files().join(&*name).into(),
+            source: match Place::read(from)? {
+                Place::Path(path) => FileSource::Path(Path::new(&path).into()),
+                Place::Kept(name) if is_kept_name(&name) => {
+                    FileSource::Path(from.files().join(&*name).into())
+                }
                 Place::Kept(_) => return Err(Damage),
-            }),
+                Place::Server => FileSource::Server { picture: None },
+            },
         })
     }
 }
@@ -232,7 +238,7 @@ fn name_in(path: &Path, files: &Path) -> Option<Arc<str>> {
 
 /// The same content gets the same name, so it is kept once. The ending tells
 /// other programs what it is.
-fn kept_name(name: &str, bytes: &[u8]) -> Arc<str> {
+pub(crate) fn kept_name(name: &str, bytes: &[u8]) -> Arc<str> {
     let ending = name
         .rsplit_once('.')
         .map(|(_, ending)| ending.to_lowercase());
@@ -250,8 +256,18 @@ fn stem_of(bytes: &[u8]) -> String {
     format!("{:016x}-{:x}", sum(bytes), bytes.len())
 }
 
+/// The sum in the name of a file, if we could have given it that name.
+pub(crate) fn sum_in(path: &Path) -> Option<u64> {
+    let name = path
+        .file_name()?
+        .to_str()
+        .filter(|name| is_kept_name(name))?;
+    let (sum, _) = name.split_once('-').filter(|(sum, _)| sum.len() == 16)?;
+    u64::from_str_radix(sum, 16).ok()
+}
+
 /// Whether a name can only be a file directly in our folder.
-fn is_kept_name(name: &str) -> bool {
+pub(crate) fn is_kept_name(name: &str) -> bool {
     let (stem, ending) = name.split_once('.').unwrap_or((name, ""));
     let is_stem = |it: u8| is_plain(it) || it == b'-';
     !stem.is_empty() && stem.bytes().all(is_stem) && ending.bytes().all(is_plain)
@@ -262,7 +278,7 @@ const fn is_plain(byte: u8) -> bool {
 }
 
 /// FNV-1a. Finds damage, not intent.
-fn sum(bytes: &[u8]) -> u64 {
+pub(crate) fn sum(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xCBF2_9CE4_8422_2325, |sum, byte| {
         (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01B3)
     })

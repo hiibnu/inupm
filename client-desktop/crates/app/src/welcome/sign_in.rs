@@ -29,7 +29,7 @@ use inupm_domain::{
     SignInProblem, Workspace, WorkspaceDraft, WorkspaceId,
 };
 use inupm_protocol::Secret;
-use inupm_ui::{GoogleMark, TypeScale, text, text_count, text_with};
+use inupm_ui::{GoogleMark, TypeScale, copied_words, text, text_count, text_with};
 
 use super::{
     card,
@@ -418,7 +418,7 @@ impl SignIn {
     /// Takes a copied code, also from the middle of a sentence or with a space
     /// in it.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let copied = cx.read_from_clipboard().and_then(|it| it.text());
+        let copied = copied_words(cx);
         let digits: String = copied
             .unwrap_or_default()
             .chars()

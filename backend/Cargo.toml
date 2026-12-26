@@ -10,6 +10,7 @@ name = "inupm_server"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio", "ws"] }
+futures-core = { version = "0.3.34", default-features = false }
 getrandom = "0.4"
 hmac = "0.13"
 inupm-domain = { path = "../client-desktop/crates/domain" }
@@ -21,6 +22,7 @@ lettre = { version = "0.11", default-features = false, features = [
     "smtp-transport",
     "tokio1-rustls",
 ] }
+object_store = { version = "0.14.3", default-features = false, features = ["fs"] }
 reqwest = { version = "0.13", default-features = false, features = ["form", "rustls"] }
 serde = { version = "1.0.230", default-features = false, features = ["derive", "std"] }
 serde_json = "1.0.150"
@@ -36,7 +38,7 @@ sqlx = { version = "0.9", default-features = false, features = [
 ] }
 thiserror = "2.0.18"
 time = { version = "0.3.53", default-features = false, features = ["std"] }
-tokio = { version = "1.52", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.52", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["ansi", "env-filter", "fmt"] }
 

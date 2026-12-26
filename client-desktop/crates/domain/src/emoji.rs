@@ -1,6 +1,8 @@
 //! Emoji that people put in messages and react with: the known ones, and those
 //! that the company adds.
 
+use inupm_protocol::{Command, files::FilePurpose};
+
 use crate::codec::stored;
 use std::{cmp::Reverse, ops::Range, sync::Arc};
 
@@ -92,6 +94,30 @@ impl Picture {
         };
         Ok(Self { format, bytes })
     }
+
+    /// Stands in until the bytes come from a server.
+    pub(crate) fn blank() -> Self {
+        Self {
+            format: PictureFormat::Png,
+            bytes: Arc::new([]),
+        }
+    }
+
+    /// Whether its bytes are not here yet.
+    pub fn is_blank(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    /// A name that tells nothing but what it is.
+    pub(crate) fn file_name(&self) -> &'static str {
+        match self.format {
+            PictureFormat::Png => "picture.png",
+            PictureFormat::Jpeg => "picture.jpg",
+            PictureFormat::Gif => "picture.gif",
+            PictureFormat::Webp => "picture.webp",
+            PictureFormat::Svg => "picture.svg",
+        }
+    }
 }
 
 /// An emoji that someone here added.
@@ -102,7 +128,7 @@ pub struct CustomEmoji {
     pub name: Arc<str>,
     pub picture: Picture,
     pub by: MemberId,
-    is_deleted: bool,
+    pub(crate) is_deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +201,7 @@ impl Workspace {
 
     pub fn check_emoji_name(&self, typed: &str) -> Result<String, EmojiProblem> {
         let name = emoji_name(typed);
-        if !self.may(Permission::ManageTeamsAndEmoji) {
+        if !self.may(Permission::ManageEmoji) {
             Err(EmojiProblem::NotAllowed)
         } else if name.is_empty() {
             Err(EmojiProblem::Missing)
@@ -190,7 +216,18 @@ impl Workspace {
 
     pub fn add_emoji(&mut self, name: &str, picture: Picture) -> Result<EmojiId, EmojiProblem> {
         let name = self.check_emoji_name(name)?;
-        let id = EmojiId(self.next_keep());
+        let id = self.next_emoji_id();
+        if self.is_on_server() {
+            let file = self.offer_picture(&picture, FilePurpose::Emoji);
+            let command = file.zip(id.on_wire()).map(|(file, id)| Command::AddEmoji {
+                id,
+                name: name.clone(),
+                file,
+            });
+            if !command.is_some_and(|it| self.wish(it)) {
+                return Err(EmojiProblem::NotAllowed);
+            }
+        }
         self.emoji.push(CustomEmoji {
             id,
             name: name.into(),
@@ -203,22 +240,42 @@ impl Workspace {
 
     /// Messages that used it show its name from now on.
     pub fn delete_emoji(&mut self, id: EmojiId) -> bool {
-        if !self.may(Permission::ManageTeamsAndEmoji) {
+        if !self.may(Permission::ManageEmoji) {
             return false;
         }
-        let mut emoji = self.emoji.iter_mut();
-        let found = emoji.find(|it| it.id == id && !it.is_deleted);
+        if !self.is_emoji_live(&Emoji::Custom(id)) || !self.asks_about(id, true) {
+            return false;
+        }
+        let found = self.emoji.iter_mut().find(|it| it.id == id);
         found.is_some_and(|it| {
             it.is_deleted = true;
             true
         })
     }
 
+    /// Whether an emoji may go or come back: always here, and elsewhere once
+    /// the server is asked.
+    fn asks_about(&mut self, id: EmojiId, is_deleted: bool) -> bool {
+        if !self.is_on_server() {
+            return true;
+        }
+        id.on_wire().is_some_and(|emoji| {
+            self.wish(if is_deleted {
+                Command::DeleteEmoji { emoji }
+            } else {
+                Command::RestoreEmoji { emoji }
+            })
+        })
+    }
+
     /// Takes back [`Self::delete_emoji`], unless the name has a new owner.
     pub fn restore_emoji(&mut self, id: EmojiId) -> bool {
         let name = self.any_custom_emoji(id).map(|it| it.name.clone());
-        let may_manage = self.may(Permission::ManageTeamsAndEmoji);
+        let may_manage = self.may(Permission::ManageEmoji);
         if !may_manage || name.is_none_or(|name| self.custom_named(&name).is_some()) {
+            return false;
+        }
+        if !self.asks_about(id, false) {
             return false;
         }
         let emoji = self.emoji.iter_mut().find(|it| it.id == id);

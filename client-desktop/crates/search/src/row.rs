@@ -156,7 +156,7 @@ pub(crate) struct Found {
 
 impl Found {
     pub fn message(path: MessagePath, query: &Query, data: &Workspace) -> Option<Self> {
-        let message = data.message_at(path)?;
+        let message = data.known_message(path)?;
         let author = Actor::of(message.author, data);
         let place = place_label(path.chat, data);
         Some(Self {

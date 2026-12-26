@@ -1,6 +1,6 @@
 use std::{env, process::ExitCode};
 
-use inupm_server::{Accounts, Config, Result, run};
+use inupm_server::{Accounts, Config, Result, Storage, run};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -30,7 +30,8 @@ async fn main() -> ExitCode {
 }
 
 async fn start() -> Result<()> {
-    run(&Config::from_env()?, Accounts::from_env()?).await
+    let storage = Storage::from_env()?;
+    run(&Config::from_env()?, Accounts::from_env()?, storage).await
 }
 
 #[cfg(debug_assertions)]

@@ -37,7 +37,9 @@ impl QuoteCard {
         let author = Actor::of(quote.author, workspace);
         let day = quote.at.day() != workspace.now().day();
         let day = day.then(|| date_label(quote.at, workspace.now()));
-        let chat = workspace.conversation(quote.source.chat);
+        let chat = quote
+            .source()
+            .and_then(|source| workspace.conversation(source.chat));
         // Nobody outside a private channel may learn that it is there.
         let place = chat.filter(|chat| workspace.can_see(chat)).map(|chat| {
             match workspace.other_person(chat) {

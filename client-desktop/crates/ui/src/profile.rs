@@ -88,13 +88,14 @@ pub fn end_label(until: Moment, now: Moment) -> SharedString {
 /// Whether someone can be talked to: that they should be left alone, or their
 /// availability.
 pub fn availability_label(member: &Member, data: &Workspace) -> SharedString {
-    if !data.offers(Capability::People) {
+    let known = data.presence_of(member.id);
+    let Some(presence) = known.filter(|_| data.offers(Capability::Presence)) else {
         // Nobody knows, so it says what they do here instead.
         return (&member.role).into();
-    }
+    };
     match data.quiet_until(member.id) {
         Some(until) => text_with("quiet.until", "at", &end_label(until, data.now())),
-        None => presence_label(member.presence),
+        None => presence_label(presence),
     }
 }
 

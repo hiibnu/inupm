@@ -133,7 +133,7 @@ impl Member {
     }
 
     pub fn first_name(&self) -> &str {
-        self.name.split_whitespace().next().unwrap_or(&self.name)
+        crate::mentions::first_name(&self.name)
     }
 }
 

@@ -21,7 +21,8 @@ use inupm_domain::{
     CustomEmoji, Emoji, EmojiId, EmojiProblem, Permission, Picture, Workspace, emoji_name,
 };
 use inupm_ui::{
-    EmojiGlyph, PictureGlyph, TypeScale, can_draw, notice, soft_input, text, text_with, undo_button,
+    EmojiGlyph, PictureGlyph, TypeScale, ask_for_paths, can_draw, emoji_for_others, notice,
+    soft_input, text, text_with, undo_button,
 };
 
 use crate::pages::CloseEntry;
@@ -71,15 +72,16 @@ impl EmojiManager {
 
     /// Asks for a file with the window of the system.
     fn choose_file(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
+        let options = PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some(text("emoji.choose")),
-        });
+        };
+        let paths = ask_for_paths(options, cx);
         cx.spawn_in(window, async move |this, cx| {
             // Without an answer the person changed their mind.
-            let Ok(Ok(Some(paths))) = paths.await else {
+            let Some(paths) = paths.await else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {
@@ -105,7 +107,9 @@ impl EmojiManager {
     ) {
         cx.notify();
         let picture = picture.and_then(|picture| {
-            if can_draw(&picture, cx) {
+            if self.workspace.read(cx).is_on_server() {
+                emoji_for_others(&picture, cx)
+            } else if can_draw(&picture, cx) {
                 Ok(picture)
             } else {
                 Err(EmojiProblem::NoPicture)
@@ -125,7 +129,7 @@ impl EmojiManager {
         }
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picture) = self.chosen.clone() else {
             return;
         };
@@ -174,7 +178,7 @@ impl EmojiManager {
                     workspace.restore_emoji(id)
                 });
                 if !is_back {
-                    let may_manage = workspace.read(cx).may(Permission::ManageTeamsAndEmoji);
+                    let may_manage = workspace.read(cx).may(Permission::ManageEmoji);
                     let why = if may_manage {
                         "emoji.not_back"
                     } else {

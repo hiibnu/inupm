@@ -303,7 +303,7 @@ impl Shell {
                 ))
                 .child(PersonToken::new(me).presence(data, app_tokens(cx).frame[0]))
                 .dropdown_menu(move |menu, window, cx| {
-                    if !workspace.read(cx).offers(Capability::People) {
+                    if !workspace.read(cx).offers(Capability::Presence) {
                         return quiet_menu(menu, &shell, window, cx);
                     }
                     let menu = menu.label(text("settings.my_status"));

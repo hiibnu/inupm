@@ -36,7 +36,7 @@ impl Shell {
             .as_ref()
             .filter(|_| self.place == Place::Settings)
         {
-            settings.update(cx, |settings, cx| settings.finish(cx));
+            settings.update(cx, SettingsView::finish);
         }
     }
 

@@ -64,15 +64,18 @@ impl Section {
     /// Those that the current member has any use for.
     pub fn offered(data: &Workspace) -> impl Iterator<Item = Self> + use<> {
         let has_tags = data.may(Permission::SetUpProjects);
-        let has_teams = data.may(Permission::ManageTeamsAndEmoji);
-        let has_people = data.offers(Capability::People);
-        let has_name = data.offers(Capability::Profile);
+        let has_teams = data.may(Permission::ManageTeams);
+        let has_emoji = data.may(Permission::ManageEmoji);
+        let has_presence = data.offers(Capability::Presence);
+        let has_profile = data.offers(Capability::Profile);
+        let has_contact = data.offers(Capability::Contact);
         let all = Self::ALL.into_iter();
         all.filter(move |section| match section {
             Self::Tags => has_tags,
-            Self::Teams | Self::Emoji => has_teams,
-            Self::Profile => has_people || has_name,
-            Self::Status => has_people,
+            Self::Teams => has_teams,
+            Self::Emoji => has_emoji,
+            Self::Profile => has_profile || has_contact,
+            Self::Status => has_presence,
             _ => true,
         })
     }
@@ -173,6 +176,8 @@ pub struct SettingsView {
     pub(crate) keyword: Entity<InputState>,
     pickers: Pickers,
     managers: Managers,
+    /// A way to reach the current member that others do not know yet.
+    typed: Option<(Entity<InputState>, SetContact)>,
     fit: Fit,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -291,6 +296,7 @@ impl SettingsView {
             pickers,
             managers,
             fit: Fit::default(),
+            typed: None,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -383,7 +389,7 @@ impl SettingsView {
     }
 
     /// Someone leaves this page, and the field with the keyboard is not told.
-    pub fn finish(&self, cx: &mut Context<Self>) {
+    pub fn finish(&mut self, cx: &mut Context<Self>) {
         let data = self.workspace.read(cx);
         if data.is_on_server() && data.offers(Capability::Profile) {
             let (name, role) = (&self.fields.name, &self.fields.role);
@@ -391,6 +397,17 @@ impl SettingsView {
             self.edit_profile(cx, |workspace| {
                 workspace.set_my_name(&name);
                 workspace.set_my_role(&role);
+            });
+        }
+        self.send_contact(cx);
+    }
+
+    /// Sends the way to reach the current member that they just wrote.
+    fn send_contact(&mut self, cx: &mut Context<Self>) {
+        if let Some((field, set)) = self.typed.take() {
+            let value = field.read(cx).value();
+            self.edit_profile(cx, |workspace| {
+                workspace.set_my_contact(|contact| set(contact, value.trim().into()));
             });
         }
     }
@@ -608,18 +625,20 @@ impl Render for SettingsView {
     }
 }
 
+type SetContact = fn(&mut Contact, Arc<str>);
+
 /// Keeps one way to reach the current member up to date with its field.
 fn follow_contact(
     field: &Entity<InputState>,
-    set: fn(&mut Contact, Arc<str>),
+    set: SetContact,
     cx: &mut Context<SettingsView>,
 ) -> Subscription {
     cx.subscribe(field, move |this, input, event, cx| {
         if matches!(event, InputEvent::Change) {
-            let value = input.read(cx).value();
-            this.edit_profile(cx, |workspace| {
-                workspace.set_my_contact(|contact| set(contact, value.trim().into()));
-            });
+            this.typed = Some((input, set));
+        }
+        if this.takes_words(event, cx) {
+            this.send_contact(cx);
         }
     })
 }

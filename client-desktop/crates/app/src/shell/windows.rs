@@ -2,9 +2,9 @@
 //! workspace, and the main window does everything that happens by the clock.
 
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, Focusable, Global, IntoElement,
-    ParentElement, Pixels, SharedString, Size, Styled, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowId, WindowOptions,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, Focusable, Global,
+    IntoElement, ParentElement, Pixels, SharedString, Size, Styled, Task, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowId, WindowOptions,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Root, TitleBar, WindowExt,
@@ -119,6 +119,25 @@ fn forget(id: WindowId, cx: &mut App) {
         activate(main, cx);
         store::note_change(cx);
     }
+}
+
+/// What every other open window shows.
+pub(super) fn others(cx: &Context<Shell>) -> Vec<Entity<Shell>> {
+    let (me, open) = (cx.entity_id(), cx.windows());
+    let shells = cx.global::<Windows>().shells.iter();
+    let others = shells.filter(|(window, shell)| shell.entity_id() != me && open.contains(window));
+    others.filter_map(|(_, shell)| shell.upgrade()).collect()
+}
+
+/// A conversation goes on under another ID, and so does its window.
+pub(super) fn rename(from: ConversationId, to: ConversationId, cx: &mut App) {
+    let windows = cx.global_mut::<Windows>();
+    for (subject, _) in &mut windows.apart {
+        if *subject == Subject::Conversation(from) {
+            *subject = Subject::Conversation(to);
+        }
+    }
+    windows.away.retain(|id| *id != from);
 }
 
 /// Returns false if the window is gone.

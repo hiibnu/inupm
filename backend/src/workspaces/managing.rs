@@ -1,13 +1,17 @@
 //! The commands about the workspace itself and its people.
 
 use inupm_domain::Permission;
-use inupm_protocol::{Access, MemberId, ProfileField, RecordKey, Scope, limits};
+use inupm_protocol::{
+    Access, Availability, Contact, FileId, Look, MemberId, ProfileField, RecordKey, Scope, Status,
+    limits,
+};
+use sqlx::types::Json;
 
-use super::{Change, Step, Stop, invitations::end_link, word};
+use super::{Change, Step, Stop, invitations::end_link, time_of, word};
 use crate::{Error, Result, auth, chat};
 
 /// The rights are those of the application.
-fn may(access: Access, what: Permission) -> bool {
+pub fn may(access: Access, what: Permission) -> bool {
     let access = match access {
         Access::Owner => inupm_domain::Access::Owner,
         Access::Admin => inupm_domain::Access::Admin,
@@ -63,6 +67,11 @@ pub async fn change_profile(change: &mut Change<'_>, to: &ProfileField) -> Step 
                 "UPDATE members SET job = $3 WHERE workspace_id = $1 AND id = $2 AND job <> $3";
             (update, job)
         }
+        ProfileField::Contact { value } => return change_contact(change, value).await,
+        ProfileField::Availability { value } => return change_availability(change, *value).await,
+        ProfileField::Status { value } => return change_status(change, value.as_ref()).await,
+        ProfileField::Look { value } => return change_look(change, *value).await,
+        ProfileField::Photo { file } => return change_photo(change, *file).await,
         ProfileField::Unknown => return Err(Stop::UNSUPPORTED),
     };
     let query = sqlx::query(update).bind(i64::from(change.workspace));
@@ -79,6 +88,112 @@ pub async fn change_profile(change: &mut Change<'_>, to: &ProfileField) -> Step 
     }
     change.changed(RecordKey::Member { id: change.me }, Scope::Workspace);
     Ok(())
+}
+
+async fn change_contact(change: &mut Change<'_>, contact: &Contact) -> Step {
+    let part = |typed: &str| {
+        let text = limits::clean_title(typed);
+        let fits = limits::fits(&text, limits::CONTACT);
+        fits.then_some(text).ok_or(Stop::INVALID)
+    };
+    let contact = Contact {
+        team: part(&contact.team)?,
+        phone: part(&contact.phone)?,
+        email: part(&contact.email)?,
+        zone: contact.zone,
+    };
+    let update = "
+        UPDATE members SET contact = $3
+        WHERE workspace_id = $1 AND id = $2 AND contact IS DISTINCT FROM $3
+    ";
+    let query = sqlx::query(update).bind(i64::from(change.workspace));
+    let query = query.bind(i64::from(change.me)).bind(Json(contact));
+    let done = query.execute(&mut *change.conn).await?;
+    note_member(change, done.rows_affected());
+    Ok(())
+}
+
+async fn change_availability(change: &mut Change<'_>, to: Availability) -> Step {
+    let to = match to {
+        Availability::Open => "open",
+        Availability::Focusing => "focusing",
+        Availability::InConversation => "in_conversation",
+        Availability::Away => "away",
+    };
+    let update = "
+        UPDATE members SET availability = $3
+        WHERE workspace_id = $1 AND id = $2 AND availability <> $3
+    ";
+    let query = sqlx::query(update).bind(i64::from(change.workspace));
+    let query = query.bind(i64::from(change.me)).bind(to);
+    let done = query.execute(&mut *change.conn).await?;
+    note_member(change, done.rows_affected());
+    Ok(())
+}
+
+async fn change_status(change: &mut Change<'_>, status: Option<&Status>) -> Step {
+    let text = status
+        .map(|it| title(&it.text, limits::STATUS))
+        .transpose()?;
+    let until = status.and_then(|it| it.until).map(time_of).transpose()?;
+    let update = "
+        UPDATE members SET status = $3, status_until = $4
+        WHERE workspace_id = $1 AND id = $2
+            AND (status IS DISTINCT FROM $3 OR status_until IS DISTINCT FROM $4)
+    ";
+    let query = sqlx::query(update).bind(i64::from(change.workspace));
+    let query = query.bind(i64::from(change.me));
+    let query = query.bind(text).bind(until);
+    let done = query.execute(&mut *change.conn).await?;
+    note_member(change, done.rows_affected());
+    Ok(())
+}
+
+async fn change_look(change: &mut Change<'_>, look: Look) -> Step {
+    if !look.is_known() {
+        return Err(Stop::INVALID);
+    }
+    let update = "
+        UPDATE members SET look = $3
+        WHERE workspace_id = $1 AND id = $2 AND look IS DISTINCT FROM $3
+    ";
+    let query = sqlx::query(update).bind(i64::from(change.workspace));
+    let query = query.bind(i64::from(change.me)).bind(Json(look));
+    let done = query.execute(&mut *change.conn).await?;
+    note_member(change, done.rows_affected());
+    Ok(())
+}
+
+async fn change_photo(change: &mut Change<'_>, file: Option<FileId>) -> Step {
+    // Nobody else can have it, because only who uploaded it can take it.
+    if let Some(file) = file {
+        let is_ready = "
+            SELECT EXISTS (
+                SELECT 1 FROM files
+                WHERE workspace_id = $1 AND id = $2 AND uploader_id = $3 AND ready_for = 'photo'
+            )
+        ";
+        let query = sqlx::query_scalar(is_ready).bind(i64::from(change.workspace));
+        let query = query.bind(i64::from(file)).bind(i64::from(change.me));
+        if !query.fetch_one(&mut *change.conn).await? {
+            return Err(Stop::UNAVAILABLE);
+        }
+    }
+    let update = "
+        UPDATE members SET photo_id = $3
+        WHERE workspace_id = $1 AND id = $2 AND photo_id IS DISTINCT FROM $3
+    ";
+    let query = sqlx::query(update).bind(i64::from(change.workspace));
+    let query = query.bind(i64::from(change.me)).bind(file.map(i64::from));
+    let done = query.execute(&mut *change.conn).await?;
+    note_member(change, done.rows_affected());
+    Ok(())
+}
+
+fn note_member(change: &mut Change<'_>, rows: u64) {
+    if rows > 0 {
+        change.changed(RecordKey::Member { id: change.me }, Scope::Workspace);
+    }
 }
 
 fn title(typed: &str, most: usize) -> Step<String> {

@@ -112,6 +112,7 @@ impl Server {
                 job: String::new(),
                 access,
                 is_active: true,
+                profile: wire::Profile::default(),
             };
             data.members.insert(id, member);
         }
@@ -152,6 +153,7 @@ impl Server {
             epoch: self.epoch,
             seq: Seq(seq),
             outcome,
+            replaced: Vec::new(),
         }
     }
 
@@ -448,8 +450,9 @@ impl Data {
             RecordKey::ReadMark { conversation } => Record::ReadMark(ReadMark {
                 conversation,
                 seen: Position(*self.seen.get(&(conversation, me))?),
+                unread: None,
             }),
-            RecordKey::Unknown => return None,
+            _ => return None,
         })
     }
 
@@ -479,6 +482,7 @@ impl Data {
         let records = keys.into_iter().filter_map(|key| self.load(me, key));
         ScopeContent {
             scope,
+            from: None,
             records: records.collect(),
         }
     }

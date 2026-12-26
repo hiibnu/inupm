@@ -3,9 +3,15 @@
 
 use inupm_protocol as wire;
 use serde::{Deserialize, Serialize};
-use wire::{Capability, Epoch, IdMint, RECORDS, Record, RecordKey, Seq};
+use wire::{Capability, Epoch, IdMint, RECORDS, Record, RecordKey, Replaced, Seq, Stretch};
 
-use super::{Replica, Unsent, base::Base, bin::Bin, diff::Own, queue::Entry, view::View};
+use super::{
+    Replica, Unsent,
+    base::Base,
+    bin::Bin,
+    diff::{Own, OwnSetting},
+    queue::Entry,
+};
 
 /// Goes up only when an older version could not make sense of a file.
 const FORMAT: u32 = 1;
@@ -18,6 +24,17 @@ pub enum CopyDamage {
     Broken(#[from] serde_json::Error),
     #[error("a later version of the application wrote the copy")]
     Newer,
+}
+
+/// The sums of what was pasted for the workspace of a copy, whatever version
+/// wrote its records. Nothing if nobody can tell.
+pub fn pasted_for(bytes: &[u8]) -> Vec<u64> {
+    #[derive(Deserialize)]
+    struct Pasted {
+        #[serde(default)]
+        pasted: Vec<u64>,
+    }
+    serde_json::from_slice(bytes).map_or_else(|_| Vec::new(), |it: Pasted| it.pasted)
 }
 
 /// Enough to know how to read the rest.
@@ -46,15 +63,24 @@ struct Lasting {
     #[serde(default)]
     own: Vec<Own>,
     #[serde(default)]
+    settings: Vec<OwnSetting>,
+    #[serde(default)]
     mint: IdMint,
     #[serde(default)]
     unsent: Vec<Unsent>,
+    #[serde(default)]
+    aliases: Vec<Replaced>,
+    #[serde(default)]
+    pasted: Vec<u64>,
 }
 
 /// Belongs to one version of the records.
 #[derive(Serialize, Deserialize)]
 struct Copied {
     base: Vec<Record>,
+    /// How far back every conversation in it goes.
+    #[serde(default)]
+    tails: Vec<Stretch>,
     #[serde(default)]
     bin: Vec<Record>,
 }
@@ -86,11 +112,15 @@ impl Replica {
                 queue: self.queue.clone(),
                 deleted: self.bin.keys(),
                 own: self.own.clone(),
+                settings: self.settings.clone(),
                 mint: self.mint,
                 unsent: self.unsent.clone(),
+                aliases: self.aliases.clone(),
+                pasted: self.pasted.clone(),
             },
             copied: Copied {
                 base: self.base.records(),
+                tails: self.base.tails(),
                 bin: self.bin.records(),
             },
         })
@@ -108,6 +138,7 @@ impl Replica {
         let copied = if is_outdated {
             Copied {
                 base: Vec::new(),
+                tails: Vec::new(),
                 bin: Vec::new(),
             }
         } else {
@@ -120,11 +151,13 @@ impl Replica {
         replica.queue = kept.queue;
         replica.bin = Bin::from_parts(kept.deleted, copied.bin);
         replica.own = kept.own;
+        replica.settings = kept.settings;
         replica.mint = kept.mint;
         replica.unsent = kept.unsent;
+        replica.aliases = kept.aliases;
+        replica.pasted = kept.pasted;
         replica.is_outdated = is_outdated;
-        replica.base = Base::from_records(copied.base);
-        replica.view = View::of(&replica.base, replica.me.into());
+        replica.base = Base::from_records(copied.base, &copied.tails);
         replica.rebuild();
         Ok(replica)
     }

@@ -56,18 +56,92 @@ fn after<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     (!is_longer).then_some(rest)
 }
 
+/// What someone is called by, unless someone else has the same one.
+pub(crate) fn first_name(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
+
+/// Whether nobody else has the first name of someone.
+fn is_only_one<'a, T: PartialEq>(
+    who: &T,
+    name: &str,
+    mut people: impl Iterator<Item = (T, &'a str)>,
+) -> bool {
+    let wanted = first_name(name).to_lowercase();
+    !people.any(|(id, name)| id != *who && first_name(name).to_lowercase() == wanted)
+}
+
+/// The names that a text starts with, each with how much text is left after it.
+/// A first name that two people share is nobody's.
+fn people_at<'a, T: Copy + PartialEq>(
+    text: &str,
+    people: impl Iterator<Item = (T, &'a str)> + Clone,
+) -> impl Iterator<Item = (usize, T)> {
+    people.clone().flat_map(move |(id, name)| {
+        // Comparing with everyone else waits until the name fits.
+        let short = after(text, first_name(name));
+        let short = short.filter(|_| is_only_one(&id, name, people.clone()));
+        let left = [after(text, name), short].into_iter().flatten();
+        left.map(move |rest| (rest.len(), id))
+    })
+}
+
+/// Everything in a text that `named_at` finds after an `@`, from start to end.
+/// It returns how much text is left after a name.
+fn called_in<T>(
+    text: &str,
+    named_at: impl Fn(&str) -> Option<(usize, T)>,
+) -> Vec<(Range<usize>, T)> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find('@').map(|at| from + at) {
+        from = at + 1;
+        if text[..at].ends_with(|it: char| it.is_alphanumeric() || it == '_') {
+            continue;
+        }
+        if let Some((rest, who)) = named_at(&text[from..]) {
+            from = text.len() - rest;
+            found.push((at..from, who));
+        }
+    }
+    found
+}
+
+/// Whom a text calls by name, and whether it calls everyone in the
+/// conversation. For a server, which knows only names: `people` are all that
+/// work in the workspace. Whoever is only called as being there is left out,
+/// because following from that would tell when they were.
+pub fn called<T: Copy + PartialEq>(text: &str, people: &[(T, &str)]) -> (Vec<T>, bool) {
+    let named_at = |text: &str| {
+        let named = people_at(text, people.iter().copied());
+        let named = named.map(|(rest, id)| (rest, Some(id)));
+        let everyone = EVERYONE.into_iter().filter_map(|word| after(text, word));
+        // The longest name wins, and among equals the first.
+        named
+            .chain(everyone.map(|rest| (rest.len(), None)))
+            .min_by_key(|(rest, _)| *rest)
+    };
+    let mut called = Vec::new();
+    let mut is_everyone = false;
+    for (_, who) in called_in(text, named_at) {
+        match who {
+            Some(id) if !called.contains(&id) => called.push(id),
+            Some(_) => {}
+            None => is_everyone = true,
+        }
+    }
+    (called, is_everyone)
+}
+
 impl Workspace {
-    /// Whether nobody else has the first name of someone.
-    fn has_own_first_name(&self, member: &Member) -> bool {
-        let name = member.first_name().to_lowercase();
-        let mut others = self.members.iter().filter(|it| it.id != member.id);
-        !others.any(|other| other.first_name().to_lowercase() == name)
+    fn names(&self) -> impl Iterator<Item = (MemberId, &str)> + Clone {
+        self.members.iter().map(|it| (it.id, &*it.name))
     }
 
     /// How a message calls someone: by first name, unless someone else has the
     /// same one.
     pub fn mention_name<'a>(&self, member: &'a Member) -> &'a str {
-        if self.has_own_first_name(member) {
+        if is_only_one(&member.id, &member.name, self.names()) {
             member.first_name()
         } else {
             &member.name
@@ -77,25 +151,14 @@ impl Workspace {
     /// Everything in a text that calls someone, from start to end. A first name
     /// that two people share calls nobody.
     pub fn mentions(&self, text: &str) -> Vec<(Range<usize>, Mentioned)> {
-        let mut found = Vec::new();
-        let mut from = 0;
-        while let Some(at) = text[from..].find('@').map(|at| from + at) {
-            from = at + 1;
-            if text[..at].ends_with(|it: char| it.is_alphanumeric() || it == '_') {
-                continue;
-            }
-            if let Some((rest, who)) = self.named_at(&text[from..]) {
-                from = text.len() - rest;
-                found.push((at..from, who));
-            }
-        }
-        found
+        called_in(text, |text| self.named_at(text))
     }
 
     /// The longest name that a text starts with, and how much text is left
     /// after it.
     fn named_at(&self, text: &str) -> Option<(usize, Mentioned)> {
-        let mut best: Option<(usize, Mentioned)> = None;
+        let people = people_at(text, self.names()).min_by_key(|(rest, _)| *rest);
+        let mut best = people.map(|(rest, id)| (rest, Mentioned::Member(id)));
         let mut offer = |name: &str, who: Mentioned| {
             if let Some(rest) = after(text, name)
                 && best.is_none_or(|(least, _)| rest.len() < least)
@@ -103,13 +166,6 @@ impl Workspace {
                 best = Some((rest.len(), who));
             }
         };
-        for member in &self.members {
-            offer(&member.name, Mentioned::Member(member.id));
-            // Comparing with everyone else waits until the name fits.
-            if after(text, member.first_name()).is_some() && self.has_own_first_name(member) {
-                offer(member.first_name(), Mentioned::Member(member.id));
-            }
-        }
         for team in self.teams() {
             offer(&team.name, Mentioned::Team(team.id));
         }
@@ -134,9 +190,9 @@ impl Workspace {
         };
         let is_called = |id: &MemberId| match group {
             MentionGroup::Everyone => true,
-            MentionGroup::WhoIsHere => self.member(*id).is_some_and(|member| {
-                !matches!(member.presence, Presence::Away | Presence::Offline)
-            }),
+            MentionGroup::WhoIsHere => self
+                .presence_of(*id)
+                .is_some_and(|it| !matches!(it, Presence::Away | Presence::Offline)),
             MentionGroup::Team(_) => team.is_some_and(|team| team.members.contains(id)),
         };
         let members = chat.members.iter().copied();
@@ -206,7 +262,7 @@ impl Workspace {
     /// The name a team would get. It has to differ from everything else that
     /// can stand after an @.
     pub fn check_team_name(&self, typed: &str, own: Option<TeamId>) -> Result<String, NameProblem> {
-        if !self.may(Permission::ManageTeamsAndEmoji) {
+        if !self.may(Permission::ManageTeams) {
             return Err(NameProblem::NotAllowed);
         }
         let name = channel_name(typed);
@@ -258,7 +314,7 @@ impl Workspace {
 
     /// Its name stays in old messages and calls nobody.
     pub fn delete_team(&mut self, id: TeamId) -> Option<Team> {
-        if !self.may(Permission::ManageTeamsAndEmoji) {
+        if !self.may(Permission::ManageTeams) {
             return None;
         }
         let before = self.team(id).cloned()?;
@@ -347,6 +403,31 @@ mod tests {
         }
         let rani = data.member(RANI).expect("Rani");
         assert_eq!(data.mention_name(rani), "Rani");
+    }
+
+    /// The server only knows names, and must find the same people.
+    #[test]
+    fn a_server_finds_who_is_called() {
+        let data = mock::workspace();
+        let people: Vec<_> = data.names().collect();
+        let (one, _) = namesakes(&data);
+        let shared = format!("@{} @{} @rani", one.first_name(), one.name);
+        for text in [
+            "@Rani dan @dewi Kartika, @Rani",
+            "rani@rani @siapa",
+            &shared,
+        ] {
+            let found = data.mentions(text).into_iter();
+            let mut expected: Vec<_> = found.map(|(_, who)| who).collect();
+            expected.dedup();
+            let (named, is_everyone) = super::called(text, &people);
+            let named: Vec<_> = named.into_iter().map(Mentioned::Member).collect();
+            expected.truncate(named.len());
+            assert_eq!((named, is_everyone), (expected, false), "{text}");
+        }
+        assert_eq!(super::called("@Kanal, @RANI", &people), (vec![RANI], true));
+        // Whoever was there at that moment is nobody's business.
+        assert_eq!(super::called("@sini @here", &people), (vec![], false));
     }
 
     #[test]

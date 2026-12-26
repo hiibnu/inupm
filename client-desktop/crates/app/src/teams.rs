@@ -132,7 +132,7 @@ impl TeamManager {
                     workspace.restore_team(&before)
                 });
                 if !is_back {
-                    let may_manage = workspace.read(cx).may(Permission::ManageTeamsAndEmoji);
+                    let may_manage = workspace.read(cx).may(Permission::ManageTeams);
                     let why = if may_manage {
                         "team.not_back"
                     } else {

@@ -127,6 +127,21 @@ impl Asker {
         })
     }
 
+    pub fn delete<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &str,
+        session: Secret,
+    ) -> impl Future<Output = Result<T, Failure>> + use<T> {
+        let path = path.to_owned();
+        self.run(move |agent, address| {
+            let request = agent
+                .delete(address.request(&path))
+                .header("authorization", bearer(&session))
+                .header(PROTOCOL_HEADER, PROTOCOL.to_string());
+            read(request.call(), LARGEST)
+        })
+    }
+
     pub fn post<T: DeserializeOwned + Send + 'static, B: Serialize>(
         &self,
         path: &str,

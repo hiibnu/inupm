@@ -6,10 +6,10 @@ use inupm_protocol::{
     Access, Answer, Batch, Capability, ChatLine, ClientFrame, Command, CommandId, Conversation,
     ConversationId, ConversationKind, Dates, Day, Delivery, Due, Epoch, ErrorBody, ErrorCode,
     GoodbyeReason, Hello, Member, MemberId, Membership, Message, MessageContent, MessageId,
-    MinuteOfDay, NewTask, Outcome, PROTOCOL, Position, Posting, Priority, ProfileField, Project,
-    ProjectId, Rank, ReadMark, Record, RecordKey, Refusal, RefusalReason, Resume, Scope,
-    ScopeContent, Seq, ServerFrame, SessionInfo, Snapshot, Stage, StageId, StageKind, Task,
-    TaskField, TaskId, Timestamp, Workspace, WorkspaceId,
+    MinuteOfDay, NewMessage, NewTask, Outcome, PROTOCOL, Position, Posting, Priority, Profile,
+    ProfileField, Project, ProjectId, Rank, ReadMark, Record, RecordKey, Refusal, RefusalReason,
+    Resume, Scope, ScopeContent, Seq, ServerFrame, SessionInfo, Snapshot, Stage, StageId,
+    StageKind, Task, TaskField, TaskId, Timestamp, Workspace, WorkspaceId,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_string, to_value};
@@ -46,14 +46,14 @@ fn dates() -> Dates {
 }
 
 fn message(content: MessageContent) -> Record {
-    Record::Message(Message {
-        id: id(MessageId::LIMIT - 1),
-        conversation: id(ConversationId::LIMIT - 1),
-        position: Position(12),
-        author: id(MemberId::LIMIT - 1),
-        at: AT,
+    Record::Message(Message::new(
+        id(MessageId::LIMIT - 1),
+        id(ConversationId::LIMIT - 1),
+        Position(12),
+        id(MemberId::LIMIT - 1),
+        AT,
         content,
-    })
+    ))
 }
 
 fn task() -> Record {
@@ -99,6 +99,7 @@ fn records() -> Vec<Record> {
             job: String::new(),
             access: Access::Owner,
             is_active: true,
+            profile: Profile::default(),
         }),
         Record::Conversation(Conversation {
             id: id(5),
@@ -115,6 +116,7 @@ fn records() -> Vec<Record> {
         Record::ReadMark(ReadMark {
             conversation: id(5),
             seen: Position(11),
+            unread: None,
         }),
         Record::Project(Project {
             id: id(9),
@@ -164,11 +166,7 @@ fn commands() -> Vec<Command> {
         },
     ];
     let mut commands = vec![
-        Command::SendMessage {
-            id: id(1),
-            conversation: id(5),
-            body: "Halo".into(),
-        },
+        Command::SendMessage(NewMessage::text(id(1), id(5), "Halo")),
         Command::EditMessage {
             message: id(1),
             body: "Halo!".into(),
@@ -261,10 +259,12 @@ fn everything_returns_as_it_was() {
             epoch: EPOCH,
             seq: Seq(u64::MAX),
             outcome,
+            replaced: Vec::new(),
         });
     }
     let content = ScopeContent {
         scope: Scope::Conversation { id: id(5) },
+        from: None,
         records: records.clone(),
     };
     let delivery = Delivery {
@@ -324,11 +324,7 @@ fn the_names_on_the_wire_stay() {
     let batch = Batch {
         id: COMMAND,
         commands: vec![
-            Command::SendMessage {
-                id: id(1),
-                conversation: id(5),
-                body: "Halo".into(),
-            },
+            Command::SendMessage(NewMessage::text(id(1), id(5), "Halo")),
             Command::ChangeTask {
                 task: id(2),
                 to: TaskField::Dates { value: dates() },
@@ -355,12 +351,14 @@ fn the_names_on_the_wire_stay() {
         lost: vec![Scope::Conversation { id: id(5) }],
         gained: vec![ScopeContent {
             scope: Scope::Workspace,
+            from: None,
             records: Vec::new(),
         }],
         removed: vec![RecordKey::Task { id: id(2) }],
         records: vec![Record::ReadMark(ReadMark {
             conversation: id(6),
             seen: Position(1),
+            unread: None,
         })],
     });
     assert_eq!(
@@ -399,7 +397,7 @@ fn news_from_a_newer_server_is_skipped_and_the_rest_is_kept() {
             { "record": "message", "id": 1, "conversation": 5, "position": 1, "author": 1, "at": 0,
               "content": { "type": "poll", "options": ["a"] } },
             { "record": "message", "id": 2, "conversation": 5, "position": 2, "author": 1, "at": 0,
-              "content": { "type": "line", "line": { "line": "renamed", "to": "x" } } },
+              "content": { "type": "line", "line": { "line": "painted", "to": "x" } } },
         ],
     });
     let ServerFrame::Delivery(delivery) = from_value(frame).unwrap() else {
@@ -445,14 +443,17 @@ fn every_open_list_knows_the_unknown() {
     reads(new(), &ErrorCode::Unknown);
     reads(new(), &Resume::Reload);
     reads(
-        json!({ "frame": "typing", "member": 1 }),
+        json!({ "frame": "singing", "member": 1 }),
         &ServerFrame::Unknown,
     );
-    reads(json!({ "frame": "typing", "in": 1 }), &ClientFrame::Unknown);
-    reads(json!({ "command": "react", "to": 1 }), &Command::Unknown);
+    reads(
+        json!({ "frame": "singing", "in": 1 }),
+        &ClientFrame::Unknown,
+    );
+    reads(json!({ "command": "vote", "to": 1 }), &Command::Unknown);
     reads(json!({ "field": "tags", "add": [1] }), &TaskField::Unknown);
     reads(
-        json!({ "field": "photo", "file": 1 }),
+        json!({ "field": "motto", "file": 1 }),
         &ProfileField::Unknown,
     );
 }

@@ -214,6 +214,8 @@ pub fn enter_words(failure: Failure) -> SharedString {
         Failure::Unavailable => text("welcome.enter_gone"),
         Failure::SignedOut => text("welcome.session_over"),
         Failure::Outdated => text("server.outdated"),
-        Failure::Failing | Failure::Malformed => text("welcome.enter_failing"),
+        Failure::Failing | Failure::Malformed | Failure::Changed | Failure::NoRoom => {
+            text("welcome.enter_failing")
+        }
     }
 }

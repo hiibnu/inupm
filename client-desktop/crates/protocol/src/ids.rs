@@ -5,7 +5,7 @@
 //! | message, task | the application, with [`IdMint`] | 2^55 |
 //! | project | the application, with [`IdMint`] | 2^52 |
 //! | stage | `project * 10 + kind` for the standard five | 2^56 |
-//! | conversation | the server, later the application | 2^55 |
+//! | conversation, file, emoji | the application, with [`IdMint`] | 2^55 |
 //! | member, invitation | the server | 2^40 |
 //! | workspace | the server, from 2^31 on | 2^32 |
 //!
@@ -96,21 +96,24 @@ id!(
     MessageId below 55,
     TaskId below 55,
     StageId below 56,
-    /// What [`IdMint`] makes. It becomes the ID of a message or a task.
+    FileId below 55,
+    EmojiId below 55,
+    /// What [`IdMint`] makes. It becomes the ID of a message, a task, a
+    /// conversation, a file, or an emoji.
     ContentId below 55,
 );
 
-impl From<ContentId> for MessageId {
-    fn from(id: ContentId) -> Self {
-        Self(id.0)
-    }
+macro_rules! minted {
+    ($($name:ident),* $(,)?) => {$(
+        impl From<ContentId> for $name {
+            fn from(id: ContentId) -> Self {
+                Self(id.0)
+            }
+        }
+    )*};
 }
 
-impl From<ContentId> for TaskId {
-    fn from(id: ContentId) -> Self {
-        Self(id.0)
-    }
-}
+minted!(MessageId, TaskId, ConversationId, FileId, EmojiId);
 
 /// 1 January 2026, 00:00 UTC.
 const FIRST_MILLISECOND: i64 = 1_767_225_600_000;

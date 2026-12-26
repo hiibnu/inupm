@@ -14,6 +14,12 @@ pub struct Visible {
 }
 
 impl Visible {
+    /// Adds what was looked up later, in the same view of the database.
+    pub fn extend(&mut self, more: Self) {
+        self.active.extend(more.active);
+        self.scopes.extend(more.scopes);
+    }
+
     pub fn sees(&self, member: MemberId, scope: Scope) -> bool {
         match scope {
             Scope::Workspace => self.active.contains(&member),

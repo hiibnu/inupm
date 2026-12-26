@@ -185,7 +185,7 @@ fn wait(cx: &mut App) {
                 let remote = cx.global::<Store>().remote.clone();
                 if let Some((copy, remote)) = copy.zip(remote) {
                     // An error means that the application ends.
-                    _ = remote.update(cx, |remote, _| remote.saved(&copy));
+                    _ = remote.update(cx, |remote, cx| remote.saved(&copy, cx));
                 }
             }
             Err(error) => report(&error, cx),
@@ -357,6 +357,14 @@ pub fn folder_in_use(cx: &App) -> Option<&Path> {
 /// Where pasted files are. Without a folder nothing is ever stored there.
 pub fn files_folder(cx: &App) -> PathBuf {
     folder_in_use(cx).map_or_default(disk::files_in)
+}
+
+/// Where pictures of an account on a server are kept.
+pub fn cache_folder(server: &str, account: &str, cx: &App) -> Option<PathBuf> {
+    // One that another copy of the application deletes from is never shared.
+    folder_in_use(cx)
+        .filter(|_| !is_busy(cx))
+        .map(|it| disk::cache_of(it, server, account))
 }
 
 /// Keeps a copy of everything before it is replaced, and stores what was pasted

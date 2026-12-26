@@ -24,7 +24,7 @@ pub enum Days {
 
 impl Days {
     /// The first and the last day, as in [`Moment::day`].
-    fn span(self, today: u32) -> (u32, u32) {
+    pub(crate) fn span(self, today: u32) -> (u32, u32) {
         let now = Moment::new(today, 0, 0);
         match self {
             Self::Today => (today, today),

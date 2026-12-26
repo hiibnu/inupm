@@ -18,7 +18,10 @@ use gpui_kit::{
 };
 use inupm_domain::{Attachment, FileId, FileKind, FilePlace, Workspace};
 
-use super::{copy_picture, open_file, remove_file, reveal_file};
+use super::{
+    copy_picture, download_file, is_shown, open_file, remove_file, reveal_file,
+    server::is_on_server,
+};
 use crate::{Elevation, IconTile, TypeScale, app_tokens, decimal_mark, text};
 
 /// Such as "1,2 MB".
@@ -82,19 +85,25 @@ pub fn file_menu(
     };
     let can_remove = workspace.read(cx).can_remove_file(place, file.id);
     let (workspace, gone) = (workspace.clone(), file.clone());
-    menu.item(item("files.open", open_file))
-        .item(item("files.reveal", reveal_file))
-        .when(file.kind() == FileKind::Picture, |menu| {
-            menu.item(item("files.copy", copy_picture))
-        })
-        .when(can_remove, |menu| {
-            menu.separator()
-                .item(
-                    PopupMenuItem::new(text("files.remove")).on_click(move |_, window, cx| {
-                        remove_file(&workspace, place, &gone, window, cx);
-                    }),
-                )
-        })
+    let is_away = is_on_server(file);
+    menu.when(is_away, |menu| {
+        menu.item(item("files.download", download_file))
+    })
+    .when(!is_away, |menu| {
+        menu.item(item("files.open", open_file))
+            .item(item("files.reveal", reveal_file))
+    })
+    .when(is_shown(file), |menu| {
+        menu.item(item("files.copy", copy_picture))
+    })
+    .when(can_remove, |menu| {
+        menu.separator()
+            .item(
+                PopupMenuItem::new(text("files.remove")).on_click(move |_, window, cx| {
+                    remove_file(&workspace, place, &gone, window, cx);
+                }),
+            )
+    })
 }
 
 type OpenHandler = Rc<dyn Fn(FileId, &mut Window, &mut App)>;

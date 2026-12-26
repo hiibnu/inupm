@@ -7,16 +7,21 @@ use gpui_kit::{
     Window,
     base::input::InputEvent,
     component::{
-        ActiveTheme, Icon, IconName, Sizable, button::Button, h_flex, input::InputState,
-        live_region::LiveRegion, scroll::ScrollableElement, v_flex,
+        ActiveTheme, Icon, IconName, Sizable,
+        button::{Button, ButtonVariants},
+        h_flex,
+        input::InputState,
+        live_region::LiveRegion,
+        scroll::ScrollableElement,
+        v_flex,
     },
     div,
     prelude::FluentBuilder,
     px, rems, uniform_list,
 };
 use inupm_domain::{
-    Capability, CommentId, DocId, FileId, FilePlace, GoalId, MessageFilter, MessagePath, Query,
-    TaskId, Workspace,
+    Capability, CommentId, DocId, FileId, FilePlace, FileScope, Finder, GoalId, LooksAt,
+    MessageFilter, MessagePath, Query, Reach, Results, TaskId, Workspace,
 };
 use inupm_ui::{
     DOC_ROW, IconTile, Returns, Sight, TypeScale, app_tokens, doc_label, exact_list,
@@ -136,6 +141,10 @@ pub struct SearchView {
     /// How much fits of every kind, in the order of the tabs. Without words and
     /// filters it says nothing.
     counts: Option<[usize; 5]>,
+    /// How much of what fits is in the list.
+    results: Results<()>,
+    /// Where the results came from when this page asked last.
+    looked_at: LooksAt,
     pub(crate) selected: Option<FoundRow>,
     /// The corner below the filter for days, where its calendar opens.
     pub(crate) when_corner: Rc<Cell<Point<Pixels>>>,
@@ -172,6 +181,8 @@ impl Returns for SearchView {
 
 impl SearchView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // What an earlier page found may be old by now.
+        workspace.update(cx, |data, _| data.stop_looking(Finder::Page));
         let field =
             cx.new(|cx| InputState::new(window, cx).placeholder(text("search.placeholder")));
         let subscriptions = [
@@ -193,6 +204,8 @@ impl SearchView {
             kind: SearchKind::default(),
             found: Vec::new(),
             counts: None,
+            results: Results::default(),
+            looked_at: LooksAt::Everything,
             when_corner: Rc::default(),
             selected: None,
             has_stepped: false,
@@ -221,6 +234,11 @@ impl SearchView {
             FoundRow::Message(path) => Some(path),
             _ => None,
         }
+    }
+
+    /// How much of what fits is in the list.
+    pub fn reach(&self) -> Reach {
+        self.results.reach
     }
 
     pub fn kind(&self) -> SearchKind {
@@ -274,15 +292,47 @@ impl SearchView {
 
     /// Shows other results from the newest on.
     fn start_over(&mut self, cx: &mut Context<Self>) {
+        self.ask(cx);
         self.selected = None;
         self.has_stepped = false;
         self.arrange(cx);
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
+    /// Asks a server, if the workspace is on one that can answer.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let words = self.field.read(cx).value();
+        let (filter, is_idle) = (self.filter, self.is_idle());
+        self.looked_at = self.workspace.update(cx, |data, cx| {
+            let everywhere = FileScope::Everywhere;
+            let mut is_new = data.look_for_messages(Finder::Page, &words, filter, false);
+            if is_idle {
+                is_new |= data.stop_looking(Finder::Page);
+            } else if data.offers(Capability::Files) {
+                is_new |= data.look_for_files(Finder::Page, &words, everywhere, None, filter);
+            }
+            if is_new {
+                cx.notify();
+            }
+            data.looks_at()
+        });
+    }
+
+    /// Asks again once a server can answer.
+    fn follow_connection(&mut self, cx: &mut Context<Self>) {
+        let now = self.workspace.read(cx).looks_at();
+        if now != self.looked_at {
+            self.looked_at = now;
+            if now == LooksAt::Server {
+                self.ask(cx);
+            }
+        }
+    }
+
     /// Follows the data. Rows that come or go above a reader who has scrolled
     /// do not move what they see.
     fn follow(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.follow_connection(cx);
         let handle = self.scroll.0.borrow().base_handle.clone();
         let mut offset = handle.offset();
         let row = rems(self.kind.row_height()).to_pixels(window.rem_size());
@@ -307,20 +357,21 @@ impl SearchView {
         let data = self.workspace.read(cx);
         self.filter.place = self.filter.place.filter(|id| data.is_visible(*id));
         let data = self.workspace.read(cx);
-        let mut lists = SearchKind::ALL.map(|kind| {
+        let lists = SearchKind::ALL.map(|kind| {
             // Without a question the tabs show no counts, so one list is enough.
             let is_needed = !self.is_idle() || kind == self.kind;
             if is_needed {
                 self.find(kind, data)
             } else {
-                Vec::new()
+                Results::default()
             }
         });
-        self.counts = (!self.is_idle()).then(|| lists.each_ref().map(Vec::len));
-        let mut lists = SearchKind::ALL.into_iter().zip(&mut lists);
+        self.counts = (!self.is_idle()).then(|| lists.each_ref().map(|it| it.count));
+        let mut lists = SearchKind::ALL.into_iter().zip(lists);
         let shown = lists.find(|(kind, _)| *kind == self.kind);
+        let shown = shown.map_or_default(|(_, results)| results);
         let count = self.found.len();
-        self.found = shown.map_or_default(|(_, rows)| std::mem::take(rows));
+        (self.found, self.results) = shown.split();
         recount_list(&self.scroll, count, self.found.len());
         if self.position().is_none() {
             let last = self.found.len().saturating_sub(1);
@@ -329,37 +380,45 @@ impl SearchView {
         cx.notify();
     }
 
+    fn is_looking(&self) -> bool {
+        !self.is_idle() && self.results.reach == Reach::Looking
+    }
+
     /// Whether nothing was asked for.
     pub(crate) fn is_idle(&self) -> bool {
         self.query.is_blank() && !self.filter.is_active()
     }
 
-    fn find(&self, kind: SearchKind, data: &Workspace) -> Vec<FoundRow> {
+    fn find(&self, kind: SearchKind, data: &Workspace) -> Results<FoundRow> {
         let (query, filter) = (&self.query, self.filter);
         match kind {
             SearchKind::Messages => {
-                let found = data.find_messages(query, filter).into_iter();
-                found.map(FoundRow::Message).collect()
+                let here = data.find_messages(query, filter);
+                let found = data.with_found_messages(Finder::Page, here);
+                found.map(FoundRow::Message)
             }
             SearchKind::Files => {
-                let found = data.find_shared_files(query, filter).into_iter();
-                found
-                    .map(|it| FoundRow::File(it.place, it.file.id))
-                    .collect()
+                let here = data.find_shared_files(query, filter);
+                let found = data.with_found_files(Finder::Page, here);
+                found.map(|it| FoundRow::File(it.place, it.file.id))
             }
             SearchKind::Docs => {
                 let found = data.find_written_docs(query, filter).into_iter();
-                found.map(|doc| FoundRow::Doc(doc.id)).collect()
+                found
+                    .map(|doc| FoundRow::Doc(doc.id))
+                    .collect::<Vec<_>>()
+                    .into()
             }
             SearchKind::Comments => {
                 let found = data.find_comments(query, filter).into_iter();
                 found
                     .map(|(task, id)| FoundRow::Comment(task, id))
-                    .collect()
+                    .collect::<Vec<_>>()
+                    .into()
             }
             SearchKind::Goals => {
                 let found = data.find_goals(query, filter).into_iter();
-                found.map(FoundRow::Goal).collect()
+                found.map(FoundRow::Goal).collect::<Vec<_>>().into()
             }
         }
     }
@@ -430,7 +489,7 @@ impl SearchView {
     // Drawing
 
     fn render_header(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let count = self.found.len() as u64;
+        let count = self.results.count as u64;
         let summary = match self.kind {
             SearchKind::Messages if self.is_idle() => text("search.hint"),
             SearchKind::Messages => text_count("search.one_found", "search.found", count),
@@ -440,8 +499,20 @@ impl SearchView {
             SearchKind::Goals => text_count("search.one_goal", "search.goals", count),
         };
         // The tabs say how much was found.
-        let is_exact = self.counts.is_some_and(|_| self.found.len() <= MOST);
-        let after = (!is_exact).then(|| summary.clone());
+        let is_exact = self.counts.is_some_and(|_| self.results.count <= MOST);
+        let after = match self.results.reach {
+            _ if self.is_idle() => Some(summary.clone()),
+            Reach::Looking => Some(text("search.looking")),
+            Reach::OnlyLoaded => Some(text("search.only_loaded")),
+            Reach::Whole => (!is_exact).then(|| summary.clone()),
+        };
+        // Whoever hears it has to know as well that this is not all.
+        let summary: SharedString = match self.results.reach {
+            Reach::OnlyLoaded if !self.is_idle() => {
+                format!("{summary}. {}", text("search.only_loaded")).into()
+            }
+            _ => summary,
+        };
         let kinds = SearchKind::ALL.into_iter().enumerate().map(|(ix, kind)| {
             let (id, name) = kind.tab();
             let count = self.counts.map(|counts| counts[ix]);
@@ -525,6 +596,30 @@ impl SearchView {
             )
     }
 
+    /// The next page of what a server found.
+    fn render_more(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let for_files = match self.kind {
+            SearchKind::Messages => false,
+            SearchKind::Files => true,
+            _ => return None,
+        };
+        self.results.has_more.then(|| {
+            h_flex().flex_none().py_2().justify_center().child(
+                Button::new("more-results")
+                    .ghost()
+                    .label(text("search.more"))
+                    .loading(self.results.is_loading)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.workspace.update(cx, |data, cx| {
+                            if data.find_more(Finder::Page, for_files) {
+                                cx.notify();
+                            }
+                        });
+                    })),
+            )
+        })
+    }
+
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = uniform_list(
             "search-rows",
@@ -579,6 +674,7 @@ impl SearchView {
         let is_filtered = self.filter.is_active();
         let is_blank = self.query.is_blank();
         let (title, hint) = match (is_blank, is_filtered) {
+            _ if self.is_looking() => ("search.looking", "search.looking_hint"),
             _ if self.kind == SearchKind::Files => ("files.no_match", "search.nothing_hint"),
             _ if self.kind == SearchKind::Docs => ("doc.no_match", "search.nothing_hint"),
             (false, _) | (_, true) if self.kind == SearchKind::Comments => {
@@ -664,5 +760,6 @@ impl Render for SearchView {
                     .min_h_0()
                     .child(body),
             )
+            .children(self.render_more(cx))
     }
 }

@@ -125,7 +125,11 @@ fn sign_in_problem(failure: Failure) -> SignInProblem {
         Failure::TooMany(wait) => SignInProblem::TooMany { wait },
         Failure::Outdated => SignInProblem::Outdated,
         Failure::Malformed => SignInProblem::NotAnAddress,
-        Failure::SignedOut | Failure::Unavailable | Failure::Failing => SignInProblem::Failing,
+        Failure::SignedOut
+        | Failure::Unavailable
+        | Failure::Changed
+        | Failure::NoRoom
+        | Failure::Failing => SignInProblem::Failing,
     }
 }
 
@@ -732,12 +736,18 @@ impl Remote {
         self.network = None;
         self.news = Task::ready(());
         (self.phase, self.sending) = (Phase::Idle, Sending::Nothing);
+        (self.typing, self.said) = (None, None);
         self.session = None;
+        self.uploads = super::uploads::Uploads::default();
+        self.finding = super::find::Finding::default();
+        self.shelf.close();
     }
 
     /// Takes every workspace of the server off this computer.
     fn forget_everything(&mut self, cx: &mut Context<Self>) -> std::io::Result<()> {
         self.disconnect();
+        inupm_ui::files::set_server_files(None, cx);
+        inupm_ui::files::forget_pictures(cx);
         self.replica = None;
         self.others.clear();
         self.saving = None;

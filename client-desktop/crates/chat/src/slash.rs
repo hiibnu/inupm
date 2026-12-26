@@ -87,7 +87,7 @@ impl SlashCommand {
             Self::Approval => Capability::Approvals,
             Self::Meeting => Capability::Meetings,
             Self::Call => Capability::Calls,
-            Self::Status => Capability::People,
+            Self::Status => Capability::Presence,
             Self::Later => Capability::ScheduledMessages,
             Self::Mute | Self::Invite => return true,
         })

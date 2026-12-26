@@ -7,13 +7,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use inupm_domain::{Workspace, sync::Replica};
+use inupm_domain::{
+    NeededFiles, Workspace,
+    sync::{Replica, pasted_for},
+};
 use inupm_protocol::{MemberId, WorkspaceId};
 
 use super::{ACCOUNT, DAMAGED_OF_ACCOUNT, Disk, NEWER_OF_ACCOUNT, PREVIOUS, SESSION, write_with};
 use crate::APP_NAME;
 
-const FOLDER: &str = "sync";
+pub(super) const FOLDER: &str = "sync";
+/// Pictures, in a folder for each server and account.
+pub(super) const CACHE: &str = "cache";
 const ENDING: &str = "json";
 
 impl Disk {
@@ -48,7 +53,10 @@ impl Disk {
         self.copies.remove(&path);
         match Replica::read(&bytes) {
             // Two addresses could have the same sum.
-            Ok(replica) => (**replica.server() == *server).then_some(replica),
+            Ok(mut replica) => {
+                replica.find_pasted(&self.files());
+                (**replica.server() == *server).then_some(replica)
+            }
             Err(damage) => {
                 eprintln!("{APP_NAME}: {damage}");
                 self.set_aside(path);
@@ -63,7 +71,9 @@ impl Disk {
             let is_whole = is_whole(&path, server);
             let bytes = fs::read(path).ok().filter(|_| is_whole)?;
             // One that is damaged is moved aside when someone opens it.
-            Replica::read(&bytes).ok()
+            let mut replica = Replica::read(&bytes).ok()?;
+            replica.find_pasted(&self.files());
+            Some(replica)
         });
         copies.filter(|it| **it.server() == *server).collect()
     }
@@ -82,13 +92,27 @@ impl Disk {
         self.forgotten = turn;
         self.turns.1 = self.turns.1.max(turn);
         let folder = self.copies();
+        let mut pasted = NeededFiles::default();
+        for path in files_of(&folder, server) {
+            // An error means that it names nothing that could be found.
+            let bytes = fs::read(path).unwrap_or_default();
+            pasted.note_bytes(&bytes);
+            // What was sent is named nowhere else any more.
+            pasted.note_sums(&pasted_for(&bytes));
+        }
+        let caches = files_of(&self.folder.join(CACHE), server);
+        let cleared = caches.map(|path| match fs::remove_dir_all(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        });
+        let cleared = cleared.fold(Ok(()), Result::and);
         let gone = files_of(&folder, server).map(|path| {
             self.copies.remove(&path);
             self.stuck.remove(&path);
             remove(&path)
         });
         // Every one is tried, whatever becomes of the others.
-        let gone = gone.fold(Ok(()), Result::and);
+        let gone = gone.fold(cleared, Result::and);
         let gone = self
             .set_aside_of_account()
             .fold(gone, |gone, path| gone.and(remove(&path)));
@@ -103,6 +127,7 @@ impl Disk {
         };
         gone.and(saved)
             .and_then(|()| remove(&self.folder.join(PREVIOUS)))
+            .and_then(|()| self.remove_pasted(&pasted, left))
     }
 
     /// Workspace files that nobody could read while someone was signed in.
@@ -163,6 +188,11 @@ impl Disk {
         {
             return Ok(());
         }
+        // The copy only names them.
+        for (name, bytes) in copy.pasted() {
+            self.store_file(&name, &bytes)?;
+            self.needed.note_bytes(name.as_bytes());
+        }
         write_with(for_me(), &path, &copy.to_bytes()?)?;
         self.copies.insert(path, copy.revision());
         Ok(())
@@ -222,6 +252,12 @@ fn is_whole(path: &Path, server: &str) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     path.extension().is_some_and(|it| it == ENDING)
         && name.starts_with(&format!("{:016x}-", sum_of(server)))
+}
+
+/// Neither the server nor the address can be read from its name.
+pub fn cache_of(folder: &Path, server: &str, account: &str) -> PathBuf {
+    let name = format!("{:016x}-{:016x}", sum_of(server), sum_of(account));
+    folder.join(CACHE).join(name)
 }
 
 fn name_of(server: &str, workspace: u64, me: u64) -> String {

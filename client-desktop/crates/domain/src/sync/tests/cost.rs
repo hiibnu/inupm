@@ -31,17 +31,17 @@ fn message(ix: u64) -> Message {
         1 => LUNCH,
         _ => GENERAL,
     };
-    Message {
-        id: wire::MessageId::new((1 << 40) + ix).expect("an ID"),
-        conversation: server::conversation(chat),
-        position: Position(ix + 1),
-        author: server::member(if ix.is_multiple_of(3) { RANI } else { DEWI }),
-        at: Timestamp::from_unix_millis(MORNING),
-        content: MessageContent::Text {
+    Message::new(
+        wire::MessageId::new((1 << 40) + ix).expect("an ID"),
+        server::conversation(chat),
+        Position(ix + 1),
+        server::member(if ix.is_multiple_of(3) { RANI } else { DEWI }),
+        Timestamp::from_unix_millis(MORNING),
+        MessageContent::Text {
             body: format!("Pesan nomor {ix} tentang stok di gudang dan pengiriman besok pagi"),
             is_edited: false,
         },
-    }
+    )
 }
 
 fn task(ix: u64) -> Task {

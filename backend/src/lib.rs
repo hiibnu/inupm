@@ -4,13 +4,17 @@
 mod api;
 mod auth;
 mod chat;
+mod cleaning;
 mod config;
 #[cfg(debug_assertions)]
 mod dev_seed;
 mod error;
+mod files;
+mod limits;
 mod mail;
 mod patience;
 mod running;
+mod search;
 mod shares;
 mod sync;
 mod tasks;
@@ -25,12 +29,13 @@ use sqlx::{
 };
 use tokio::{net::TcpListener, signal, sync::watch, time::timeout};
 
-pub use config::{Accounts, Config, ConfigError};
+pub use config::{Accounts, Config, ConfigError, Storage};
 #[cfg(debug_assertions)]
 pub use dev_seed::{Seeded, dev_seed};
 pub use error::{Error, Result};
 
 use api::App;
+use files::Depot;
 use patience::{Patient, Peer};
 
 /// Every change of the database, in order.
@@ -40,11 +45,11 @@ pub static MIGRATOR: Migrator = sqlx::migrate!();
 const FAREWELL: Duration = Duration::from_secs(10);
 
 /// Brings the database up to date and serves until the process is told to end.
-pub async fn run(config: &Config, accounts: Accounts) -> Result<()> {
+pub async fn run(config: &Config, accounts: Accounts, storage: Storage) -> Result<()> {
     let pool = connect(config).await?;
     let listener = TcpListener::bind(config.listen).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
-    serve(listener, pool.clone(), accounts, ended()).await?;
+    serve(listener, pool.clone(), accounts, storage, ended()).await?;
     if timeout(FAREWELL, pool.close()).await.is_err() {
         tracing::warn!("the database is still busy");
     }
@@ -73,10 +78,12 @@ pub async fn serve(
     listener: TcpListener,
     pool: PgPool,
     accounts: Accounts,
+    storage: Storage,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
+    let depot = Depot::open(storage).await?;
     let (stopping, is_stopping) = watch::channel(false);
-    let app = App::new(pool, accounts, is_stopping.clone());
+    let app = App::new(pool, accounts, depot, is_stopping.clone());
     sync::start_forgetting(&app);
     let mut told = is_stopping.clone();
     let router = api::router(app.clone()).into_make_service_with_connect_info::<Peer>();

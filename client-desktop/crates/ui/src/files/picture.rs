@@ -19,15 +19,20 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems, size,
 };
-use inupm_domain::{Attachment, FileProblem};
+use inupm_domain::{Attachment, FileId, FileProblem};
 
-use super::access::{format_of, read_bytes};
-use crate::{Elevation, text};
+use super::{
+    access::format_of,
+    server::{bytes_of, is_on_server},
+};
+use crate::{Elevation, moving::that_fits, text};
 
 /// Larger pictures are opened with the system instead of being shown here.
 pub(super) const LARGEST: u64 = 25 * 1024 * 1024;
 /// Decoded pictures take this much memory at most, except those on screen.
 const MOST_MEMORY: u64 = 96 * 1024 * 1024;
+/// All frames of one picture that moves. Beyond that it stands still.
+const MOST_MOVING: u64 = 128 * 1024 * 1024;
 /// The longer side of a picture among other things, in its own pixels. That is
 /// enough for the largest frame on a dense screen.
 const SMALL: usize = 1024;
@@ -68,10 +73,13 @@ impl Asset for Loader {
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let renderer = cx.svg_renderer();
+        let bytes = bytes_of(&file, LARGEST, cx);
         async move {
-            let bytes = read_bytes(&file, LARGEST)?;
+            let bytes = bytes.await?;
             let format = format_of(&bytes).ok_or(FileProblem::Unreadable)?;
-            let image = Image::from_bytes(format, bytes.to_vec()).to_image_data(renderer.clone());
+            let bytes = that_fits(format, bytes.to_vec(), MOST_MOVING);
+            let bytes = bytes.ok_or(FileProblem::TooLarge)?;
+            let image = Image::from_bytes(format, bytes).to_image_data(renderer.clone());
             let image = image.map_err(|_| FileProblem::Unreadable)?;
             let shape = image.size(0);
             if shape.width.0 < 1 || shape.height.0 < 1 {
@@ -87,26 +95,36 @@ impl Asset for Loader {
 /// The same picture with a longer side of `longest`. `None` if it is small
 /// enough or moves.
 pub(crate) fn reduced(image: &RenderImage, longest: usize) -> Option<Image> {
-    let shape = image.size(0);
-    let (width, height) = (
-        usize::try_from(shape.width.0).ok()?,
-        usize::try_from(shape.height.0).ok()?,
-    );
-    let side = width.max(height);
-    if image.frame_count() != 1 || side <= longest {
+    if image.frame_count() != 1 || longest_side(image) <= longest {
         return None;
     }
-    let (wide, high) = (
-        (width * longest / side).max(1),
-        (height * longest / side).max(1),
-    );
-    let bytes = image.as_bytes(0)?;
+    let (wide, pixels) = small_pixels(image, longest)?;
+    let high = pixels.len() / wide;
     // GPUI makes pictures only from files, and this is the plainest format.
     let header = format!(
         "P7\nWIDTH {wide}\nHEIGHT {high}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
     );
     let mut file = header.into_bytes();
-    file.reserve(wide * high * 4);
+    file.extend(pixels.as_flattened());
+    Some(Image::from_bytes(ImageFormat::Pnm, file))
+}
+
+/// The pixels of the first frame with a longer side of at most `longest`: red,
+/// green, blue, and how solid each is. Comes with the length of a row.
+pub(crate) fn small_pixels(image: &RenderImage, longest: usize) -> Option<(usize, Vec<[u8; 4]>)> {
+    let shape = image.size(0);
+    let (width, height) = (
+        usize::try_from(shape.width.0).ok()?,
+        usize::try_from(shape.height.0).ok()?,
+    );
+    let side = width.max(height).max(1);
+    let longest = longest.min(side);
+    let (wide, high) = (
+        (width * longest / side).max(1),
+        (height * longest / side).max(1),
+    );
+    let bytes = image.as_bytes(0)?;
+    let mut pixels = Vec::with_capacity(wide * high);
     for y in 0..high {
         let rows = y * height / high..(y + 1) * height / high;
         for x in 0..wide {
@@ -134,10 +152,10 @@ pub(crate) fn reduced(image: &RenderImage, longest: usize) -> Option<Image> {
                 mean(colour[0], alpha),
                 mean(alpha, count),
             ];
-            file.extend(pixel.map(|value| value.unwrap_or(u8::MAX)));
+            pixels.push(pixel.map(|value| value.unwrap_or(u8::MAX)));
         }
     }
-    Some(Image::from_bytes(ImageFormat::Pnm, file))
+    Some((wide, pixels))
 }
 
 struct Entry {
@@ -243,13 +261,85 @@ fn load(file: &Attachment, longest: usize, window: &mut Window, cx: &mut App) ->
         longest,
     };
     match window.use_asset::<Loader>(&source, cx) {
-        None => Shown::Loading,
-        Some(Err(problem)) => Shown::Failed(problem),
+        None => {
+            let coming = &mut cx.default_global::<Missed>().coming;
+            if is_on_server(file) && coming.iter().all(|it| !it.is(&source)) {
+                coming.push(source);
+            }
+            Shown::Loading
+        }
+        Some(Err(problem)) => {
+            let missed = cx.default_global::<Missed>();
+            missed.coming.retain(|it| !it.is(&source));
+            let missed = &mut missed.over;
+            if problem == FileProblem::Offline && missed.iter().all(|it| !it.is(&source)) {
+                missed.push(source);
+            }
+            Shown::Failed(problem)
+        }
         Some(Ok(image)) => {
+            let coming = &mut cx.default_global::<Missed>().coming;
+            coming.retain(|it| !it.is(&source));
             keep(source, &image, window, cx);
             Shown::Ready(image)
         }
     }
+}
+
+/// Pictures that a server did not bring. They are asked for again once it
+/// answers, or when somebody wants that.
+#[derive(Default)]
+struct Missed {
+    over: Vec<Source>,
+    /// Asked for, without an answer that was shown.
+    coming: Vec<Source>,
+}
+
+impl Global for Missed {}
+
+impl Source {
+    fn is(&self, other: &Self) -> bool {
+        (self.file.id, self.longest) == (other.file.id, other.longest)
+    }
+}
+
+/// Asks again for every picture that did not come.
+pub fn retry_pictures(cx: &mut App) {
+    let missed = std::mem::take(&mut cx.default_global::<Missed>().over);
+    for source in &missed {
+        cx.remove_asset::<Loader>(source);
+    }
+    if !missed.is_empty() {
+        cx.refresh_windows();
+    }
+}
+
+/// Somebody else brings them now. An answer of the one before says nothing.
+pub(super) fn ask_anew(cx: &mut App) {
+    let missed = cx.default_global::<Missed>();
+    let coming = std::mem::take(&mut missed.coming);
+    missed.over.extend(coming);
+    retry_pictures(cx);
+}
+
+/// The same for one of them.
+pub fn retry_picture(id: FileId, cx: &mut App) {
+    let missed = &mut cx.default_global::<Missed>().over;
+    let gone: Vec<_> = missed.extract_if(.., |it| it.file.id == id).collect();
+    for source in &gone {
+        cx.remove_asset::<Loader>(source);
+    }
+    cx.refresh_windows();
+}
+
+/// Lets go of every picture in memory. What is still on screen comes again.
+pub fn forget_pictures(cx: &mut App) {
+    let entries = std::mem::take(&mut cx.default_global::<Kept>().entries);
+    for old in entries {
+        cx.remove_asset::<Loader>(&old.source);
+        cx.drop_image(old.image, None);
+    }
+    cx.refresh_windows();
 }
 
 fn keep(source: Source, image: &Arc<RenderImage>, window: &mut Window, cx: &mut App) {

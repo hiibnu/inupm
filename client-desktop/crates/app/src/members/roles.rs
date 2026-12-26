@@ -19,7 +19,7 @@ fn permission_label(what: Permission) -> SharedString {
         Permission::SeeOpenPlaces => "member.may_see",
         Permission::CreateChannels => "member.may_create",
         Permission::SetUpProjects => "member.may_set_up",
-        Permission::ManageTeamsAndEmoji => "member.may_manage_teams",
+        Permission::ManageTeams | Permission::ManageEmoji => "member.may_manage_teams",
         Permission::MakeRules => "member.may_automate",
         Permission::InvitePeople => "member.may_invite",
         Permission::ConnectApps => "member.may_connect",
@@ -49,7 +49,10 @@ pub fn render(data: &Workspace, cx: &App) -> AnyElement {
         }));
     // Everybody may do this, which a table of exceptions would hide.
     let first = std::iter::once((text("member.may_talk"), [true; 4]));
-    let others = Permission::ALL.map(|what| {
+    // Whoever may do one of these may do both, so they are one row.
+    let others = Permission::ALL.into_iter();
+    let others = others.filter(|what| *what != Permission::ManageEmoji);
+    let others = others.map(|what| {
         let may = Access::ALL.map(|access| access.may(what));
         (permission_label(what), may)
     });

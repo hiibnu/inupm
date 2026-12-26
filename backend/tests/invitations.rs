@@ -312,7 +312,8 @@ async fn only_managers_learn_of_invitations(pool: PgPool) {
     assert_eq!(rani.link_token().await, key);
     let seq = rani.say_seq(rani.channel("umum").await).await;
     let delivery = live.delivery().await;
-    assert_eq!((delivery.to, delivery.records.len()), (seq, 1));
+    // The message, and how much of the conversation is unread.
+    assert_eq!((delivery.to, delivery.records.len()), (seq, 2));
     let (_, snapshot) = dewi.get(&http::snapshot(own)).await;
     assert!(!live.heard.contains(&email) && !snapshot.contains(&email));
     assert!(!snapshot.contains('@'));
@@ -493,6 +494,7 @@ async fn a_link_is_on_off_and_renewed(pool: PgPool) {
         listener,
         world.pool.clone(),
         settings,
+        world.storage(),
         std::future::pending(),
     );
     let server = tokio::spawn(server);

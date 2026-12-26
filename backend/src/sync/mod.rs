@@ -1,22 +1,29 @@
 //! How everyone hears of every change that is for them.
 
+mod ephemeral;
 mod events;
 mod forget;
+mod hub;
 mod live;
+mod loads;
 mod news;
 mod sender;
 mod snapshot;
 
-use inupm_protocol::{Epoch, WorkspaceId};
+use inupm_protocol::{Capability, Epoch, WorkspaceId};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
 use crate::Result;
 
 pub use events::Events;
 pub use forget::start as start_forgetting;
+pub use hub::Hub;
 pub use live::converse;
-pub use sender::Hub;
+pub use news::{for_reader, named_in};
 pub use snapshot::snapshot;
+
+/// All of what this server can do.
+const CAPABILITIES: [Capability; 21] = Capability::STEP_3;
 
 /// Where a workspace stands.
 #[derive(Clone, Copy, FromRow)]

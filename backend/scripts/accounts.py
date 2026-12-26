@@ -181,7 +181,7 @@ class AccountServer(Server):
         }
 
     def request(self, path, token=None, body=None):
-        headers = {"inupm-protocol": "1", "content-type": "application/json"}
+        headers = {"inupm-protocol": "2", "content-type": "application/json"}
         if token:
             headers["authorization"] = f"Bearer {token}"
         data = None if body is None else json.dumps(body).encode()

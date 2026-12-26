@@ -32,7 +32,8 @@ impl Workspace {
         match path.parent {
             Some(parent) => {
                 let mut replies = self.message(path.chat, parent)?.replies.iter();
-                replies.find(|reply| reply.id == path.id)
+                let reply = replies.find(|reply| reply.id == path.id);
+                reply.or_else(|| self.conversation(path.chat)?.stray(path.id))
             }
             None => self.message(path.chat, path.id),
         }
@@ -54,7 +55,11 @@ impl Workspace {
         if self.message(chat, id).is_some() {
             return Some(MessagePath::in_chat(chat, id));
         }
-        let mut messages = self.conversation(chat)?.messages.iter().rev();
+        let place = self.conversation(chat)?;
+        if let Some(stray) = place.stray(id) {
+            return stray.said_in;
+        }
+        let mut messages = place.messages.iter().rev().chain(&place.apart);
         let parent = messages.find(|it| it.replies.iter().any(|reply| reply.id == id))?;
         Some(MessagePath {
             chat,
@@ -158,11 +163,12 @@ impl Workspace {
         self.note_task(path.chat, path.id);
         let messages = self.siblings_mut(path)?;
         messages[ix].task = None;
-        if !messages[ix].replies.is_empty() {
+        if messages[ix].reply_count() > 0 {
             let empty = Message::empty_place(path.id, author, messages[ix].at);
             let mut message = std::mem::replace(&mut messages[ix], empty);
             // The replies belong to the place, which may gain more of them.
             messages[ix].replies = std::mem::take(&mut message.replies);
+            messages[ix].thread = message.thread.take();
             return Some(DeletedMessage {
                 path,
                 message,
@@ -195,7 +201,7 @@ impl Workspace {
         let messages = &mut conversation.messages;
         let place = messages
             .iter()
-            .position(|item| item.id == id && item.is_deleted && item.replies.is_empty());
+            .position(|item| item.id == id && item.is_deleted && item.reply_count() == 0);
         let Some(ix) = place else {
             return false;
         };
@@ -240,6 +246,7 @@ impl Workspace {
         match messages.iter_mut().find(|item| item.id == path.id) {
             Some(place) if place.is_deleted => {
                 message.replies = std::mem::take(&mut place.replies);
+                message.thread = place.thread.take();
                 *place = message;
             }
             Some(_) => return false,
@@ -276,13 +283,17 @@ impl Workspace {
     }
 
     fn siblings_mut(&mut self, path: MessagePath) -> Option<&mut Vec<Message>> {
-        let messages = &mut self.conversation_mut(path.chat)?.messages;
+        let chat = self.conversation_mut(path.chat)?;
+        let is_apart = if path.parent.is_some() {
+            chat.stray(path.id).is_some()
+        } else {
+            let is_it = |it: &Message| it.id == path.id && !it.is_stray();
+            chat.apart.iter().any(is_it) && !chat.messages.iter().any(is_it)
+        };
         match path.parent {
-            Some(parent) => {
-                let mut messages = messages.iter_mut().rev();
-                Some(&mut messages.find(|item| item.id == parent)?.replies)
-            }
-            None => Some(messages),
+            _ if is_apart => Some(&mut chat.apart),
+            Some(parent) => Some(&mut chat.root_mut(parent)?.replies),
+            None => Some(&mut chat.messages),
         }
     }
 

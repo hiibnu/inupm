@@ -194,6 +194,10 @@ Below 1240 the right panel covers the work card. Below 1080 the sidebar collapse
 
 **Reaction.** The six quick ones are original drawings from `crates/ui/src/reaction.rs`; any other is the emoji a person chose. A count stands beside it in a pill below the message. An accent outline means you are one of them. The name of a reaction is always in its label and tooltip.
 
+**File on its way.** A small line under the message: how much is there, then **Batalkan**. A problem takes the place of the progress in plain words, with the few ways on beside it. No bar and no colour, because nothing is wrong while it only takes time.
+
+**Search on a server.** What is on this computer shows at once, and what the server finds joins it. The line with the count says that it still looks, or that only loaded messages were searched. More results come with a button at the end.
+
 **Composer.** Floats over the end of the timeline. The send button fills in once there is something to send. One button opens all formats, so the row stays calm in a narrow panel.
 
 **Name suggestions.** A floating list right above the field, at most six rows before it scrolls: portrait, full name, quiet role. It appears without motion and never takes the keyboard from the text.

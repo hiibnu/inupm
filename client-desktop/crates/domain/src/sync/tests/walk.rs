@@ -19,7 +19,7 @@ pub struct Dice(pub u64);
 
 impl Dice {
     /// `SplitMix64`.
-    fn roll(&mut self, sides: usize) -> usize {
+    pub(super) fn roll(&mut self, sides: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut it = self.0;
         it = (it ^ (it >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -27,7 +27,7 @@ impl Dice {
         usize::try_from((it ^ (it >> 31)) % sides.max(1) as u64).expect("a small number")
     }
 
-    fn pick<T: Clone>(&mut self, from: &[T]) -> Option<T> {
+    pub(super) fn pick<T: Clone>(&mut self, from: &[T]) -> Option<T> {
         let ix = self.roll(from.len());
         from.get(ix).cloned()
     }
@@ -200,8 +200,8 @@ impl Promises {
         let entries = client.replica.queue.iter();
         for command in entries.flat_map(|it| &it.batch.commands) {
             match command {
-                Command::SendMessage { id, body, .. } => {
-                    self.messages.push((who, *id, body.clone()));
+                Command::SendMessage(message) => {
+                    self.messages.push((who, message.id, message.body.clone()));
                 }
                 Command::CreateTask(task) => {
                     self.tasks.push((who, task.id, task.title.clone()));

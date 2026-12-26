@@ -250,7 +250,8 @@ impl ChatView {
 
     /// Only there while something is pinned.
     fn pins_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let count = self.workspace.read(cx).pins(self.conversation).count();
+        let data = self.workspace.read(cx);
+        let count = data.pins(self.conversation).count() + data.missing_pins(self.conversation);
         let label = text_count("keep.one_pin", "keep.pins", count as u64);
         (count > 0).then(|| {
             Button::new("chat-pins")

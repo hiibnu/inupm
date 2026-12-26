@@ -17,7 +17,10 @@ use gpui_kit::{
 };
 use inupm_domain::{Attachment, FilePlace, FileProblem, FileSource, NewFile, Workspace};
 
-use crate::{Elevation, TypeScale, moment_label, notice, text, text_with, undo_button};
+use super::server::{bytes_of, download_file, is_on_server};
+use crate::{
+    Elevation, TypeScale, ask_for_paths, moment_label, notice, text, text_with, undo_button,
+};
 
 /// Files that can be attached, and why others cannot.
 #[derive(Clone, Debug, Default)]
@@ -103,14 +106,15 @@ pub fn choose_files<V: 'static>(
     cx: &mut Context<V>,
     done: impl FnOnce(&mut V, Picked, &mut Window, &mut Context<V>) + 'static,
 ) {
-    let paths = cx.prompt_for_paths(PathPromptOptions {
+    let options = PathPromptOptions {
         files: true,
         directories: false,
         multiple: true,
         prompt: Some(text("files.choose")),
-    });
+    };
+    let paths = ask_for_paths(options, cx);
     cx.spawn_in(window, async move |this, cx| {
-        let Ok(Ok(Some(paths))) = paths.await else {
+        let Some(paths) = paths.await else {
             return;
         };
         // An error means the view closed.
@@ -180,6 +184,8 @@ pub fn problem_words(name: &str, problem: FileProblem) -> SharedString {
         FileProblem::Empty => "files.empty",
         FileProblem::TooLarge => "files.too_large",
         FileProblem::TooMany => "files.too_many",
+        FileProblem::Offline => "files.offline",
+        FileProblem::Gone => "files.gone",
     };
     text_with(key, "name", name)
 }
@@ -208,10 +214,11 @@ fn on_disk(file: &Attachment) -> Result<PathBuf, FileProblem> {
             written.map_err(|_| FileProblem::Unreadable)?;
             Ok(path)
         }
+        FileSource::Server { .. } => Err(FileProblem::Offline),
     }
 }
 
-fn say(problem: FileProblem, name: &str, window: &mut Window, cx: &mut App) {
+pub(super) fn say(problem: FileProblem, name: &str, window: &mut Window, cx: &mut App) {
     let name = name.to_owned();
     let note = notice(move || problem_words(&name, problem)).id::<Failed>();
     window.push_notification(note.autohide(true), cx);
@@ -239,13 +246,22 @@ fn with_path(
         .detach();
 }
 
-/// Opens a file with the program the system has for it.
+/// Opens a file with the program the system has for it. One on a server has to
+/// be somewhere on this computer first, and the person says where.
 pub fn open_file(file: &Attachment, window: &mut Window, cx: &mut App) {
+    if is_on_server(file) {
+        download_file(file, window, cx);
+        return;
+    }
     with_path(file, window, cx, |path, cx| cx.open_with_system(path));
 }
 
 /// Shows where a file is.
 pub fn reveal_file(file: &Attachment, window: &mut Window, cx: &mut App) {
+    if is_on_server(file) {
+        download_file(file, window, cx);
+        return;
+    }
     with_path(file, window, cx, |path, cx| cx.reveal_path(path));
 }
 
@@ -267,6 +283,7 @@ pub(super) fn read_bytes(file: &Attachment, most: u64) -> Result<Arc<[u8]>, File
             let bytes = fs::read(path).map_err(|error| problem_of(&error))?;
             Ok(bytes.into())
         }
+        FileSource::Server { .. } => Err(FileProblem::Offline),
     }
 }
 
@@ -293,10 +310,9 @@ pub(super) fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
 
 /// Puts a picture in the clipboard, to be pasted anywhere.
 pub fn copy_picture(file: &Attachment, window: &mut Window, cx: &mut App) {
-    let (file, name) = (file.clone(), file.name.clone());
-    let bytes = cx
-        .background_executor()
-        .spawn(async move { read_bytes(&file, super::picture::LARGEST) });
+    let name = file.name.clone();
+    let bytes = bytes_of(file, super::picture::LARGEST, cx);
+    let bytes = cx.background_executor().spawn(bytes);
     window
         .spawn(cx, async move |cx| {
             let bytes = bytes.await;

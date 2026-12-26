@@ -3,6 +3,8 @@
 use crate::codec::stored;
 use std::sync::Arc;
 
+use inupm_protocol::{Capability, Command, Position};
+
 use crate::{Conversation, ConversationId, Message, MessageId, NameProblem, SectionId, Workspace};
 
 const LONGEST_NAME: usize = 40;
@@ -222,11 +224,36 @@ impl Workspace {
         if !self.message(id, message).is_some_and(Message::is_said) {
             return false;
         }
+        if self.is_on_server() && !self.wish_unread(id, message) {
+            return false;
+        }
+        let is_shared = self.is_on_server();
         self.arrange(id).is_some_and(|chat| {
             let is_changed = chat.first_unread != Some(message) || !chat.mine.is_kept_unread;
             chat.first_unread = Some(message);
+            if is_shared {
+                // The copy counts anew from here, which can also be nothing.
+                chat.unread = 0;
+            }
             chat.mine.is_kept_unread = true;
             is_changed
+        })
+    }
+
+    /// Other devices of the member hear of it too. Something that is still on
+    /// its way has no place yet.
+    fn wish_unread(&mut self, id: ConversationId, message: MessageId) -> bool {
+        if !self.offers(Capability::Threads) {
+            // Its server is an older one and knows only how to go on.
+            return true;
+        }
+        let position = self.message(id, message).and_then(|it| it.position);
+        let Some((conversation, position)) = id.on_wire().zip(position) else {
+            return false;
+        };
+        self.wish(Command::MarkUnread {
+            conversation,
+            from: Position(position),
         })
     }
 

@@ -16,16 +16,21 @@ The server that several people share a workspace through. One Rust process with 
 | `src/running.rs` | Owns every task that outlives a request |
 | `src/patience.rs` | That a connection which leads nowhere is ended |
 | `src/shares.rs` | That nobody takes all connections: places for each workspace and each member |
+| `src/limits.rs` | How much one person may do in a while |
+| `src/cleaning.rs`, `src/files/cleaning.rs` | Remove for good what was deleted long ago, and files that nothing uses |
 | `src/auth/` | Sessions, signing in with a code and with Google, the limits |
 | `src/mail/` | The mails, what they say in each language, and sending them |
 | `src/workspaces/` | `change.rs`: the one way to change a workspace. `visible.rs`: the one rule for who sees what. Making a workspace, people, invitations |
 | `src/chat/`, `src/tasks/` | The commands and the records of each |
-| `src/sync/` | Events, what a reader must hear (`news.rs`), the sender, connections, snapshots |
+| `src/files/` | The bytes: `uploads.rs` part by part, `downloads.rs` and who may read, `attach.rs` what a message brings, `picture.rs` what is shown as a picture, `depot.rs` the only place that touches the folder |
+| `src/search/` | Looking for messages and files |
+| `src/sync/` | Events, what a reader must hear (`news.rs`), the sender and its connections (`hub.rs`, `live.rs`), parts of histories (`loads.rs`), who writes and who is there (`ephemeral.rs`), snapshots, and what the server announces (`mod.rs`) |
 | `src/dev_seed.rs` | Two companies for development. Only in debug builds |
 | `migrations/` | The schema, in order. A migration that ran anywhere never changes |
-| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries, the way to the mailbox, a Google that runs in the test, and what was logged |
+| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries and holds parts of histories (`copy.rs`), the way to the mailbox, a Google that runs in the test, and what was logged |
 | `scripts/two_apps.py` | Two real applications and one real server, end to end. What it needs stands at its top |
 | `scripts/accounts.py` | Real people from the first screen to the last: codes out of the mailbox, a Google and a browser that the script plays, invitations, several workspaces, signing out. A picture of every step |
+| `scripts/chat.py` | The whole chat in three stages side by side: `talk`, `files`, and `past`, each with a server, a database, and applications of its own. A picture of every step. What the stages share is in `scripts/chat_stage.py` |
 | `compose.yml` | PostgreSQL and a mailbox for development |
 
 May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules such as `Access::may`. On nothing else in `client-desktop/`.
@@ -35,15 +40,16 @@ May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules suc
 - Every change of a workspace locks its row in `workspace_counters` first, and ends with events and one new `seq`. `workspaces::accept` does this. Nothing writes around it. Invitations and links take the same lock but make no events, because only managers may know of them. Joining does both.
 - Every command checks the rights itself, on the server. Missing, deleted, taken, and forbidden get the same answer.
 - Every query names the `workspace_id`.
+- `Quote.source`, `Conversation.project`, and whatever else a record says about another scope is left out if the reader does not see that scope.
 - An event never holds content. Invitations, links, and addresses are no events and no records: only managers get them, on request.
 - Nothing before the right code or the answer of Google looks whether an account exists.
 - In clear stand only the addresses of accounts and of invitations. Every other address and every IP is keyed, and every secret is a hash.
 - SQL goes through `sqlx::query` and `query_as` with bound parameters, not through the checked macros. Every query is reached by a test.
-- Use nothing that only PostgreSQL 18 has.
+- Use nothing that only PostgreSQL 18 has. 17 is needed, for the collation `pg_c_utf8`.
 - Logs hold IDs, kinds, counts, and durations. Never a text, a name, a code, a token, or an address, and never the query of a path.
-- Nothing records when someone was last active.
+- Nothing records when someone was last active. Who is there and who writes is known only to the sender of the workspace.
 - Channels are bounded, network calls have a timeout, and every task has an owner that holds its `JoinHandle`.
-- Ask before adding a dependency. Approved, and added when first used: `tower-http`, `serde`, `hmac`, `sha2`, `getrandom`, `reqwest`, `lettre`, `object_store`.
+- Ask before adding a dependency. Approved, and added when first used: `tower-http`, `serde`, `hmac`, `sha2`, `getrandom`, `reqwest`, `lettre`, `object_store`. `futures-core` is there only for the trait `Stream`, which axum and `object_store` ask for.
 
 ## Run
 
@@ -58,8 +64,10 @@ May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules suc
 | `INUPM_SMTP_URL`, `INUPM_MAIL_FROM` | How mails go out. Needed |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Both or neither. `docs/GOOGLE.md` |
 | `INUPM_BEHIND_PROXY` | `true` if a proxy in front tells who calls |
+| `INUPM_FILES` | The folder of the files. `files` here without it. Back it up after the database |
+| `INUPM_FILES_QUOTA_GB`, `INUPM_FILES_KEEP_FREE_GB` | GiB for each workspace, and GiB that stay free on the disk. 10 and 2 without them |
 
-`.env.example` explains each of them. `dev-seed` needs only the first. The exact rules are in section 19 of `docs/ARCHITECTURE.md`.
+`.env.example` explains each of them. `dev-seed` needs only the first. The exact rules are in sections 19 and 28 of `docs/ARCHITECTURE.md`.
 
 ```bash
 docker compose up -d
@@ -82,10 +90,13 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
+Two tests only run when asked for: `how_long_it_takes_with_much_to_look_through` measures the search, and `a_write_that_does_not_fit_leaves_nothing` fills the small disk in `TEST_SMALL_DISK`.
+
 After a change of what goes over the wire, also both applications against the server:
 
 ```bash
 cargo build && (cd ../client-desktop && cargo build --features inupm/driver)
 scripts/two_apps.py /tmp/two-apps
 scripts/accounts.py /tmp/accounts   # also needs the mailbox
+scripts/chat.py /tmp/chat           # or one stage: scripts/chat.py /tmp/chat past
 ```

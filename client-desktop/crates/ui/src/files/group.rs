@@ -11,11 +11,11 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Attachment, FileId, FileKind, FilePlace, FileProblem, Workspace};
+use inupm_domain::{Attachment, FileId, FileKind, FilePlace, FileProblem, FileSource, Workspace};
 
 use super::{
     FileCard, PictureView, Shown, file_tile, open_file, picture, picture::LARGEST, picture_size,
-    problem_words,
+    problem_words, retry_picture,
 };
 use crate::{TypeScale, text};
 
@@ -27,11 +27,21 @@ const LEAST_WIDTH: f32 = 9.;
 /// One of several pictures.
 const SQUARE: f32 = 8.5;
 
+/// More than any camera makes.
+const MOST_PIXELS: u64 = 120_000_000;
+
 type OpenPicture = Rc<dyn Fn(FilePlace, FileId, &mut Window, &mut App)>;
 
 /// Whether a file is shown as a picture and not as a card.
 pub fn is_shown(file: &Attachment) -> bool {
-    file.kind() == FileKind::Picture && file.size <= LARGEST
+    let is_picture = match file.source {
+        // Someone else sent it, so its name proves nothing. A small file can
+        // also hold a picture that fills the memory.
+        FileSource::Server { picture } => picture
+            .is_some_and(|(width, height)| u64::from(width) * u64::from(height) <= MOST_PIXELS),
+        FileSource::Path(_) | FileSource::Bytes(_) => file.kind() == FileKind::Picture,
+    };
+    is_picture && file.size <= LARGEST
 }
 
 #[derive(IntoElement)]
@@ -75,7 +85,9 @@ impl RenderOnce for FileGroup {
         let pictures: Vec<_> = pictures
             .into_iter()
             .map(|file| {
-                let frame = frame(&file, is_single, window, cx);
+                let shown = picture(&file, window, cx);
+                let is_missed = matches!(shown, Shown::Failed(FileProblem::Offline));
+                let frame = frame(&file, &shown, is_single, window, cx);
                 if is_quiet {
                     return frame.into_any_element();
                 }
@@ -86,7 +98,13 @@ impl RenderOnce for FileGroup {
                     .tab_index(0)
                     .cursor_pointer()
                     .focus_visible(|style| style.border_color(ring))
-                    .on_click(move |_, window, cx| open(place, id, window, cx))
+                    .on_click(move |_, window, cx| {
+                        if is_missed {
+                            retry_picture(id, cx);
+                        } else {
+                            open(place, id, window, cx);
+                        }
+                    })
                     .into_any_element()
             })
             .collect();
@@ -107,28 +125,46 @@ impl RenderOnce for FileGroup {
     }
 }
 
+/// Only the shape counts, so no side has to be exact.
+fn narrow(side: u32) -> f32 {
+    f32::from(u16::try_from(side).unwrap_or(u16::MAX))
+}
+
 fn frame(
     file: &Attachment,
+    shown: &Shown,
     is_single: bool,
-    window: &mut Window,
-    cx: &mut App,
+    window: &Window,
+    cx: &App,
 ) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<> {
     let id = file.id;
-    let shown = picture(file, window, cx);
     let corner = rems(0.875);
     let mut width = if is_single { WIDTH } else { SQUARE };
-    if is_single && let Shown::Ready(image) = &shown {
-        let shape = picture_size(image);
-        width = (HEIGHT * shape.width / shape.height).clamp(LEAST_WIDTH, WIDTH);
+    let ratio = match (shown, &file.source) {
+        (Shown::Ready(image), _) => {
+            let shape = picture_size(image);
+            Some(shape.width / shape.height)
+        }
+        // Known before the picture is here, so that nothing moves.
+        (_, FileSource::Server { picture }) => picture
+            .filter(|(_, height)| *height > 0)
+            .map(|(width, height)| narrow(width) / narrow(height)),
+        _ => None,
+    };
+    if let Some(ratio) = ratio.filter(|_| is_single) {
+        width = (HEIGHT * ratio).clamp(LEAST_WIDTH, WIDTH);
     }
     let theme = cx.theme();
     let (line, ground) = (theme.border, theme.muted);
     let inner = corner.to_pixels(window.rem_size()) - px(1.);
-    let content = picture_body(file, &shown, inner, !is_single, cx);
+    let content = picture_body(file, shown, inner, !is_single, cx);
     div()
         .id(("picture", id.0))
         .test_support()
-        .aria_label(SharedString::from(&file.name))
+        .aria_label(match shown {
+            Shown::Failed(problem) => failed_words(file, *problem),
+            _ => SharedString::from(&file.name),
+        })
         .flex_none()
         .w(rems(width))
         .max_w_full()
@@ -141,6 +177,14 @@ fn frame(
         .child(content)
 }
 
+fn failed_words(file: &Attachment, problem: FileProblem) -> SharedString {
+    match problem {
+        FileProblem::TooLarge => text("files.too_large_to_show"),
+        FileProblem::Offline => text("files.press_to_retry"),
+        problem => problem_words(&file.name, problem),
+    }
+}
+
 /// The picture, or why there is none.
 pub fn picture_body(
     file: &Attachment,
@@ -150,14 +194,13 @@ pub fn picture_body(
     cx: &App,
 ) -> AnyElement {
     let words = match shown {
+        Shown::Failed(problem) => failed_words(file, *problem),
         Shown::Ready(image) => {
             let view = PictureView::new(format!("picture-{}", file.id.0), image.clone());
             let view = view.corner(corner);
             return if is_cut { view.cut() } else { view }.into_any_element();
         }
         Shown::Loading => return div().size_full().into_any_element(),
-        Shown::Failed(FileProblem::TooLarge) => text("files.too_large_to_show"),
-        Shown::Failed(problem) => problem_words(&file.name, *problem),
     };
     v_flex()
         .size_full()

@@ -18,10 +18,14 @@ pub enum ChatLine {
     },
     /// The new purpose, or nothing if it was removed.
     Described(Arc<str>),
+    /// The purpose is another one now. A server does not tell which.
+    PurposeChanged,
     /// Whether only members can find it from now on.
     Closed(bool),
     Posting(Posting),
     Project(Option<ProjectId>),
+    /// It belongs to a project that the current member does not see.
+    ProjectUnseen,
     Archived(bool),
     Joined,
     Left,
@@ -250,6 +254,6 @@ stored! {
     enum ChatLine {
         Renamed { from, to }, Described(it), Closed(it), Posting(it), Project(it), Archived(it),
         Joined, Left, Added(it), Removed(it), Manager(one, two), Call(it), Meeting(it),
-        TaskMade(one, two),
+        TaskMade(one, two), PurposeChanged, ProjectUnseen,
     }
 }

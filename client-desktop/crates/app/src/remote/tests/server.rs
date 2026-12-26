@@ -1,29 +1,36 @@
 //! A small server on this computer, as far as `backend/docs/ARCHITECTURE.md`,
-//! sections 13 to 18, describes one. It is strict about sessions, addresses,
+//! sections 13 to 18, 20, and 23 to 26, describes one. It is strict about sessions, addresses,
 //! and invitations, and does everything else in the simplest way.
+
+mod storage;
+mod wire;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    io::{BufRead, BufReader, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Sender, channel},
+        mpsc::Sender,
     },
     thread,
-    time::Duration,
 };
 
 use inupm_protocol::Secret;
 use serde_json::{Value, json};
-use tungstenite::{Message, WebSocket, handshake::derive_accept_key, protocol::Role};
 
 use super::super::Address;
+use storage::Storage;
+pub use storage::Stored;
+use wire::serve;
 
 pub const CODE: &str = "482913";
 const NOW: u64 = 1_798_260_612_846;
 const GENERAL: u64 = 1;
+/// The IDs of old messages follow their positions from here.
+pub const OLD: u64 = 10_000;
+/// Messages that come at once.
+pub const PAGE: u64 = 50;
 
 type Answer = (u16, Value);
 
@@ -32,6 +39,8 @@ struct Company {
     name: String,
     members: Vec<Value>,
     messages: Vec<Value>,
+    /// How far everyone read before the test.
+    seen: u64,
     seq: u64,
     events: Vec<(u64, Value)>,
     link: Option<String>,
@@ -71,6 +80,17 @@ pub struct World {
     held: HashSet<String>,
     /// The next answers to these.
     planned: HashMap<String, Vec<Answer>>,
+    /// Whether it also knows histories in parts, who writes, and who is there.
+    pub is_talking: bool,
+    /// Whether it has files, photos, emoji, and a search as well.
+    pub has_files: bool,
+    pub storage: Storage,
+    /// Workspaces whose channel nobody sees any more.
+    closed: HashSet<u64>,
+    pub online: Vec<u64>,
+    /// What the application said over the open connection.
+    pub loads: Vec<Value>,
+    pub typed: Vec<Value>,
     is_down: bool,
     lives: Vec<Live>,
     next: u64,
@@ -103,6 +123,7 @@ impl World {
             name: name.into(),
             members: Vec::new(),
             messages: Vec::new(),
+            seen: 0,
             seq: 5,
             events: Vec::new(),
             link: None,
@@ -157,6 +178,21 @@ impl World {
         }
     }
 
+    /// Nobody sees the channel any more.
+    pub fn close(&mut self, workspace: u64) {
+        self.closed.insert(workspace);
+        let company = self.companies.get_mut(&workspace).expect("a workspace");
+        let from = company.seq;
+        company.seq += 1;
+        let frame = json!({ "frame": "delivery", "from": from, "to": from + 1,
+            "lost": [{ "scope": "conversation", "id": GENERAL }] });
+        company.events.push((from, frame.clone()));
+        for live in self.lives.iter().filter(|it| it.workspace == workspace) {
+            // An error means that this one is gone.
+            _ = live.news.send(frame.clone());
+        }
+    }
+
     /// As when an administrator deactivates someone.
     pub fn remove(&mut self, workspace: u64, member: u64) {
         let ix = usize::try_from(member - 1).expect("a small number");
@@ -191,6 +227,79 @@ impl World {
             _ = live
                 .news
                 .send(json!({ "frame": "goodbye", "reason": "signed_out" }));
+        }
+    }
+
+    /// Something that has no number, for everyone who listens.
+    pub fn whisper(&self, frame: &Value) {
+        for live in &self.lives {
+            // An error means that this one is gone.
+            _ = live.news.send(frame.clone());
+        }
+    }
+
+    /// Fills the channel, as if the second member had written for long.
+    pub fn talk(&mut self, workspace: u64, count: u64) {
+        let company = self.companies.get_mut(&workspace).expect("a workspace");
+        for position in 1..=count {
+            company
+                .messages
+                .push(json!({ "record": "message", "id": OLD + position,
+                "conversation": GENERAL, "position": position, "author": 2, "at": NOW + position,
+                "content": { "type": "text", "body": format!("Kata {position}"),
+                    "is_edited": false } }));
+        }
+        company.seen = count;
+    }
+
+    /// The answer to a question for a part of the channel.
+    fn page(&self, workspace: u64, request: &Value, load: &Value) -> Value {
+        let company = &self.companies[&workspace];
+        let count = company.messages.len() as u64;
+        if load["message"].as_u64().is_some_and(|it| it > OLD + count) {
+            return json!({ "frame": "page", "request": request, "at": company.seq });
+        }
+        let from_end = count.saturating_sub(PAGE) + 1;
+        let (from, to) = match load["load"].as_str() {
+            Some("latest") => (from_end, None),
+            Some("earlier") => {
+                let before = load["before"].as_u64().expect("a position");
+                (before.saturating_sub(PAGE).max(1), Some(before - 1))
+            }
+            Some("later") => {
+                let after = load["after"].as_u64().expect("a position");
+                (after + 1, Some(after + PAGE))
+            }
+            Some("around") => {
+                let at = load["message"].as_u64().expect("an ID") - OLD;
+                (at.saturating_sub(PAGE / 2).max(1), Some(at + PAGE / 2))
+            }
+            other => panic!("nobody asks for {other:?} here"),
+        };
+        let to = to.filter(|to| *to < count);
+        let mut stretch = json!({ "lane": load["lane"], "from": from });
+        if let Some(to) = to {
+            stretch["to"] = json!(to);
+        }
+        let records = company.messages.iter().filter(|it| {
+            let position = it["position"].as_u64().expect("a position");
+            position >= from && to.is_none_or(|to| position <= to)
+        });
+        json!({ "frame": "page", "request": request, "at": company.seq,
+            "stretches": [stretch], "records": records.collect::<Vec<_>>() })
+    }
+
+    /// Takes what the application says and answers it.
+    fn listen(&mut self, workspace: u64, frame: &Value, news: &Sender<Value>) {
+        match frame["frame"].as_str() {
+            Some("load") => {
+                self.loads.push(frame["load"].clone());
+                let page = self.page(workspace, &frame["request"], &frame["load"]);
+                // An error means that this one is gone.
+                _ = news.send(page);
+            }
+            Some("typing") => self.typed.push(frame["lane"].clone()),
+            other => panic!("nobody says {other:?} here"),
         }
     }
 
@@ -426,9 +535,12 @@ impl World {
     }
 
     fn answer_member(&mut self, id: u64, me: u64, rest: &[&str], body: &Value) -> Answer {
+        let offers = self.capabilities();
+        let is_talking = self.is_talking;
         let company = self.companies.get_mut(&id).expect("a workspace");
         match rest {
-            ["snapshot"] => (200, snapshot(id, me, company)),
+            ["search", what] => self.search(id, what, body),
+            ["snapshot"] => (200, snapshot(id, me, company, is_talking, &offers)),
             ["commands"] => {
                 self.batches.push((id, body.clone()));
                 let mut outcome = json!({ "result": "accepted" });
@@ -502,6 +614,31 @@ impl World {
 
     /// Returns why not.
     fn obey(&mut self, workspace: u64, me: u64, command: &Value) -> Option<Value> {
+        let refusal = |reason: &str| json!({ "result": "refused", "command": 0, "reason": reason });
+        let mut files = Vec::new();
+        match command["command"].as_str() {
+            Some("send_message")
+                if command["files"][0].is_u64() && std::mem::take(&mut self.storage.refuses) =>
+            {
+                return Some(refusal("invalid"));
+            }
+            Some("send_message") => match self.take_files(&command["files"], "message") {
+                Some(taken) => files = taken,
+                None => return Some(refusal("unavailable")),
+            },
+            Some("change_profile") if command["to"]["field"] == "photo" => {
+                self.take_files(&json!([command["to"]["file"]]), "photo")?;
+            }
+            Some("add_emoji") => {
+                self.take_files(&json!([command["file"]]), "emoji")?;
+                let emoji = json!({ "record": "emoji", "id": command["id"],
+                    "name": command["name"], "file": command["file"], "by": me,
+                    "is_deleted": false });
+                self.tell(workspace, &json!([emoji]));
+                return None;
+            }
+            _ => {}
+        }
         let company = self.companies.get_mut(&workspace).expect("a workspace");
         let place = |id: &Value| usize::try_from(id.as_u64().expect("an ID") - 1).expect("small");
         let member = &command["member"];
@@ -510,6 +647,7 @@ impl World {
                 let position = company.messages.len() + 1;
                 let message = json!({ "record": "message", "id": command["id"],
                     "conversation": GENERAL, "position": position, "author": me, "at": NOW,
+                    "files": files,
                     "content": { "type": "text", "body": command["body"], "is_edited": false } });
                 company.messages.push(message.clone());
                 message
@@ -524,6 +662,12 @@ impl World {
             Some("change_profile") => {
                 let mine = &mut company.members[place(&json!(me))];
                 let field = &command["to"];
+                if field["field"] == "photo" {
+                    mine["photo"] = field["file"].clone();
+                    let mine = mine.clone();
+                    self.tell(workspace, &json!([mine]));
+                    return None;
+                }
                 let key = if field["field"] == "name" {
                     "name"
                 } else {
@@ -553,16 +697,24 @@ fn epoch(workspace: u64) -> String {
     format!("{workspace:032x}")
 }
 
-fn capabilities() -> Value {
-    json!([
-        "messages",
-        "channel_members",
-        "tasks",
-        "members",
-        "profile",
-        "invitations",
-        "workspace_name"
-    ])
+impl World {
+    fn capabilities(&self) -> Value {
+        if self.has_files {
+            return json!(inupm_protocol::Capability::STEP_3);
+        }
+        if self.is_talking {
+            return json!(inupm_protocol::Capability::STEP_3[..16]);
+        }
+        json!([
+            "messages",
+            "channel_members",
+            "tasks",
+            "members",
+            "profile",
+            "invitations",
+            "workspace_name"
+        ])
+    }
 }
 
 fn workspace_record(id: u64, company: &Company) -> Value {
@@ -576,16 +728,26 @@ fn channel_record(company: &Company) -> Value {
         "is_private": false, "is_archived": false })
 }
 
-fn snapshot(id: u64, me: u64, company: &Company) -> Value {
+fn snapshot(id: u64, me: u64, company: &Company, is_talking: bool, offers: &Value) -> Value {
     let mut first = vec![workspace_record(id, company)];
     first.extend(company.members.iter().cloned());
     let mut channel = vec![channel_record(company)];
-    channel.extend(company.messages.iter().cloned());
-    json!({ "epoch": epoch(id), "seq": company.seq, "me": me, "capabilities": capabilities(),
-        "scopes": [
-            { "scope": "workspace", "records": first },
-            { "scope": "conversation", "id": GENERAL, "records": channel },
-        ] })
+    let mut general = json!({ "scope": "conversation", "id": GENERAL });
+    let left_out = if is_talking {
+        let count = company.messages.len();
+        let left_out = count.saturating_sub(usize::try_from(PAGE).expect("small"));
+        general["from"] = json!(left_out + 1);
+        channel.push(json!({ "record": "read_mark", "conversation": GENERAL,
+            "seen": company.seen }));
+        left_out
+    } else {
+        0
+    };
+    channel.extend(company.messages.iter().skip(left_out).cloned());
+    general["records"] = json!(channel);
+    json!({ "epoch": epoch(id), "seq": company.seq, "me": me,
+        "capabilities": offers,
+        "scopes": [{ "scope": "workspace", "records": first }, general] })
 }
 
 fn lock(world: &Mutex<World>) -> MutexGuard<'_, World> {
@@ -648,128 +810,4 @@ impl Drop for FakeServer {
         // Wakes the thread that waits for the next connection.
         _ = TcpStream::connect(address);
     }
-}
-
-fn serve(stream: TcpStream, world: &Mutex<World>, is_over: &AtomicBool) -> std::io::Result<()> {
-    if lock(world).is_down {
-        return Ok(());
-    }
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    let mut words = line.split_whitespace();
-    let (Some(method), Some(path)) = (words.next(), words.next()) else {
-        return Ok(());
-    };
-    let asked = format!("{method} {path}");
-    let mut headers = HashMap::new();
-    loop {
-        let mut line = String::new();
-        reader.read_line(&mut line)?;
-        let Some((name, value)) = line.trim_end().split_once(": ") else {
-            break;
-        };
-        headers.insert(name.to_ascii_lowercase(), value.to_owned());
-    }
-    let length = headers.get("content-length").and_then(|it| it.parse().ok());
-    let mut body = vec![0; length.unwrap_or(0)];
-    reader.read_exact(&mut body)?;
-    let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let session = headers.get("authorization").map_or("", String::as_str);
-    let session = session.trim_start_matches("Bearer ").to_owned();
-    assert_eq!(headers.get("inupm-protocol").map(String::as_str), Some("1"));
-
-    if let Some(key) = headers.get("sec-websocket-key") {
-        return follow(stream, world, &asked, session, key);
-    }
-    let (status, answer) = {
-        let mut world = lock(world);
-        world.log.push(asked.clone());
-        world.answer(&asked, &session, &body)
-    };
-    while lock(world).held.contains(&asked) && !is_over.load(Ordering::Acquire) {
-        thread::sleep(Duration::from_millis(2));
-    }
-    let answer = answer.to_string();
-    let mut stream = stream;
-    write!(
-        stream,
-        "HTTP/1.1 {status} Answer\r\ncontent-type: application/json\r\n\
-         content-length: {}\r\nconnection: close\r\n\r\n{answer}",
-        answer.len()
-    )
-}
-
-/// The open connection: a greeting, what was missed, and then the news.
-fn follow(
-    mut stream: TcpStream,
-    world: &Mutex<World>,
-    asked: &str,
-    session: String,
-    key: &str,
-) -> std::io::Result<()> {
-    let id = asked
-        .split('/')
-        .nth(3)
-        .and_then(|it| it.parse::<u64>().ok());
-    let id = id.expect("a workspace");
-    let me = {
-        let world = lock(world);
-        let email = world.sessions.get(&session);
-        email.map(|it| world.active_in(id, it))
-    };
-    let me = match me {
-        Some(Some(me)) => me,
-        other => {
-            let (status, error) = match other {
-                None => (401, "signed_out"),
-                Some(_) => (404, "unavailable"),
-            };
-            let body = json!({ "error": error }).to_string();
-            return write!(
-                stream,
-                "HTTP/1.1 {status} No\r\ncontent-length: {}\r\n\r\n{body}",
-                body.len()
-            );
-        }
-    };
-    write!(
-        stream,
-        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\
-         sec-websocket-accept: {}\r\n\r\n",
-        derive_accept_key(key.as_bytes())
-    )?;
-    let mut socket = WebSocket::from_raw_socket(stream.try_clone()?, Role::Server, None);
-    let Ok(Message::Text(start)) = socket.read() else {
-        return Ok(());
-    };
-    let start: Value = serde_json::from_str(&start)?;
-    let cursor = start["cursor"].as_u64().expect("a number");
-    let (news, heard) = channel();
-    {
-        let mut world = lock(world);
-        let company = &world.companies[&id];
-        let hello = json!({ "frame": "hello", "protocol": 1, "epoch": epoch(id),
-            "seq": company.seq, "me": me, "capabilities": capabilities(),
-            "resume": "continue" });
-        _ = news.send(hello);
-        for (from, event) in &company.events {
-            if *from >= cursor {
-                _ = news.send(event.clone());
-            }
-        }
-        world.lives.push(Live {
-            workspace: id,
-            session,
-            news,
-            socket: stream,
-        });
-    }
-    for frame in heard {
-        let is_last = frame["frame"] == "goodbye";
-        if socket.send(Message::text(frame.to_string())).is_err() || is_last {
-            break;
-        }
-    }
-    Ok(())
 }

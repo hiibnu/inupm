@@ -11,8 +11,10 @@ use gpui_kit::{
     },
     div,
 };
-use inupm_domain::{Connection, Delivery, Message, MessagePath, Workspace};
-use inupm_ui::{TypeScale, text, text_count};
+use inupm_domain::{
+    Connection, Delivery, Message, MessagePath, UploadChoice, UploadProblem, Uploading, Workspace,
+};
+use inupm_ui::{TypeScale, text, text_count, text_with};
 
 use crate::host::MessageHost;
 
@@ -29,6 +31,14 @@ pub fn delivery_line<V: MessageHost>(
         .test_support()
         .gap_2()
         .type_meta();
+    if let Some(uploading) = data.uploading(message)
+        && message.delivery == Delivery::Sending
+    {
+        return Some(match &uploading.problem {
+            None => progress_line(line, uploading, path, data, view, cx),
+            Some((name, problem)) => problem_line(line, name, *problem, path, view, cx),
+        });
+    }
     if message.delivery == Delivery::Sending {
         let words = text(match data.connection() {
             Connection::Offline => "chat.waits_for_connection",
@@ -78,6 +88,90 @@ pub fn delivery_line<V: MessageHost>(
             )
             .into_any_element(),
     )
+}
+
+/// One of the things to do about files that are on their way.
+fn choice_button<V: MessageHost>(
+    choice: UploadChoice,
+    path: MessagePath,
+    view: &WeakEntity<V>,
+    cx: &App,
+) -> Button {
+    let (id, label) = match choice {
+        UploadChoice::Cancel => ("cancel-upload", "chat.upload_cancel"),
+        UploadChoice::Again => ("upload-again", "chat.resend"),
+        UploadChoice::AsItIs => ("upload-as-it-is", "chat.upload_as_it_is"),
+        UploadChoice::Without => ("send-without", "chat.upload_without"),
+        UploadChoice::ToDraft => ("upload-to-draft", "chat.upload_to_draft"),
+    };
+    let button = Button::new((id, path.id.0)).small().label(text(label));
+    let button = match choice {
+        UploadChoice::Again | UploadChoice::AsItIs => {
+            button.outline().border_color(cx.theme().border)
+        }
+        _ => button.ghost(),
+    };
+    let view = view.clone();
+    button.on_click(move |_, window, cx| {
+        // An error means the view closed.
+        _ = view.update(cx, |host, cx| {
+            host.keep(cx, |data| data.choose_upload(path, choice));
+            // The button may go away with the choice.
+            host.focus_composer(window, cx);
+        });
+    })
+}
+
+fn progress_line<V: MessageHost>(
+    line: impl StatefulInteractiveElement + ParentElement + Styled + IntoElement,
+    uploading: &Uploading,
+    path: MessagePath,
+    data: &Workspace,
+    view: &WeakEntity<V>,
+    cx: &App,
+) -> AnyElement {
+    let percent = match uploading.size {
+        0 => 100,
+        size => uploading.sent.min(size) * 100 / size,
+    };
+    let words = match data.connection() {
+        Connection::Offline => text("chat.upload_waits"),
+        Connection::Ended => text("chat.not_sent"),
+        Connection::Online | Connection::Failing => {
+            text_with("chat.uploading", "percent", &percent.to_string())
+        }
+    };
+    line.aria_label(words.clone())
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(AppIcon::Upload).small())
+        .child(div().tabular().child(words))
+        .child(choice_button(UploadChoice::Cancel, path, view, cx))
+        .into_any_element()
+}
+
+fn problem_line<V: MessageHost>(
+    line: impl StatefulInteractiveElement + ParentElement + Styled + IntoElement,
+    name: &str,
+    problem: UploadProblem,
+    path: MessagePath,
+    view: &WeakEntity<V>,
+    cx: &App,
+) -> AnyElement {
+    use UploadChoice::{Again, AsItIs, Cancel, ToDraft, Without};
+    let (words, choices): (_, &[UploadChoice]) = match problem {
+        UploadProblem::Changed => ("chat.upload_changed", &[AsItIs, Without, Cancel]),
+        UploadProblem::Missing => ("chat.upload_missing", &[Again, Without, Cancel]),
+        UploadProblem::NoRoom => ("chat.upload_no_room", &[Again, ToDraft]),
+        UploadProblem::Refused => ("chat.upload_refused", &[Again, Without, ToDraft]),
+    };
+    let words = text_with(words, "name", name);
+    let choices = choices.iter();
+    line.flex_wrap()
+        .aria_label(words.clone())
+        .text_color(cx.theme().danger)
+        .child(div().min_w_0().child(words))
+        .children(choices.map(|choice| choice_button(*choice, path, view, cx)))
+        .into_any_element()
 }
 
 /// The line above a field while there is no working connection.

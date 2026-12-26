@@ -184,7 +184,7 @@ async fn enter(
             let member = add_member(&mut tx, workspace, account, name, access).await?;
             auth::remember_name(&mut tx, account, name).await?;
             let reader = Reader { workspace, member };
-            let mut change = Change::begin(&mut tx, reader, access, now, &app.mint);
+            let mut change = Change::begin(&mut tx, reader, access, now, app);
             change.created(RecordKey::Member { id: member }, Scope::Workspace);
             let channel = match found.conversation_id {
                 Some(id) => Some(id),

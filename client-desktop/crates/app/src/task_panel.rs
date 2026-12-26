@@ -258,7 +258,10 @@ impl TaskPanel {
                 }
                 ComposerEvent::EditLast => this.edit_last_comment(window, cx),
                 // A comment has no time of its own.
-                ComposerEvent::Cancelled | ComposerEvent::Later(_) | ComposerEvent::Run(_) => {}
+                ComposerEvent::Cancelled
+                | ComposerEvent::Later(_)
+                | ComposerEvent::Run(_)
+                | ComposerEvent::Writing(_) => {}
                 ComposerEvent::ShowPicture(place, file) => {
                     this.show_picture(*place, *file, window, cx);
                 }

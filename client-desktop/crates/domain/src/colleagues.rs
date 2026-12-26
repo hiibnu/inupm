@@ -1,6 +1,10 @@
 //! What colleagues say in this mock. There is no server, so a colleague answers
 //! what the current member wrote with a line from a small written list.
 
+use std::collections::HashSet;
+
+use inupm_protocol::Timestamp;
+
 use crate::codec::stored;
 use crate::{
     ApprovalId, CommentId, ConversationId, ConversationKind, DocCommentId, DocId, MemberId,
@@ -29,11 +33,25 @@ pub enum TalkPlace {
     Doc(DocId),
 }
 
+/// Someone else who writes something. Nobody says when they stop.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Heard {
+    pub who: MemberId,
+    pub place: TalkPlace,
+    pub until: Timestamp,
+    /// What they said there last. Once it is something else they are done.
+    pub last: Option<MessageId>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Company {
     /// The last thing that nobody answered yet.
     cue: Option<Cue>,
     typing: Option<(MemberId, TalkPlace)>,
+    /// Who writes something, as a server told a moment ago.
+    pub(crate) heard: Vec<Heard>,
+    /// Who has the application open, as long as a server tells.
+    pub(crate) online: Option<HashSet<MemberId>>,
     /// Where someone said something last, and the message if it is one.
     pub(crate) fresh: Option<(TalkPlace, Option<MessageId>)>,
     /// How many lines were said, so that two answers in a row differ.
@@ -110,6 +128,7 @@ impl Company {
     pub(crate) fn forget_moment(&mut self) {
         self.cue = None;
         self.typing = None;
+        self.heard.clear();
         self.fresh = None;
     }
 }
@@ -131,8 +150,66 @@ impl Workspace {
 
     /// Whoever is writing something there now.
     pub fn typing_in(&self, place: TalkPlace) -> Option<MemberId> {
+        let mut heard = self.company.heard.iter().rev();
+        let heard = heard.find(|it| it.place == place).map(|it| it.who);
         let typing = self.company.typing.filter(|(_, at)| *at == place);
-        typing.map(|(who, _)| who)
+        heard.or(typing.map(|(who, _)| who))
+    }
+
+    /// What someone lets others know about themselves now. Nothing while nobody
+    /// can tell whether they are there.
+    pub fn presence_of(&self, id: MemberId) -> Option<Presence> {
+        let chosen = self.member(id)?.presence;
+        if !self.is_on_server() || id == self.me {
+            return Some(chosen);
+        }
+        let online = self.company.online.as_ref()?;
+        Some(if online.contains(&id) {
+            chosen
+        } else {
+            Presence::Offline
+        })
+    }
+
+    /// The last message of someone in a place.
+    pub(crate) fn last_by(&self, who: MemberId, place: TalkPlace) -> Option<MessageId> {
+        let messages = match place {
+            TalkPlace::Chat(chat) => &self.conversation(chat)?.messages,
+            TalkPlace::Thread(chat, root) => &self.message(chat, root)?.replies,
+            TalkPlace::Task(_) | TalkPlace::Doc(_) => return None,
+        };
+        let mut messages = messages.iter().rev();
+        messages.find(|it| it.author == who).map(|it| it.id)
+    }
+
+    pub(crate) fn hear_typing(&mut self, heard: Heard) {
+        let all = &mut self.company.heard;
+        all.retain(|it| (it.who, it.place) != (heard.who, heard.place));
+        all.push(heard);
+    }
+
+    /// Forgets who stopped writing: what they wrote is here, or they went away,
+    /// or it is long enough ago at `now`. Returns whether that was anyone.
+    pub fn forget_typing(&mut self, now: Option<Timestamp>) -> bool {
+        if self.company.heard.is_empty() {
+            return false;
+        }
+        let online = self.company.online.as_ref();
+        let goes_on = |it: &Heard| {
+            now.is_none_or(|now| now < it.until)
+                && online.is_some_and(|online| online.contains(&it.who))
+                && self.last_by(it.who, it.place) == it.last
+        };
+        let heard = self.company.heard.iter().copied();
+        let heard: Vec<_> = heard.filter(goes_on).collect();
+        let is_changed = heard.len() != self.company.heard.len();
+        self.company.heard = heard;
+        is_changed
+    }
+
+    /// When someone stops writing by themselves next.
+    pub fn typing_until(&self) -> Option<Timestamp> {
+        self.company.heard.iter().map(|it| it.until).min()
     }
 
     /// Whether someone would see a message soon.
@@ -141,8 +218,8 @@ impl Workspace {
             && self.is_active(id)
             && self.quiet_until(id).is_none()
             && self
-                .member(id)
-                .is_some_and(|member| member.presence != Presence::Offline)
+                .presence_of(id)
+                .is_some_and(|it| it != Presence::Offline)
     }
 
     /// The first person that a text calls who could answer in a conversation.
@@ -348,7 +425,7 @@ impl Workspace {
                     .conversation_mut(chat)
                     .filter(|it| it.first_unread == id)
                 {
-                    chat.first_unread = None;
+                    (chat.first_unread, chat.unread) = (None, 0);
                 }
                 self.read_inbox(true, |item| {
                     item.source.path().is_some_and(|it| Some(it.id) == id)
@@ -413,7 +490,10 @@ impl Workspace {
 }
 
 stored! {
-    struct Company { said, calls_back } except { cue = None, typing = None, fresh = None }
+    struct Company { said, calls_back } except {
+        cue = None, typing = None, heard = Vec::new(), online = None,
+        fresh = None,
+    }
 }
 
 #[cfg(test)]

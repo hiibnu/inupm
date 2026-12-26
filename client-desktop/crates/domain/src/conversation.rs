@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use crate::{
     AskedFor, Attachment, Attention, ChatLine, ChatTab, ConversationId, Emoji, MemberId, MessageId,
-    MessagePath, Moment, Pin, ProjectId, Quote, SectionId, SharedDoc, SharedTask, TaskId,
+    MessagePath, Moment, Pin, ProjectId, Quote, SectionId, SharedDoc, SharedTask, TaskId, Thread,
+    Window,
 };
 
 const GROUP_WINDOW_MINUTES: u32 = 5;
@@ -81,7 +82,11 @@ pub struct Message {
     pub said_in: Option<MessagePath>,
     pub delivery: Delivery,
     pub task: Option<TaskId>,
+    /// Those that are here. See [`Self::reply_count`].
     pub replies: Vec<Message>,
+    /// What a server says about the replies. Missing without any, and where
+    /// this computer alone counts.
+    pub(crate) thread: Option<Box<Thread>>,
     pub reactions: Vec<Reaction>,
     pub is_edited: bool,
     /// Only its place is left, because other people replied to it.
@@ -106,6 +111,7 @@ impl Message {
             delivery: Delivery::Sent,
             task: None,
             replies: Vec::new(),
+            thread: None,
             reactions: Vec::new(),
             is_edited: false,
             is_deleted: false,
@@ -171,11 +177,20 @@ pub struct Conversation {
     /// be muted for a while.
     pub(crate) attention: Attention,
     pub(crate) muted_until: Option<Moment>,
+    /// Where the news begin, if that is here.
     pub first_unread: Option<MessageId>,
+    /// How many unread messages a server knows of, also of those that are not
+    /// here.
+    pub unread: usize,
     pub mine: Mine,
     /// The oldest first. Also holds pins of messages that are gone for now.
     pub(crate) pins: Vec<Pin>,
     pub messages: Vec<Message>,
+    /// Which part of them that is, on a server.
+    pub(crate) window: Option<Window>,
+    /// Single messages that are not in that part, but needed for something
+    /// else.
+    pub(crate) apart: Vec<Message>,
 }
 
 impl Conversation {
@@ -199,9 +214,12 @@ impl Conversation {
             attention: Attention::default(),
             muted_until: None,
             first_unread: None,
+            unread: 0,
             mine: Mine::default(),
             pins: Vec::new(),
             messages: Vec::new(),
+            window: None,
+            apart: Vec::new(),
         }
     }
 
@@ -216,7 +234,8 @@ impl Conversation {
             None => true,
             Some(event) => matches!(event, ChatLine::Call(_) | ChatLine::Meeting(_)),
         };
-        self.is_channel() || self.messages.iter().any(counts)
+        let is_later = |window: Window| !window.is_start;
+        self.is_channel() || self.messages.iter().any(counts) || self.window.is_some_and(is_later)
     }
 
     /// The name as people write it in a sentence.
@@ -245,7 +264,7 @@ impl Conversation {
     }
 
     pub fn is_unread(&self) -> bool {
-        self.first_unread.is_some()
+        self.first_unread.is_some() || self.unread > 0
     }
 
     /// Whether unread messages deserve attention. Muting silences what others
@@ -278,12 +297,12 @@ stored! {
     struct Conversation {
         id, kind, name, description, members, managers, posting, project, is_private, is_archived,
         attention, muted_until, first_unread, mine, pins, messages,
-    }
+    } except { unread = 0, window = None, apart = Vec::new() }
     struct Mine { is_starred, section, is_kept_unread, tab }
     struct Message {
         id, author, at, position, body, files, quote, shared, doc, asked, event, said_in, delivery, task,
         replies, reactions, is_edited, is_deleted,
-    }
+    } except { thread = None }
     struct Reaction { kind, by }
 }
 

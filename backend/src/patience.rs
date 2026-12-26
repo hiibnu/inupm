@@ -4,6 +4,10 @@ use std::{
     io,
     net::SocketAddr,
     pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll},
     time::Duration,
 };
@@ -52,12 +56,36 @@ impl Listener for Patient {
 }
 
 /// Who opened a connection.
-#[derive(Clone, Copy)]
-pub struct Peer(pub SocketAddr);
+#[derive(Clone)]
+pub struct Peer {
+    pub address: SocketAddr,
+    is_sending: Arc<AtomicBool>,
+}
+
+impl Peer {
+    /// Until this is dropped, everything that comes gets the whole time once
+    /// more. For a request that is so large that it takes longer. Whoever reads
+    /// it has to end it if it takes too long.
+    pub fn sends_much(&self) -> SendsMuch {
+        self.is_sending.store(true, Ordering::Relaxed);
+        SendsMuch(self.is_sending.clone())
+    }
+}
+
+pub struct SendsMuch(Arc<AtomicBool>);
+
+impl Drop for SendsMuch {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
 
 impl Connected<IncomingStream<'_, Patient>> for Peer {
     fn connect_info(stream: IncomingStream<'_, Patient>) -> Self {
-        Self(*stream.remote_addr())
+        Self {
+            address: *stream.remote_addr(),
+            is_sending: stream.io().is_sending.clone(),
+        }
     }
 }
 
@@ -68,6 +96,7 @@ pub struct Watched {
     /// Nothing came since the last answer. The first byte after it gets the
     /// whole time once more, so that a request on an old connection has it too.
     is_idle: bool,
+    is_sending: Arc<AtomicBool>,
 }
 
 impl Watched {
@@ -77,6 +106,7 @@ impl Watched {
             patience,
             end: Box::pin(sleep(patience)),
             is_idle: true,
+            is_sending: Arc::default(),
         }
     }
 
@@ -114,7 +144,8 @@ impl AsyncRead for Watched {
         }
         let before = buffer.filled().len();
         let done = Pin::new(&mut self.stream).poll_read(context, buffer);
-        if self.is_idle && buffer.filled().len() > before {
+        let is_more = buffer.filled().len() > before;
+        if is_more && (self.is_idle || self.is_sending.load(Ordering::Relaxed)) {
             self.is_idle = false;
             self.begin_anew();
         }
@@ -162,7 +193,12 @@ mod tests {
         thread,
     };
 
-    use axum::{Router, routing::get};
+    use axum::{
+        Router,
+        body::Body,
+        extract::ConnectInfo,
+        routing::{get, post},
+    };
 
     use super::*;
 
@@ -178,9 +214,16 @@ mod tests {
         };
         // More than any buffer on the way holds.
         let large = get(async || vec![b'x'; 64 * 1024 * 1024]);
+        let slowly = post(async |ConnectInfo(peer): ConnectInfo<Peer>, body: Body| {
+            let _sends = peer.sends_much();
+            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            body.len().to_string()
+        });
         let router = Router::new()
             .route("/", get(async || "here"))
-            .route("/large", large);
+            .route("/slowly", slowly)
+            .route("/large", large)
+            .into_make_service_with_connect_info::<Peer>();
         tokio::spawn(async move { axum::serve(patient, router).await });
         address
     }
@@ -225,6 +268,26 @@ mod tests {
         assert_eq!(silent.await.unwrap(), 0);
         slow.await.unwrap();
         deaf.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_large_request_may_take_its_time() {
+        let address = serve().await;
+        let client = tokio::task::spawn_blocking(move || {
+            let mut client = open(address);
+            let head = b"POST /slowly HTTP/1.1\r\nhost: it\r\ncontent-length: 10\r\n\r\n";
+            client.write_all(head).unwrap();
+            for _ in 0..10 {
+                thread::sleep(SHORT / 3);
+                client.write_all(b"x").unwrap();
+            }
+            let mut answer = [0; 1024];
+            let length = client.read(&mut answer).unwrap();
+            assert!(answer[..length].ends_with(b"10"));
+            // From here on it is like every other one.
+            assert_eq!(rest(&mut client), 0);
+        });
+        client.await.unwrap();
     }
 
     #[tokio::test]

@@ -11,14 +11,14 @@ use crate::{ConversationId, MemberId, Message, MessageId, MessagePath, Workspace
 pub struct Pin {
     pub path: MessagePath,
     pub by: MemberId,
-    order: u64,
+    pub(crate) order: u64,
 }
 
 /// A message the current member wants to come back to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub path: MessagePath,
-    order: u64,
+    pub(crate) order: u64,
 }
 
 /// Lists are in the order things were added, so what returns finds its place
@@ -55,7 +55,32 @@ impl Workspace {
         is_offered && self.can_write(path.chat) && self.readable(path).is_some()
     }
 
+    /// The name of a message that its server knows. A reply that is also in the
+    /// conversation is one message there.
+    pub(crate) fn said_at(&self, path: MessagePath) -> MessagePath {
+        let message = self.message_at(path).filter(|_| self.is_on_server());
+        message.and_then(|it| it.said_in).unwrap_or(path)
+    }
+
+    /// How many pinned messages are not here yet.
+    pub fn missing_pins(&self, chat: ConversationId) -> usize {
+        let pins = self.conversation(chat).into_iter().flat_map(|it| &it.pins);
+        self.missing(pins.map(|pin| pin.path))
+    }
+
+    /// The same for what the current member saved.
+    pub fn missing_saved(&self) -> usize {
+        self.missing(self.saved.iter().map(|saved| saved.path))
+    }
+
+    fn missing(&self, paths: impl Iterator<Item = MessagePath>) -> usize {
+        let is_missing = |path: &MessagePath| self.message_at(*path).is_none();
+        let paths = paths.filter(|_| self.is_on_server());
+        paths.filter(is_missing).count()
+    }
+
     pub fn pin_of(&self, path: MessagePath) -> Option<Pin> {
+        let path = self.said_at(path);
         let mut pins = self.conversation(path.chat)?.pins.iter();
         pins.find(|pin| pin.path == path).copied()
     }
@@ -76,7 +101,7 @@ impl Workspace {
             return false;
         }
         let pin = Pin {
-            path,
+            path: self.said_at(path),
             by,
             order: self.next_keep(),
         };
@@ -87,13 +112,18 @@ impl Workspace {
         if !self.can_write(path.chat) {
             return None;
         }
+        let path = self.said_at(path);
         let pins = &mut self.conversation_mut(path.chat)?.pins;
         let ix = pins.iter().position(|pin| pin.path == path)?;
         Some(pins.remove(ix))
     }
 
     /// Takes back [`Self::unpin`], unless the message was pinned again.
-    pub fn restore_pin(&mut self, pin: Pin) -> bool {
+    pub fn restore_pin(&mut self, mut pin: Pin) -> bool {
+        if self.is_on_server() {
+            // There it comes back as the newest one.
+            pin.order = self.next_keep();
+        }
         if !self.can_write(pin.path.chat) || self.pin_of(pin.path).is_some() {
             return false;
         }
@@ -104,6 +134,7 @@ impl Workspace {
     // Saved
 
     pub fn is_saved(&self, path: MessagePath) -> bool {
+        let path = self.said_at(path);
         self.saved.iter().any(|saved| saved.path == path)
     }
 
@@ -117,23 +148,27 @@ impl Workspace {
         if self.readable(path).is_none() || self.is_saved(path) {
             return false;
         }
-        let order = self.next_keep();
+        let (path, order) = (self.said_at(path), self.next_keep());
         self.restore_saved(Saved { path, order })
     }
 
     pub fn unsave(&mut self, path: MessagePath) -> Option<Saved> {
+        let path = self.said_at(path);
         let ix = self.saved.iter().position(|saved| saved.path == path)?;
         Some(self.saved.remove(ix))
     }
 
     /// Takes back [`Self::unsave`], unless the message was saved again.
-    pub fn restore_saved(&mut self, saved: Saved) -> bool {
+    pub fn restore_saved(&mut self, mut saved: Saved) -> bool {
+        if self.is_on_server() {
+            saved.order = self.next_keep();
+        }
         !self.is_saved(saved.path) && put_back(&mut self.saved, saved, |saved| saved.order)
     }
 }
 
 impl MessagePath {
-    pub fn in_chat(chat: ConversationId, id: MessageId) -> Self {
+    pub const fn in_chat(chat: ConversationId, id: MessageId) -> Self {
         Self {
             chat,
             parent: None,

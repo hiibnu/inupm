@@ -16,7 +16,10 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{ConversationId, MessageId, Query, Workspace};
+use inupm_domain::{
+    ConversationId, Finder, LooksAt, MessageFilter, MessageId, MessagePath, Query, Reach, Results,
+    Workspace,
+};
 use inupm_ui::{TypeScale, soft_input, text, text_with};
 
 use crate::{CloseFind, FindNewer, FindOlder};
@@ -42,9 +45,12 @@ pub struct FindBar {
     query: Rc<Query>,
     /// Messages that fit, newest first.
     found: Vec<MessageId>,
+    /// How much of what fits is in it.
+    results: Results<()>,
+    looked_at: LooksAt,
     /// Position in `found`.
     current: usize,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<FindEvent> for FindBar {}
@@ -59,11 +65,32 @@ impl FindBar {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(text("chat.find")));
         let subscriptions = [
             // New data never moves the reader.
-            cx.observe(&workspace, |this, _, cx| this.refresh(cx)),
+            cx.observe(&workspace, |this, _, cx| {
+                let now = this.workspace.read(cx).looks_at();
+                if now != this.looked_at {
+                    this.looked_at = now;
+                    if now == LooksAt::Server {
+                        this.ask(cx);
+                    }
+                }
+                let was_looking = this.results.reach == Reach::Looking;
+                let had_none = this.current().is_none();
+                this.refresh(cx);
+                // Someone waits for the first match of what they typed.
+                if was_looking && had_none {
+                    this.show_current(cx);
+                }
+            }),
+            cx.on_release(|this, cx| {
+                this.workspace.update(cx, |data, _| {
+                    data.stop_looking(Finder::Chat(this.conversation));
+                });
+            }),
             cx.subscribe(&field, |this, field, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     let kept = this.current();
                     this.query = Rc::new(Query::new(&field.read(cx).value()));
+                    this.ask(cx);
                     this.refresh(cx);
                     if this.current() != kept {
                         this.current = 0;
@@ -78,6 +105,8 @@ impl FindBar {
             field,
             query: Rc::default(),
             found: Vec::new(),
+            results: Results::default(),
+            looked_at: LooksAt::Everything,
             current: 0,
             _subscriptions: subscriptions,
         }
@@ -120,12 +149,38 @@ impl FindBar {
         });
     }
 
+    /// Asks a server, if the workspace is on one that can answer.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let words = self.words(cx);
+        let finder = Finder::Chat(self.conversation);
+        let filter = MessageFilter {
+            place: Some(self.conversation),
+            ..MessageFilter::default()
+        };
+        self.looked_at = self.workspace.update(cx, |data, cx| {
+            let is_new = if words.trim().is_empty() {
+                data.stop_looking(finder)
+            } else {
+                data.look_for_messages(finder, &words, filter, true)
+            };
+            if is_new {
+                cx.notify();
+            }
+            data.looks_at()
+        });
+    }
+
     /// Searches again and stays on the same message, or in the same place when
     /// that message is gone.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let current = self.current();
-        let chat = self.workspace.read(cx).conversation(self.conversation);
-        self.found = chat.map_or_default(|chat| chat.find(&self.query));
+        let data = self.workspace.read(cx);
+        let id = self.conversation;
+        let here = data.conversation(id);
+        let here = here.map_or_default(|chat| chat.find(&self.query));
+        let here = here.into_iter().map(|it| MessagePath::in_chat(id, it));
+        let found = data.with_found_messages(Finder::Chat(id), here.collect());
+        (self.found, self.results) = found.map(|path| path.id).split();
         self.current = current
             .and_then(|current| self.found.iter().position(|id| *id == current))
             .unwrap_or_else(|| self.current.min(self.found.len().saturating_sub(1)));
@@ -144,6 +199,18 @@ impl FindBar {
         if count == 0 {
             return;
         }
+        // The next page is on its way before the last match of this one.
+        if older && self.results.has_more && self.current + 5 >= count {
+            let finder = Finder::Chat(self.conversation);
+            self.workspace.update(cx, |data, cx| {
+                if data.find_more(finder, false) {
+                    cx.notify();
+                }
+            });
+        }
+        if older && self.results.has_more && self.current + 1 == count {
+            return;
+        }
         let distance = if older { 1 } else { count - 1 };
         self.current = (self.current + distance) % count;
         self.show_current(cx);
@@ -154,9 +221,17 @@ impl FindBar {
         let count = if self.query.is_blank() {
             SharedString::default()
         } else if self.found.is_empty() {
-            text("chat.find_nothing")
+            text(match self.results.reach {
+                Reach::Whole => "chat.find_nothing",
+                Reach::Looking => "chat.find_looking",
+                Reach::OnlyLoaded => "chat.find_nothing_loaded",
+            })
         } else {
-            text_with("chat.find_place", "count", &self.found.len().to_string())
+            let key = match self.results.reach {
+                Reach::OnlyLoaded => "chat.find_place_loaded",
+                _ => "chat.find_place",
+            };
+            text_with(key, "count", &self.results.count.to_string())
                 .replace("%{place}", &(self.current + 1).to_string())
                 .into()
         };

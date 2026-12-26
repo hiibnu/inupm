@@ -38,7 +38,7 @@ fn files() -> &'static Path {
     Path::new("")
 }
 
-pub fn chat(id: u64) -> ConversationId {
+pub const fn chat(id: u64) -> ConversationId {
     ConversationId(id)
 }
 
@@ -76,7 +76,7 @@ impl Client {
     }
 
     /// Notes what a step told, and checks that the screen shows the copy.
-    fn done(&mut self, step: Step) {
+    pub fn done(&mut self, step: Step) {
         self.refused.extend(step.refused);
         self.check();
     }

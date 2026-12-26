@@ -5,7 +5,7 @@ use std::{borrow::Cow, sync::Arc};
 
 use crate::{
     Attachment, Conversation, ConversationId, ConversationKind, Member, MemberId, Message,
-    MessagePath, Moment, Workspace, files::names,
+    MessageId, MessagePath, Moment, Workspace, files::names,
 };
 
 /// A message as it was when someone passed it on.
@@ -15,8 +15,17 @@ pub struct Quote {
     pub at: Moment,
     pub body: Arc<str>,
     pub files: Vec<Attachment>,
-    pub source: MessagePath,
+    /// Ask [`Self::source`].
+    pub(crate) source: MessagePath,
+    /// The current member does not see where it was said.
+    pub(crate) is_unseen: bool,
+    /// The message that was passed on, which may have passed this one on
+    /// itself. Only until it is sent.
+    pub(crate) through: Option<MessagePath>,
 }
+
+/// Stands for a place that is out of sight.
+pub(crate) const NOWHERE: MessagePath = MessagePath::in_chat(ConversationId(0), MessageId(0));
 
 /// Who gets a forwarded message or a shared task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +36,17 @@ pub enum Destination {
 }
 
 impl Quote {
+    /// Where it was said, unless that is out of sight. Whether it is still
+    /// there is another question.
+    pub fn source(&self) -> Option<MessagePath> {
+        (!self.is_unseen).then_some(self.source)
+    }
+
+    /// Where it was said is out of sight by now.
+    pub(crate) fn lose_source(&mut self) {
+        (self.source, self.is_unseen) = (NOWHERE, true);
+    }
+
     /// The words and the names of the files.
     pub fn text(&self) -> Cow<'_, str> {
         match (self.body.is_empty(), self.files.is_empty()) {
@@ -67,9 +87,15 @@ impl Workspace {
     /// What would be passed on. Of a message that was forwarded itself, that is
     /// the original, because the words with it were meant for others.
     pub fn quote_of(&self, path: MessagePath) -> Option<Quote> {
+        let path = self.said_at(path);
         let message = self.readable(path)?;
+        // Only a server is told which one it was.
+        let through = self.is_on_server().then_some(path);
         Some(match &message.quote {
-            Some(quote) => (**quote).clone(),
+            Some(quote) => Quote {
+                through,
+                ..(**quote).clone()
+            },
             None => Quote {
                 author: message.author,
                 at: message.at,
@@ -80,14 +106,16 @@ impl Workspace {
                 },
                 files: message.files.clone(),
                 source: path,
+                is_unseen: false,
+                through,
             },
         })
     }
 
     /// Whether only some people could read the original.
     pub fn is_from_private(&self, quote: &Quote) -> bool {
-        self.conversation(quote.source.chat)
-            .is_none_or(|chat| chat.is_private)
+        let chat = quote.source().and_then(|it| self.conversation(it.chat));
+        chat.is_none_or(|chat| chat.is_private)
     }
 
     /// Everywhere the current member can write: conversations first, then
@@ -138,7 +166,7 @@ impl Workspace {
 }
 
 stored! {
-    struct Quote { author, at, body, files, source }
+    struct Quote { author, at, body, files, source, is_unseen } except { through = None }
 }
 
 #[cfg(test)]

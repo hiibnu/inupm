@@ -119,6 +119,7 @@ impl Remote {
     /// waits in it.
     fn open_copy(&mut self, copy: Replica, cx: &mut Context<Self>) -> Result<(), Failure> {
         self.notice(cx);
+        self.hang_up(cx);
         if let Some(mut old) = self.replica.take() {
             if !old.is_saved()
                 && let Err(error) = store::save_left_copy(&old, cx)
@@ -137,9 +138,6 @@ impl Remote {
         self.replica = Some(copy);
         self.is_stale = false;
         self.behind = None;
-        if let Some(network) = &self.network {
-            network.cut();
-        }
         self.remember_open(cx);
         let declined = std::mem::take(&mut self.turned_down);
         self.decline(&declined, cx);

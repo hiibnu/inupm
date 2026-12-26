@@ -4,243 +4,316 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    mem,
+    sync::Arc,
     time::Duration,
 };
 
-use inupm_protocol::{GoodbyeReason, MemberId, ServerFrame, WorkspaceId};
+use inupm_protocol::{GoodbyeReason, Seq, ServerFrame, WorkspaceId};
 use sqlx::{PgConnection, PgPool};
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc},
-    task::AbortHandle,
-    time::sleep,
+    sync::mpsc,
+    time::{Instant, sleep, sleep_until},
 };
 
-use super::{look, news::News};
-use crate::{
-    Result,
-    api::{App, Reader},
-    auth::still_open,
-    workspaces::visible,
+use super::{
+    ephemeral::{Presence, Talks},
+    hub::{Asked, Connection, Room, Writing},
+    loads, look,
+    news::News,
 };
+use crate::{Result, api::App, auth::still_open, chat, workspaces::visible};
 
-/// Frames that wait for one connection at most.
-const QUEUE: usize = 16;
-/// Bytes that wait for one connection at most, besides the frame on its way. A
-/// larger frame waits alone.
-const QUEUE_BYTES: u32 = 8 * 1024 * 1024;
 const TRY_AGAIN: Duration = Duration::from_secs(1);
+/// Parts of histories that one pass looks for, of one connection and of all.
+const LOADS_OF_ONE: usize = 2;
+const LOADS: usize = 16;
 
-/// What a connection has to pass on. That the queue ends without a goodbye
-/// means that the reader was too slow, or that the server ends.
-pub enum Outgoing {
-    /// With its place in the queue, which is free once this is dropped.
-    Frame(String, OwnedSemaphorePermit),
-    Goodbye(GoodbyeReason),
+/// Everything that a sender knows. It ends with the last connection.
+struct Sender {
+    pool: PgPool,
+    workspace: WorkspaceId,
+    connections: Vec<Connection>,
+    /// The longest waiting ones first.
+    asked: Vec<Asked>,
+    presence: Presence,
+    talks: Talks,
+    /// Up to where the last pass went.
+    passed: i64,
 }
 
-struct Connection {
-    reader: MemberId,
-    session: i64,
-    /// The reader has everything up to here, or it is in the queue.
-    cursor: i64,
-    queue: mpsc::Sender<Outgoing>,
-    /// One for each byte that may wait.
-    room: Arc<Semaphore>,
-}
-
-impl Connection {
-    /// Whether there was room for it.
-    fn pass_on(&self, frame: String) -> bool {
-        let bytes = u32::try_from(frame.len()).map_or(QUEUE_BYTES, |it| it.min(QUEUE_BYTES));
-        let place = self.room.clone().try_acquire_many_owned(bytes);
-        place.is_ok_and(|place| self.queue.try_send(Outgoing::Frame(frame, place)).is_ok())
-    }
-
-    fn say_goodbye(&self, reason: GoodbyeReason) {
-        // Without room for it, the end of the queue says that they should come
-        // back, and the door tells them the rest.
-        if self.queue.try_send(Outgoing::Goodbye(reason)).is_err() {
-            tracing::debug!("no room for a goodbye");
-        }
-    }
-}
-
-#[derive(Default)]
-struct Room {
-    wake: Notify,
-    /// Not known to the sender yet. Only touched with the hub locked.
-    arrivals: Mutex<Vec<Connection>>,
-}
-
-/// The senders that run.
-#[derive(Default)]
-pub struct Hub(Mutex<HashMap<WorkspaceId, (Arc<Room>, AbortHandle)>>);
-
-impl Hub {
-    /// Tells the sender that something changed or that a connection ended.
-    pub fn wake(&self, workspace: WorkspaceId) {
-        let rooms = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((room, _)) = rooms.get(&workspace) {
-            room.wake.notify_one();
-        }
-    }
-
-    /// Tells every sender, if nobody knows which of them it is for.
-    pub fn wake_all(&self) {
-        let rooms = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for (room, _) in rooms.values() {
-            room.wake.notify_one();
-        }
-    }
-
-    /// Adds a reader who has everything up to `cursor`, let in by a session.
-    pub fn join(
-        app: &Arc<App>,
-        Reader { workspace, member }: Reader,
-        session: i64,
-        cursor: i64,
-    ) -> mpsc::Receiver<Outgoing> {
-        let (queue, outgoing) = mpsc::channel(QUEUE);
-        let mut rooms = app.hub.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let running = rooms
-            .get(&workspace)
-            .filter(|(_, sender)| !sender.is_finished());
-        let room = if let Some((room, _)) = running {
-            room.clone()
-        } else {
-            let room = Arc::new(Room::default());
-            let sender = app
-                .running
-                .spawn(send(app.clone(), workspace, room.clone()));
-            rooms.insert(workspace, (room.clone(), sender));
-            room
-        };
-        room.arrivals().push(Connection {
-            reader: member,
-            session,
-            cursor,
-            queue,
-            room: Arc::new(Semaphore::new(QUEUE_BYTES as usize)),
-        });
-        room.wake.notify_one();
-        outgoing
-    }
-
-    /// Forgets a sender without connections, unless one arrives just now.
-    fn close(&self, workspace: WorkspaceId, room: &Room) -> bool {
-        let mut rooms = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_empty = room.arrivals().is_empty();
-        if is_empty {
-            rooms.remove(&workspace);
-        }
-        is_empty
-    }
-}
-
-impl Room {
-    fn arrivals(&self) -> std::sync::MutexGuard<'_, Vec<Connection>> {
-        self.arrivals.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-async fn send(app: Arc<App>, workspace: WorkspaceId, room: Arc<Room>) {
-    let mut connections = Vec::new();
+pub async fn send(
+    app: Arc<App>,
+    workspace: WorkspaceId,
+    room: Arc<Room>,
+    mut written: mpsc::Receiver<Writing>,
+) {
+    let mut sender = Sender {
+        pool: app.pool.clone(),
+        workspace,
+        connections: Vec::new(),
+        asked: Vec::new(),
+        presence: Presence::default(),
+        talks: Talks::default(),
+        passed: -1,
+    };
     let mut has_failed = false;
     loop {
+        let mut writing = None;
         if has_failed {
             sleep(TRY_AGAIN).await;
         } else {
-            room.wake.notified().await;
-        }
-        connections.append(&mut room.arrivals());
-        connections.retain(|it: &Connection| !it.queue.is_closed());
-        if connections.is_empty() {
-            if app.hub.close(workspace, &room) {
-                return;
+            tokio::select! {
+                () = room.woken() => {}
+                it = written.recv() => writing = it,
+                () = until(sender.presence.due()) => {}
             }
-            // Someone arrived in between.
-            has_failed = false;
-            room.wake.notify_one();
-            continue;
         }
-        let passed = pass(&app.pool, workspace, &mut connections).await;
-        has_failed = passed.is_err();
-        if let Err(error) = passed {
-            tracing::error!(%workspace, %error, "nothing could be delivered");
+        if has_failed || room.is_due() {
+            room.begin_pass();
+            sender.connections.append(&mut room.take_arrivals());
+            sender.connections.retain(|it| !it.is_over());
+            if sender.connections.is_empty() {
+                if app.hub.close(workspace, &room) {
+                    return;
+                }
+                // Someone arrived in between.
+                has_failed = false;
+                room.wake();
+                continue;
+            }
+            sender.asked.append(&mut room.take_asked());
+            let passed = sender.pass().await;
+            has_failed = passed.is_err();
+            if let Err(error) = passed {
+                tracing::error!(%workspace, %error, "nothing could be delivered");
+                continue;
+            }
+            if !sender.asked.is_empty() {
+                room.wake();
+            }
+        }
+        sender.tell_presence();
+        if let Some(writing) = writing
+            && let Err(error) = sender.tell_writing(writing).await
+        {
+            tracing::error!(%workspace, %error, "nobody could hear who writes");
         }
     }
 }
 
-/// Brings every connection up to the last number. After an error, no cursor
-/// has moved.
-async fn pass(
-    pool: &PgPool,
-    workspace: WorkspaceId,
-    connections: &mut Vec<Connection>,
-) -> Result<()> {
-    let (mut tx, counter) = look(pool, workspace).await?;
-    let to = counter.seq;
-    let gone = gone(&mut tx, workspace, connections).await?;
-    connections.retain(|it| match gone(it) {
-        Some(reason) => {
+async fn until(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => sleep_until(moment).await,
+        None => std::future::pending().await,
+    }
+}
+
+fn written(frame: &ServerFrame) -> Option<Arc<str>> {
+    match serde_json::to_string(frame) {
+        Ok(frame) => Some(frame.into()),
+        Err(error) => {
+            tracing::error!(%error, "a frame could not be written");
+            None
+        }
+    }
+}
+
+impl Sender {
+    /// Brings every connection up to the last number, and answers what they
+    /// asked for. After an error, no cursor has moved.
+    async fn pass(&mut self) -> Result<()> {
+        let (mut tx, counter) = look(&self.pool, self.workspace).await?;
+        let to = counter.seq;
+        if self.passed != to {
+            // Any change can be one of rights.
+            self.talks.forget();
+            self.passed = to;
+        }
+        self.part(&mut tx).await?;
+        // What they miss is gone, or never was. The next hello tells them so.
+        let is_known = |it: &Connection| (counter.forgotten_seq..=to).contains(&it.cursor);
+        self.connections.retain(is_known);
+        let open: HashSet<_> = self.connections.iter().map(|it| it.id).collect();
+        self.asked.retain(|it| open.contains(&it.connection));
+
+        let mut frames = self.deliveries(&mut tx, to).await?;
+        let failed = self.answers(&mut tx, to, &mut frames).await;
+        drop(tx);
+        self.connections.retain_mut(|it| {
+            it.cursor = to;
+            let mut frames = frames.remove(&it.id).unwrap_or_default().into_iter();
+            // One reader who does not keep up must not hold up the others.
+            if !frames.all(|frame| it.pass_on(frame)) {
+                return false;
+            }
+            let has_failed = failed == Some(it.id);
+            if has_failed {
+                it.say_goodbye(GoodbyeReason::ComeBack);
+            }
+            !has_failed
+        });
+        Ok(())
+    }
+
+    /// Ends the connections of those who have no right to them any more, looked
+    /// up for all of them, because signing out has no number. Then tells the new
+    /// ones who is there.
+    async fn part(&mut self, conn: &mut PgConnection) -> Result<()> {
+        let sessions: Vec<_> = self.connections.iter().map(|it| it.session).collect();
+        let open: HashSet<_> = still_open(conn, &sessions).await?.into_iter().collect();
+        let readers = self.connections.iter().map(|it| it.reader);
+        let people: Vec<_> = readers.chain(self.presence.people()).collect();
+        let nowhere = BTreeSet::new();
+        let visible = visible(conn, self.workspace, &people, Some(&nowhere)).await?;
+        self.connections.retain(|it| {
+            let reason = if !open.contains(&it.session) {
+                GoodbyeReason::SignedOut
+            } else if !visible.is_active(it.reader) {
+                GoodbyeReason::Removed
+            } else {
+                return true;
+            };
             it.say_goodbye(reason);
             false
-        }
-        None => true,
-    });
-    // What they miss is gone, or never was. The next hello tells them so.
-    connections.retain(|it| (counter.forgotten_seq..=to).contains(&it.cursor));
-    let behind = connections.iter().filter(|it| it.cursor < to);
-    let Some(after) = behind.clone().map(|it| it.cursor).min() else {
-        return Ok(());
-    };
-    let mut readers: Vec<_> = behind.map(|it| it.reader).collect();
-    readers.sort_unstable();
-    readers.dedup();
-    let news = News::load(&mut tx, workspace, &readers, after, to).await?;
-    tx.commit().await?;
-
-    let mut frames = Vec::with_capacity(connections.len());
-    for it in connections.iter() {
-        frames.push(if it.cursor < to {
-            let delivery = news.delivery(it.reader, it.cursor)?;
-            Some(serde_json::to_string(&ServerFrame::Delivery(delivery))?)
-        } else {
-            None
         });
-    }
-    let mut frames = frames.into_iter();
-    connections.retain_mut(|it| {
-        let frame = frames.next().flatten();
-        if it.cursor == to {
-            return true;
-        }
-        it.cursor = to;
-        // One reader who does not keep up must not hold up the others.
-        frame.is_some_and(|frame| it.pass_on(frame))
-    });
-    Ok(())
-}
 
-/// Why a connection must end, looked up for all of them, because signing out
-/// has no number.
-async fn gone(
-    conn: &mut PgConnection,
-    workspace: WorkspaceId,
-    connections: &[Connection],
-) -> Result<impl Fn(&Connection) -> Option<GoodbyeReason> + use<>> {
-    let sessions: Vec<_> = connections.iter().map(|it| it.session).collect();
-    let open: HashSet<_> = still_open(conn, &sessions).await?.into_iter().collect();
-    let readers: Vec<_> = connections.iter().map(|it| it.reader).collect();
-    let visible = visible(conn, workspace, &readers, Some(&BTreeSet::new())).await?;
-    Ok(move |it: &Connection| {
-        if !open.contains(&it.session) {
-            Some(GoodbyeReason::SignedOut)
-        } else if !visible.is_active(it.reader) {
-            Some(GoodbyeReason::Removed)
-        } else {
-            None
+        let now = Instant::now();
+        let here = self.connections.iter().map(|it| it.reader).collect();
+        self.presence.look(&here, now);
+        self.presence.retain(|it| visible.is_active(it), now);
+        if self.connections.iter().any(|it| it.needs_whole)
+            && let Some(whole) = written(&self.presence.whole(now))
+        {
+            for it in self.connections.iter_mut().filter(|it| it.needs_whole) {
+                it.needs_whole = !it.mention(whole.clone());
+            }
         }
-    })
+        Ok(())
+    }
+
+    /// What each connection must hear, by its number.
+    async fn deliveries(
+        &self,
+        conn: &mut PgConnection,
+        to: i64,
+    ) -> Result<HashMap<u64, Vec<String>>> {
+        let mut frames = HashMap::<_, Vec<_>>::new();
+        let behind = self.connections.iter().filter(|it| it.cursor < to);
+        let Some(after) = behind.clone().map(|it| it.cursor).min() else {
+            return Ok(frames);
+        };
+        let readers: BTreeSet<_> = behind.clone().map(|it| it.reader).collect();
+        let readers: Vec<_> = readers.into_iter().collect();
+        let news = News::load(conn, self.workspace, &readers, after, to).await?;
+        for it in behind {
+            let delivery = news.delivery(it.reader, it.cursor)?;
+            let frame = serde_json::to_string(&ServerFrame::Delivery(delivery))?;
+            frames.entry(it.id).or_default().push(frame);
+        }
+        Ok(frames)
+    }
+
+    /// Looks for what waits longest, and leaves the rest for the next pass.
+    /// Returns the connection whose question cannot be answered: others must
+    /// not wait because of it.
+    async fn answers(
+        &mut self,
+        conn: &mut PgConnection,
+        to: i64,
+        frames: &mut HashMap<u64, Vec<String>>,
+    ) -> Option<u64> {
+        let mut answered = HashMap::<u64, usize>::new();
+        let mut left = LOADS;
+        let mut waiting = mem::take(&mut self.asked).into_iter();
+        while let Some(asked) = waiting.next() {
+            let count = answered.entry(asked.connection).or_default();
+            if left == 0 || *count == LOADS_OF_ONE {
+                self.asked.push(asked);
+                continue;
+            }
+            *count += 1;
+            left -= 1;
+            match self.page(conn, to, &asked).await {
+                Ok(page) => frames.entry(asked.connection).or_default().extend(page),
+                Err(error) => {
+                    let workspace = self.workspace;
+                    tracing::error!(%workspace, %error, "a history could not be read");
+                    // The database may answer nothing more in this pass, so the
+                    // others wait for the next one.
+                    self.asked.extend(waiting);
+                    self.asked.retain(|it| it.connection != asked.connection);
+                    return Some(asked.connection);
+                }
+            }
+        }
+        None
+    }
+
+    async fn page(
+        &self,
+        conn: &mut PgConnection,
+        to: i64,
+        asked: &Asked,
+    ) -> Result<Option<String>> {
+        let Some(it) = self.connections.iter().find(|it| it.id == asked.connection) else {
+            return Ok(None);
+        };
+        let at = Seq(to.try_into()?);
+        let page = loads::answer(
+            conn,
+            self.workspace,
+            it.reader,
+            at,
+            asked.request,
+            &asked.load,
+        );
+        let page = ServerFrame::Page(page.await?);
+        Ok(Some(serde_json::to_string(&page)?))
+    }
+
+    /// Tells everyone who came and who left, once it is time.
+    fn tell_presence(&mut self) {
+        let now = Instant::now();
+        if self.presence.due().is_none_or(|it| it > now) {
+            return;
+        }
+        let Some(changes) = self.presence.changes(now) else {
+            return;
+        };
+        let changes = written(&changes.into());
+        let whole = written(&self.presence.whole(now));
+        for it in &mut self.connections {
+            let frame = if it.needs_whole { &whole } else { &changes };
+            it.needs_whole = !frame.clone().is_some_and(|frame| it.mention(frame));
+        }
+    }
+
+    /// Tells the others in the conversation, as long as they have everything
+    /// that has a number.
+    async fn tell_writing(&mut self, Writing { connection, lane }: Writing) -> Result<()> {
+        let writer = self.connections.iter().find(|it| it.id == connection);
+        let Some(member) = writer.map(|it| it.reader) else {
+            return Ok(());
+        };
+        if self.talks.get(lane).is_none() {
+            let (mut tx, _) = look(&self.pool, self.workspace).await?;
+            let talk = chat::load_talk(&mut tx, self.workspace, lane).await?;
+            self.talks.keep(lane, talk);
+        }
+        let talk = self.talks.get(lane);
+        let Some(talk) = talk.filter(|it| it.writers.contains(&member)) else {
+            return Ok(());
+        };
+        let Some(frame) = written(&ServerFrame::Typing { lane, member }) else {
+            return Ok(());
+        };
+        let others = self.connections.iter().filter(|it| it.reader != member);
+        for it in others.filter(|it| talk.people.contains(&it.reader)) {
+            if !it.is_behind() && !it.mention(frame.clone()) {
+                tracing::debug!("someone does not hear who writes");
+            }
+        }
+        Ok(())
+    }
 }

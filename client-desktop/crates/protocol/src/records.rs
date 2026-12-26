@@ -5,17 +5,20 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ConversationId, Dates, MemberId, MessageId, Position, ProjectId, Rank, StageId, TaskId,
-    Timestamp, WorkspaceId,
+    ConversationId, CustomEmoji, Dates, EmojiId, Member, MemberId, Message, MessageId, Pin,
+    Position, ProjectId, Rank, ReadMark, Saved, StageId, TaskId, ThreadMark, Timestamp,
+    WorkspaceId,
 };
 
 /// A part of the workspace that someone sees as a whole or not at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum Scope {
-    /// The workspace itself and its members. Everyone in it sees this.
+    /// The workspace itself, its members, and its emoji. Everyone in it sees
+    /// this.
     Workspace,
-    /// A conversation, its messages, and the read mark of the reader.
+    /// A conversation, its messages and pins, and what the reader keeps about
+    /// it: how far they read, threads, saved messages.
     Conversation { id: ConversationId },
     /// A project with its stages, and its tasks.
     Project { id: ProjectId },
@@ -24,11 +27,16 @@ pub enum Scope {
 }
 
 /// Everything in one scope, in no particular order. It replaces whatever the
-/// reader held of that scope.
+/// reader held of that scope. Only the messages can be a part, see `from`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScopeContent {
     #[serde(flatten)]
     pub scope: Scope,
+    /// For a conversation: every message in its timeline from this position on
+    /// is here, see [`Stretch`](crate::Stretch). Other messages in here are
+    /// only pieces. Missing means that nothing was left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Position>,
     pub records: Vec<Record>,
 }
 
@@ -43,6 +51,12 @@ pub enum Record {
     Task(Task),
     /// Personal: only its owner ever gets it.
     ReadMark(ReadMark),
+    /// Personal.
+    ThreadMark(ThreadMark),
+    Pin(Pin),
+    /// Personal.
+    Saved(Saved),
+    Emoji(CustomEmoji),
     #[serde(other)]
     Unknown,
 }
@@ -70,6 +84,18 @@ pub enum RecordKey {
     ReadMark {
         conversation: ConversationId,
     },
+    ThreadMark {
+        thread: MessageId,
+    },
+    Pin {
+        message: MessageId,
+    },
+    Saved {
+        message: MessageId,
+    },
+    Emoji {
+        id: EmojiId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -86,21 +112,29 @@ impl Record {
             Self::ReadMark(it) => RecordKey::ReadMark {
                 conversation: it.conversation,
             },
+            Self::ThreadMark(it) => RecordKey::ThreadMark { thread: it.thread },
+            Self::Pin(it) => RecordKey::Pin {
+                message: it.message,
+            },
+            Self::Saved(it) => RecordKey::Saved {
+                message: it.message,
+            },
+            Self::Emoji(it) => RecordKey::Emoji { id: it.id },
             Self::Unknown => RecordKey::Unknown,
         }
     }
 
     /// The scope whose loss takes this record away.
     pub fn scope(&self) -> Scope {
+        let conversation = |id| Scope::Conversation { id };
         match self {
-            Self::Workspace(_) | Self::Member(_) => Scope::Workspace,
-            Self::Conversation(it) => Scope::Conversation { id: it.id },
-            Self::Message(it) => Scope::Conversation {
-                id: it.conversation,
-            },
-            Self::ReadMark(it) => Scope::Conversation {
-                id: it.conversation,
-            },
+            Self::Workspace(_) | Self::Member(_) | Self::Emoji(_) => Scope::Workspace,
+            Self::Conversation(it) => conversation(it.id),
+            Self::Message(it) => conversation(it.conversation),
+            Self::ReadMark(it) => conversation(it.conversation),
+            Self::ThreadMark(it) => conversation(it.conversation),
+            Self::Pin(it) => conversation(it.conversation),
+            Self::Saved(it) => conversation(it.conversation),
             Self::Project(it) => Scope::Project { id: it.id },
             Self::Task(it) => Scope::Project { id: it.project },
             Self::Unknown => Scope::Unknown,
@@ -116,34 +150,14 @@ pub struct Workspace {
     pub utc_offset_minutes: i16,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Access {
-    Owner,
-    Admin,
-    Member,
-    Guest,
-    /// Counts as a guest.
-    #[default]
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Member {
-    pub id: MemberId,
-    pub name: String,
-    /// Their job. May be empty.
-    pub job: String,
-    pub access: Access,
-    /// Someone who left stays, because their work does.
-    pub is_active: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConversationKind {
     Channel,
+    /// Between two people, who never change.
+    Direct,
+    /// Between several, without a name and without managers.
+    Group,
     /// The application leaves out the whole conversation.
     #[serde(other)]
     Unknown,
@@ -163,77 +177,20 @@ pub enum Posting {
 pub struct Conversation {
     pub id: ConversationId,
     pub kind: ConversationKind,
+    /// Empty unless it is a channel: the others in it are the name.
     pub name: String,
     pub description: String,
     /// In the order they came.
     pub members: Vec<MemberId>,
-    /// In the order they came to the channel. All of them are members. Derived
-    /// from joining and leaving in step 1.
+    /// In the order they came to the channel. All of them are members.
     pub managers: Vec<MemberId>,
     pub posting: Posting,
     /// Left out if the reader does not see the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    /// Always true unless it is a channel.
     pub is_private: bool,
     pub is_archived: bool,
-}
-
-/// How far one person read a conversation they are in. Unread is derived: the
-/// texts after `seen` that others wrote.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReadMark {
-    pub conversation: ConversationId,
-    pub seen: Position,
-}
-
-/// A deleted message is no record. It is removed, and comes back whole.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Message {
-    pub id: MessageId,
-    pub conversation: ConversationId,
-    /// Given by the server.
-    pub position: Position,
-    /// Taken from the session, never from the command.
-    pub author: MemberId,
-    /// When the server accepted it.
-    pub at: Timestamp,
-    pub content: MessageContent,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum MessageContent {
-    Text {
-        body: String,
-        /// Derived: whether the server ever changed the body.
-        is_edited: bool,
-    },
-    /// Derived: the server writes these when a command changed the
-    /// conversation. The author is whoever did it.
-    Line { line: ChatLine },
-    /// The application shows nothing in this place.
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "line", rename_all = "snake_case")]
-pub enum ChatLine {
-    Joined,
-    Left,
-    Added {
-        members: Vec<MemberId>,
-    },
-    Removed {
-        member: MemberId,
-    },
-    /// Whether someone is a manager from now on.
-    Manager {
-        member: MemberId,
-        is_manager: bool,
-    },
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

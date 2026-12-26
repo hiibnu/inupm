@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use inupm_domain::{
     ApprovalId, Attachment, Capability, ConversationId, DocId, FileId, FilePlace, MeetingId,
-    Message, MessageId, MessagePath, Moment, Pin, SendPlace, TaskId, Workspace,
+    Message, MessageId, MessagePath, Moment, Pin, SendPlace, TalkPlace, TaskId, Workspace,
 };
 use inupm_ui::{files::FileGroup, notice, text, text_with};
 
@@ -66,6 +66,8 @@ pub enum Ask {
     Later(SendPlace, Option<Moment>),
     /// Do what the command in the draft of this place asks for.
     Run(SendPlace, SlashCommand),
+    /// Somebody writes a new message there.
+    Writing(TalkPlace),
     /// Show the messages that wait for their time.
     ShowScheduled,
     /// Show a picture large.
@@ -157,6 +159,7 @@ pub trait MessageHost: Sized + 'static {
                 ComposerEvent::EditLast
                 | ComposerEvent::Later(_)
                 | ComposerEvent::Run(_)
+                | ComposerEvent::Writing(_)
                 | ComposerEvent::ShowPicture(..) => return,
             }
             this.editors().remove(&path.id);
@@ -316,8 +319,11 @@ pub fn message_block<V: MessageHost>(
         if !quote.files.is_empty() {
             card = card.files(group(&quote.files));
         }
-        let source = quote.source;
-        row = row.quote(if data.readable(source).is_some() {
+        // One that is not here is loaded on the way. Whether it is still there
+        // shows then.
+        let source = quote.source();
+        let source = source.filter(|it| data.can_visit(*it));
+        row = row.quote(if let Some(source) = source {
             let view = view.clone();
             let id = format!("quote-{}", path.id.0);
             card.on_open(id, move |_, cx| {

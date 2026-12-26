@@ -1,8 +1,10 @@
 //! What this person deleted, to show it again at once if they take that back.
 //! The server puts back what it has, not what is in here.
 
+use std::collections::HashMap;
+
 use inupm_protocol as wire;
-use wire::{MessageId, Record, RecordKey, Scope, TaskId};
+use wire::{File, FileId, MessageId, Record, RecordKey, Scope, TaskId};
 
 /// A notice offers to take back only the last deletions.
 const MOST: usize = 300;
@@ -13,6 +15,9 @@ pub(super) struct Bin {
     /// that it was deleted here is still worth knowing: whatever returns with
     /// the same ID is no new thing.
     items: Vec<(RecordKey, Option<Record>)>,
+    /// What this person sent along or took away in this run. The words of a
+    /// command name only the ID.
+    files: HashMap<FileId, File>,
 }
 
 impl Bin {
@@ -33,6 +38,14 @@ impl Bin {
         record.as_ref()
     }
 
+    pub fn put_file(&mut self, file: File) {
+        self.files.insert(file.id, file);
+    }
+
+    pub fn file(&self, id: FileId) -> Option<&File> {
+        self.files.get(&id)
+    }
+
     pub fn message(&self, id: MessageId) -> Option<&wire::Message> {
         match self.get(RecordKey::Message { id })? {
             Record::Message(message) => Some(message),
@@ -47,10 +60,19 @@ impl Bin {
         }
     }
 
-    /// Forgets the content of everything that is no longer in sight.
+    /// Forgets the content of everything that is no longer in sight, and where
+    /// something came from that was passed on.
     pub fn keep_only(&mut self, is_in_sight: impl Fn(Scope) -> bool) {
         for (_, record) in &mut self.items {
             record.take_if(|record| !is_in_sight(record.scope()));
+            if let Some(Record::Message(message)) = record
+                && let Some(quote) = &mut message.quote
+            {
+                quote.source.take_if(|it| {
+                    let id = it.conversation;
+                    !is_in_sight(Scope::Conversation { id })
+                });
+            }
         }
     }
 
@@ -71,6 +93,9 @@ impl Bin {
                 item.1 = Some(record);
             }
         }
-        Self { items }
+        Self {
+            items,
+            files: HashMap::new(),
+        }
     }
 }

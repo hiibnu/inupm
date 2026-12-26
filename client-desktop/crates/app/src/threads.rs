@@ -23,12 +23,12 @@ use inupm_chat::{
     mentionable,
 };
 use inupm_domain::{
-    Attachment, ConversationId, DraftPlace, FileId, FilePlace, Message, MessageId, MessagePath,
-    Moment, SendPlace, Workspace,
+    Attachment, Connection, ConversationId, DraftPlace, FileId, FilePlace, Message, MessageId,
+    MessagePath, Moment, SendPlace, Workspace,
 };
 use inupm_ui::{
-    Actor, Elevation, Marks, Returns, Sight, StartRing, TypeScale, app_tokens, files::FileGroup,
-    notice, plan_label, text, text_count, text_with, undo_button,
+    Actor, Elevation, Marks, Returns, Sight, StartRing, Tint, TypeScale, app_tokens,
+    files::FileGroup, notice, plan_label, text, text_count, text_with, undo_button,
 };
 
 use crate::{
@@ -258,6 +258,9 @@ impl ThreadsView {
                         let place = SendPlace::thread(chat, parent);
                         cx.emit(ThreadsEvent::Run(place, *command));
                     }
+                    ComposerEvent::Writing(place) => {
+                        cx.emit(ThreadsEvent::Ask(Ask::Writing(*place)));
+                    }
                     ComposerEvent::Cancelled | ComposerEvent::EditLast => {}
                 },
             );
@@ -317,9 +320,10 @@ impl ThreadsView {
 
 /// The replies on a card, and how many come before them.
 fn shown_replies(message: &Message, unread: usize) -> (usize, &[Message]) {
-    let count = unread.clamp(LAST, NEW).min(message.replies.len());
-    let hidden = message.replies.len() - count;
-    (hidden, &message.replies[hidden..])
+    let here = &message.replies;
+    let count = unread.clamp(LAST, NEW).min(here.len());
+    // Some of them may not be here.
+    (message.reply_count() - count, &here[here.len() - count..])
 }
 
 impl ThreadsView {
@@ -476,8 +480,9 @@ impl ThreadsView {
                 if !quote.files.is_empty() {
                     card = card.files(group(&quote.files));
                 }
-                let (source, ask) = (quote.source, ask.clone());
-                row = row.quote(if data.readable(source).is_some() {
+                let source = quote.source().filter(|it| data.can_visit(*it));
+                let ask = ask.clone();
+                row = row.quote(if let Some(source) = source {
                     let id = format!("quote-{}", message.id.0);
                     card.on_open(id, move |_, cx| ask(Ask::Visit(source), cx))
                 } else {
@@ -593,13 +598,23 @@ impl ThreadsView {
     }
 
     fn render_more(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        (self.threads.len() > self.shown).then(|| {
+        let here = self.workspace.read(cx).threads_here();
+        let has_more = self.threads.len() > self.shown || !here.is_end;
+        has_more.then(|| {
             h_flex().justify_center().child(
                 Button::new("more-threads")
                     .ghost()
                     .label(text("thread.more"))
+                    .loading(here.is_loading)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.shown += PAGE;
+                        // Those that come are older, so they stand at the end.
+                        let is_all = this.threads.len() <= this.shown;
+                        this.workspace.update(cx, |workspace, cx| {
+                            if is_all && workspace.load_threads() {
+                                cx.notify();
+                            }
+                        });
                         cx.notify();
                     })),
             )
@@ -607,21 +622,25 @@ impl ThreadsView {
     }
 }
 
-impl Render for ThreadsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ThreadsView {
+    fn render_body(&self, cards: Vec<AnyElement>, tint: Tint, cx: &Context<Self>) -> AnyElement {
         let data = self.workspace.read(cx);
-        let threads = self.threads.iter();
-        let unread = threads.filter(|it| data.unread_replies(it.0, it.1) > 0);
-        let unread = unread.count();
-        let below = match (self.threads.len(), unread) {
-            (0, _) => text("thread.only_followed"),
-            (_, 0) => text("thread.all_read"),
-            _ => text_count("thread.one_unread", "thread.unread", unread as u64),
-        };
-        let tint = app_tokens(cx).pastel(2);
-        let shown = self.threads.iter().take(self.shown);
-        let cards: Vec<_> = shown.filter_map(|it| self.render_card(*it, cx)).collect();
-        let body = if cards.is_empty() {
+        let here = data.threads_here();
+        if cards.is_empty() && !(here.is_end && self.threads.is_empty()) {
+            let words = match data.connection() {
+                Connection::Online | Connection::Failing => "thread.loading",
+                Connection::Offline | Connection::Ended => "thread.not_loaded",
+            };
+            div()
+                .id("threads-loading")
+                .test_support()
+                .role(Role::Status)
+                .p_6()
+                .type_message()
+                .text_color(cx.theme().muted_foreground)
+                .child(text(words))
+                .into_any_element()
+        } else if cards.is_empty() {
             pages::empty(
                 AppIcon::MessageCircle,
                 tint,
@@ -646,7 +665,25 @@ impl Render for ThreadsView {
                         .children(self.render_more(cx)),
                 )
                 .into_any_element()
+        }
+    }
+}
+
+impl Render for ThreadsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let data = self.workspace.read(cx);
+        let threads = self.threads.iter();
+        let unread = threads.filter(|it| data.unread_replies(it.0, it.1) > 0);
+        let unread = unread.count();
+        let below = match (self.threads.len(), unread) {
+            (0, _) => text("thread.only_followed"),
+            (_, 0) => text("thread.all_read"),
+            _ => text_count("thread.one_unread", "thread.unread", unread as u64),
         };
+        let tint = app_tokens(cx).pastel(2);
+        let shown = self.threads.iter().take(self.shown);
+        let cards: Vec<_> = shown.filter_map(|it| self.render_card(*it, cx)).collect();
+        let body = self.render_body(cards, tint, cx);
         let title = text("thread.title");
         let top = pages::header(AppIcon::MessageCircle, tint, title.clone(), below, cx);
         v_flex().size_full().child(top).child(

@@ -179,11 +179,11 @@ impl ForwardForm {
 
     fn quote_card(&self, quote: &Quote, cx: &App) -> QuoteCard {
         let card = QuoteCard::new(quote, self.workspace.read(cx));
-        if quote.files.is_empty() {
+        let Some(source) = quote.source().filter(|_| !quote.files.is_empty()) else {
             return card;
-        }
+        };
         // The dialog shows only what is sent, not the pictures large.
-        let place = FilePlace::Message(quote.source);
+        let place = FilePlace::Message(source);
         card.files(FileGroup::new(&self.workspace, place, &quote.files, |_, _, _, _| {}).quiet())
     }
 

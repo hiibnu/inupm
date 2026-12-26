@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::Context;
 use inupm_domain::{
     Connection, Workspace,
-    sync::{Mismatch, Replica, Step},
+    sync::{Mismatch, Replica, Step, Upload},
 };
 use inupm_protocol::{Answer, CommandId, GoodbyeReason, Hello, ServerFrame, SessionInfo, Snapshot};
 
@@ -51,7 +51,7 @@ impl Remote {
 
     /// Does something with the copy and the screen in one go, and then whatever
     /// follows from it.
-    fn step(
+    pub(super) fn step(
         &mut self,
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut Replica, &mut Workspace) -> Result<Step, Mismatch>,
@@ -60,7 +60,7 @@ impl Remote {
     }
 
     /// The same with one of the others, by its place among them.
-    fn step_in(
+    pub(super) fn step_in(
         &mut self,
         other: Option<usize>,
         cx: &mut Context<Self>,
@@ -75,16 +75,30 @@ impl Remote {
             return Ok(());
         };
         let known = replica.unsent().len();
+        let mut renamed = Vec::new();
         let step = self.workspace.update(cx, |data, cx| {
             let step = act(replica, data);
             // The simulation keeps its own choice.
             let is_ours = data.id() == replica.workspace();
             let is_other = is_ours && data.set_connection(connection);
-            if is_other || step.as_ref().is_ok_and(|step| step.is_changed) {
+            let is_changed = is_other || step.as_ref().is_ok_and(|step| step.is_changed);
+            if let Ok(step) = &step
+                && is_ours
+            {
+                // Whoever has it open follows before the screen loses it.
+                renamed.extend(step.moved.iter().copied());
+            }
+            if is_changed && renamed.is_empty() {
                 cx.notify();
             }
             step
         })?;
+        for (from, to) in renamed {
+            cx.emit(RemoteEvent::Moved { from, to });
+            // Observers hear of a change before what was emitted after it.
+            self.workspace.update(cx, |_, cx| cx.notify());
+        }
+        Self::tell_missed(step.missed, cx);
         let mut words = replica.unsent().get(known..).unwrap_or_default().to_vec();
         for refused in step.refused {
             if refused.is_worth_telling() {
@@ -93,7 +107,11 @@ impl Remote {
             }
         }
         self.keep(cx);
+        self.move_files(cx);
         self.send_next();
+        self.ask_for_more();
+        self.follow_shelf(cx);
+        self.look_for(cx);
         Ok(())
     }
 
@@ -132,10 +150,11 @@ impl Remote {
     }
 
     /// A file with this revision of the copy is on the disk.
-    pub fn saved(&mut self, copy: &Replica) {
+    pub fn saved(&mut self, copy: &Replica, cx: &mut Context<Self>) {
         let mut all = self.replica.iter_mut().chain(&mut self.others);
         if let Some(replica) = all.find(|it| is_same(it, copy)) {
             replica.saved(copy.revision());
+            self.move_files(cx);
             self.send_next();
         }
     }
@@ -162,7 +181,7 @@ impl Remote {
             _ = this.update(cx, |this, cx| match saved {
                 Ok(()) => {
                     this.saving = None;
-                    this.saved(&copy);
+                    this.saved(&copy, cx);
                     this.keep(cx);
                 }
                 Err(error) => store::report(&error, cx),
@@ -210,9 +229,7 @@ impl Remote {
 
     /// Tries again later.
     pub(super) fn pause(&mut self, cx: &mut Context<Self>) {
-        if let Some(network) = &self.network {
-            network.cut();
-        }
+        self.hang_up(cx);
         let wait = self.pauses.0.next(dice());
         self.phase = Phase::Pausing {
             _timer: cx.spawn(async move |this, cx| {
@@ -232,9 +249,7 @@ impl Remote {
         if self.pauses.0.is_first() {
             // It counts as a failure until the copy has caught up.
             self.pauses.0.next(0);
-            if let Some(network) = &self.network {
-                network.cut();
-            }
+            self.hang_up(cx);
             self.go_on(cx);
         } else {
             self.pause(cx);
@@ -247,22 +262,28 @@ impl Remote {
         if self.stopped().is_some_and(is_over) {
             return;
         }
-        if let Some(network) = &self.network {
-            network.cut();
-        }
+        self.hang_up(cx);
         self.phase = Phase::Stopped(stop);
+        if stop == Stop::Unavailable {
+            self.clear_shelf(cx);
+        }
         self.sending = Sending::Nothing;
         self.notice(cx);
         cx.notify();
         cx.emit(RemoteEvent::Stopped(stop));
     }
 
-    fn fail(&mut self, failure: Failure, cx: &mut Context<Self>) {
+    pub(super) fn fail(&mut self, failure: Failure, cx: &mut Context<Self>) {
         match failure {
             Failure::SignedOut => self.stop(Stop::SignedOut, cx),
             Failure::Unavailable => self.stop(Stop::Unavailable, cx),
             Failure::Outdated => self.stop(Stop::Outdated, cx),
-            Failure::Malformed | Failure::TooMany(_) | Failure::Failing | Failure::Unreachable => {
+            Failure::Malformed
+            | Failure::Changed
+            | Failure::NoRoom
+            | Failure::TooMany(_)
+            | Failure::Failing
+            | Failure::Unreachable => {
                 self.pause(cx);
             }
         }
@@ -272,9 +293,7 @@ impl Remote {
     /// most likely gone without anyone having said so.
     pub(super) fn wake(&mut self, cx: &mut Context<Self>) {
         if matches!(self.phase, Phase::Live(_) | Phase::Pausing { .. }) {
-            if let Some(network) = &self.network {
-                network.cut();
-            }
+            self.hang_up(cx);
             self.go_on(cx);
         }
     }
@@ -283,7 +302,7 @@ impl Remote {
         match self.stopped() {
             None => {}
             // Changes in the other workspaces still go out.
-            Some(Stop::Unavailable) if matches!(news, News::Answer(..)) => {}
+            Some(Stop::Unavailable) if matches!(news, News::Answer(..) | News::NotWhole(..)) => {}
             Some(_) => return,
         }
         match news {
@@ -303,6 +322,12 @@ impl Remote {
                 }
             }
             News::Answer(id, answer) => self.hear_answer(id, answer, cx),
+            News::NotWhole(id, file, state) => {
+                if matches!(self.sending, Sending::Batch(sent) if sent == id) {
+                    self.sending = Sending::Nothing;
+                    self.hear_not_whole(id, file, state, cx);
+                }
+            }
             News::Frame(number, frame) => self.hear_frame(number, frame, cx),
             News::Closed(number, failure) => {
                 if self.is_on(number) {
@@ -393,6 +418,8 @@ impl Remote {
             return;
         }
         self.is_stale = false;
+        // Whatever was lost meanwhile is not told.
+        self.prune_shelf(cx);
         if !had_content {
             cx.emit(RemoteEvent::Ready);
         }
@@ -407,8 +434,19 @@ impl Remote {
             ServerFrame::Hello(hello) => self.greet(number, &hello, cx),
             ServerFrame::Delivery(news) => {
                 let to = news.to.0;
+                let is_less = !news.lost.is_empty()
+                    || !news.removed.is_empty()
+                    || self
+                        .replica
+                        .as_ref()
+                        .is_some_and(|it| it.loses_files(&news));
                 match self.step(cx, |replica, data| replica.deliver(data, news)) {
-                    Ok(()) => self.catch_up(to, cx),
+                    Ok(()) => {
+                        if is_less {
+                            self.prune_shelf(cx);
+                        }
+                        self.catch_up(to, cx);
+                    }
                     Err(Mismatch::Gap) => self.pause(cx),
                     Err(Mismatch::OtherHistory | Mismatch::Senseless) => self.reload(cx),
                 }
@@ -419,6 +457,13 @@ impl Remote {
                 GoodbyeReason::Outdated => self.stop(Stop::Outdated, cx),
                 GoodbyeReason::ComeBack | GoodbyeReason::Unknown => self.pause(cx),
             },
+            ServerFrame::Page(page) => self.hear_page(page, cx),
+            ServerFrame::Typing { lane, member } => self.hear_typing(lane, member, cx),
+            ServerFrame::Presence {
+                is_whole,
+                came,
+                left,
+            } => self.hear_presence(is_whole, &came, &left, cx),
             ServerFrame::Unknown => {}
         }
     }
@@ -444,6 +489,13 @@ impl Remote {
         if self.behind.is_some_and(|behind| cursor >= behind) {
             self.behind = None;
             self.pauses.0.reset();
+            self.uploads.wake();
+            self.wake_shelf(cx);
+            self.workspace.update(cx, |data, cx| {
+                if data.find_again() {
+                    cx.notify();
+                }
+            });
             self.notice(cx);
         }
     }
@@ -462,12 +514,21 @@ impl Remote {
         let open = self.replica.iter().filter(|_| is_live);
         let others = self.others.iter().filter(|it| self.is_member(it));
         let mut all = open.chain(others);
-        let next = all.find_map(|it| Some((it.id_on_server(), it.next_batch()?)));
-        if let Some((workspace, batch)) = next {
-            let id = batch.id;
-            let request = Request::Commands(workspace, batch.clone());
-            if network.ask(request) {
-                self.sending = Sending::Batch(id);
+        let next = all.find_map(|it| {
+            let batch = it.next_batch()?.clone();
+            let files = it.files_of(batch.id);
+            Some((it.id_on_server(), batch, files))
+        });
+        let Some((workspace, batch, files)) = next else {
+            return;
+        };
+        let id = batch.id;
+        let files = files.iter().map(Upload::announced).collect();
+        if network.ask(Request::Commands(workspace, batch, files)) {
+            self.sending = Sending::Batch(id);
+            let mut all = self.replica.iter_mut().chain(&mut self.others);
+            if let Some(copy) = all.find(|it| it.id_on_server() == workspace) {
+                copy.leaves(id);
             }
         }
     }
@@ -519,13 +580,20 @@ impl Remote {
             Err(failure @ (Failure::SignedOut | Failure::Unavailable | Failure::Outdated)) => {
                 self.fail(failure, cx);
             }
-            Ok(_) | Err(Failure::TooMany(_) | Failure::Failing | Failure::Unreachable) => {
+            Ok(_)
+            | Err(
+                Failure::Changed
+                | Failure::NoRoom
+                | Failure::TooMany(_)
+                | Failure::Failing
+                | Failure::Unreachable,
+            ) => {
                 self.send_later(cx);
             }
         }
     }
 
-    fn send_later(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn send_later(&mut self, cx: &mut Context<Self>) {
         let wait = self.pauses.1.next(dice());
         self.sending = Sending::Pausing {
             _timer: cx.spawn(async move |this, cx| {

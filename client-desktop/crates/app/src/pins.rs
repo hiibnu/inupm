@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use inupm_chat::pinned_by;
 use inupm_domain::{ConversationId, Message, Pin, Workspace, markup::one_line};
-use inupm_ui::{Actor, TokenSize, TypeScale, date_label, text, text_with};
+use inupm_ui::{Actor, TokenSize, TypeScale, date_label, text, text_with, to_come_line};
 
 use crate::{Shell, conversation_panel::follow, shell::DetailsAction};
 
@@ -37,7 +37,8 @@ pub fn render(
     shell: &WeakEntity<Shell>,
     cx: &App,
 ) -> Option<Pins> {
-    let is_empty = workspace.read(cx).pins(chat).next().is_none();
+    let data = workspace.read(cx);
+    let is_empty = data.pins(chat).next().is_none() && data.missing_pins(chat) == 0;
     (!is_empty).then(|| Pins {
         chat,
         workspace: workspace.clone(),
@@ -57,6 +58,7 @@ impl RenderOnce for Pins {
             .take(shown)
             .filter_map(|(pin, message)| row(pin, message, can_change, data, &self.shell, cx))
             .collect();
+        let missing = (data.missing_pins(self.chat) > 0).then(|| to_come_line(data, cx));
         v_flex()
             .gap_3()
             .child(
@@ -66,6 +68,7 @@ impl RenderOnce for Pins {
                     .child(text("keep.pinned")),
             )
             .children(rows)
+            .children(missing)
             .when(count > shown, |pins| {
                 let label = text_with("keep.show_all", "count", &count.to_string());
                 pins.child(

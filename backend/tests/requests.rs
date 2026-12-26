@@ -176,19 +176,19 @@ async fn one_slow_reader_holds_up_nobody(pool: PgPool) {
     let mut slow = world.budi.follow(&slow_copy).await;
     let mut copy = world.dewi.copy().await;
     let mut live = world.dewi.follow(&copy).await;
-    // Far more than the network between them can hold.
-    let body = "x".repeat(limits::MESSAGE);
+    // Far more than the network between them can hold, in few enough commands.
+    let body = "\u{1f34a}".repeat(limits::MESSAGE);
     let mut last = Seq(0);
-    for _ in 0..40 {
-        let many = (0..90).map(|_| says(message_id(), umum, &body));
+    for _ in 0..25 {
+        let many = (0..24).map(|_| says(message_id(), umum, &body));
         last = world.rani.send(&batch(many.collect())).await.seq;
         copy.follow_to(&mut live, last).await;
     }
-    assert_eq!(last, Seq(40));
+    assert_eq!(last, Seq(25));
 
     // Whatever Budi still got has no hole, then comes the end of it.
     loop {
-        match slow.frame().await {
+        match slow.numbered().await {
             Some(inupm_protocol::ServerFrame::Delivery(it)) => slow_copy.apply(it),
             Some(inupm_protocol::ServerFrame::Goodbye { reason }) => {
                 assert_eq!(reason, GoodbyeReason::ComeBack);
@@ -265,10 +265,10 @@ async fn what_waits_for_a_slow_reader_is_small(pool: PgPool) {
     let mut copy = world.budi.copy().await;
     let mut slow = world.budi.follow(&copy).await;
     // Few enough frames to wait, if only their number counted.
-    let body = "x".repeat(limits::MESSAGE);
+    let body = "\u{1f34a}".repeat(limits::MESSAGE);
     let mut last = Seq(0);
     for _ in 0..15 {
-        let many = (0..100).map(|_| says(message_id(), umum, &body));
+        let many = (0..24).map(|_| says(message_id(), umum, &body));
         last = world.rani.send(&batch(many.collect())).await.seq;
     }
     // Makes sure that the sender is through with them.
@@ -277,7 +277,7 @@ async fn what_waits_for_a_slow_reader_is_small(pool: PgPool) {
     last = last.max(world.rani.say_seq(umum).await);
     dewi.follow_to(&mut live, last).await;
     loop {
-        match slow.frame().await {
+        match slow.numbered().await {
             Some(inupm_protocol::ServerFrame::Delivery(it)) => copy.apply(it),
             Some(inupm_protocol::ServerFrame::Goodbye { reason }) => {
                 assert_eq!(reason, GoodbyeReason::ComeBack);

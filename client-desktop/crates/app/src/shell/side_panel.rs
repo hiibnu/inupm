@@ -33,7 +33,7 @@ impl Shell {
             .shown_task(cx)
             .is_some_and(|task| data.task(task).is_none())
             || self.shown_thread(cx).is_some_and(|(chat, message)| {
-                !data.is_visible(chat) || data.message(chat, message).is_none()
+                !data.is_visible(chat) || !self.is_thread_there(chat, message, cx)
             })
             || self
                 .shown_approval(cx)
@@ -95,6 +95,13 @@ impl Shell {
             Some(Panel::Thread(thread)) if self.is_panel_open => Some(thread_key(thread, cx)),
             _ => None,
         }
+    }
+
+    /// Whether the first message of the thread in the panel is here, or was not
+    /// loaded yet.
+    fn is_thread_there(&self, chat: ConversationId, message: MessageId, cx: &App) -> bool {
+        self.workspace.read(cx).message(chat, message).is_some()
+            || matches!(&self.panel, Some(Panel::Thread(it)) if it.read(cx).is_coming())
     }
 
     /// Shows a thread in the right panel, which also marks it as read.

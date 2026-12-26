@@ -82,11 +82,13 @@ fn runs(call: CallId, data: &Workspace) -> bool {
 
 fn icon(event: &ChatLine, data: &Workspace) -> AppIcon {
     match event {
-        ChatLine::Renamed { .. } | ChatLine::Described(_) => AppIcon::Pencil,
+        ChatLine::Renamed { .. } | ChatLine::Described(_) | ChatLine::PurposeChanged => {
+            AppIcon::Pencil
+        }
         ChatLine::Closed(true) => AppIcon::Lock,
         ChatLine::Closed(false) => AppIcon::Hash,
         ChatLine::Posting(_) => AppIcon::MessageCircle,
-        ChatLine::Project(_) => AppIcon::FolderKanban,
+        ChatLine::Project(_) | ChatLine::ProjectUnseen => AppIcon::FolderKanban,
         ChatLine::Archived(_) => AppIcon::Archive,
         ChatLine::Joined | ChatLine::Added(_) => AppIcon::UserRoundPlus,
         ChatLine::Left | ChatLine::Removed(_) => AppIcon::LogOut,
@@ -116,6 +118,7 @@ pub fn event_text(by: MemberId, event: &ChatLine, data: &Workspace) -> SharedStr
         ChatLine::Renamed { from, to } => say("line.renamed", &[("from", from), ("to", to)]),
         ChatLine::Described(words) if words.is_empty() => say("line.undescribed", &[]),
         ChatLine::Described(words) => say("line.described", &[("text", words)]),
+        ChatLine::PurposeChanged => say("line.purpose_changed", &[]),
         ChatLine::Closed(true) => say("line.closed", &[]),
         ChatLine::Closed(false) => say("line.opened", &[]),
         ChatLine::Posting(Posting::Everyone) => say("line.everyone_writes", &[]),
@@ -124,6 +127,7 @@ pub fn event_text(by: MemberId, event: &ChatLine, data: &Workspace) -> SharedStr
             Some(project) => say("line.linked", &[("project", &project.name)]),
             None => say("line.unlinked", &[]),
         },
+        ChatLine::ProjectUnseen => say("line.linked_unseen", &[]),
         ChatLine::Archived(true) => say("line.archived", &[]),
         ChatLine::Archived(false) => say("line.restored", &[]),
         ChatLine::Joined => say("line.joined", &[]),

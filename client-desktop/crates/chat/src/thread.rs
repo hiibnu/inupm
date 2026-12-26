@@ -4,14 +4,19 @@ use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement,
     IntoElement, ParentElement, Pixels, Render, ScrollHandle, StatefulInteractiveElement, Styled,
     Subscription, TestSupportExt, Window, canvas,
-    component::{ActiveTheme, checkbox::Checkbox, v_flex},
+    component::{
+        ActiveTheme, Disableable,
+        button::{Button, ButtonVariants},
+        checkbox::Checkbox,
+        v_flex,
+    },
     div,
     prelude::FluentBuilder,
     px,
 };
 use inupm_domain::{
-    ConversationId, ConversationKind, DraftPlace, MessageId, MessagePath, SendPlace, TalkPlace,
-    Workspace,
+    Capability, Connection, ConversationId, ConversationKind, DraftPlace, Going, Message,
+    MessageId, MessagePath, SendPlace, TalkPlace, Workspace,
 };
 use inupm_ui::{Actor, Depth, files::drop_area, text, text_with, typing_line};
 
@@ -21,6 +26,7 @@ use crate::{
     closed::closed_bar,
     delivery::{connection_line, delivery_line},
     event_line::event_line,
+    gap::gap,
     host::{Ask, Editors, Host, MessageHost, message_block, task_card},
     message_row::{Found, MessageRow},
     target::Target,
@@ -34,7 +40,7 @@ const REPLIES_START: usize = 2;
 /// What stays in view while the thread finds its shape.
 #[derive(Clone, Copy)]
 enum Revealed {
-    Row(usize),
+    Message(MessageId),
     Depth(Depth),
 }
 
@@ -54,6 +60,10 @@ pub struct ThreadView {
     revealed: Option<Revealed>,
     width: Rc<Cell<Pixels>>,
     target: Option<Target>,
+    /// Whether the first message was here. Until then it may be on its way.
+    has_begun: bool,
+    /// The reply that someone goes to as soon as it is loaded.
+    coming: Option<MessageId>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -77,6 +87,7 @@ impl ThreadView {
         let subscriptions = [
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.follow_messages(window, cx);
+                this.follow_coming(cx);
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -84,6 +95,7 @@ impl ThreadView {
                 window,
                 |this, _, event, window, cx| match event {
                     ComposerEvent::EditLast => this.edit_last(window, cx),
+                    ComposerEvent::Writing(place) => cx.emit(Ask::Writing(*place)),
                     ComposerEvent::Cancelled => {}
                     ComposerEvent::Submitted(body, files) => {
                         let is_also_in_chat = std::mem::take(&mut this.is_also_in_chat);
@@ -91,9 +103,10 @@ impl ThreadView {
                             let (chat, parent) = (this.conversation, this.parent);
                             let files = files.clone();
                             workspace.reply_with(chat, parent, body, files, is_also_in_chat);
+                            workspace.go_to_newest((chat, Some(parent)));
                             cx.notify();
                         });
-                        this.revealed = None;
+                        (this.revealed, this.coming) = (None, None);
                         this.scroll.scroll_to_bottom();
                     }
                     ComposerEvent::ShowPicture(place, file) => {
@@ -104,6 +117,8 @@ impl ThreadView {
                 },
             ),
         ];
+        let first = workspace.read(cx).message(conversation, parent);
+        let has_begun = first.is_some() || !workspace.read(cx).is_on_server();
         Self {
             workspace,
             conversation,
@@ -116,6 +131,8 @@ impl ThreadView {
             revealed: None,
             width: Rc::default(),
             target: None,
+            has_begun,
+            coming: None,
             _subscriptions: subscriptions,
         }
     }
@@ -149,27 +166,113 @@ impl ThreadView {
 
     /// Scrolls to the first message or to one of the replies.
     pub fn reveal(&mut self, message: MessageId, cx: &mut Context<Self>) {
-        let row = if message == self.parent {
-            Some(0)
-        } else {
-            let data = self.workspace.read(cx);
-            data.message(self.conversation, self.parent)
-                .and_then(|parent| parent.replies.iter().position(|item| item.id == message))
-                .map(|ix| REPLIES_START + ix)
-        };
-        self.revealed = row.map(Revealed::Row);
+        let path = self.path(message);
+        let going = self.workspace.update(cx, |workspace, cx| {
+            let is_first = path.parent.is_none();
+            let going = if is_first {
+                Going::Here
+            } else {
+                workspace.go_to(path)
+            };
+            if going == Going::Coming {
+                cx.notify();
+            }
+            going
+        });
+        self.coming = (going == Going::Coming).then_some(message);
+        self.revealed = (going == Going::Here).then_some(Revealed::Message(message));
         self.scroll_to_revealed(cx);
+    }
+
+    /// Where a message stands among the children of the list.
+    fn row_of(&self, message: MessageId, cx: &App) -> Option<usize> {
+        if message == self.parent {
+            return Some(0);
+        }
+        let data = self.workspace.read(cx);
+        let parent = data.message(self.conversation, self.parent)?;
+        let ix = parent.replies.iter().position(|it| it.id == message)?;
+        let has_gap = !parent.reply_window().is_start;
+        Some(REPLIES_START + usize::from(has_gap) + ix)
+    }
+
+    /// Goes on to a reply that was not here when someone went to it.
+    fn follow_coming(&mut self, cx: &mut Context<Self>) {
+        self.has_begun |= self.first(cx).is_some();
+        if let Some(message) = self.coming
+            && self.row_of(message, cx).is_some()
+        {
+            self.point_to(message, cx);
+        }
+    }
+
+    fn first<'a>(&self, cx: &'a App) -> Option<&'a Message> {
+        let data = self.workspace.read(cx);
+        data.message(self.conversation, self.parent)
+    }
+
+    /// Whether the thread may still be loaded.
+    pub fn is_coming(&self) -> bool {
+        !self.has_begun
+    }
+
+    /// The reply that someone waited for is not there any more.
+    pub fn stop_waiting_for(&mut self, message: MessageId) {
+        self.coming.take_if(|it| *it == message);
+    }
+
+    fn load(&mut self, is_earlier: bool, cx: &mut Context<Self>) {
+        let row = (self.conversation, Some(self.parent));
+        self.workspace.update(cx, |workspace, cx| {
+            let is_asked = if is_earlier {
+                workspace.load_earlier(row)
+            } else {
+                workspace.load_later(row)
+            };
+            if is_asked {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Asked for by hand, because the first message stands above it and the
+    /// replies below would move away.
+    fn render_earlier(&self, window: inupm_domain::Window, cx: &Context<Self>) -> AnyElement {
+        let is_offline = self.workspace.read(cx).connection() == Connection::Offline;
+        div()
+            .flex_none()
+            .px_6()
+            .pt_3()
+            .child(
+                Button::new("earlier-replies")
+                    .ghost()
+                    .loading(window.is_loading && !is_offline)
+                    .disabled(is_offline)
+                    .label(text(if is_offline {
+                        "chat.more_later"
+                    } else {
+                        "thread.load_earlier"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.load(true, cx))),
+            )
+            .into_any_element()
     }
 
     /// Takes the reader to a message and points it out for a moment.
     pub fn point_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.reveal(message, cx);
-        self.target = Some(Target::new(message, cx, |this| this.target = None));
+        if self.coming.is_none() {
+            self.target = Some(Target::new(message, cx, |this| this.target = None));
+        }
     }
 
     fn scroll_to_revealed(&self, cx: &mut Context<Self>) {
         match self.revealed {
-            Some(Revealed::Row(ix)) => self.scroll.scroll_to_item(ix),
+            Some(Revealed::Message(id)) => {
+                if let Some(ix) = self.row_of(id, cx) {
+                    self.scroll.scroll_to_item(ix);
+                }
+            }
             Some(Revealed::Depth(depth)) => depth.go(&self.scroll),
             None => return,
         }
@@ -312,11 +415,26 @@ fn rule(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-impl Render for ThreadView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ThreadView {
+    /// The first message and its replies, as far as they are here.
+    fn render_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let workspace = self.workspace.read(cx);
         let mut rows = Vec::new();
         if let Some(parent) = workspace.message(self.conversation, self.parent) {
+            let part = parent.reply_window();
+            // Something may have to be said before the first reply.
+            let begin = |rows: &mut Vec<AnyElement>| {
+                rows.push(rule(cx));
+                if part.is_start {
+                    return;
+                }
+                rows.push(if parent.replies.is_empty() {
+                    let load = |this: &mut Self, cx: &mut Context<Self>| this.load(true, cx);
+                    gap("replies", workspace, cx.weak_entity(), load, cx)
+                } else {
+                    self.render_earlier(part, cx)
+                });
+            };
             let mut previous = None;
             for message in std::iter::once(parent).chain(&parent.replies) {
                 if let Some(event) = &message.event {
@@ -324,7 +442,7 @@ impl Render for ThreadView {
                     let actions = event_actions(message, event, workspace, &view);
                     let line = event_line(message, event, actions, workspace, cx);
                     rows.push(div().flex_none().pb_1().child(line).into_any_element());
-                    rows.push(rule(cx));
+                    begin(&mut rows);
                     previous = Some(message);
                     continue;
                 }
@@ -363,12 +481,22 @@ impl Render for ThreadView {
                         .into_any_element(),
                 );
                 if previous.is_none() {
-                    rows.push(rule(cx));
+                    begin(&mut rows);
                 }
                 previous = Some(message);
             }
+            if !part.is_end {
+                let load = |this: &mut Self, cx: &mut Context<Self>| this.load(false, cx);
+                rows.push(gap("later-replies", workspace, cx.weak_entity(), load, cx));
+            }
         }
+        rows
+    }
+}
 
+impl Render for ThreadView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.render_rows(cx);
         let can_write = self.workspace.read(cx).can_write(self.conversation);
         let closed = (!can_write).then(|| closed_bar(self, cx)).flatten();
         let composer = self.composer.clone();
@@ -411,7 +539,8 @@ impl Render for ThreadView {
                         .children(self.render_also(cx)),
                 }
             }));
-        if can_write {
+        let takes_files = self.workspace.read(cx).offers(Capability::Files);
+        if can_write && takes_files {
             drop_area(frame, text("files.drop_reply"), drop, cx)
         } else {
             frame

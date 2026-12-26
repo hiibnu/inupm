@@ -14,6 +14,7 @@ use gpui_kit::{
         command::{Command as Palette, CommandGroup, CommandItem, CommandState},
         h_flex,
         kbd::Kbd,
+        live_region::LiveRegion,
     },
     div,
     prelude::FluentBuilder,
@@ -21,8 +22,8 @@ use gpui_kit::{
 };
 use inupm_chat::OpenCall;
 use inupm_domain::{
-    ConversationId, Hit, MessageFilter, MessagePath, Presence, ProjectId, Query, Score, TaskStatus,
-    TemplateId, Workspace, WorkspaceId,
+    Capability, ConversationId, FileScope, Finder, Hit, LooksAt, MessageFilter, MessagePath,
+    Presence, ProjectId, Query, Reach, Score, TaskStatus, TemplateId, Workspace, WorkspaceId,
 };
 use inupm_settings::Section;
 use inupm_ui::{
@@ -277,10 +278,13 @@ pub struct Switcher {
     query: Query,
     /// How many messages fit.
     message_count: usize,
+    /// How far a server is with looking for them.
+    reach: Reach,
+    looked_at: LooksAt,
     /// What was selected before the data changed. The palette only knows row
     /// positions, so it has to be told where the choice went.
     reselect: Option<Choice>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<SwitcherEvent> for Switcher {}
@@ -302,10 +306,23 @@ impl Switcher {
     ) -> Self {
         let mut this = Self {
             palette: cx.new(|cx| CommandState::new(window, cx)),
-            _subscription: cx.observe(&workspace, |this, _, cx| {
-                this.reselect = this.reselect.or_else(|| this.selected(cx));
-                this.refresh(cx);
-            }),
+            _subscriptions: [
+                cx.observe(&workspace, |this, _, cx| {
+                    this.reselect = this.reselect.or_else(|| this.selected(cx));
+                    let now = this.workspace.read(cx).looks_at();
+                    if now != this.looked_at {
+                        this.looked_at = now;
+                        if now == LooksAt::Server {
+                            this.ask(cx);
+                        }
+                    }
+                    this.refresh(cx);
+                }),
+                cx.on_release(|this, cx| {
+                    this.workspace
+                        .update(cx, |data, _| data.stop_looking(Finder::Palette));
+                }),
+            ],
             workspace,
             recent,
             commands,
@@ -313,6 +330,8 @@ impl Switcher {
             groups: Vec::new(),
             query: Query::default(),
             message_count: 0,
+            reach: Reach::Whole,
+            looked_at: LooksAt::Everything,
             reselect: None,
         };
         this.refresh(cx);
@@ -376,6 +395,27 @@ impl Switcher {
         .size_0()
     }
 
+    /// Asks a server, if the workspace is on one that can answer.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let words = self.words(cx);
+        self.looked_at = self.workspace.update(cx, |data, cx| {
+            let all = MessageFilter::default();
+            let is_new = if words.trim().is_empty() {
+                data.stop_looking(Finder::Palette)
+            } else {
+                let is_new = data.look_for_messages(Finder::Palette, &words, all, false);
+                let place = FileScope::Everywhere;
+                data.offers(Capability::Files)
+                    && data.look_for_files(Finder::Palette, &words, place, None, all)
+                    || is_new
+            };
+            if is_new {
+                cx.notify();
+            }
+            data.looks_at()
+        });
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.query = Query::new(&self.words(cx));
         self.groups = if self.query.is_empty() {
@@ -383,6 +423,7 @@ impl Switcher {
         } else {
             let mut groups = self.results(&self.query, cx);
             groups.extend(self.messages(cx));
+            groups.extend(self.more_files(&groups, cx));
             groups
         };
         cx.notify();
@@ -465,7 +506,16 @@ impl Switcher {
     fn messages(&mut self, cx: &App) -> Option<Group> {
         let data = self.workspace.read(cx);
         let everywhere = MessageFilter::default();
-        let (found, count) = data.newest_messages(&self.query, everywhere, MESSAGES);
+        let (here, here_count) = data.newest_messages(&self.query, everywhere, MESSAGES);
+        let found = data.with_found_messages(Finder::Palette, here);
+        self.reach = found.reach;
+        // Until a server answers only those on this computer are counted.
+        let count = match (found.reach, data.found_messages(Finder::Palette)) {
+            (Reach::Whole, Some(_)) => found.count,
+            _ => here_count,
+        };
+        let mut found = found.rows;
+        found.truncate(MESSAGES);
         self.message_count = count;
         let mut choices: Vec<_> = found.into_iter().map(Choice::Read).collect();
         if count > MESSAGES {
@@ -473,6 +523,23 @@ impl Switcher {
         }
         (!choices.is_empty()).then_some(Group {
             heading: "switcher.messages",
+            choices,
+        })
+    }
+
+    /// Files that only a server found. They stand at the end, so that no row
+    /// above them moves when they come.
+    fn more_files(&self, groups: &[Group], cx: &App) -> Option<Group> {
+        let data = self.workspace.read(cx);
+        let found = data.found_files(Finder::Palette)?.files();
+        let known: Vec<_> = groups.iter().flat_map(|it| &it.choices).collect();
+        let found = found.map(|it| Choice::Go(Hit::File(it.place, it.file.id)));
+        let choices: Vec<_> = found
+            .filter(|it| !known.contains(&it))
+            .take(MESSAGES)
+            .collect();
+        (!choices.is_empty()).then_some(Group {
+            heading: "switcher.more_files",
             choices,
         })
     }
@@ -520,7 +587,12 @@ impl Switcher {
             }
             Choice::Go(Hit::Member(id)) => {
                 let member = data.member(id)?;
-                let detail = format!("{} · {}", member.role, presence_label(member.presence));
+                let known = data.presence_of(id);
+                let known = known.filter(|_| data.offers(Capability::Presence));
+                let detail = match known {
+                    Some(presence) => format!("{} · {}", member.role, presence_label(presence)),
+                    None => member.role.to_string(),
+                };
                 ((&member.name).into(), Some(detail.into()))
             }
             Choice::Go(Hit::Project(id)) => ((&data.project(id)?.name).into(), None),
@@ -538,7 +610,7 @@ impl Switcher {
                 ((&file.name).into(), Some(file_place_label(place, data)))
             }
             Choice::Read(path) => {
-                let message = data.message_at(path)?;
+                let message = data.known_message(path)?;
                 let author = Actor::of(message.author, data)?;
                 words = Some(self.query.clone());
                 let detail = format!(
@@ -644,7 +716,7 @@ impl Row {
                 .into_any_element(),
             Choice::Read(path) => div()
                 .children(
-                    data.message_at(path)
+                    data.known_message(path)
                         .and_then(|message| Actor::of(message.author, data))
                         .map(|author| author.token(TokenSize::Medium)),
                 )
@@ -673,6 +745,17 @@ impl Render for Switcher {
         });
         // The palette keeps its callbacks, so a strong handle would keep both alive.
         let this = cx.weak_entity();
+        let is_asked = !self.query.is_blank();
+        let note = match self.reach {
+            Reach::Looking if is_asked => Some("search.looking"),
+            Reach::OnlyLoaded if is_asked => Some("search.only_loaded"),
+            _ => None,
+        };
+        let no_match = if note == Some("search.looking") {
+            "search.looking"
+        } else {
+            "switcher.no_match"
+        };
         let palette = groups
             .fold(Palette::new(&self.palette), Palette::group)
             // The order says which result is best, so the kit must not filter.
@@ -683,17 +766,18 @@ impl Render for Switcher {
             .large()
             .max_h(rems(26.))
             .placeholder(text("switcher.placeholder"))
-            .empty(|_, _, cx| {
+            .empty(move |_, _, cx| {
                 div()
                     .py_10()
                     .w_full()
                     .text_center()
                     .type_row()
                     .text_color(cx.theme().muted_foreground)
-                    .child(text("switcher.no_match"))
+                    .child(text(no_match))
             })
             .on_query(cx.listener(|this, _: &str, _, cx| {
                 this.reselect = None;
+                this.ask(cx);
                 this.refresh(cx);
             }))
             .on_confirm(move |path, _, cx| {
@@ -717,6 +801,16 @@ impl Render for Switcher {
                 }
             }))
             .child(palette)
+            .children(note.map(|note| {
+                div()
+                    .id("switcher-note")
+                    .test_support()
+                    .px_4()
+                    .py_2()
+                    .type_meta()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(LiveRegion::new("switcher-reach", text(note)))
+            }))
             .when(self.reselect.is_some(), |switcher| {
                 switcher.child(Self::watch_rows(cx))
             })

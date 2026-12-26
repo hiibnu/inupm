@@ -162,6 +162,9 @@ fn a_photo_stands_as_the_camera_was_held() {
     photo.splice(2..2, note.iter().copied());
     let file = File::new("turned.jpg", &photo);
     let image = read_photo(&file.0, &renderer()).expect("a picture");
+    // A camera also writes there where and when the photo was taken.
+    let cut = Crop::new(&image).cut(&image).expect("a photo");
+    assert!(!cut.bytes.windows(4).any(|it| it == b"Exif"));
     let [first, last] = corners(&Crop::new(&image), &image);
     assert!(first.0 > 150 && first.1 < 60, "{first:?}");
     assert!(last.0 < 60 && last.1 > 150, "{last:?}");

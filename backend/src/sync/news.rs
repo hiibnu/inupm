@@ -3,40 +3,72 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use inupm_protocol::{
-    ConversationId, Delivery, MemberId, ReadMark, Record, RecordKey, Scope, ScopeContent, Seq,
-    WorkspaceId,
+    ChatLine, ConversationId, Delivery, MemberId, Message, MessageContent, MessageId, Position,
+    Record, RecordKey, Scope, ScopeContent, Seq, WorkspaceId,
 };
 use sqlx::PgConnection;
 
 use super::events::{self, Event, What};
 use crate::{
-    Result, chat, tasks,
+    Result,
+    chat::{self, Of, Threads},
+    tasks,
     workspaces::{self, Visible, visible},
 };
+
+/// What to read.
+#[derive(Default)]
+pub struct Wanted {
+    /// Records by themselves.
+    pub keys: BTreeSet<RecordKey>,
+    /// Everything in them.
+    pub scopes: BTreeSet<Scope>,
+    /// Conversations of which each reader hears how far they read.
+    pub read: BTreeSet<ConversationId>,
+    /// Messages of which each reader hears what they have to do with the thread
+    /// below.
+    pub threads: BTreeSet<MessageId>,
+    /// The same for the latest threads in these conversations.
+    pub threads_in: BTreeSet<ConversationId>,
+    pub saved: BTreeSet<MessageId>,
+}
+
+/// What a reader gets of a conversation besides what everyone gets.
+struct Timeline {
+    from: Position,
+    /// Where it begins for someone who gets no messages.
+    end: Position,
+    messages: Vec<Record>,
+}
 
 /// Records at one moment, before anyone's rights are applied.
 #[derive(Default)]
 pub struct Records {
     /// Those that were asked for by themselves.
     single: HashMap<RecordKey, Record>,
-    /// Those of whole scopes.
-    scopes: HashMap<Scope, Vec<Record>>,
-    marks: HashMap<(MemberId, ConversationId), ReadMark>,
+    /// Those of whole scopes. One can be asked for by itself as well.
+    scopes: HashMap<Scope, BTreeMap<RecordKey, Record>>,
+    timelines: HashMap<ConversationId, Timeline>,
+    /// Those of one person each.
+    personal: BTreeMap<(MemberId, RecordKey), Record>,
+    /// Those that are out of sight together with what they are about.
+    ended: BTreeSet<(MemberId, RecordKey)>,
+}
+
+fn ids<T: Copy + Into<i64>>(from: &BTreeSet<T>) -> Vec<i64> {
+    from.iter().map(|it| (*it).into()).collect()
 }
 
 impl Records {
-    /// Reads these records and everything in these scopes, with the read marks
-    /// of the readers in every conversation in `marked` and in `scopes`.
     pub async fn load(
         conn: &mut PgConnection,
         workspace: WorkspaceId,
         readers: &[MemberId],
-        keys: &BTreeSet<RecordKey>,
-        scopes: &BTreeSet<Scope>,
-        marked: &BTreeSet<ConversationId>,
+        wanted: &Wanted,
     ) -> Result<Self> {
+        let Wanted { keys, scopes, .. } = wanted;
         let [mut people, mut conversations, mut messages] = [const { Vec::new() }; 3];
-        let [mut projects, mut single_tasks] = [const { Vec::new() }; 2];
+        let [mut projects, mut single_tasks, mut pins, mut emoji] = [const { Vec::new() }; 4];
         let mut with_workspace = false;
         for key in keys {
             match *key {
@@ -46,7 +78,13 @@ impl Records {
                 RecordKey::Message { id } => messages.push(id.into()),
                 RecordKey::Project { id } => projects.push(id.into()),
                 RecordKey::Task { id } => single_tasks.push(id.into()),
-                RecordKey::ReadMark { .. } | RecordKey::Unknown => {}
+                RecordKey::Pin { message } => pins.push(message.into()),
+                RecordKey::Emoji { id } => emoji.push(id.into()),
+                // Personal ones are asked for in another way.
+                RecordKey::ReadMark { .. }
+                | RecordKey::ThreadMark { .. }
+                | RecordKey::Saved { .. }
+                | RecordKey::Unknown => {}
             }
         }
         let [mut whole_conversations, mut whole_projects] = [const { Vec::new() }; 2];
@@ -60,82 +98,227 @@ impl Records {
         }
         conversations.extend(&whole_conversations);
         projects.extend(&whole_projects);
-        let people = (!scopes.contains(&Scope::Workspace)).then_some(people);
+        let is_single = !scopes.contains(&Scope::Workspace);
+        let people = is_single.then_some(people);
+        let emoji = is_single.then_some(emoji);
 
         let mut found =
             workspaces::load(conn, workspace, with_workspace, people.as_deref()).await?;
-        let whole = &whole_conversations;
-        found.extend(chat::load(conn, workspace, &conversations, &messages, whole).await?);
+        found.extend(workspaces::load_emoji(conn, workspace, emoji.as_deref()).await?);
         let whole = &whole_projects;
         found.extend(tasks::load(conn, workspace, &projects, &single_tasks, whole).await?);
-        let mut marked: Vec<_> = marked.iter().copied().map(i64::from).collect();
-        marked.extend(whole_conversations);
-        let marks = chat::load_marks(conn, workspace, readers, &marked).await?;
+        let single = chat::load_messages(conn, workspace, &messages).await?;
+        for pins in [Of::Messages(&pins), Of::Conversations(&whole_conversations)] {
+            let pins = chat::load_pins(conn, workspace, pins).await?;
+            found.extend(pins.into_iter().map(Record::Pin));
+        }
+        let conversations = chat::load(conn, workspace, &conversations).await?;
 
-        let mut records = Self {
-            marks,
-            ..Self::default()
-        };
+        let mut records = Self::default();
+        let single = single.into_iter().map(Record::Message);
+        records.single.extend(single.map(|it| (it.key(), it)));
+        records
+            .load_timelines(conn, workspace, readers, scopes, &conversations)
+            .await?;
+        records
+            .load_personal(conn, workspace, readers, wanted, whole_conversations)
+            .await?;
+        found.extend(
+            conversations
+                .into_iter()
+                .map(|(it, _)| Record::Conversation(it)),
+        );
         for record in found {
             let scope = record.scope();
             if keys.contains(&record.key()) {
                 records.single.insert(record.key(), record.clone());
             }
             if scopes.contains(&scope) {
-                records.scopes.entry(scope).or_default().push(record);
+                let scope = records.scopes.entry(scope).or_default();
+                scope.insert(record.key(), record);
             }
         }
         Ok(records)
     }
 
+    /// The end of each whole conversation, if any reader gets messages of it.
+    async fn load_timelines(
+        &mut self,
+        conn: &mut PgConnection,
+        workspace: WorkspaceId,
+        readers: &[MemberId],
+        scopes: &BTreeSet<Scope>,
+        conversations: &[(inupm_protocol::Conversation, Position)],
+    ) -> Result<()> {
+        let whole = conversations.iter();
+        let whole = whole.filter(|(it, _)| scopes.contains(&Scope::Conversation { id: it.id }));
+        let mut read = Vec::new();
+        for (conversation, last) in whole {
+            let is_read = readers.iter().any(|it| conversation.members.contains(it));
+            if is_read && !conversation.is_archived {
+                read.push(conversation.id.into());
+            }
+            let end = Position(last.0 + 1);
+            let timeline = Timeline {
+                from: end,
+                end,
+                messages: Vec::new(),
+            };
+            self.timelines.insert(conversation.id, timeline);
+        }
+        let mut rows = chat::timelines(conn, workspace, &read).await?;
+        let all: Vec<_> = rows.values().flat_map(|it| &it.ids).copied().collect();
+        for message in chat::load_messages(conn, workspace, &all).await? {
+            let timeline = self.timelines.get_mut(&message.conversation);
+            if let Some(timeline) = timeline {
+                timeline.messages.push(Record::Message(message));
+            }
+        }
+        for (id, timeline) in &mut self.timelines {
+            if let Some(rows) = rows.remove(id) {
+                timeline.from = rows.stretch.from;
+            }
+        }
+        Ok(())
+    }
+
+    async fn load_personal(
+        &mut self,
+        conn: &mut PgConnection,
+        workspace: WorkspaceId,
+        readers: &[MemberId],
+        wanted: &Wanted,
+        whole: Vec<i64>,
+    ) -> Result<()> {
+        let mut read = ids(&wanted.read);
+        read.extend(&whole);
+        for ((member, _), it) in chat::load_read_marks(conn, workspace, readers, &read).await? {
+            self.keep(member, Record::ReadMark(it));
+        }
+        let mut within = ids(&wanted.threads_in);
+        within.extend(&whole);
+        let under = ids(&wanted.threads);
+        for threads in [Threads::Under(&under), Threads::In(&within)] {
+            let marks = chat::load_thread_marks(conn, workspace, readers, threads).await?;
+            for (member, thread, mark) in marks {
+                match mark {
+                    Some(it) => self.keep(member, Record::ThreadMark(it)),
+                    None => {
+                        self.ended
+                            .insert((member, RecordKey::ThreadMark { thread }));
+                    }
+                }
+            }
+        }
+        let saved = ids(&wanted.saved);
+        for of in [Of::Messages(&saved), Of::Conversations(&whole)] {
+            for (member, it) in chat::load_saved(conn, workspace, readers, of).await? {
+                self.keep(member, Record::Saved(it));
+            }
+        }
+        Ok(())
+    }
+
+    fn keep(&mut self, member: MemberId, record: Record) {
+        self.personal.insert((member, record.key()), record);
+    }
+
+    fn of(&self, reader: MemberId) -> impl Iterator<Item = &Record> {
+        let first = (reader, RecordKey::Workspace);
+        let theirs = self.personal.range(first..);
+        theirs
+            .take_while(move |((member, _), _)| *member == reader)
+            .map(|(_, record)| record)
+    }
+
+    /// Every scope that something in here names besides its own. Whether a
+    /// reader is told depends on whether they see it.
+    pub fn named(&self) -> BTreeSet<Scope> {
+        let timelines = self.timelines.values().flat_map(|it| &it.messages);
+        let all = self.single.values().chain(timelines);
+        let all = all.chain(self.scopes.values().flat_map(BTreeMap::values));
+        all.flat_map(named_in).collect()
+    }
+
     /// Everything in a scope that this reader sees.
     pub fn content(&self, reader: MemberId, scope: Scope, visible: &Visible) -> ScopeContent {
-        let records = self.scopes.get(&scope).into_iter().flatten();
-        let mut records: Vec<_> = records.map(|it| for_reader(it, reader, visible)).collect();
+        let shared = self.scopes.get(&scope).into_iter();
+        let shared = shared.flat_map(BTreeMap::values);
+        let mut records: Vec<_> = shared.map(|it| for_reader(it, reader, visible)).collect();
+        let mut from = None;
         if let Scope::Conversation { id } = scope
-            && let Some(mark) = self.marks.get(&(reader, id))
+            && let Some(timeline) = self.timelines.get(&id)
         {
-            records.push(Record::ReadMark(*mark));
+            let is_read = records.iter().any(|it| match it {
+                Record::Conversation(it) => !it.is_archived && it.members.contains(&reader),
+                _ => false,
+            });
+            if is_read {
+                let messages = timeline.messages.iter();
+                records.extend(messages.map(|it| for_reader(it, reader, visible)));
+            }
+            let personal = self.of(reader).filter(|it| it.scope() == scope);
+            records.extend(personal.cloned());
+            from = Some(if is_read { timeline.from } else { timeline.end });
         }
-        ScopeContent { scope, records }
+        ScopeContent {
+            scope,
+            from,
+            records,
+        }
     }
 }
 
-fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Record {
+/// The scopes that a record names besides its own.
+pub fn named_in(record: &Record) -> Vec<Scope> {
+    let project = |id| Scope::Project { id };
+    match record {
+        Record::Conversation(it) => it.project.map(project).into_iter().collect(),
+        Record::Message(it) => {
+            let project = match it.content {
+                MessageContent::Line {
+                    line: ChatLine::Project { project: it, .. },
+                } => it.map(project),
+                _ => None,
+            };
+            project.into_iter().chain(source(it)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn source(message: &Message) -> Option<Scope> {
+    let source = message.quote.as_ref()?.source?;
+    Some(Scope::Conversation {
+        id: source.conversation,
+    })
+}
+
+/// Leaves out what the reader does not see of the scopes in [`named_in`], which
+/// `visible` must know about.
+pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Record {
     let mut record = record.clone();
-    if let Record::Conversation(it) = &mut record {
-        it.project = it
-            .project
-            .filter(|id| visible.sees(reader, Scope::Project { id: *id }));
+    let hidden = |id| !visible.sees(reader, Scope::Project { id });
+    match &mut record {
+        Record::Conversation(it) => {
+            it.project.take_if(|id| hidden(*id));
+        }
+        Record::Message(it) => {
+            if let MessageContent::Line {
+                line: ChatLine::Project { project, .. },
+            } = &mut it.content
+            {
+                project.take_if(|id| hidden(*id));
+            }
+            if source(it).is_some_and(|scope| !visible.sees(reader, scope))
+                && let Some(quote) = &mut it.quote
+            {
+                quote.source = None;
+            }
+        }
+        _ => {}
     }
     record
-}
-
-/// The projects that these conversations are linked to. Whether a reader is
-/// told of one depends on whether they see it.
-pub async fn linked_projects(
-    conn: &mut PgConnection,
-    workspace: WorkspaceId,
-    scopes: &BTreeSet<Scope>,
-) -> Result<Vec<Scope>> {
-    let ids = scopes.iter().filter_map(|scope| match scope {
-        Scope::Conversation { id } => Some(i64::from(*id)),
-        _ => None,
-    });
-    let ids: Vec<_> = ids.collect();
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let projects = "
-        SELECT DISTINCT project_id FROM conversations
-        WHERE workspace_id = $1 AND id = ANY($2) AND project_id IS NOT NULL
-    ";
-    let query = sqlx::query_scalar::<_, i64>(projects).bind(i64::from(workspace));
-    let projects = query.bind(ids).fetch_all(conn).await?;
-    projects
-        .into_iter()
-        .map(|id| Ok(Scope::Project { id: id.try_into()? }))
-        .collect()
 }
 
 /// Everything after a number for a group of readers.
@@ -144,6 +327,20 @@ pub struct News {
     events: Vec<Event>,
     visible: Visible,
     records: Records,
+}
+
+fn conversation(scope: Option<Scope>) -> Option<ConversationId> {
+    match scope? {
+        Scope::Conversation { id } => Some(id),
+        _ => None,
+    }
+}
+
+/// Someone came into the conversation of their read mark, so they hear again
+/// what they had to do with its threads.
+fn has_come(event: &Event) -> Option<ConversationId> {
+    let is_new = event.before.is_none();
+    conversation(event.after).filter(|_| is_new)
 }
 
 impl News {
@@ -156,30 +353,46 @@ impl News {
         to: i64,
     ) -> Result<Self> {
         let events = events::load(conn, workspace, after).await?;
-        let named = events.iter().flat_map(|it| [it.before, it.after]);
-        let mut scopes: BTreeSet<_> = named.flatten().collect();
-        scopes.extend(linked_projects(conn, workspace, &scopes).await?);
-        let visible = visible(conn, workspace, readers, Some(&scopes)).await?;
+        let scopes = events.iter().flat_map(|it| [it.before, it.after]);
+        let scopes = scopes.flatten().collect();
+        let mut visible = visible(conn, workspace, readers, Some(&scopes)).await?;
 
-        let mut keys = BTreeSet::new();
-        let mut marked = BTreeSet::new();
-        let mut gained = BTreeSet::new();
+        let mut wanted = Wanted::default();
         for event in &events {
+            let place = conversation(event.after.or(event.before));
             match event.what {
                 What::Record(key) => {
-                    keys.insert(key);
-                }
-                What::Mark(_) => {
-                    if let Some(Scope::Conversation { id }) = event.after.or(event.before) {
-                        marked.insert(id);
+                    wanted.keys.insert(key);
+                    // What was said changes what is unread. One event for it
+                    // is enough, however many people read there.
+                    if let RecordKey::Message { id } = key {
+                        wanted.read.extend(place);
+                        wanted.threads.insert(id);
                     }
                 }
+                What::Personal(key, member) if readers.contains(&member) => match key {
+                    RecordKey::ReadMark { conversation } => {
+                        wanted.read.insert(conversation);
+                        wanted.threads_in.extend(has_come(event));
+                    }
+                    RecordKey::ThreadMark { thread } => {
+                        wanted.threads.insert(thread);
+                    }
+                    RecordKey::Saved { message } => {
+                        wanted.saved.insert(message);
+                    }
+                    _ => {}
+                },
+                What::Personal(..) => {}
                 What::Access(member) => {
-                    gained.extend(event.after.filter(|scope| visible.sees(member, *scope)));
+                    let gained = event.after.filter(|scope| visible.sees(member, *scope));
+                    wanted.scopes.extend(gained);
                 }
             }
         }
-        let records = Records::load(conn, workspace, readers, &keys, &gained, &marked).await?;
+        let records = Records::load(conn, workspace, readers, &wanted).await?;
+        let named = records.named();
+        visible.extend(self::visible(conn, workspace, readers, Some(&named)).await?);
         Ok(Self {
             to,
             events,
@@ -203,16 +416,15 @@ impl News {
                     }
                     continue;
                 }
-                What::Mark(owner) if owner == reader => match event.after.or(event.before) {
-                    Some(Scope::Conversation { id }) => RecordKey::ReadMark { conversation: id },
-                    _ => continue,
-                },
-                What::Access(_) | What::Mark(_) => continue,
+                What::Personal(key, owner) if owner == reader => key,
+                What::Access(_) | What::Personal(..) => continue,
                 What::Record(key) => key,
             };
             let scopes = [event.before, event.after].into_iter().flatten();
             let seen = scopes.filter(|scope| self.visible.sees(reader, *scope));
-            changed.entry(key).or_default().extend(seen);
+            for key in self.told_along(reader, event).into_iter().chain([key]) {
+                changed.entry(key).or_default().extend(seen.clone());
+            }
         }
 
         let mut records = Vec::new();
@@ -240,10 +452,40 @@ impl News {
         })
     }
 
+    /// The personal records of a reader that an event changed without naming
+    /// them.
+    fn told_along(&self, reader: MemberId, event: &Event) -> Vec<RecordKey> {
+        match event.what {
+            What::Record(RecordKey::Message { id }) => {
+                let place = conversation(event.after.or(event.before));
+                let read = place.map(|conversation| RecordKey::ReadMark { conversation });
+                let keys = read
+                    .into_iter()
+                    .chain([RecordKey::ThreadMark { thread: id }]);
+                let is_theirs = |key: &_| {
+                    let theirs = (reader, *key);
+                    self.records.personal.contains_key(&theirs)
+                        || self.records.ended.contains(&theirs)
+                };
+                keys.filter(is_theirs).collect()
+            }
+            What::Personal(RecordKey::ReadMark { .. }, _) => {
+                let Some(id) = has_come(event) else {
+                    return Vec::new();
+                };
+                let scope = Scope::Conversation { id };
+                let theirs = self.records.of(reader);
+                let theirs = theirs.filter(|it| it.scope() == scope);
+                let marks = theirs.filter(|it| matches!(it, Record::ThreadMark(_)));
+                marks.map(Record::key).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn find(&self, reader: MemberId, key: RecordKey) -> Option<Record> {
-        if let RecordKey::ReadMark { conversation } = key {
-            let mark = self.records.marks.get(&(reader, conversation))?;
-            return Some(Record::ReadMark(*mark));
+        if let Some(personal) = self.records.personal.get(&(reader, key)) {
+            return Some(personal.clone());
         }
         let record = self.records.single.get(&key)?;
         Some(for_reader(record, reader, &self.visible))

@@ -20,8 +20,8 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    Attachment, ConversationId, Draft, DraftPlace, FileId, FilePlace, Member, Moment, Workspace,
-    markup,
+    Attachment, ConversationId, Draft, DraftPlace, FileId, FilePlace, Member, Moment, TalkPlace,
+    Workspace, markup,
 };
 use inupm_ui::{Elevation, Preferences, TypeScale, text};
 
@@ -57,6 +57,8 @@ pub enum ComposerEvent {
     Cancelled,
     /// Change the last message instead of writing a new one.
     EditLast,
+    /// A key changed the words of a new message, and there still are some.
+    Writing(TalkPlace),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +133,9 @@ impl Composer {
             InputEvent::Change => {
                 this.question = None;
                 this.unknown = None;
-                this.keep(cx);
+                if let Some(place) = this.keep(cx) {
+                    cx.emit(ComposerEvent::Writing(place));
+                }
                 this.suggest(true, cx);
             }
             InputEvent::Blur => {
@@ -196,14 +200,20 @@ impl Composer {
         self.set_draft(known, window, cx);
     }
 
-    fn keep(&mut self, cx: &mut Context<Self>) {
+    /// Puts the words in the workspace. Tells where they are being written if
+    /// they are new and not only blank.
+    fn keep(&mut self, cx: &mut Context<Self>) -> Option<TalkPlace> {
         let draft = self.draft(cx);
-        let Some(kept) = &mut self.kept else {
-            return;
-        };
+        let kept = self.kept.as_mut()?;
         if kept.known == draft {
-            return;
+            return None;
         }
+        let talk = match kept.place {
+            DraftPlace::Chat(chat) => Some(TalkPlace::Chat(chat)),
+            DraftPlace::Thread(chat, parent) => Some(TalkPlace::Thread(chat, parent)),
+            DraftPlace::Task(_) => None,
+        };
+        let talk = talk.filter(|_| !draft.trim().is_empty());
         kept.known = draft.clone();
         let place = kept.place;
         self.workspace.update(cx, |workspace, cx| {
@@ -219,6 +229,7 @@ impl Composer {
             cx.background_executor().timer(REST).await;
             workspace.update(cx, |_, cx| cx.notify());
         }));
+        talk
     }
 
     /// Takes over a draft that was discarded or restored elsewhere.

@@ -21,6 +21,7 @@ fn answer(client: &mut Client, outcome: Outcome) {
         id: batch.id,
         epoch: client.replica.epoch.expect("known"),
         outcome,
+        replaced: Vec::new(),
         seq: client.replica.cursor,
     };
     let step = client.replica.answer(&mut client.root, &answer);

@@ -25,7 +25,8 @@ impl Access {
             | Permission::CreateChannels
             | Permission::MakeRules
             | Permission::SetUpProjects
-            | Permission::ManageTeamsAndEmoji => !matches!(self, Self::Guest),
+            | Permission::ManageTeams
+            | Permission::ManageEmoji => !matches!(self, Self::Guest),
             Permission::InvitePeople | Permission::ManageMembers | Permission::ConnectApps => {
                 matches!(self, Self::Owner | Self::Admin)
             }
@@ -40,8 +41,10 @@ pub enum Permission {
     SeeOpenPlaces,
     CreateChannels,
     SetUpProjects,
-    /// The teams that a message can call, and the emoji of the company.
-    ManageTeamsAndEmoji,
+    /// The teams that a message can call.
+    ManageTeams,
+    /// The emoji of the company.
+    ManageEmoji,
     MakeRules,
     InvitePeople,
     ConnectApps,
@@ -56,7 +59,8 @@ impl Permission {
             Self::SeeOpenPlaces => return None,
             Self::CreateChannels => Capability::Channels,
             Self::SetUpProjects => Capability::Projects,
-            Self::ManageTeamsAndEmoji => Capability::TeamsAndEmoji,
+            Self::ManageTeams => Capability::TeamsAndEmoji,
+            Self::ManageEmoji => Capability::Emoji,
             Self::MakeRules => Capability::Automation,
             Self::ConnectApps => Capability::Apps,
             Self::InvitePeople => Capability::Invitations,
@@ -64,11 +68,12 @@ impl Permission {
         })
     }
 
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::SeeOpenPlaces,
         Self::CreateChannels,
         Self::SetUpProjects,
-        Self::ManageTeamsAndEmoji,
+        Self::ManageTeams,
+        Self::ManageEmoji,
         Self::MakeRules,
         Self::InvitePeople,
         Self::ConnectApps,

@@ -3,35 +3,37 @@
 
 #![allow(dead_code, reason = "every test file uses another part")]
 
+pub mod copy;
 pub mod device;
+pub mod files;
 pub mod google;
+pub mod live;
 pub mod logs;
 pub mod mailbox;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::{ErrorKind, Write},
-    net::{SocketAddr, TcpStream},
+    net::SocketAddr,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    thread::{self, JoinHandle},
     time::Duration,
 };
 
+pub use copy::Copy;
 pub use device::Device;
 use inupm_protocol::{
-    Access, Answer, Batch, ClientFrame, Command, CommandId, Conversation, ConversationId, Dates,
-    Delivery, Epoch, GoodbyeReason, Hello, IdMint, MemberId, MessageId, NewTask, Outcome, PROTOCOL,
-    Priority, Project, ProjectId, Record, RecordKey, Refusal, RefusalReason, Resume, Scope, Seq,
-    ServerFrame, Snapshot, StageId, TaskField, TaskId, Timestamp, WorkspaceId, http,
+    Answer, Batch, ChannelField, Command, CommandId, ConversationId, Dates, Emoji, Epoch, IdMint,
+    Lane, Load, MemberId, MessageId, NewChannel, NewMessage, NewTask, Outcome, PROTOCOL, Priority,
+    ProjectId, Refusal, RefusalReason, Resume, Seq, Snapshot, StageId, TaskField, TaskId,
+    Timestamp, WorkspaceId, http, http::ErrorBody,
 };
-use inupm_server::{Accounts, dev_seed, serve};
+use inupm_server::{Accounts, Storage, dev_seed, serve};
+pub use live::Live;
 use sqlx::PgPool;
 use tokio::{
     net::TcpListener,
-    sync::{mpsc, oneshot},
+    sync::oneshot,
     time::{sleep, timeout},
 };
-use tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig};
 
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -41,18 +43,39 @@ pub fn fresh() -> u64 {
     COUNT.fetch_add(1, Ordering::Relaxed)
 }
 
-fn content_id() -> inupm_protocol::ContentId {
+pub fn content() -> inupm_protocol::ContentId {
     // Higher than everything the server made up to now, and never the same.
     let start = 1_900_000_000_000 + i64::try_from(fresh()).unwrap();
     IdMint::default().next(Timestamp::from_unix_millis(start), 0)
 }
 
 pub fn message_id() -> MessageId {
-    content_id().into()
+    content().into()
+}
+
+pub fn conversation_id() -> ConversationId {
+    content().into()
 }
 
 pub fn task_id() -> TaskId {
-    content_id().into()
+    content().into()
+}
+
+/// Small and always the same, so that a failure can be repeated.
+pub struct Dice(pub u64);
+
+impl Dice {
+    pub fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(self.0 >> 33).unwrap() % sides
+    }
+
+    pub fn pick<T: std::marker::Copy>(&mut self, from: &[T]) -> Option<T> {
+        (!from.is_empty()).then(|| from[self.roll(from.len())])
+    }
 }
 
 pub fn batch(commands: Vec<Command>) -> Batch {
@@ -84,11 +107,35 @@ pub fn accounts(changed: &[(&str, &str)]) -> Accounts {
     accounts.unwrap()
 }
 
+/// A folder for files that nobody else uses, and that is not there yet.
+pub fn new_folder() -> PathBuf {
+    let name = format!("files-{}-{}", std::process::id(), fresh());
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
+}
+
+pub fn storage(folder: &Path, changed: &[(&str, &str)]) -> Storage {
+    let storage = Storage::read(|name| {
+        let changed = changed.iter().find(|(known, _)| *known == name);
+        match (name, changed) {
+            (_, Some((_, value))) => Some((*value).to_owned()),
+            ("INUPM_FILES", None) => Some(folder.to_str().unwrap().to_owned()),
+            // How full this computer is says nothing about the server.
+            ("INUPM_FILES_KEEP_FREE_GB", None) => Some("0".to_owned()),
+            _ => None,
+        }
+    });
+    storage.unwrap()
+}
+
+type Serving = tokio::task::JoinHandle<inupm_server::Result<()>>;
+
 pub struct World {
     pub pool: PgPool,
     pub address: SocketAddr,
+    /// Where the files are.
+    pub folder: PathBuf,
     stop: Option<oneshot::Sender<()>>,
-    server: Option<tokio::task::JoinHandle<inupm_server::Result<()>>>,
+    server: Option<Serving>,
     pub rani: Person,
     pub dewi: Person,
     pub budi: Person,
@@ -102,6 +149,16 @@ impl World {
     }
 
     pub async fn with(pool: PgPool, changed: &[(&str, &str)]) -> Self {
+        let people = dev_seed(&pool).await.unwrap();
+        Self::over(pool, people, changed).await
+    }
+
+    /// On a database that has these people already.
+    pub async fn over(
+        pool: PgPool,
+        mut people: Vec<inupm_server::Seeded>,
+        changed: &[(&str, &str)],
+    ) -> Self {
         // The pool of a test is small, and some tests hold locks in it.
         let options = (*pool.connect_options()).clone();
         let pool = sqlx::postgres::PgPoolOptions::new()
@@ -109,7 +166,6 @@ impl World {
             .connect_with(options)
             .await
             .unwrap();
-        let mut people = dev_seed(&pool).await.unwrap();
         // Every test begins with the same numbers, and all share one mailbox.
         for person in &mut people {
             let new = mailbox::address(person.name);
@@ -118,13 +174,8 @@ impl World {
             query.execute(&pool).await.unwrap();
             person.email = new.to_lowercase();
         }
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel::<()>();
-        let serving = serve(listener, pool.clone(), accounts(changed), async {
-            stopped.await.ok();
-        });
-        let server = tokio::spawn(serving);
+        let folder = new_folder();
+        let (address, stop, server) = Self::begin(&pool, &folder, changed).await;
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let person = |it: inupm_server::Seeded| Person {
             http: http.clone(),
@@ -144,12 +195,54 @@ impl World {
         Self {
             pool,
             address,
+            folder,
             stop: Some(stop),
             server: Some(server),
             rani,
             dewi,
             budi,
             sari,
+        }
+    }
+
+    /// For another server on the same files.
+    pub fn storage(&self) -> Storage {
+        storage(&self.folder, &[])
+    }
+
+    async fn begin(
+        pool: &PgPool,
+        folder: &Path,
+        changed: &[(&str, &str)],
+    ) -> (SocketAddr, oneshot::Sender<()>, Serving) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let serving = serve(
+            listener,
+            pool.clone(),
+            accounts(changed),
+            storage(folder, changed),
+            async {
+                stopped.await.ok();
+            },
+        );
+        (address, stop, tokio::spawn(serving))
+    }
+
+    /// Another server on the same database. Everything in memory is gone.
+    pub async fn restart(&mut self) {
+        self.stop().await;
+        let (address, stop, server) = Self::begin(&self.pool, &self.folder, &[]).await;
+        (self.stop, self.server) = (Some(stop), Some(server));
+        self.address = address;
+        for person in [
+            &mut self.rani,
+            &mut self.dewi,
+            &mut self.budi,
+            &mut self.sari,
+        ] {
+            person.move_to(address);
         }
     }
 
@@ -220,6 +313,13 @@ impl World {
     }
 }
 
+impl Drop for World {
+    fn drop(&mut self) {
+        // A server that still runs may be writing. What stays is only a test.
+        std::fs::remove_dir_all(&self.folder).ok();
+    }
+}
+
 #[derive(Clone)]
 pub struct Person {
     http: reqwest::Client,
@@ -233,6 +333,19 @@ pub struct Person {
 impl Person {
     pub fn device(&self) -> Device {
         Device::new(self.address, Some(self.token.clone()))
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// The same person with the same session, somewhere else.
+    pub fn in_workspace(&self, workspace: WorkspaceId, id: MemberId) -> Self {
+        Self {
+            workspace,
+            id,
+            ..self.clone()
+        }
     }
 
     pub fn move_to(&mut self, address: SocketAddr) {
@@ -257,8 +370,14 @@ impl Person {
         answer(self.request(reqwest::Method::POST, &path).body(body)).await
     }
 
+    /// Waits like the application if the server asks for it.
     pub async fn send(&self, batch: &Batch) -> Answer {
-        let (status, body) = self.post(batch).await;
+        let (mut status, mut body) = self.post(batch).await;
+        while status == 429 {
+            let error: ErrorBody = serde_json::from_str(&body).unwrap();
+            sleep(Duration::from_secs(error.wait.unwrap().into())).await;
+            (status, body) = self.post(batch).await;
+        }
         assert_eq!(status, 200, "{body}");
         let answer: Answer = serde_json::from_str(&body).unwrap();
         assert_eq!(answer.id, batch.id);
@@ -282,6 +401,36 @@ impl Person {
         id
     }
 
+    pub async fn reply(&self, conversation: ConversationId, thread: MessageId) -> MessageId {
+        let id = message_id();
+        let reply = Command::SendMessage(replies(id, conversation, thread));
+        self.act(reply).await;
+        id
+    }
+
+    pub async fn make_channel(
+        &self,
+        name: &str,
+        is_private: bool,
+        members: &[MemberId],
+    ) -> ConversationId {
+        let new = new_channel(name, is_private, members);
+        let id = new.id;
+        self.act(Command::CreateChannel(new)).await;
+        id
+    }
+
+    /// Opens the conversation with these people, whoever made it.
+    pub async fn start(&self, members: &[MemberId]) -> ConversationId {
+        let id = conversation_id();
+        let members = members.to_vec();
+        let answer = self
+            .send(&batch(vec![Command::StartChat { id, members }]))
+            .await;
+        assert_eq!(answer.outcome, Outcome::Accepted);
+        answer.replaced.first().map_or(id, |it| it.to)
+    }
+
     pub async fn say_seq(&self, conversation: ConversationId) -> Seq {
         self.act(says(message_id(), conversation, "Halo")).await
     }
@@ -301,6 +450,19 @@ impl Person {
 
     pub async fn copy(&self) -> Copy {
         Copy::new(self.snapshot().await)
+    }
+
+    /// With the end of the timeline of every conversation that they see, also
+    /// of those that they are not in.
+    pub async fn full_copy(&self) -> Copy {
+        let mut copy = self.copy().await;
+        let mut live = self.follow(&copy).await;
+        let places: Vec<_> = copy.conversations().map(|it| it.id).collect();
+        for conversation in places {
+            let lane = timeline(conversation);
+            copy.load(&mut live, Load::Latest { lane }).await;
+        }
+        copy
     }
 
     pub async fn channel(&self, name: &str) -> ConversationId {
@@ -349,12 +511,78 @@ async fn answer(request: reqwest::RequestBuilder) -> (u16, String) {
     (answer.status().as_u16(), answer.text().await.unwrap())
 }
 
-pub fn says(id: MessageId, conversation: ConversationId, body: &str) -> Command {
-    Command::SendMessage {
-        id,
-        conversation,
-        body: body.to_owned(),
+pub fn replies(id: MessageId, conversation: ConversationId, thread: MessageId) -> NewMessage {
+    NewMessage {
+        thread: Some(thread),
+        ..NewMessage::text(id, conversation, "Balasan")
     }
+}
+
+pub fn passes_on(conversation: ConversationId, forwards: MessageId) -> NewMessage {
+    NewMessage {
+        forwards: Some(forwards),
+        ..NewMessage::text(message_id(), conversation, "")
+    }
+}
+
+pub fn new_channel(name: &str, is_private: bool, members: &[MemberId]) -> NewChannel {
+    NewChannel {
+        id: conversation_id(),
+        name: name.to_owned(),
+        description: String::new(),
+        is_private,
+        members: members.to_vec(),
+    }
+}
+
+pub fn sets_channel(conversation: ConversationId, to: ChannelField) -> Command {
+    Command::ChangeChannel {
+        conversation,
+        to,
+        only_if: None,
+    }
+}
+
+pub fn adds(conversation: ConversationId, member: MemberId) -> Command {
+    Command::AddToChannel {
+        conversation,
+        members: vec![member],
+    }
+}
+
+pub fn removes(conversation: ConversationId, member: MemberId) -> Command {
+    Command::RemoveFromChannel {
+        conversation,
+        member,
+    }
+}
+
+pub fn reacts(message: MessageId, text: &str, is_on: bool) -> Command {
+    Command::React {
+        message,
+        emoji: Emoji::Plain {
+            text: text.to_owned(),
+        },
+        is_on,
+    }
+}
+
+pub fn thread(conversation: ConversationId, root: MessageId) -> Lane {
+    Lane {
+        conversation,
+        thread: Some(root),
+    }
+}
+
+pub fn timeline(conversation: ConversationId) -> Lane {
+    Lane {
+        conversation,
+        thread: None,
+    }
+}
+
+pub fn says(id: MessageId, conversation: ConversationId, body: &str) -> Command {
+    Command::SendMessage(NewMessage::text(id, conversation, body))
 }
 
 pub fn new_task(project: ProjectId, title: &str, owner: MemberId) -> NewTask {
@@ -395,263 +623,3 @@ pub fn refused(reason: RefusalReason) -> Outcome {
 
 pub const UNAVAILABLE: RefusalReason = RefusalReason::Unavailable;
 pub const INVALID: RefusalReason = RefusalReason::Invalid;
-
-/// What an application holds, built only from what it was sent, by the rules of
-/// `Delivery`.
-#[derive(Clone, Debug)]
-pub struct Copy {
-    pub epoch: Epoch,
-    pub cursor: Seq,
-    pub records: BTreeMap<RecordKey, Record>,
-}
-
-impl Copy {
-    pub fn new(snapshot: Snapshot) -> Self {
-        let mut copy = Self {
-            epoch: snapshot.epoch,
-            cursor: snapshot.seq,
-            records: BTreeMap::new(),
-        };
-        for scope in snapshot.scopes {
-            for record in scope.records {
-                copy.put(record);
-            }
-        }
-        copy
-    }
-
-    fn put(&mut self, record: Record) {
-        self.records.insert(record.key(), record);
-    }
-
-    pub fn apply(&mut self, delivery: Delivery) {
-        assert_eq!(delivery.from, self.cursor, "nothing is missing");
-        assert!(delivery.to > delivery.from);
-        let mut named = BTreeSet::new();
-        for scope in delivery.lost {
-            self.records.retain(|_, it| it.scope() != scope);
-        }
-        for content in delivery.gained {
-            self.records.retain(|_, it| it.scope() != content.scope);
-            for record in content.records {
-                assert_eq!(record.scope(), content.scope);
-                assert!(named.insert(record.key()), "each record once");
-                self.put(record);
-            }
-        }
-        for key in delivery.removed {
-            assert!(named.insert(key), "each record once");
-            self.records.remove(&key);
-        }
-        for record in delivery.records {
-            assert!(named.insert(record.key()), "each record once");
-            self.put(record);
-        }
-        self.cursor = delivery.to;
-    }
-
-    pub fn conversations(&self) -> impl Iterator<Item = &Conversation> {
-        self.records.values().filter_map(|it| match it {
-            Record::Conversation(it) => Some(it),
-            _ => None,
-        })
-    }
-
-    pub fn projects(&self) -> impl Iterator<Item = &Project> {
-        self.records.values().filter_map(|it| match it {
-            Record::Project(it) => Some(it),
-            _ => None,
-        })
-    }
-
-    pub fn tasks(&self) -> Vec<&inupm_protocol::Task> {
-        let tasks = self.records.values().filter_map(|it| match it {
-            Record::Task(it) => Some(it),
-            _ => None,
-        });
-        let mut tasks: Vec<_> = tasks.collect();
-        tasks.sort_by_key(|it| it.rank);
-        tasks
-    }
-
-    pub fn task(&self, id: TaskId) -> Option<&inupm_protocol::Task> {
-        match self.records.get(&RecordKey::Task { id })? {
-            Record::Task(it) => Some(it),
-            _ => None,
-        }
-    }
-
-    pub fn messages(&self) -> Vec<&inupm_protocol::Message> {
-        let messages = self.records.values().filter_map(|it| match it {
-            Record::Message(it) => Some(it),
-            _ => None,
-        });
-        let mut messages: Vec<_> = messages.collect();
-        messages.sort_by_key(|it| (it.conversation, it.position));
-        messages
-    }
-
-    pub fn has(&self, scope: Scope) -> bool {
-        self.records.values().any(|it| it.scope() == scope)
-    }
-
-    pub fn access(&self, id: MemberId) -> Option<Access> {
-        match self.records.get(&RecordKey::Member { id })? {
-            Record::Member(it) => Some(it.access),
-            _ => None,
-        }
-    }
-
-    /// Follows the connection until everything up to `seq` arrived.
-    pub async fn follow_to(&mut self, live: &mut Live, seq: Seq) {
-        while self.cursor < seq {
-            let delivery = live.delivery().await;
-            self.apply(delivery);
-        }
-    }
-
-    /// Compares with what the server would send to someone who starts anew.
-    pub async fn must_match(&self, person: &Person) {
-        let truth = person.copy().await;
-        assert_eq!(self.cursor, truth.cursor);
-        assert_eq!(self.records, truth.records);
-    }
-}
-
-/// An open connection. It reads in a thread, because the client of the desktop
-/// application blocks as well.
-pub struct Live {
-    pub frames: mpsc::Receiver<String>,
-    stream: Option<TcpStream>,
-    thread: Option<JoinHandle<()>>,
-    /// Everything that ever arrived, as it was written.
-    pub heard: String,
-}
-
-impl Live {
-    pub async fn open(person: &Person, epoch: Epoch, cursor: Seq) -> Self {
-        let start = ClientFrame::Start {
-            protocol: PROTOCOL,
-            epoch,
-            cursor,
-        };
-        Self::open_with(person, serde_json::to_string(&start).unwrap()).await
-    }
-
-    pub async fn open_with(person: &Person, start: String) -> Self {
-        let (go, wait) = std::sync::mpsc::channel();
-        go.send(()).unwrap();
-        Self::open_after(person, start, wait).await
-    }
-
-    /// Is connected at once, but says its first word only when told to.
-    pub async fn open_after(
-        person: &Person,
-        start: String,
-        wait: std::sync::mpsc::Receiver<()>,
-    ) -> Self {
-        let url = format!("ws://{}{}", person.address, http::live(person.workspace));
-        let mut request = url.into_client_request().unwrap();
-        let headers = request.headers_mut();
-        let bearer = format!("Bearer {}", person.token);
-        headers.insert("authorization", bearer.parse().unwrap());
-        headers.insert(http::PROTOCOL_HEADER, PROTOCOL.into());
-        let address = person.address;
-        let (opened, is_open) = oneshot::channel();
-        let (sender, frames) = mpsc::channel(4);
-        // What the contract asks of an application.
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(64 << 20))
-            .max_frame_size(Some(64 << 20));
-        let thread = thread::spawn(move || {
-            let stream = TcpStream::connect(address).unwrap();
-            stream.set_read_timeout(Some(PATIENCE * 3)).unwrap();
-            let kept = stream.try_clone().unwrap();
-            let (mut socket, _) =
-                tungstenite::client::client_with_config(request, stream, Some(config)).unwrap();
-            opened.send(kept).unwrap();
-            if wait.recv().is_err() {
-                return;
-            }
-            socket.send(Message::text(start)).unwrap();
-            loop {
-                match socket.read() {
-                    Ok(Message::Text(text)) => {
-                        if sender.blocking_send(text.to_string()).is_err() {
-                            return;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(tungstenite::Error::Io(error))
-                        if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                    {
-                        return;
-                    }
-                    Err(_) => return,
-                }
-            }
-        });
-        let stream = timeout(PATIENCE, is_open).await.unwrap().unwrap();
-        Self {
-            frames,
-            stream: Some(stream),
-            thread: Some(thread),
-            heard: String::new(),
-        }
-    }
-
-    /// Bytes that no real application would send.
-    pub fn write(&mut self, bytes: &[u8]) {
-        self.stream.as_mut().unwrap().write_all(bytes).unwrap();
-    }
-
-    /// `None` once the server closed.
-    pub async fn frame(&mut self) -> Option<ServerFrame> {
-        let frame = timeout(PATIENCE, self.frames.recv()).await;
-        let frame = frame.expect("a frame in time")?;
-        self.heard.push_str(&frame);
-        Some(serde_json::from_str(&frame).unwrap())
-    }
-
-    pub async fn hello(&mut self) -> Hello {
-        match self.frame().await {
-            Some(ServerFrame::Hello(hello)) => hello,
-            other => panic!("not a hello: {other:?}"),
-        }
-    }
-
-    pub async fn delivery(&mut self) -> Delivery {
-        match self.frame().await {
-            Some(ServerFrame::Delivery(delivery)) => delivery,
-            other => panic!("not a delivery: {other:?}"),
-        }
-    }
-
-    pub async fn goodbye(&mut self) -> GoodbyeReason {
-        match self.frame().await {
-            Some(ServerFrame::Goodbye { reason }) => reason,
-            other => panic!("not a goodbye: {other:?}"),
-        }
-    }
-
-    pub async fn is_closed(&mut self) -> bool {
-        self.frame().await.is_none()
-    }
-}
-
-/// Cuts the cable: the server is not told.
-impl Drop for Live {
-    fn drop(&mut self) {
-        self.frames.close();
-        if let Some(stream) = self.stream.take() {
-            // The server may have closed it already.
-            stream.shutdown(std::net::Shutdown::Both).ok();
-        }
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-            && !thread::panicking()
-        {
-            panic!("the reader broke");
-        }
-    }
-}

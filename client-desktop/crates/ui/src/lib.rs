@@ -21,6 +21,7 @@ mod found;
 mod goal;
 mod google;
 mod i18n;
+mod moving;
 mod person;
 mod photo;
 mod preferences;
@@ -31,9 +32,11 @@ mod side_tabs;
 mod sight;
 mod status;
 mod switch;
+mod system;
 mod talk;
 mod theme;
 mod tile;
+mod to_come;
 mod tokens;
 mod tools;
 mod typography;
@@ -59,7 +62,8 @@ pub use dialog::RoomyDialog;
 pub use doc::{DOC_ROW, doc_changed_label, doc_home_label, doc_label, doc_row, doc_title};
 pub use elevation::Elevation;
 pub use emoji::{
-    EmojiGlyph, PictureGlyph, can_draw, emoji_label, emoji_picture, emoji_text, paint_picture,
+    EmojiGlyph, PictureGlyph, can_draw, emoji_for_others, emoji_label, emoji_picture, emoji_text,
+    paint_picture,
 };
 pub use exact_list::{ExactList, exact_list, recount_list, start_list_at};
 pub use field::{StartRing, focus_ring, notice, soft_input, undo_button};
@@ -92,9 +96,11 @@ pub use side_tabs::{side_tab, side_tabs};
 pub use sight::{Marks, Returns, Sight, id_of_words, list_sight, return_list};
 pub use status::{StatusGlyph, stage_label, stage_tint, status_tint, task_status_label};
 pub use switch::switch_option;
+pub use system::{ask_for_new_path, ask_for_paths, copied_words, copy_words};
 pub use talk::Talk;
 pub use theme::{follow_system, init};
 pub use tile::IconTile;
+pub use to_come::{to_come, to_come_line};
 pub use tokens::{AppTokens, Tint, app_tokens};
 pub use tools::Tools;
 pub use typography::TypeScale;

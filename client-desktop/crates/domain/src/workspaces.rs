@@ -11,6 +11,7 @@ use crate::{
     chat_changes::ChatLog,
     colleagues::Company,
     delivery::Connection,
+    finds::Finds,
     ledger::Ledger,
     projects::{self, prefix_of},
     quiet::Quiet,
@@ -19,6 +20,8 @@ use crate::{
     shelves::Arrangement,
     sync::Wishes,
     tags::TagLog,
+    uploads::Uploads,
+    windows::Windows,
     workspace::WIB,
 };
 
@@ -193,6 +196,9 @@ impl Workspace {
             utc_offset: WIB,
             link: None,
             wishes: Wishes::default(),
+            windows: Windows::default(),
+            uploads: Uploads::default(),
+            finds: Finds::default(),
             account: Account {
                 email: "".into(),
                 is_signed_in: true,
@@ -257,7 +263,9 @@ impl Workspace {
             next.connection = self.connection;
         }
         next.parked = std::mem::take(&mut self.parked);
-        let old = std::mem::replace(self, next);
+        let mut old = std::mem::replace(self, next);
+        // Whoever asked goes with the screen.
+        old.finds.clear();
         self.parked.push(old);
         self.follow_clock();
         // Nothing goes out of a workspace that is not open.

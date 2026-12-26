@@ -174,7 +174,11 @@ impl Workspace {
     /// conversation would be out of reach for everyone.
     pub fn can_leave(&self, chat: &Conversation) -> bool {
         let is_shared = !matches!(chat.kind, ConversationKind::Direct(_));
-        let is_last = chat.is_private && chat.members.len() == 1;
+        let is_last = match chat.kind {
+            // Its server lets nobody be alone in one.
+            ConversationKind::Group if self.is_on_server() => chat.members.len() <= 2,
+            _ => chat.is_private && chat.members.len() == 1,
+        };
         is_shared && !chat.is_archived && self.is_in(chat) && !is_last
     }
 

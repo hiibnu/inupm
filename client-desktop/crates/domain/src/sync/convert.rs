@@ -1,13 +1,18 @@
 //! The same things in the words of the server and of this application.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use inupm_protocol as wire;
 
 use crate::{
-    Access, ChatLine, ConversationId, Dates, Due, InviteId, MemberId, MessageId, Moment, Posting,
-    Priority, ProjectId, Stage, StageId, TaskId, TaskStatus, WorkspaceId,
+    Access, Attachment, ChatLine, Contact, ConversationId, ConversationKind, Dates, Due, Emoji,
+    EmojiId, FileId, FileSource, Hair, InviteId, Look, MemberId, Message, MessageId, MessagePath,
+    Moment, Posting, Presence, Priority, ProjectId, Quote, ReactionKind, Stage, StageId, Status,
+    TaskId, TaskStatus, WorkspaceId, Zone, forward::NOWHERE,
 };
+
+/// Where the files are that did not arrive yet.
+pub(crate) type Sources = HashMap<wire::FileId, FileSource>;
 
 macro_rules! from_wire {
     ($($name:ident),* $(,)?) => {$(
@@ -21,6 +26,8 @@ macro_rules! from_wire {
 
 from_wire!(
     ConversationId,
+    EmojiId,
+    FileId,
     InviteId,
     MemberId,
     MessageId,
@@ -43,9 +50,12 @@ macro_rules! on_wire {
 
 on_wire!(
     ConversationId,
+    EmojiId,
+    FileId,
     InviteId,
     MemberId,
     MessageId,
+    ProjectId,
     StageId,
     TaskId
 );
@@ -80,6 +90,228 @@ pub(super) fn posting(of: wire::Posting) -> Posting {
     match of {
         wire::Posting::Everyone => Posting::Everyone,
         wire::Posting::Managers | wire::Posting::Unknown => Posting::Managers,
+    }
+}
+
+pub(super) fn wire_posting(of: Posting) -> wire::Posting {
+    match of {
+        Posting::Everyone => wire::Posting::Everyone,
+        Posting::Managers => wire::Posting::Managers,
+    }
+}
+
+/// A direct conversation is with whoever in it is not this member.
+pub(super) fn kind(about: &wire::Conversation, me: MemberId) -> ConversationKind {
+    match about.kind {
+        wire::ConversationKind::Channel | wire::ConversationKind::Unknown => {
+            ConversationKind::Channel
+        }
+        wire::ConversationKind::Group => ConversationKind::Group,
+        wire::ConversationKind::Direct => {
+            let mut others = about.members.iter().filter(|it| it.get() != me.0);
+            ConversationKind::Direct(others.next().map_or(me, |it| (*it).into()))
+        }
+    }
+}
+
+/// Nothing for one that this version cannot draw.
+pub(super) fn reaction(of: &wire::Emoji) -> Option<ReactionKind> {
+    Some(match of {
+        wire::Emoji::Drawn { name } => match name {
+            wire::Drawn::Agree => ReactionKind::Agree,
+            wire::Drawn::Love => ReactionKind::Love,
+            wire::Drawn::Done => ReactionKind::Done,
+            wire::Drawn::Seen => ReactionKind::Seen,
+            wire::Drawn::Celebrate => ReactionKind::Celebrate,
+            wire::Drawn::Funny => ReactionKind::Funny,
+            wire::Drawn::Unknown => return None,
+        },
+        wire::Emoji::Plain { text } => ReactionKind::Emoji(Emoji::Plain(text.as_str().into())),
+        wire::Emoji::Custom { id } => ReactionKind::Emoji(Emoji::Custom((*id).into())),
+        wire::Emoji::Unknown => return None,
+    })
+}
+
+pub(super) fn wire_reaction(of: &ReactionKind) -> Option<wire::Emoji> {
+    let name = match of {
+        ReactionKind::Agree => wire::Drawn::Agree,
+        ReactionKind::Love => wire::Drawn::Love,
+        ReactionKind::Done => wire::Drawn::Done,
+        ReactionKind::Seen => wire::Drawn::Seen,
+        ReactionKind::Celebrate => wire::Drawn::Celebrate,
+        ReactionKind::Funny => wire::Drawn::Funny,
+        ReactionKind::Emoji(Emoji::Plain(text)) => {
+            return Some(wire::Emoji::Plain {
+                text: text.to_string(),
+            });
+        }
+        ReactionKind::Emoji(Emoji::Custom(id)) => {
+            return Some(wire::Emoji::Custom { id: id.on_wire()? });
+        }
+    };
+    Some(wire::Emoji::Drawn { name })
+}
+
+pub(super) fn wire_file(of: &Attachment, id: wire::FileId) -> wire::File {
+    let picture = match of.source {
+        FileSource::Server { picture } => picture,
+        FileSource::Path(_) | FileSource::Bytes(_) => None,
+    };
+    wire::File {
+        id,
+        name: of.name.to_string(),
+        size: of.size,
+        picture: picture.map(|(width, height)| wire::files::PictureSize { width, height }),
+    }
+}
+
+/// `sources` has those that are still on this computer.
+pub(crate) fn files(of: &[wire::files::File], sources: &Sources) -> Vec<Attachment> {
+    let files = of.iter().map(|file| Attachment {
+        id: file.id.into(),
+        name: file.name.as_str().into(),
+        size: file.size,
+        source: sources
+            .get(&file.id)
+            .cloned()
+            .unwrap_or(FileSource::Server {
+                picture: file.picture.map(|it| (it.width, it.height)),
+            }),
+    });
+    files.collect()
+}
+
+pub(super) fn quote(of: &wire::Quote, sources: &Sources, utc_offset: i64) -> Quote {
+    let source = of.source.map(|it| MessagePath {
+        chat: it.conversation.into(),
+        parent: it.thread.map(Into::into),
+        id: it.message.into(),
+    });
+    Quote {
+        author: of.author.into(),
+        at: Moment::of(of.at, utc_offset),
+        body: of.body.as_str().into(),
+        files: files(&of.files, sources),
+        source: source.unwrap_or(NOWHERE),
+        is_unseen: source.is_none(),
+        through: None,
+    }
+}
+
+/// A message by itself, as a search finds it.
+pub(crate) fn found(of: &wire::Message, utc_offset: i64) -> Message {
+    let body = match &of.content {
+        wire::MessageContent::Text { body, .. } => body.as_str(),
+        _ => "",
+    };
+    let at = Moment::of(of.at, utc_offset);
+    let mut message = Message::new(of.id.into(), of.author.into(), at, body);
+    let sources = Sources::new();
+    message.files = files(&of.files, &sources);
+    let quote = of.quote.as_ref();
+    message.quote = quote.map(|it| Arc::new(self::quote(it, &sources, utc_offset)));
+    message
+}
+
+// People
+
+pub(super) fn presence(of: wire::Availability) -> Presence {
+    match of {
+        wire::Availability::Open => Presence::Open,
+        wire::Availability::Focusing => Presence::Focusing,
+        wire::Availability::InConversation => Presence::InConversation,
+        wire::Availability::Away => Presence::Away,
+    }
+}
+
+/// Nobody chooses to be offline.
+pub(crate) fn availability(of: Presence) -> Option<wire::Availability> {
+    Some(match of {
+        Presence::Open => wire::Availability::Open,
+        Presence::Focusing => wire::Availability::Focusing,
+        Presence::InConversation => wire::Availability::InConversation,
+        Presence::Away => wire::Availability::Away,
+        Presence::Offline => return None,
+    })
+}
+
+pub(super) fn status_line(of: &wire::Status, utc_offset: i64) -> Status {
+    Status {
+        text: of.text.as_str().into(),
+        until: of.until.map(|until| Moment::of(until, utc_offset)),
+    }
+}
+
+pub(super) fn contact(of: Option<&wire::Contact>) -> Contact {
+    of.map_or_default(|of| Contact {
+        team: of.team.as_str().into(),
+        phone: of.phone.as_str().into(),
+        email: of.email.as_str().into(),
+        zone: match of.zone {
+            wire::Zone::Western => Zone::Western,
+            wire::Zone::Central => Zone::Central,
+            wire::Zone::Eastern => Zone::Eastern,
+        },
+    })
+}
+
+pub(crate) fn wire_contact(of: &Contact) -> wire::Contact {
+    wire::Contact {
+        team: of.team.to_string(),
+        phone: of.phone.to_string(),
+        email: of.email.to_string(),
+        zone: match of.zone {
+            Zone::Western => wire::Zone::Western,
+            Zone::Central => wire::Zone::Central,
+            Zone::Eastern => wire::Zone::Eastern,
+        },
+    }
+}
+
+/// Without one that this version can draw it comes from the ID.
+pub(super) fn look(of: Option<&wire::Look>, id: MemberId) -> Look {
+    let Some(of) = of.filter(|it| it.is_known()) else {
+        let pick = |from: u64, count: u64| u8::try_from(id.0 / from % count).unwrap_or(0);
+        return Look {
+            skin: pick(1, 4),
+            hair: Hair::ALL[usize::from(pick(1, Hair::ALL.len() as u64))],
+            hair_color: pick(3, 4),
+            outfit: pick(2, 6),
+            glasses: id.0.is_multiple_of(5),
+        };
+    };
+    Look {
+        skin: of.skin,
+        hair: match of.hair {
+            wire::Hair::Short | wire::Hair::Unknown => Hair::Short,
+            wire::Hair::Swept => Hair::Swept,
+            wire::Hair::Curly => Hair::Curly,
+            wire::Hair::Bob => Hair::Bob,
+            wire::Hair::Long => Hair::Long,
+            wire::Hair::Bun => Hair::Bun,
+            wire::Hair::Headscarf => Hair::Headscarf,
+        },
+        hair_color: of.hair_color,
+        outfit: of.outfit,
+        glasses: of.glasses,
+    }
+}
+
+pub(crate) fn wire_look(of: Look) -> wire::Look {
+    wire::Look {
+        skin: of.skin,
+        hair: match of.hair {
+            Hair::Short => wire::Hair::Short,
+            Hair::Swept => wire::Hair::Swept,
+            Hair::Curly => wire::Hair::Curly,
+            Hair::Bob => wire::Hair::Bob,
+            Hair::Long => wire::Hair::Long,
+            Hair::Bun => wire::Hair::Bun,
+            Hair::Headscarf => wire::Hair::Headscarf,
+        },
+        hair_color: of.hair_color,
+        outfit: of.outfit,
+        glasses: of.glasses,
     }
 }
 
@@ -165,6 +397,19 @@ pub(super) fn line(of: &wire::ChatLine) -> Option<ChatLine> {
         wire::ChatLine::Manager { member, is_manager } => {
             ChatLine::Manager((*member).into(), *is_manager)
         }
+        wire::ChatLine::Renamed { from, to } => ChatLine::Renamed {
+            from: from.as_str().into(),
+            to: to.as_str().into(),
+        },
+        wire::ChatLine::Privacy { is_private } => ChatLine::Closed(*is_private),
+        wire::ChatLine::Posting { posting } => ChatLine::Posting(self::posting(*posting)),
+        wire::ChatLine::Archived { is_archived } => ChatLine::Archived(*is_archived),
+        wire::ChatLine::Described => ChatLine::PurposeChanged,
+        wire::ChatLine::Project { is_linked, project } => match project {
+            _ if !is_linked => ChatLine::Project(None),
+            Some(project) => ChatLine::Project(Some((*project).into())),
+            None => ChatLine::ProjectUnseen,
+        },
         wire::ChatLine::Unknown => return None,
     })
 }

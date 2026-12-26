@@ -679,6 +679,8 @@ Pictures: 24 photos of 12 megapixels in one conversation took 258 MB in a test w
 
 With photos of people (26 December 2026, release build, three runs in turns with the version before, with other programs running, p95 of the work per frame): with a photo for everyone, scrolling messages took 4.1 to 4.3 ms, tasks as a list 3.7 to 3.8 ms, and walking 3.3 to 3.5 ms. The version before took 4.2 to 4.3 ms, 3.7 ms, and 3.5 to 3.7 ms. A decoded photo takes 36 KB for messages and lists, and 256 KB for larger places. `INUPM_PERF_PHOTO` with the path of a picture gives everyone one.
 
+With the whole chat on the server (27 December 2026, debug builds of this version and the one before, one run each on a laptop with other programs running, a channel with 10,000 messages open): from Enter to the line in the other application 60 ms instead of 114 ms in the middle and 77 ms instead of 129 ms at most, 16 ms of processor time for each delivery instead of 22 ms, and 157 MB resident after scrolling through all 10,000 instead of 142 MB. In the domain alone, in a release build: 1.6 ms for a delivery instead of 2.7 ms, and 1.6 ms to find what changed instead of 1.2 ms.
+
 Work excludes GPU time. At 120 Hz the time between frames cannot go below 8.3 ms, so its p95 sits just above the target even when no work is late. GPUI limits a window in the background to 30 frames per second; the `perf` build lifts that limit so that results do not depend on focus.
 
 ## 9. Accessibility

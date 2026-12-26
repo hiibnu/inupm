@@ -1,19 +1,29 @@
 //! Emoji that people choose. The known ones are letters of the system font,
 //! those that the company added are pictures.
 
+mod png;
+
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{
     App, Bounds, Corners, Global, Image, ImageFormat, IntoElement, ParentElement, Pixels,
     RenderImage, RenderOnce, SharedString, Styled, Window, canvas, div, px, rems, size,
 };
-use inupm_domain::{Emoji, EmojiId, Picture, PictureFormat, Workspace, known_emoji_named};
+use inupm_domain::{
+    Emoji, EmojiId, EmojiProblem, Picture, PictureFormat, Workspace, known_emoji_named,
+};
 
-use crate::Locale;
+use crate::{Locale, files::small_pixels, moving::that_fits};
 
 /// Pictures by emoji, decoded the first time each is shown.
 #[derive(Default)]
-struct Pictures(HashMap<EmojiId, Option<Arc<RenderImage>>>);
+struct Pictures(HashMap<EmojiId, Known>);
+
+struct Known {
+    /// One from a server can come later, and is another one then.
+    of: Arc<[u8]>,
+    image: Option<Arc<RenderImage>>,
+}
 
 impl Global for Pictures {}
 
@@ -25,10 +35,36 @@ fn decode(picture: &Picture, cx: &App) -> Option<Arc<RenderImage>> {
         PictureFormat::Webp => ImageFormat::Webp,
         PictureFormat::Svg => ImageFormat::Svg,
     };
-    Image::from_bytes(format, picture.bytes.to_vec())
+    let bytes = that_fits(format, picture.bytes.to_vec(), MOST_MOVING)?;
+    Image::from_bytes(format, bytes)
         .to_image_data(cx.svg_renderer())
         .inspect_err(|error| eprintln!("a picture could not be read: {error}"))
         .ok()
+}
+
+/// All frames of one emoji. Beyond that it stands still.
+const MOST_MOVING: u64 = 32 * 1024 * 1024;
+/// Pixels along an emoji that goes to a server.
+const LONGEST: usize = 128;
+/// A server refuses a picture that is longer than this.
+const MOVING_SIDE: i32 = 1024;
+
+/// The same picture for others: small, and without anything else that was in
+/// the file, such as a place. Only a GIF that moves stays as it is.
+pub fn emoji_for_others(picture: &Picture, cx: &App) -> Result<Picture, EmojiProblem> {
+    let image = decode(picture, cx).ok_or(EmojiProblem::NoPicture)?;
+    if image.frame_count() > 1 && picture.format == PictureFormat::Gif {
+        let shape = image.size(0);
+        let side = shape.width.0.max(shape.height.0);
+        return if side <= MOVING_SIDE {
+            Ok(picture.clone())
+        } else {
+            Err(EmojiProblem::TooLarge)
+        };
+    }
+    let (width, pixels) = small_pixels(&image, LONGEST).ok_or(EmojiProblem::NoPicture)?;
+    let width = u32::try_from(width).map_err(|_| EmojiProblem::TooLarge)?;
+    Picture::read(png::png(width, &pixels))
 }
 
 /// Whether a file holds what its first bytes promise.
@@ -38,13 +74,21 @@ pub fn can_draw(picture: &Picture, cx: &App) -> bool {
 
 /// The decoded picture of a custom emoji.
 pub fn emoji_picture(id: EmojiId, picture: &Picture, cx: &mut App) -> Option<Arc<RenderImage>> {
-    if let Some(known) = cx.default_global::<Pictures>().0.get(&id) {
-        return known.clone();
+    if picture.is_blank() {
+        return None;
     }
-    let drawing = decode(picture, cx);
-    let pictures = &mut cx.default_global::<Pictures>().0;
-    pictures.insert(id, drawing.clone());
-    drawing
+    if let Some(known) = cx.default_global::<Pictures>().0.get(&id)
+        && Arc::ptr_eq(&known.of, &picture.bytes)
+    {
+        return known.image.clone();
+    }
+    let image = decode(picture, cx);
+    let known = Known {
+        of: picture.bytes.clone(),
+        image: image.clone(),
+    };
+    cx.default_global::<Pictures>().0.insert(id, known);
+    image
 }
 
 /// Paints a picture as large as fits, without changing its shape. Only the

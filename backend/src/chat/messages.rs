@@ -1,34 +1,103 @@
-use inupm_protocol::{ConversationId, MessageId, RecordKey, Scope, limits};
+use inupm_protocol::{ConversationId, MessageId, NewMessage, RecordKey, Scope, limits};
 use sqlx::FromRow;
 use time::{Duration, OffsetDateTime};
 
-use super::{Content, Room, append};
-use crate::workspaces::{Change, Step, Stop};
+use super::{Head, New, Room, append, is_free, is_text, keep, threads};
+use crate::{
+    files,
+    workspaces::{Change, Step, Stop},
+};
 
 /// How long something deleted can come back.
-const RESTORE_DAYS: Duration = Duration::days(30);
+pub(super) const RESTORE_DAYS: Duration = Duration::days(30);
 
+/// `conversation` is what the one in the message means.
 pub async fn send(
     change: &mut Change<'_>,
-    id: MessageId,
+    message: &NewMessage,
     conversation: ConversationId,
-    body: &str,
 ) -> Step {
-    let body = readable(body)?;
-    if !Room::find(change, conversation).await?.may_post() {
+    let &NewMessage {
+        id,
+        thread,
+        echo,
+        forwards,
+        ..
+    } = message;
+    let body = limits::clean_text(&message.body);
+    let is_body =
+        is_text(body) || body.is_empty() && (forwards.is_some() || !message.files.is_empty());
+    if !is_body
+        || !files::is_list(&message.files)
+        || echo.is_some() && thread.is_none()
+        || echo == Some(id)
+    {
+        return Err(Stop::INVALID);
+    }
+
+    let place = Room::find(change, conversation).await?;
+    let is_in_timeline = thread.is_none() || echo.is_some();
+    if !place.may_write() || is_in_timeline && !place.may_post() {
         return Err(Stop::UNAVAILABLE);
     }
-    let position = append(change, change.me, conversation, id, Content::Text(body)).await?;
-    position.map(|_| ()).ok_or(Stop::UNAVAILABLE)
+    for id in [Some(id), echo].into_iter().flatten() {
+        if !is_free(change, id).await? {
+            return Err(Stop::UNAVAILABLE);
+        }
+    }
+    let root = match thread {
+        Some(thread) => {
+            let root = Head::find(change, thread).await?;
+            if !root.is_root() || root.conversation()? != conversation {
+                return Err(Stop::UNAVAILABLE);
+            }
+            Some((thread, root))
+        }
+        None => None,
+    };
+    let (quote, passed_on) = match forwards {
+        Some(forwards) => {
+            let (quote, files) = Quoted::find(change, forwards).await?;
+            (Some(quote), files)
+        }
+        None => (None, Vec::new()),
+    };
+    let files = files::check(change, &message.files, passed_on).await?;
+
+    let new = New {
+        id,
+        conversation,
+        author: change.me,
+        body: Some(body),
+        line: None,
+        thread,
+        echo,
+        quote: quote.as_ref(),
+        file_names: &files.names,
+    };
+    let position = append(change, new).await?;
+    files::attach(change, id, &files).await?;
+    if let Some((thread, root)) = root {
+        change.changed(RecordKey::Message { id: thread }, root.scope()?);
+        threads::note_reply(change, thread, &root, position, body).await?;
+    }
+    Ok(())
 }
 
 pub async fn edit(change: &mut Change<'_>, id: MessageId, body: &str) -> Step {
-    let body = readable(body)?;
-    let mine = Mine::find(change, id).await?;
+    let body = limits::clean_text(body);
+    if !is_text(body) && !body.is_empty() {
+        return Err(Stop::INVALID);
+    }
+    let mine = find_mine(change, id).await?;
     if mine.deleted_at.is_some() {
         return Err(Stop::UNAVAILABLE);
     }
-    if mine.body == body {
+    // Only its author gets this far, who knows what is in it.
+    if body.is_empty() && !mine.has_more {
+        return Err(Stop::INVALID);
+    }
+    if mine.body.as_deref() == Some(body) {
         return Ok(());
     }
     let update = "
@@ -38,69 +107,40 @@ pub async fn edit(change: &mut Change<'_>, id: MessageId, body: &str) -> Step {
     let query = query.bind(i64::from(id)).bind(body);
     query.execute(&mut *change.conn).await?;
     change.changed(RecordKey::Message { id }, mine.scope()?);
+    threads::note_edit(change, id, &mine, body).await?;
     Ok(())
 }
 
 pub async fn delete(change: &mut Change<'_>, id: MessageId) -> Step {
-    let mine = Mine::find(change, id).await?;
+    let mine = find_mine(change, id).await?;
     if mine.deleted_at.is_none() {
         set_deleted(change, id, Some(change.now)).await?;
-        change.removed(RecordKey::Message { id }, mine.scope()?);
+        note_life(change, id, &mine, false).await?;
     }
     Ok(())
 }
 
 pub async fn restore(change: &mut Change<'_>, id: MessageId) -> Step {
-    let mine = Mine::find(change, id).await?;
+    let mine = find_mine(change, id).await?;
     let Some(deleted_at) = mine.deleted_at else {
         return Ok(());
     };
-    if change.now - deleted_at > RESTORE_DAYS {
+    if change.now - deleted_at > RESTORE_DAYS || mine.emptied_at.is_some() {
         return Err(Stop::UNAVAILABLE);
     }
     set_deleted(change, id, None).await?;
-    change.created(RecordKey::Message { id }, mine.scope()?);
-    Ok(())
-}
-
-fn readable(body: &str) -> Step<&str> {
-    let body = limits::clean_text(body);
-    if body.is_empty() || !limits::fits(body, limits::MESSAGE) {
-        return Err(Stop::INVALID);
-    }
-    Ok(body)
+    note_life(change, id, &mine, true).await
 }
 
 /// A text that whoever changes something wrote, in a place where they may still
 /// write.
-#[derive(FromRow)]
-struct Mine {
-    conversation_id: i64,
-    body: String,
-    deleted_at: Option<OffsetDateTime>,
-}
-
-impl Mine {
-    async fn find(change: &mut Change<'_>, id: MessageId) -> Step<Self> {
-        let message = "
-            SELECT conversation_id, body, deleted_at FROM messages
-            WHERE workspace_id = $1 AND id = $2 AND author_id = $3 AND body IS NOT NULL
-        ";
-        let query = sqlx::query_as::<_, Self>(message).bind(i64::from(change.workspace));
-        let query = query.bind(i64::from(id)).bind(i64::from(change.me));
-        let mine = query.fetch_optional(&mut *change.conn).await?;
-        let mine = mine.ok_or(Stop::UNAVAILABLE)?;
-        let conversation = mine.conversation_id.try_into()?;
-        if !Room::find(change, conversation).await?.may_write() {
-            return Err(Stop::UNAVAILABLE);
-        }
-        Ok(mine)
+pub(super) async fn find_mine(change: &mut Change<'_>, id: MessageId) -> Step<Head> {
+    let head = Head::find(change, id).await?;
+    let is_mine = head.body.is_some() && head.author_id == i64::from(change.me);
+    if !is_mine || !Room::find(change, head.conversation()?).await?.may_write() {
+        return Err(Stop::UNAVAILABLE);
     }
-
-    fn scope(&self) -> Step<Scope> {
-        let id = self.conversation_id.try_into()?;
-        Ok(Scope::Conversation { id })
-    }
+    Ok(head)
 }
 
 async fn set_deleted(change: &mut Change<'_>, id: MessageId, at: Option<OffsetDateTime>) -> Step {
@@ -109,4 +149,63 @@ async fn set_deleted(change: &mut Change<'_>, id: MessageId, at: Option<OffsetDa
     let query = query.bind(i64::from(id)).bind(at);
     query.execute(&mut *change.conn).await?;
     Ok(())
+}
+
+/// Notes everything that comes or goes with a message.
+async fn note_life(change: &mut Change<'_>, id: MessageId, head: &Head, is_there: bool) -> Step {
+    let scope = head.scope()?;
+    let record = RecordKey::Message { id };
+    // With living replies its place stays.
+    match (head.reply_count > 0, is_there) {
+        (true, _) => change.changed(record, scope),
+        (false, true) => change.created(record, scope),
+        (false, false) => change.removed(record, scope),
+    }
+    if let Some(root) = head.thread_id {
+        let id = root.try_into()?;
+        change.changed(RecordKey::Message { id }, scope);
+    }
+    keep::note_life(change, id, scope, is_there).await
+}
+
+/// What is passed on, as it was.
+#[derive(FromRow)]
+pub(super) struct Quoted {
+    pub author_id: i64,
+    pub sent_at: OffsetDateTime,
+    pub body: String,
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub thread_id: Option<i64>,
+}
+
+impl Quoted {
+    /// With the files that go along.
+    async fn find(change: &mut Change<'_>, id: MessageId) -> Step<(Self, Vec<i64>)> {
+        let head = Head::find(change, id).await?;
+        let scope: Scope = head.scope()?;
+        if !head.is_there() || !change.sees(scope).await? {
+            return Err(Stop::UNAVAILABLE);
+        }
+        // Of one that was passed on itself the original: the words with it were
+        // meant for others.
+        let quote = "
+            SELECT coalesce(quote_author_id, author_id) AS author_id,
+                coalesce(quote_sent_at, sent_at) AS sent_at,
+                coalesce(quote_body, body) AS body,
+                coalesce(source_conversation_id, conversation_id) AS conversation_id,
+                coalesce(source_message_id, id) AS message_id,
+                CASE WHEN source_message_id IS NULL THEN thread_id ELSE source_thread_id END
+                    AS thread_id
+            FROM messages WHERE workspace_id = $1 AND id = $2
+        ";
+        let query = sqlx::query_as(quote).bind(i64::from(change.workspace));
+        let query = query.bind(i64::from(id));
+        let quote: Self = query.fetch_one(&mut *change.conn).await?;
+        let files = files::passed_on(change, id).await?;
+        if quote.body.is_empty() && files.is_empty() {
+            return Err(Stop::UNAVAILABLE);
+        }
+        Ok((quote, files))
+    }
 }

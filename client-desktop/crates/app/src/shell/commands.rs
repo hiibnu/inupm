@@ -162,7 +162,7 @@ impl Shell {
         commands.extend(
             Presence::OWN
                 .into_iter()
-                .filter(|option| Some(*option) != presence && data.offers(Capability::People))
+                .filter(|option| Some(*option) != presence && data.offers(Capability::Presence))
                 .map(Command::Status),
         );
         commands.extend(

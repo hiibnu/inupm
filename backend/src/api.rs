@@ -1,5 +1,7 @@
 //! The requests: who may ask, what is read, and what an error looks like.
 
+mod files;
+mod search;
 mod sign_in;
 mod workspaces;
 
@@ -35,6 +37,8 @@ use tokio::sync::{OwnedSemaphorePermit, oneshot, watch};
 use crate::{
     Accounts, Error, Result,
     auth::{self, Caller, Google, Keys, Session},
+    files::{Depot, Traffic},
+    limits::Limits,
     mail::Mailer,
     patience::Peer,
     running::Running,
@@ -47,7 +51,7 @@ use crate::{
 const REQUEST: Duration = Duration::from_secs(50);
 /// Everything but a batch is small.
 const BODY: usize = 16 * 1024;
-/// A `Start` is tiny, and nothing else comes from an application yet.
+/// Whatever an application says over an open connection is small.
 const LIVE_FRAME: usize = 64 * 1024;
 /// Open connections of one member. One whose cable was cut counts until the
 /// server notices.
@@ -55,6 +59,8 @@ const CONNECTIONS: usize = 32;
 /// Longer than one batch may wait for the lock of its workspace, and shorter
 /// than the application waits for its answer.
 const TURN: Duration = Duration::from_secs(25);
+/// Longer than a part of a file may take, which has limits of its own.
+const LARGE_REQUEST: Duration = Duration::from_mins(12);
 
 /// What every request works with.
 pub struct App {
@@ -72,13 +78,24 @@ pub struct App {
     /// wait for its lock leave connections for everyone else.
     turns: Shares<WorkspaceId>,
     seats: Shares<Reader>,
+    pub limits: Limits,
+    pub depot: Arc<Depot>,
+    pub traffic: Traffic,
+    pub searches: Shares<WorkspaceId>,
+    /// The same for all workspaces together.
+    pub all_searches: Shares<()>,
     pub is_stopping: watch::Receiver<bool>,
 }
 
 impl App {
-    pub fn new(pool: PgPool, accounts: Accounts, is_stopping: watch::Receiver<bool>) -> Arc<Self> {
+    pub fn new(
+        pool: PgPool,
+        accounts: Accounts,
+        depot: Depot,
+        is_stopping: watch::Receiver<bool>,
+    ) -> Arc<Self> {
         let connections = pool.options().get_max_connections();
-        let turns = usize::try_from(connections / 3).unwrap_or(1).max(1);
+        let places = |share: u32| usize::try_from(share).unwrap_or(1).max(1);
         Arc::new(Self {
             pool,
             hub: Hub::default(),
@@ -89,8 +106,13 @@ impl App {
             google: accounts.google,
             public_url: accounts.public_url,
             is_behind_proxy: accounts.is_behind_proxy,
-            turns: Shares::new(turns),
+            turns: Shares::new(places(connections / 3)),
             seats: Shares::new(CONNECTIONS),
+            limits: Limits::default(),
+            depot: Arc::new(depot),
+            traffic: Traffic::default(),
+            searches: Shares::new(crate::search::AT_ONCE),
+            all_searches: Shares::new(places(connections / 2)),
             is_stopping,
         })
     }
@@ -101,7 +123,7 @@ impl App {
     }
 
     /// Does the work to its end, also if the application hangs up.
-    async fn finish<T: Send + 'static>(
+    pub async fn finish<T: Send + 'static>(
         &self,
         work: impl Future<Output = Result<T, Refused>> + Send + 'static,
     ) -> Result<T, Refused> {
@@ -125,6 +147,8 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/v1/workspaces/{workspace}/live", get(live))
         .route("/healthz", get(health))
+        .merge(files::routes())
+        .merge(search::routes())
         .merge(sign_in::routes())
         .merge(workspaces::routes())
         .fallback(async || Refused::Unavailable)
@@ -143,6 +167,9 @@ pub enum Refused {
     Outdated,
     /// With the seconds until it makes sense to ask again, if time helps.
     TooMany(Option<u32>),
+    OverQuota,
+    NoRoom,
+    Changed,
     Failed(Error),
 }
 
@@ -168,6 +195,9 @@ impl IntoResponse for Refused {
                 wait = seconds;
                 (StatusCode::TOO_MANY_REQUESTS, ErrorCode::TooMany)
             }
+            Self::OverQuota => (StatusCode::INSUFFICIENT_STORAGE, ErrorCode::OverQuota),
+            Self::NoRoom => (StatusCode::INSUFFICIENT_STORAGE, ErrorCode::NoRoom),
+            Self::Changed => (StatusCode::CONFLICT, ErrorCode::Changed),
             Self::Failed(error) => {
                 tracing::error!(%error, "a request failed");
                 (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Failed)
@@ -180,7 +210,13 @@ impl IntoResponse for Refused {
 async fn watch_over(path: Option<MatchedPath>, request: Request, next: Next) -> Response {
     let began = Instant::now();
     let method = request.method().clone();
-    let answer = tokio::time::timeout(REQUEST, next.run(request)).await;
+    // The pattern, because anyone can write anything into an address.
+    let path = path.as_ref().map_or("unknown", MatchedPath::as_str);
+    let at_most = match path {
+        files::PART_PATH => LARGE_REQUEST,
+        _ => REQUEST,
+    };
+    let answer = tokio::time::timeout(at_most, next.run(request)).await;
     let mut answer = answer.unwrap_or_else(|_| {
         tracing::warn!("a request took too long");
         let error = ErrorCode::Failed;
@@ -193,8 +229,6 @@ async fn watch_over(path: Option<MatchedPath>, request: Request, next: Next) -> 
     // Answers hold tokens, and all of them are only for whoever asked.
     let no_store = HeaderValue::from_static("no-store");
     answer.headers_mut().insert(header::CACHE_CONTROL, no_store);
-    // The pattern, because anyone can write anything into an address.
-    let path = path.as_ref().map_or("unknown", MatchedPath::as_str);
     let status = answer.status().as_u16();
     let ms = began.elapsed().as_millis();
     tracing::debug!(%method, path, status, ms, "answered");
@@ -237,7 +271,7 @@ impl FromRequestParts<Arc<App>> for Caller {
     type Rejection = Refused;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Refused> {
-        let ConnectInfo(Peer(peer)) = ConnectInfo::<Peer>::from_request_parts(parts, app)
+        let ConnectInfo(peer) = ConnectInfo::<Peer>::from_request_parts(parts, app)
             .await
             .map_err(|_| Error::Bug("nobody knows who is calling"))?;
         // Whoever calls can write any address into this header. Only the last
@@ -248,7 +282,7 @@ impl FromRequestParts<Arc<App>> for Caller {
             .and_then(|it| it.to_str().ok())
             .and_then(|it| it.rsplit(',').next())
             .and_then(|it| it.trim().parse().ok());
-        Ok(Self::new(told.unwrap_or(peer.ip())))
+        Ok(Self::new(told.unwrap_or(peer.address.ip())))
     }
 }
 
@@ -360,17 +394,20 @@ async fn commands(
     if batch.commands.is_empty() || batch.commands.len() > limits::BATCH_COMMANDS {
         return Err(Refused::MALFORMED);
     }
+    let count = u32::try_from(batch.commands.len())?;
+    let is_within = app.limits.commands.take(reader, count);
+    is_within.map_err(|wait| Refused::TooMany(Some(wait)))?;
     // To its end, because a batch that was stored must still wake the sender.
     let work = app.clone();
     let answer = app.finish(async move {
         let done = async {
             let _turn = work.turn(reader.workspace).await?;
-            accept(&work.pool, &work.mint, reader, &batch).await
+            accept(&work, reader, &batch).await
         };
-        let done = done.await;
+        let done: Result<_, Refused> = done.await;
         // Also after an error, which may hide a commit that went through.
         work.hub.wake(reader.workspace);
-        Ok(done?)
+        done
     });
     answer.await?.map(Json).ok_or(Refused::Unavailable)
 }

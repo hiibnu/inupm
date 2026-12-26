@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Attachment, FileId, FilePlace, Workspace};
+use inupm_domain::{Attachment, FileId, FilePlace, FileSource, Workspace};
 use inupm_ui::{
     TypeScale,
     files::{copy_picture, large_picture, open_file, picture_body, reveal_file, size_label},
@@ -47,6 +47,14 @@ pub struct Viewer {
     on_visit: Visit,
     focus: FocusHandle,
     _subscription: Subscription,
+}
+
+fn button(id: &'static str, icon: Icon, label: &str) -> Button {
+    Button::new(id)
+        .ghost()
+        .icon(icon)
+        .accessibility_label(text(label))
+        .tooltip(text(label))
 }
 
 impl Focusable for Viewer {
@@ -169,13 +177,6 @@ impl Viewer {
         }
         let detail = detail.join(" · ");
         let spoken = format!("{}, {detail}", file.name);
-        let button = |id: &'static str, icon: Icon, label: &str| {
-            Button::new(id)
-                .ghost()
-                .icon(icon)
-                .accessibility_label(text(label))
-                .tooltip(text(label))
-        };
         let go = match place {
             FilePlace::Message(_) => "files.go",
             _ => "files.go_task",
@@ -222,29 +223,35 @@ impl Viewer {
                     cx.listener(|this, _, window, cx| this.with_file(copy_picture, window, cx)),
                 ),
             )
-            .child(
-                button(
-                    "viewer-reveal",
-                    Icon::new(IconName::FolderOpen),
-                    "files.reveal",
-                )
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.with_file(reveal_file, window, cx)),
-                ),
-            )
-            .child(
-                button(
-                    "viewer-open",
-                    Icon::new(IconName::ExternalLink),
-                    "files.open",
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.with_file(open_file, window, cx))),
-            )
+            .children(Self::ways_out(file, cx))
             .child(
                 button("viewer-close", Icon::new(IconName::Close), "files.close")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .into_any_element()
+    }
+
+    /// What can be done with the file outside of the application.
+    fn ways_out(file: &Attachment, cx: &Context<Self>) -> Vec<Button> {
+        if matches!(file.source, FileSource::Server { .. }) {
+            let icon = Icon::new(AppIcon::Download);
+            let download = button("viewer-download", icon, "files.download");
+            return vec![download.on_click(cx.listener(|this, _, window, cx| {
+                this.with_file(open_file, window, cx);
+            }))];
+        }
+        let icon = Icon::new(IconName::FolderOpen);
+        let reveal = button("viewer-reveal", icon, "files.reveal");
+        let icon = Icon::new(IconName::ExternalLink);
+        let open = button("viewer-open", icon, "files.open");
+        vec![
+            reveal.on_click(cx.listener(|this, _, window, cx| {
+                this.with_file(reveal_file, window, cx);
+            })),
+            open.on_click(cx.listener(|this, _, window, cx| {
+                this.with_file(open_file, window, cx);
+            })),
+        ]
     }
 
     /// A button beside the picture. It stays in its place at the end, but has

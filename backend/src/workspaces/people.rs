@@ -1,8 +1,26 @@
-use inupm_protocol::{Member, MemberId, Record, Workspace, WorkspaceId};
-use sqlx::PgConnection;
+use inupm_protocol::{
+    Contact, Look, Member, MemberId, Profile, Record, Status, Workspace, WorkspaceId,
+};
+use sqlx::{FromRow, PgConnection, types::Json};
+use time::OffsetDateTime;
 
-use super::word;
+use super::{timestamp, word};
 use crate::Result;
+
+#[derive(FromRow)]
+struct MemberRow {
+    id: i64,
+    name: String,
+    job: String,
+    access: String,
+    is_active: bool,
+    look: Option<Json<Look>>,
+    photo_id: Option<i64>,
+    contact: Option<Json<Contact>>,
+    availability: String,
+    status: Option<String>,
+    status_until: Option<OffsetDateTime>,
+}
 
 /// The workspace and its members: all of them, or only some.
 pub async fn load(
@@ -26,18 +44,28 @@ pub async fn load(
         return Ok(records);
     }
     let query = "
-        SELECT id, name, job, access, is_active FROM members
+        SELECT id, name, job, access, is_active, look, photo_id, contact, availability, status,
+            status_until
+        FROM members
         WHERE workspace_id = $1 AND ($2::bigint[] IS NULL OR id = ANY($2))
     ";
-    let query = sqlx::query_as::<_, (i64, String, String, String, bool)>(query);
+    let query = sqlx::query_as::<_, MemberRow>(query);
     let query = query.bind(i64::from(workspace)).bind(members);
-    for (id, name, job, access, is_active) in query.fetch_all(conn).await? {
+    for row in query.fetch_all(conn).await? {
+        let until = row.status_until.map(timestamp);
         records.push(Record::Member(Member {
-            id: MemberId::try_from(id)?,
-            name,
-            job,
-            access: word(&access)?,
-            is_active,
+            id: MemberId::try_from(row.id)?,
+            name: row.name,
+            job: row.job,
+            access: word(&row.access)?,
+            is_active: row.is_active,
+            profile: Profile {
+                contact: row.contact.map(|Json(it)| it),
+                availability: word(&row.availability)?,
+                status: row.status.map(|text| Status { text, until }),
+                look: row.look.map(|Json(it)| it),
+                photo: row.photo_id.map(TryInto::try_into).transpose()?,
+            },
         }));
     }
     Ok(records)

@@ -7,7 +7,9 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex, v_flex,
     },
-    div, rems,
+    div,
+    prelude::FluentBuilder,
+    rems,
 };
 use inupm_chat::TaskSlip;
 use inupm_domain::{
@@ -37,12 +39,13 @@ pub fn render(
     let muted = cx.theme().muted_foreground;
     // The chat on screen has a composer already.
     let is_beside = here.is_some_and(|here| data.direct_with(id) == Some(here));
-    let knows_people = data.offers(Capability::People);
+    let knows_contact = data.offers(Capability::Contact);
     let can_message = data.offers(Capability::DirectMessages) || data.direct_with(id).is_some();
     let message = id != data.me() && !is_beside && can_message;
     let message = message.then(|| message_button(id, shell));
     // From here others can be brought along.
-    let add_people = here.filter(|_| is_beside && id != data.me()).map(|chat| {
+    let can_add = is_beside && id != data.me() && data.offers(Capability::DirectMessages);
+    let add_people = here.filter(|_| can_add).map(|chat| {
         conversation_panel::action(
             "add-people",
             "channel.add_people",
@@ -55,8 +58,11 @@ pub fn render(
     let can_call = id != data.me() && data.offers(Capability::Calls);
     let call = can_call.then(|| call_button(id, shell, cx));
     // Whoever is offline is not on the floor either.
-    let is_there =
-        member.presence != Presence::Offline && id != data.me() && data.offers(Capability::Office);
+    let is_there = data
+        .presence_of(id)
+        .is_some_and(|it| it != Presence::Offline)
+        && id != data.me()
+        && data.offers(Capability::Office);
     let encounter = is_there.then(|| encounter(id, office, shell, cx));
     let pins = here
         .filter(|_| is_beside)
@@ -92,27 +98,19 @@ pub fn render(
                                         .text_center()
                                         .child(SharedString::from(&member.name)),
                                 )
-                                .child(
-                                    div()
-                                        .type_message()
-                                        .text_color(muted)
-                                        .child(SharedString::from(&member.role)),
-                                ),
+                                .when(!member.role.is_empty(), |names| {
+                                    names.child(
+                                        div()
+                                            .type_message()
+                                            .text_color(muted)
+                                            .child(SharedString::from(&member.role)),
+                                    )
+                                }),
                         )
-                        .children(knows_people.then(|| {
-                            h_flex()
-                                .px_3()
-                                .py_1p5()
-                                .gap_2()
-                                .rounded_full()
-                                .bg(cx.theme().muted)
-                                .type_meta()
-                                .child(PresenceDot::of(member, data))
-                                .child(availability_label(member, data))
-                        }))
+                        .children(presence_line(member, data, cx))
                         .children(data.status(id).map(|status| status_line(status, data, cx)))
                         .children(message)
-                        .children((id == data.me() && knows_people).then(|| edit_button(shell, cx)))
+                        .children((id == data.me()).then(|| edit_button(shell, cx)))
                         .child(
                             h_flex()
                                 .flex_wrap()
@@ -123,13 +121,29 @@ pub fn render(
                                 .children(encounter),
                         ),
                 )
-                .children(knows_people.then(|| contact(member, data, cx)))
+                .children(knows_contact.then(|| contact(member, data, cx)))
                 .children(hearing)
                 .children(meetings)
                 .children(pins)
                 .child(their_tasks(id, data, shell, cx)),
         )
         .into_any_element()
+}
+
+/// Whether someone is there, if anybody knows.
+fn presence_line(member: &Member, data: &Workspace, cx: &App) -> Option<impl IntoElement + use<>> {
+    let dot = PresenceDot::of(member, data).filter(|_| data.offers(Capability::Presence))?;
+    Some(
+        h_flex()
+            .px_3()
+            .py_1p5()
+            .gap_2()
+            .rounded_full()
+            .bg(cx.theme().muted)
+            .type_meta()
+            .child(dot)
+            .child(availability_label(member, data)),
+    )
 }
 
 fn their_tasks(

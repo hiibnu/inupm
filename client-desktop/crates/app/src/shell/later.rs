@@ -277,6 +277,7 @@ impl Shell {
                 ComposerEvent::EditLast
                 | ComposerEvent::Later(_)
                 | ComposerEvent::Run(_)
+                | ComposerEvent::Writing(_)
                 | ComposerEvent::ShowPicture(..) => return,
             }
             window.close_dialog(cx);

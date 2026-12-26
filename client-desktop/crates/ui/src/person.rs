@@ -204,8 +204,8 @@ impl PersonToken {
     pub fn presence(mut self, data: &Workspace, surface: Hsla) -> Self {
         let known = data.member(self.member);
         let mark = known
-            .filter(|_| data.offers(Capability::People))
-            .map(|member| PresenceDot::of(member, data));
+            .filter(|_| data.offers(Capability::Presence))
+            .and_then(|member| PresenceDot::of(member, data));
         self.presence = mark.map(|mark| (mark, surface));
         self
     }
@@ -351,12 +351,13 @@ impl PresenceDot {
     }
 
     /// The mark of someone now, which is a moon while they are not to be
-    /// disturbed.
-    pub fn of(member: &Member, data: &Workspace) -> Self {
-        Self {
+    /// disturbed. Nothing while nobody knows whether they are there.
+    pub fn of(member: &Member, data: &Workspace) -> Option<Self> {
+        let presence = data.presence_of(member.id)?;
+        Some(Self {
             is_quiet: data.quiet_until(member.id).is_some(),
-            ..Self::new(member.presence)
-        }
+            ..Self::new(presence)
+        })
     }
 
     /// `size` is in rem.

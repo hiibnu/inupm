@@ -1,6 +1,10 @@
 //! The whole way in and out of an account, against a small server of this test.
 
 mod attacks;
+mod files;
+mod late;
+mod live;
+mod search;
 
 use std::{
     env, fs,

@@ -1,17 +1,15 @@
+mod parts;
 mod returning;
+mod rows;
 
-use std::{collections::HashMap, ops::Range, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, path::PathBuf};
 
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle,
-    FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, ListAlignment, ParentElement,
-    Render, SharedString, StyleRefinement, Styled, Subscription, WeakEntity, Window,
-    assets::IconName as AppIcon,
-    canvas,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    StyleRefinement, Styled, Subscription, WeakEntity, Window, canvas,
     component::{
-        ActiveTheme, Sizable,
-        button::{Button, ButtonVariants},
-        h_flex,
+        ActiveTheme,
         message_scroller::{MessageScroller, MessageScrollerState},
         v_flex,
     },
@@ -20,29 +18,21 @@ use gpui_kit::{
 };
 use inupm_domain::{
     Attachment, Capability, ChatTab, Conversation, ConversationId, ConversationKind, DraftPlace,
-    Member, Message, MessageId, MessagePath, Query, SendPlace, TalkPlace, Workspace,
-    markup::one_line,
+    Member, MessageId, SendPlace, TalkPlace, Workspace,
 };
-use inupm_ui::{
-    Actor, AvatarStack, Elevation, PersonToken, TokenSize, TypeScale, date_label, files::drop_area,
-    resting_line, text, text_count, text_with, typing_line,
-};
+use inupm_ui::{TypeScale, files::drop_area, resting_line, text, text_with, typing_line};
 
 use crate::{
     Composer, ComposerEvent,
-    call_line::event_actions,
     closed::closed_bar,
-    delivery::{connection_line, delivery_line},
-    event_line::event_line,
+    delivery::connection_line,
     find::{FindBar, FindEvent},
-    host::{Ask, Editors, Host, MessageHost, message_block, task_card},
-    message_row::{Found, MessageRow},
+    host::{Ask, Editors, MessageHost},
     target::Target,
     waiting::waiting_line,
 };
 
-/// More rows than fit on a tall display.
-const VISIBLE_ROWS: usize = 80;
+use self::{parts::Scroll, rows::render_row};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatEvent {
@@ -60,12 +50,6 @@ pub enum ChatEvent {
     ShowTab(ChatTab),
     /// Give the room to the conversation beside this one.
     Close,
-}
-
-/// Where a conversation is scrolled to, and the rows it was laid out with.
-struct Scroll {
-    state: Entity<MessageScrollerState>,
-    rows: Vec<MessageId>,
 }
 
 /// The open bar that finds words, and what listens to it.
@@ -92,6 +76,8 @@ pub struct ChatView {
     /// Stands here instead of the messages.
     page: Option<AnyView>,
     target: Option<Target>,
+    /// Where someone goes as soon as it is loaded.
+    coming: Option<MessageId>,
     /// Whether another conversation stands beside this one.
     pub(crate) is_split: bool,
     pub(crate) room: Room,
@@ -131,6 +117,9 @@ impl ChatView {
                         let place = SendPlace::chat(this.conversation);
                         cx.emit(ChatEvent::Ask(Ask::Run(place, *command)));
                     }
+                    ComposerEvent::Writing(place) => {
+                        cx.emit(ChatEvent::Ask(Ask::Writing(*place)));
+                    }
                     ComposerEvent::Cancelled => {}
                 },
             ),
@@ -148,6 +137,7 @@ impl ChatView {
             tab: ChatTab::Messages,
             page: None,
             target: None,
+            coming: None,
             is_split: false,
             room: Room::Wide,
             _subscriptions: subscriptions,
@@ -209,6 +199,7 @@ impl ChatView {
         }
         self.find = None;
         self.target = None;
+        self.coming = None;
         self.conversation = next;
         self.ensure_scroller(cx);
 
@@ -217,23 +208,6 @@ impl ChatView {
         });
         self.refresh_text(window, cx);
         cx.notify();
-    }
-
-    pub fn scroll_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
-        let position = self
-            .workspace
-            .read(cx)
-            .conversation(self.conversation)
-            .and_then(|chat| chat.messages.iter().position(|item| item.id == message));
-        if let (Some(ix), Some(scroller)) = (position, self.scroller().cloned()) {
-            scroller.update(cx, |scroller, cx| scroller.scroll_to_item(ix, cx));
-        }
-    }
-
-    /// Takes the reader to a message and points it out for a moment.
-    pub fn point_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
-        self.scroll_to(message, cx);
-        self.target = Some(Target::new(message, cx, |this| this.target = None));
     }
 
     /// The bar that finds words here, while it is open.
@@ -326,16 +300,6 @@ impl ChatView {
         });
     }
 
-    fn ensure_scroller(&mut self, cx: &mut Context<Self>) {
-        let rows: Vec<_> = self.rows(self.conversation, cx).collect();
-        self.scrollers.entry(self.conversation).or_insert_with(|| {
-            let state = cx.new(|cx| {
-                MessageScrollerState::new(rows.len(), cx).with_alignment(ListAlignment::Bottom)
-            });
-            Scroll { state, rows }
-        });
-    }
-
     fn rows<'a>(
         &self,
         conversation: ConversationId,
@@ -351,32 +315,6 @@ impl ChatView {
             .read(cx)
             .conversation(self.conversation)
             .map_or(0, |chat| chat.messages.len())
-    }
-
-    /// Follows changes to the data in every conversation that was open, because
-    /// an undo can reach one that is no longer shown. Only the rows that came
-    /// or went are replaced, so the reader stays where they were.
-    fn sync_rows(&mut self, cx: &mut Context<Self>) {
-        let mut scrollers = std::mem::take(&mut self.scrollers);
-        for (conversation, scroll) in &mut scrollers {
-            let change = difference(&scroll.rows, self.rows(*conversation, cx));
-            if let Some((old, new)) = change {
-                scroll.state.update(cx, |state, cx| {
-                    state.splice(old.clone(), new.len(), cx);
-                });
-                scroll.rows.splice(old, new);
-            }
-        }
-        self.scrollers = scrollers;
-        if let Some(scroller) = self.scroller().cloned() {
-            scroller.update(cx, |scroller, cx| {
-                // A visible row changes height with its text and its replies.
-                let first = scroller.logical_scroll_top().item_ix.saturating_sub(1);
-                let count = scroller.item_count();
-                scroller.remeasure_items(first.min(count)..(first + VISIBLE_ROWS).min(count), cx);
-            });
-        }
-        cx.notify();
     }
 
     /// Opens the newest message of the current member for a change.
@@ -410,9 +348,7 @@ impl ChatView {
             cx.notify();
         });
         self.sync_rows(cx);
-        if let Some(scroller) = self.scroller().cloned() {
-            scroller.update(cx, MessageScrollerState::scroll_to_end);
-        }
+        self.go_to_newest(cx);
     }
 
     pub(crate) fn title(&self, cx: &App) -> SharedString {
@@ -512,20 +448,35 @@ impl Render for ChatView {
             .map(|bar| bar.query().clone());
         let target = self.target.as_ref().map(Target::message);
         let target = target.or(bar.and_then(FindBar::current));
+        let part = self.part(self.conversation, cx);
+        let count = self.message_count(cx);
         let timeline = match self.scroller().cloned() {
-            Some(scroller) if self.message_count(cx) > 0 => {
+            Some(scroller) if count > 0 => {
                 let workspace = self.workspace.clone();
                 let conversation = self.conversation;
                 let view = cx.entity().downgrade();
                 MessageScroller::new(("timeline", conversation.0), scroller, move |ix, _, cx| {
-                    render_row(&workspace, conversation, ix, &view, (&words, target), cx)
+                    let row = render_row(&workspace, conversation, ix, &view, (&words, target), cx);
+                    let has_gap = (ix == 0 && !part.is_start, ix + 1 == count && !part.is_end);
+                    if has_gap == (false, false) {
+                        return row;
+                    }
+                    let gap = |is_earlier| Self::render_gap(&view, is_earlier, cx);
+                    v_flex()
+                        .w_full()
+                        .children(has_gap.0.then(|| gap(true)))
+                        .child(row)
+                        .children(has_gap.1.then(|| gap(false)))
+                        .into_any_element()
                 })
                 // Rows carry their own spacing, because grouped messages sit closer.
                 .with_row_style(StyleRefinement::default().px_0().pb_0())
                 .with_jump_button_label(text("chat.latest"))
+                .jump_button(part.is_end)
                 .size_full()
                 .into_any_element()
             }
+            _ if !part.is_start => Self::render_gap(&cx.weak_entity(), true, cx),
             _ => div()
                 .p_6()
                 .type_message()
@@ -546,11 +497,13 @@ impl Render for ChatView {
                     .min_h_0()
                     .child(
                         div()
+                            .relative()
                             .size_full()
                             // A click between messages leaves the keyboard
                             // where it is.
                             .on_any_mouse_down(|_, window, _| window.prevent_default())
-                            .child(timeline),
+                            .child(timeline)
+                            .children(self.render_way_back(cx)),
                     ),
             )
             .child(div().flex_none().pt_2().map(|end| {
@@ -612,28 +565,6 @@ pub(crate) fn emit(view: &WeakEntity<ChatView>, event: ChatEvent, cx: &mut App) 
     _ = view.update(cx, |_, cx| cx.emit(event));
 }
 
-/// The rows that differ: which old ones to take out, and what comes instead.
-fn difference(
-    old: &[MessageId],
-    new: impl Iterator<Item = MessageId>,
-) -> Option<(Range<usize>, Vec<MessageId>)> {
-    let mut new = new.peekable();
-    let mut start = 0;
-    while old.get(start).is_some() && old.get(start) == new.peek() {
-        start += 1;
-        new.next();
-    }
-    let mut new: Vec<_> = new.collect();
-    let old = &old[start..];
-    if old.is_empty() && new.is_empty() {
-        return None;
-    }
-    let same = old.iter().rev().zip(new.iter().rev());
-    let same = same.take_while(|(old, new)| old == new).count();
-    new.truncate(new.len() - same);
-    Some((start..start + old.len() - same, new))
-}
-
 impl MessageHost for ChatView {
     const IS_NARROW: bool = false;
 
@@ -679,209 +610,5 @@ impl MessageHost for ChatView {
             let said_in = message.and_then(|message| message.said_in?.parent);
             cx.emit(ChatEvent::OpenThread(said_in.unwrap_or(id)));
         })
-    }
-}
-
-fn render_row(
-    workspace: &Entity<Workspace>,
-    conversation: ConversationId,
-    ix: usize,
-    view: &WeakEntity<ChatView>,
-    (words, target): (&Option<Rc<Query>>, Option<MessageId>),
-    cx: &App,
-) -> AnyElement {
-    let data = workspace.read(cx);
-    let Some(chat) = data.conversation(conversation) else {
-        return div().into_any_element();
-    };
-    let Some(message) = chat.messages.get(ix) else {
-        return div().into_any_element();
-    };
-
-    if let Some(event) = &message.event {
-        let actions = event_actions(message, event, data, view);
-        let line = event_line(message, event, actions, data, cx);
-        return row_frame(chat, ix, line, data, cx);
-    }
-    let id = message.id;
-    let mut row = MessageRow::new(message, data)
-        .own(message.author == data.me())
-        .found(Found {
-            words: words.clone(),
-            is_target: target == Some(id),
-        });
-    if chat.starts_group(ix)
-        && let Some(author) = Actor::of(message.author, data)
-    {
-        row = row.sender(author);
-    }
-    if let Some(card) = task_card(message, data, target == Some(id), view, cx) {
-        row = row.below(card);
-    }
-    let path = MessagePath::in_chat(conversation, id);
-    if let Some(line) = delivery_line(message, path, data, view, cx) {
-        row = row.below(line);
-    }
-    if !message.replies.is_empty() {
-        row = row.below(render_replies(message, data, view.clone(), cx));
-    }
-
-    if let Some(thread) = message.said_in.and_then(|path| path.parent) {
-        row = row.below(render_origin(id, thread, conversation, data, view.clone()));
-    }
-
-    let Some(host) = view.upgrade() else {
-        return div().into_any_element();
-    };
-    let host = Host {
-        workspace: workspace.clone(),
-        editor: host
-            .read(cx)
-            .editors
-            .get(&id)
-            .map(|edit| edit.field.clone()),
-        view: host,
-    };
-    let block = message_block(row, ("message", id.0), path, message, host, cx);
-    row_frame(chat, ix, block, data, cx)
-}
-
-/// Puts the dividers that belong above a row on top of it.
-fn row_frame(
-    chat: &Conversation,
-    ix: usize,
-    block: impl IntoElement,
-    data: &Workspace,
-    cx: &App,
-) -> AnyElement {
-    let message = &chat.messages[ix];
-    let is_first_unread = chat.first_unread == Some(message.id);
-    let day = chat
-        .starts_day(ix)
-        .then(|| date_label(message.at, data.now()));
-    let theme = cx.theme();
-    v_flex()
-        .w_full()
-        .children(day.map(|day| divider(day, theme.muted_foreground, theme.border, cx)))
-        .children(
-            is_first_unread
-                .then(|| divider(text("chat.unread"), theme.link, theme.link.opacity(0.4), cx)),
-        )
-        .child(block)
-        .into_any_element()
-}
-
-/// Leads from a reply that the conversation shows too to its thread.
-fn render_origin(
-    id: MessageId,
-    thread: MessageId,
-    conversation: ConversationId,
-    data: &Workspace,
-    view: WeakEntity<ChatView>,
-) -> impl IntoElement + use<> {
-    let first = data.message(conversation, thread);
-    let first = first.map_or_default(|first| one_line(&first.text()));
-    let label = text_with("thread.origin", "text", &first);
-    h_flex().max_w_full().child(
-        Button::new(("open-origin", id.0))
-            .ghost()
-            .small()
-            .max_w_full()
-            .icon(AppIcon::CornerDownRight)
-            .accessibility_label(label.clone())
-            .child(div().min_w_0().truncate().child(label))
-            .on_click(move |_, _, cx| emit(&view, ChatEvent::OpenThread(thread), cx)),
-    )
-}
-
-fn render_replies(
-    message: &Message,
-    workspace: &Workspace,
-    view: WeakEntity<ChatView>,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    const FACES: usize = 3;
-    let id = message.id;
-    let label = text_count(
-        "chat.one_reply",
-        "chat.replies",
-        message.replies.len() as u64,
-    );
-    let mut authors = Vec::with_capacity(FACES);
-    for reply in &message.replies {
-        if authors.len() < FACES && !authors.contains(&reply.author) {
-            authors.push(reply.author);
-        }
-    }
-    let faces = authors
-        .into_iter()
-        .filter_map(|id| workspace.member(id))
-        .map(|member| PersonToken::new(member).size(TokenSize::Small))
-        .collect();
-    h_flex().child(
-        Button::new(("replies", id.0))
-            .ghost()
-            .h_9()
-            .px_2()
-            .accessibility_label(label.clone())
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(AvatarStack::new(faces, 0, cx.theme().background))
-                    .child(
-                        div()
-                            .type_meta()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().link)
-                            .child(label),
-                    ),
-            )
-            .on_click(move |_, _, cx| emit(&view, ChatEvent::OpenThread(id), cx)),
-    )
-}
-
-/// A label on a line across the timeline.
-fn divider(label: SharedString, ink: Hsla, line: Hsla, cx: &App) -> impl IntoElement {
-    let rule = || div().flex_1().h_px().bg(line);
-    h_flex()
-        .px_6()
-        .pt_6()
-        .pb_2()
-        .child(rule())
-        .child(
-            div()
-                .px_4()
-                .py_1p5()
-                .rounded_full()
-                .border_1()
-                .border_color(line)
-                .bg(cx.theme().popover)
-                .raised(cx)
-                .type_meta()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(ink)
-                .child(label),
-        )
-        .child(rule())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_rows_that_came_or_went_are_replaced() {
-        let ids = |ids: &[u64]| ids.iter().copied().map(MessageId).collect::<Vec<_>>();
-        let change = |old: &[u64], new: &[u64]| {
-            difference(&ids(old), ids(new).into_iter())
-                .map(|(range, new)| (range, new.iter().map(|id| id.0).collect::<Vec<_>>()))
-        };
-        assert_eq!(change(&[1, 2, 3], &[1, 2, 3]), None);
-        assert_eq!(change(&[], &[]), None);
-        assert_eq!(change(&[1, 2], &[1, 2, 3]), Some((2..2, vec![3])));
-        assert_eq!(change(&[1, 2, 3], &[1, 3]), Some((1..2, vec![])));
-        assert_eq!(change(&[1, 3], &[1, 2, 3]), Some((1..1, vec![2])));
-        assert_eq!(change(&[1], &[]), Some((0..1, vec![])));
-        assert_eq!(change(&[1, 2, 3], &[1, 4, 3]), Some((1..2, vec![4])));
     }
 }

@@ -302,6 +302,7 @@ async fn is_open_to(
             SELECT 1 FROM conversations c JOIN conversation_members i
                 ON i.workspace_id = c.workspace_id AND i.conversation_id = c.id
             WHERE c.workspace_id = $1 AND c.id = $2 AND i.member_id = $3 AND NOT c.is_archived
+                AND c.kind = 'channel'
         )
     ";
     let query = sqlx::query_scalar(find).bind(i64::from(reader.workspace));

@@ -39,7 +39,9 @@ pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyEl
     let Some(me) = data.member(data.me()) else {
         return div().into_any_element();
     };
-    let knows_people = data.offers(Capability::People);
+    let has_contact = data.offers(Capability::Contact);
+    let has_look = data.offers(Capability::Look);
+    let has_photo = data.offers(Capability::Photo);
     let problem = Member::check_name(&fields.name.read(cx).value()).err();
     let problem = problem.map(|problem| match problem {
         NameProblem::TooLong => "settings.name_long",
@@ -73,39 +75,39 @@ pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyEl
             field_row("settings.team", &fields.team, cx),
         ]
         .into_iter()
-        // The team is part of what no server knows yet.
-        .take(if knows_people { 3 } else { 2 }),
+        // Not every server knows teams.
+        .take(if has_contact { 3 } else { 2 }),
         cx,
     );
-    if !knows_people {
-        return details.into_any_element();
-    }
-    let contact = rows(
-        [
-            field_row("settings.phone", &fields.phone, cx),
-            field_row("settings.email", &fields.email, cx),
-            row(
-                text("settings.zone"),
-                Some(text("settings.zone_hint")),
-                zones(me.contact.zone, workspace, cx),
-                cx,
-            ),
-        ],
-        cx,
-    );
+    let contact = has_contact.then(|| {
+        let contact = rows(
+            [
+                field_row("settings.phone", &fields.phone, cx),
+                field_row("settings.email", &fields.email, cx),
+                row(
+                    text("settings.zone"),
+                    Some(text("settings.zone_hint")),
+                    zones(me.contact.zone, workspace, cx),
+                    cx,
+                ),
+            ],
+            cx,
+        );
+        block("settings.contact", None, cx).child(contact)
+    });
+    let preview = has_photo.then(|| {
+        let preview = preview(me, workspace, &fields.photo, cx);
+        PhotoPicker::drop_on(&fields.photo, preview, cx)
+    });
+    let look = has_look.then(|| {
+        block("settings.look", Some("settings.look_hint"), cx).child(look_rows(workspace, me, cx))
+    });
     v_flex()
         .gap_10()
-        .child(PhotoPicker::drop_on(
-            &fields.photo,
-            preview(me, workspace, &fields.photo, cx),
-            cx,
-        ))
+        .children(preview)
         .child(details)
-        .child(block("settings.contact", None, cx).child(contact))
-        .child(
-            block("settings.look", Some("settings.look_hint"), cx)
-                .child(look_rows(workspace, me, cx)),
-        )
+        .children(contact)
+        .children(look)
         .into_any_element()
 }
 

@@ -1,27 +1,35 @@
 //! The two threads that wait for the server, so that nothing else has to: one
 //! for requests, and one for the open connection. They know nothing about what
-//! they carry and decide nothing. Each one is asked for one thing at a time.
+//! they carry and decide nothing. The first does one thing at a time. The other
+//! also says what it is told to between two things that it hears.
 
 use std::{
-    io,
+    cell::Cell,
+    io::{self, Read, Write},
     net::{Shutdown, TcpStream, ToSocketAddrs as _},
+    rc::Rc,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, SyncSender, sync_channel},
     },
     thread::{Builder, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use inupm_protocol::{
-    Answer, Batch, ClientFrame, CommandId, ErrorBody, ErrorCode, PROTOCOL, Secret, ServerFrame,
-    SessionInfo, Snapshot, WorkspaceId,
+    Answer, Batch, ClientFrame, CommandId, ErrorBody, ErrorCode, FileId, PROTOCOL, Secret,
+    ServerFrame, SessionInfo, Snapshot, WorkspaceId,
+    files::{self, FileState, NewFile},
     http::{self, PROTOCOL_HEADER},
 };
 use serde::de::DeserializeOwned;
 use tungstenite::{
-    HandshakeError, Message, WebSocket, client::IntoClientRequest as _, client_tls_with_config,
-    http::HeaderValue, protocol::WebSocketConfig, stream::MaybeTlsStream,
+    HandshakeError, Message, WebSocket,
+    client::IntoClientRequest as _,
+    client_tls_with_config,
+    http::HeaderValue,
+    protocol::WebSocketConfig,
+    stream::{MaybeTlsStream, NoDelay},
 };
 use ureq::Agent;
 
@@ -37,6 +45,11 @@ const SNAPSHOT: Duration = Duration::from_secs(60);
 const SILENCE: Duration = Duration::from_secs(60);
 /// For a delivery and for a snapshot, which hold a whole workspace at worst.
 const LARGEST: usize = 256 * 1024 * 1024;
+/// How long the thread of the connection listens before it looks for something
+/// to say.
+const LISTEN: Duration = Duration::from_millis(200);
+/// Frames that the connection did not take yet.
+const TO_SAY: usize = 16;
 /// News that the interface has not looked at yet. Then the server has to wait.
 const WAITING: usize = 16;
 
@@ -48,6 +61,10 @@ pub enum Failure {
     SignedOut,
     Unavailable,
     Outdated,
+    /// It is there already, and not the same.
+    Changed,
+    /// The server takes no more files.
+    NoRoom,
     /// Too many of these, and how many seconds to wait.
     TooMany(u32),
     /// Something answers, but not as it should. That may be over in a moment.
@@ -59,7 +76,8 @@ pub enum Failure {
 pub enum Request {
     Session,
     Snapshot(WorkspaceId),
-    Commands(WorkspaceId, Batch),
+    /// With the files that the batch names, which the server has to know first.
+    Commands(WorkspaceId, Batch, Vec<NewFile>),
 }
 
 #[derive(Debug)]
@@ -67,6 +85,9 @@ pub enum News {
     Session(Result<SessionInfo, Failure>),
     Snapshot(WorkspaceId, Result<Snapshot, Failure>),
     Answer(CommandId, Result<Answer, Failure>),
+    /// The batch did not go out, because the server does not have all of this
+    /// file.
+    NotWhole(CommandId, FileId, Result<FileState, Failure>),
     /// From the connection with this number.
     Frame(u64, ServerFrame),
     /// That connection is over, or never began.
@@ -75,9 +96,9 @@ pub enum News {
 
 /// Where to ask, and as whom.
 #[derive(Clone)]
-struct Place {
-    address: Address,
-    session: Secret,
+pub(super) struct Place {
+    pub address: Address,
+    pub session: Secret,
 }
 
 /// The value of the header that opens a session.
@@ -89,6 +110,8 @@ struct Join {
     number: u64,
     workspace: WorkspaceId,
     start: ClientFrame,
+    /// What to say after that.
+    frames: Receiver<ClientFrame>,
 }
 
 /// The connection that counts. Everything about an earlier one is ignored.
@@ -96,6 +119,7 @@ struct Join {
 struct Line {
     number: u64,
     socket: Option<TcpStream>,
+    frames: Option<SyncSender<ClientFrame>>,
 }
 
 type SharedLine = Arc<Mutex<Line>>;
@@ -154,18 +178,31 @@ impl Network {
     /// Opens a connection in the place of the last one, and returns its number.
     pub fn join(&self, workspace: WorkspaceId, start: ClientFrame) -> Option<u64> {
         let number = self.cut();
+        let (say, frames) = sync_channel(TO_SAY);
         let join = Join {
             number,
             workspace,
             start,
+            frames,
         };
-        self.joins.try_send(join).ok().map(|()| number)
+        self.joins.try_send(join).ok()?;
+        lock(&self.line).frames = Some(say);
+        Some(number)
+    }
+
+    /// Says something over the connection with this number. False if it is over
+    /// or if too much waits already.
+    pub fn say(&self, number: u64, frame: ClientFrame) -> bool {
+        let line = lock(&self.line);
+        let frames = line.frames.as_ref().filter(|_| line.number == number);
+        frames.is_some_and(|it| it.try_send(frame).is_ok())
     }
 
     /// Ends the connection at once, also while it is being made.
     pub fn cut(&self) -> u64 {
         let mut line = lock(&self.line);
         line.number += 1;
+        line.frames = None;
         if let Some(socket) = line.socket.take() {
             // An error means that it is over already.
             _ = socket.shutdown(Shutdown::Both);
@@ -200,8 +237,18 @@ fn answer_all(agent: &Agent, address: &Place, asked: &Receiver<Request>, news: &
                 let path = http::snapshot(workspace);
                 News::Snapshot(workspace, get(agent, address, &path, SNAPSHOT))
             }
-            Request::Commands(workspace, batch) => {
-                News::Answer(batch.id, send(agent, address, workspace, &batch))
+            Request::Commands(workspace, batch, needed) => {
+                let mut asked = needed.iter().map(|it| {
+                    let state = begin_upload(agent, address, workspace, it);
+                    (it.id, state)
+                });
+                let is_whole = |it: &Result<FileState, Failure>| {
+                    it.as_ref().is_ok_and(|it| it.missing.is_empty())
+                };
+                match asked.find(|(_, state)| !is_whole(state)) {
+                    Some((file, state)) => News::NotWhole(batch.id, file, state),
+                    None => News::Answer(batch.id, send(agent, address, workspace, &batch)),
+                }
             }
         };
         if !news.send(found) {
@@ -237,6 +284,20 @@ fn send(
     read(request.send_json(batch), LARGEST as u64)
 }
 
+/// Asks for room, or how far a file is that has it already.
+pub(super) fn begin_upload(
+    agent: &Agent,
+    place: &Place,
+    workspace: WorkspaceId,
+    file: &NewFile,
+) -> Result<FileState, Failure> {
+    let request = agent
+        .post(place.address.request(&files::files(workspace)))
+        .header("authorization", bearer(&place.session))
+        .header(PROTOCOL_HEADER, PROTOCOL.to_string());
+    read(request.send_json(file), LARGEST as u64)
+}
+
 /// Never says why, because an error can quote what was sent.
 pub(super) fn read<T: DeserializeOwned>(
     answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
@@ -253,7 +314,7 @@ pub(super) fn read<T: DeserializeOwned>(
 
 /// Whatever stands between can answer with the same numbers, so only an answer
 /// in the words of the server ends anything.
-fn refusal(status: u16, body: &[u8]) -> Failure {
+pub(super) fn refusal(status: u16, body: &[u8]) -> Failure {
     let body = serde_json::from_slice::<ErrorBody>(body);
     let wait = body.as_ref().ok().and_then(|it| it.wait);
     match (status, body.map(|it| it.error)) {
@@ -261,6 +322,8 @@ fn refusal(status: u16, body: &[u8]) -> Failure {
         (401, Ok(ErrorCode::SignedOut)) => Failure::SignedOut,
         (404, Ok(ErrorCode::Unavailable)) => Failure::Unavailable,
         (426, Ok(ErrorCode::Outdated)) => Failure::Outdated,
+        (409, Ok(ErrorCode::Changed)) => Failure::Changed,
+        (507, Ok(ErrorCode::OverQuota | ErrorCode::NoRoom)) => Failure::NoRoom,
         (429, _) => Failure::TooMany(wait.unwrap_or(60)),
         _ => Failure::Failing,
     }
@@ -292,13 +355,29 @@ fn listen(
     line: &SharedLine,
     news: &Sender<News>,
 ) -> Result<Listened, Failure> {
-    let mut socket = open(address, join, line)?;
+    let heard = Rc::new(Cell::new(Instant::now()));
+    let mut socket = open(address, join, line, &heard)?;
     let start = serde_json::to_string(&join.start).map_err(|_| Failure::Malformed)?;
     let sent = socket.send(Message::text(start));
     sent.map_err(|_| Failure::Unreachable)?;
     loop {
+        for frame in join.frames.try_iter() {
+            let frame = serde_json::to_string(&frame).map_err(|_| Failure::Malformed)?;
+            let sent = socket.send(Message::text(frame));
+            sent.map_err(|_| Failure::Unreachable)?;
+        }
         // Reading answers the pings as well.
-        let Message::Text(text) = socket.read().map_err(|_| Failure::Unreachable)? else {
+        let message = match socket.read() {
+            Ok(message) => message,
+            Err(tungstenite::Error::Io(error)) if is_pause(&error) => {
+                if heard.get().elapsed() > SILENCE {
+                    return Err(Failure::Unreachable);
+                }
+                continue;
+            }
+            Err(_) => return Err(Failure::Unreachable),
+        };
+        let Message::Text(text) = message else {
             continue;
         };
         let frame = serde_json::from_str(&text).map_err(|_| Failure::Unreachable)?;
@@ -312,9 +391,50 @@ fn listen(
     }
 }
 
-type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+/// Nothing came for a moment. What came of a message so far is kept.
+fn is_pause(error: &io::Error) -> bool {
+    use io::ErrorKind::{TimedOut, WouldBlock};
+    matches!(error.kind(), TimedOut | WouldBlock)
+}
 
-fn open(place: &Place, join: &Join, line: &SharedLine) -> Result<Socket, Failure> {
+/// Remembers when something came last, also a part of a long message.
+struct Wire {
+    stream: TcpStream,
+    heard: Rc<Cell<Instant>>,
+}
+
+impl Read for Wire {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let count = self.stream.read(into)?;
+        self.heard.set(Instant::now());
+        Ok(count)
+    }
+}
+
+impl Write for Wire {
+    fn write(&mut self, from: &[u8]) -> io::Result<usize> {
+        self.stream.write(from)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl NoDelay for Wire {
+    fn set_nodelay(&mut self, is_on: bool) -> io::Result<()> {
+        TcpStream::set_nodelay(&self.stream, is_on)
+    }
+}
+
+type Socket = WebSocket<MaybeTlsStream<Wire>>;
+
+fn open(
+    place: &Place,
+    join: &Join,
+    line: &SharedLine,
+    heard: &Rc<Cell<Instant>>,
+) -> Result<Socket, Failure> {
     let address = &place.address;
     let stream = reach(address).map_err(|_| Failure::Unreachable)?;
     {
@@ -335,8 +455,18 @@ fn open(place: &Place, join: &Join, line: &SharedLine) -> Result<Socket, Failure
         .max_message_size(Some(LARGEST))
         // One frame is much less without this, and the server sends one frame.
         .max_frame_size(Some(LARGEST));
-    match client_tls_with_config(request, stream, Some(limits), None) {
-        Ok((socket, _)) => Ok(socket),
+    let listener = stream.try_clone().map_err(|_| Failure::Unreachable)?;
+    let wire = Wire {
+        stream,
+        heard: Rc::clone(heard),
+    };
+    match client_tls_with_config(request, wire, Some(limits), None) {
+        Ok((socket, _)) => {
+            // Both are the same socket.
+            let is_set = listener.set_read_timeout(Some(LISTEN));
+            is_set.map_err(|_| Failure::Unreachable)?;
+            Ok(socket)
+        }
         Err(HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
             let body = answer.body().as_deref().unwrap_or_default();
             Err(refusal(answer.status().as_u16(), body))

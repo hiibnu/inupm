@@ -2,7 +2,8 @@
 //! interface, and runs in the background except at the start and the end.
 //!
 //! The folder holds `workspace.inupm` with its previous version, `files` with
-//! what was pasted, `sync` with the copies of workspaces on a server,
+//! what was pasted, `sync` with the copies of workspaces on a server, `cache`
+//! with pictures from there,
 //! `account.json` with who is signed in there, `preferences`, `session`, and
 //! `lock`. In debug builds `keys.json` holds the session of the server, which
 //! is in the Keychain otherwise. A workspace that
@@ -11,7 +12,7 @@
 mod copies;
 mod tidy;
 
-pub use copies::{read_private, write_private};
+pub use copies::{cache_of, read_private, write_private};
 
 use std::{
     collections::{HashMap, HashSet},

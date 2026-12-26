@@ -23,7 +23,10 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems, uniform_list,
 };
-use inupm_domain::{FileId, FileKind, FilePlace, FileScope, Query, Workspace};
+use inupm_domain::{
+    Capability, FileId, FileKind, FilePlace, FileScope, Finder, LooksAt, MessageFilter, Query,
+    Reach, Results, Workspace,
+};
 use inupm_ui::{
     Choices, Chosen, FILTER_VALUE, IconTile, Returns, Sight, TypeScale, app_tokens, choose,
     code_of, exact_list,
@@ -62,6 +65,9 @@ pub struct FilesView {
     kind: Option<FileKind>,
     /// The newest first.
     rows: Vec<(FilePlace, FileId)>,
+    results: Results<()>,
+    /// Where the files came from when this list asked last.
+    looked_at: LooksAt,
     selected: Option<(FilePlace, FileId)>,
     /// The keyboard moved the selection since the search began.
     has_stepped: bool,
@@ -103,6 +109,7 @@ impl Returns for FilesView {
         let words = chosen.words().to_owned();
         self.field
             .update(cx, |field, cx| field.set_value(words, window, cx));
+        self.ask(cx);
         self.arrange(cx);
     }
 }
@@ -114,9 +121,20 @@ impl FilesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // What an earlier list found may be old by now.
+        workspace.update(cx, |data, _| data.stop_looking(Finder::Files(scope)));
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(text("files.search")));
         let subscriptions = [
-            cx.observe(&workspace, |this, _, cx| this.arrange(cx)),
+            cx.observe(&workspace, |this, _, cx| {
+                let now = this.workspace.read(cx).looks_at();
+                if now != this.looked_at {
+                    this.looked_at = now;
+                    if now == LooksAt::Server {
+                        this.ask(cx);
+                    }
+                }
+                this.arrange(cx);
+            }),
             cx.subscribe(&field, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.start_over(cx);
@@ -129,11 +147,14 @@ impl FilesView {
             field,
             kind: None,
             rows: Vec::new(),
+            results: Results::default(),
+            looked_at: LooksAt::Everything,
             selected: None,
             has_stepped: false,
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         };
+        this.ask(cx);
         this.arrange(cx);
         this
     }
@@ -167,7 +188,23 @@ impl FilesView {
         Query::new(&self.field.read(cx).value())
     }
 
+    /// Asks a server, if the workspace is on one that can answer.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let words = self.field.read(cx).value();
+        let (scope, kind) = (self.scope, self.kind);
+        self.looked_at = self.workspace.update(cx, |data, cx| {
+            let all = MessageFilter::default();
+            if data.offers(Capability::Files)
+                && data.look_for_files(Finder::Files(scope), &words, scope, kind, all)
+            {
+                cx.notify();
+            }
+            data.looks_at()
+        });
+    }
+
     fn start_over(&mut self, cx: &mut Context<Self>) {
+        self.ask(cx);
         self.selected = None;
         self.has_stepped = false;
         self.arrange(cx);
@@ -180,9 +217,10 @@ impl FilesView {
         let place = self.position().unwrap_or(0);
         let query = self.query(cx);
         let data = self.workspace.read(cx);
-        let found = data.find_files(self.scope, &query, self.kind);
+        let here = data.find_files(self.scope, &query, self.kind);
+        let found = data.with_found_files(Finder::Files(self.scope), here);
         let count = self.rows.len();
-        self.rows = found.iter().map(|it| (it.place, it.file.id)).collect();
+        (self.rows, self.results) = found.map(|it| (it.place, it.file.id)).split();
         recount_list(&self.scroll, count, self.rows.len());
         if self.position().is_none() {
             let last = self.rows.len().saturating_sub(1);
@@ -303,7 +341,13 @@ impl FilesView {
                     .text_color(cx.theme().muted_foreground)
                     .child(LiveRegion::new(
                         "files-summary",
-                        text_count("files.one", "files.count", self.rows.len() as u64),
+                        match self.results.reach {
+                            Reach::Whole => {
+                                text_count("files.one", "files.count", self.results.count as u64)
+                            }
+                            Reach::Looking => text("search.looking"),
+                            Reach::OnlyLoaded => text("files.only_loaded"),
+                        },
                     )),
             )
     }
@@ -356,6 +400,26 @@ impl FilesView {
             .into_any_element()
     }
 
+    /// The next page of what a server has.
+    fn render_more(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.results.has_more.then(|| {
+            h_flex().flex_none().py_2().justify_center().child(
+                Button::new("more-files")
+                    .ghost()
+                    .label(text("search.more"))
+                    .loading(self.results.is_loading)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let finder = Finder::Files(this.scope);
+                        this.workspace.update(cx, |data, cx| {
+                            if data.find_more(finder, true) {
+                                cx.notify();
+                            }
+                        });
+                    })),
+            )
+        })
+    }
+
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = uniform_list(
             "file-rows",
@@ -393,6 +457,7 @@ impl FilesView {
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_filtered = self.kind.is_some() || !self.query(cx).is_blank();
         let (title, hint) = match (is_filtered, self.scope) {
+            _ if self.results.reach == Reach::Looking => ("search.looking", "search.looking_hint"),
             (true, _) => ("files.no_match", "files.no_match_hint"),
             (false, FileScope::Project(_)) => ("files.none", "files.none_hint_project"),
             (false, _) => ("files.none", "files.none_hint_chat"),
@@ -475,5 +540,6 @@ impl Render for FilesView {
                     .min_h_0()
                     .child(body),
             )
+            .children(self.render_more(cx))
     }
 }

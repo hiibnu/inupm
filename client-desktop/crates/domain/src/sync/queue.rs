@@ -5,12 +5,17 @@ use std::collections::{HashMap, HashSet};
 
 use inupm_protocol as wire;
 use serde::{Deserialize, Serialize};
-use wire::{Batch, Command, CommandId, RefusalReason, Seq, TaskField, TaskId, Timestamp, limits};
+use wire::{
+    Batch, ChannelField, Command, CommandId, ConversationId, MessageId, RefusalReason, Seq,
+    TaskField, TaskId, Timestamp, limits,
+};
+
+use super::uploads::Upload;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(super) enum Progress {
-    /// Only the first one of these may have left this computer.
+    /// Only the first one of these that is ready may have left this computer.
     Waiting,
     /// The server has it, but the cursor is not there yet.
     Accepted { seq: Seq },
@@ -22,6 +27,13 @@ pub(super) struct Entry {
     pub made: Timestamp,
     #[serde(flatten)]
     pub progress: Progress,
+    /// What its commands name and the server needs first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Upload>,
+    /// Its files were sent a second time, because the server did not know them
+    /// any more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_second: bool,
     /// The revision of the copy that holds it as it is now.
     #[serde(skip)]
     pub since: u64,
@@ -37,11 +49,24 @@ pub struct Refused {
 
 impl Refused {
     /// Whether there is anything to tell. That a read mark did not move is
-    /// nobody's concern.
+    /// nobody's concern, nor that a message is gone which someone kept only for
+    /// themselves.
     pub fn is_worth_telling(&self) -> bool {
         let mut commands = self.batches.iter().flat_map(|batch| &batch.commands);
-        commands.any(|command| !matches!(command, Command::MarkRead { .. }))
+        commands.any(|command| match command {
+            Command::SaveMessage { .. } => self.reason == RefusalReason::Full,
+            Command::UnsaveMessage { .. } | Command::FollowThread { .. } => false,
+            command => !is_mark(command),
+        })
     }
+}
+
+/// Whether it only says how far someone has read.
+pub(super) fn is_mark(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::MarkRead { .. } | Command::MarkUnread { .. } | Command::MarkThreadRead { .. }
+    )
 }
 
 /// Words of the person that the server did not take. They stay until the person
@@ -51,12 +76,24 @@ pub struct Unsent {
     pub at: Timestamp,
     pub place: UnsentPlace,
     pub text: String,
+    /// What the words came with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Upload>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "place", rename_all = "snake_case")]
 pub enum UnsentPlace {
     Message {
+        conversation: wire::ConversationId,
+    },
+    /// A reply.
+    Reply {
+        conversation: wire::ConversationId,
+        thread: wire::MessageId,
+    },
+    /// What a channel is for.
+    Purpose {
         conversation: wire::ConversationId,
     },
     /// Another text for a message.
@@ -78,25 +115,61 @@ pub enum UnsentPlace {
 }
 
 impl Entry {
+    /// Whether the server has everything that its commands name.
+    pub fn is_ready(&self) -> bool {
+        self.files.iter().all(|it| it.is_whole)
+    }
+
+    /// Lets it start from nothing under another name.
+    pub fn begin_anew(&mut self, id: CommandId, revision: u64) {
+        self.batch.id = id;
+        self.is_second = true;
+        self.since = revision;
+        for file in &mut self.files {
+            (file.is_whole, file.sent) = (false, 0);
+        }
+    }
+
     /// Everything that someone typed for it.
     pub fn texts(&self) -> Vec<Unsent> {
         let mut texts = Vec::new();
-        let mut keep = |place, text: &String| {
-            if !text.is_empty() {
+        let mut keep_all = |place, text: &String, files: Vec<Upload>| {
+            if !text.is_empty() || !files.is_empty() {
                 texts.push(Unsent {
                     at: self.made,
                     place,
                     text: text.clone(),
+                    files,
                 });
             }
         };
         for command in &self.batch.commands {
+            if let Command::SendMessage(message) = command {
+                let conversation = message.conversation;
+                let place = match message.thread {
+                    Some(thread) => UnsentPlace::Reply {
+                        conversation,
+                        thread,
+                    },
+                    None => UnsentPlace::Message { conversation },
+                };
+                keep_all(place, &message.body, self.files.clone());
+                continue;
+            }
+
+            let mut keep = |place, text| keep_all(place, text, Vec::new());
             match command {
-                Command::SendMessage {
-                    conversation, body, ..
+                Command::CreateChannel(new) => {
+                    let conversation = new.id;
+                    keep(UnsentPlace::Purpose { conversation }, &new.description);
+                }
+                Command::ChangeChannel {
+                    conversation,
+                    to: ChannelField::Description { value },
+                    ..
                 } => {
                     let conversation = *conversation;
-                    keep(UnsentPlace::Message { conversation }, body);
+                    keep(UnsentPlace::Purpose { conversation }, value);
                 }
                 Command::EditMessage { message, body } => {
                     keep(UnsentPlace::Edit { message: *message }, body);
@@ -123,6 +196,183 @@ impl Entry {
     }
 }
 
+/// The conversation that a command is about, if it is not the one it makes.
+fn chat_of(command: &mut Command) -> Option<&mut ConversationId> {
+    match command {
+        Command::SendMessage(message) => Some(&mut message.conversation),
+        Command::MarkRead { conversation, .. }
+        | Command::MarkUnread { conversation, .. }
+        | Command::ChangeChannel { conversation, .. }
+        | Command::SetManager { conversation, .. }
+        | Command::AddToChannel { conversation, .. }
+        | Command::RemoveFromChannel { conversation, .. } => Some(conversation),
+        _ => None,
+    }
+}
+
+/// What holds up the entries behind it that depend on it, and no others.
+#[derive(Default)]
+struct Held {
+    is_any: bool,
+    /// Somebody speaks in these.
+    chats: HashSet<ConversationId>,
+    /// These are made.
+    made: HashSet<ConversationId>,
+    messages: HashSet<MessageId>,
+    emoji: HashSet<wire::EmojiId>,
+    has_tasks: bool,
+    /// The same kinds of everything else keep their order.
+    others: Vec<std::mem::Discriminant<Command>>,
+}
+
+/// The emoji that a command is about.
+fn emoji_of(command: &Command) -> Option<wire::EmojiId> {
+    match command {
+        Command::AddEmoji { id, .. }
+        | Command::DeleteEmoji { emoji: id }
+        | Command::RestoreEmoji { emoji: id }
+        | Command::React {
+            emoji: wire::Emoji::Custom { id },
+            ..
+        } => Some(*id),
+        _ => None,
+    }
+}
+
+fn is_for_tasks(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::CreateTask(_)
+            | Command::ChangeTask { .. }
+            | Command::PlaceTask { .. }
+            | Command::DeleteTask { .. }
+            | Command::RestoreTask { .. }
+    )
+}
+
+/// The conversation that a command is about or makes.
+fn any_chat_of(command: &Command) -> Option<ConversationId> {
+    match command {
+        Command::CreateChannel(new) => Some(new.id),
+        Command::StartChat { id, .. } => Some(*id),
+        Command::SendMessage(message) => Some(message.conversation),
+        Command::MarkRead { conversation, .. }
+        | Command::MarkUnread { conversation, .. }
+        | Command::ChangeChannel { conversation, .. }
+        | Command::SetManager { conversation, .. }
+        | Command::AddToChannel { conversation, .. }
+        | Command::RemoveFromChannel { conversation, .. } => Some(*conversation),
+        _ => None,
+    }
+}
+
+impl Held {
+    fn stops(&self, command: &Command) -> bool {
+        if !self.is_any {
+            return false;
+        }
+        let chat = any_chat_of(command);
+        let mut messages = messages_of(command).into_iter().flatten();
+        // That someone has read something waits for no message.
+        chat.is_some_and(|it| {
+            self.made.contains(&it) || !is_mark(command) && self.chats.contains(&it)
+        }) || messages.any(|it| self.messages.contains(&it))
+            || emoji_of(command).is_some_and(|it| self.emoji.contains(&it))
+            || self.has_tasks && is_for_tasks(command)
+            || self.others.contains(&std::mem::discriminant(command))
+    }
+
+    fn add(&mut self, command: &Command) {
+        self.is_any = true;
+        self.messages
+            .extend(messages_of(command).into_iter().flatten());
+        self.emoji.extend(emoji_of(command));
+        self.has_tasks |= is_for_tasks(command);
+        match command {
+            Command::SendMessage(message) => {
+                self.messages.insert(message.id);
+                self.chats.insert(message.conversation);
+            }
+            Command::CreateChannel(_) | Command::StartChat { .. } => {
+                self.made.extend(any_chat_of(command));
+            }
+            _ if is_mark(command) => {}
+            _ => match any_chat_of(command) {
+                Some(chat) => _ = self.chats.insert(chat),
+                None if messages_of(command) == [None, None] && !is_for_tasks(command) => {
+                    self.others.push(std::mem::discriminant(command));
+                }
+                None => {}
+            },
+        }
+    }
+}
+
+/// The first entry that can go to the server, by its place. One whose files are
+/// not there yet lets everything pass that does not depend on it.
+pub(super) fn first_ready(queue: &[Entry], is_ready: impl Fn(&Entry) -> bool) -> Option<usize> {
+    let mut held = Held::default();
+    for (ix, entry) in queue.iter().enumerate() {
+        if entry.progress != Progress::Waiting {
+            continue;
+        }
+        let commands = &entry.batch.commands;
+        if is_ready(entry) && !commands.iter().any(|it| held.stops(it)) {
+            return Some(ix);
+        }
+        for command in commands {
+            held.add(command);
+        }
+    }
+    None
+}
+
+/// The messages that a command is about, without the one it sends.
+pub(super) fn messages_of(command: &Command) -> [Option<MessageId>; 2] {
+    match command {
+        Command::SendMessage(message) => [message.thread, message.forwards],
+        Command::EditMessage { message, .. }
+        | Command::DeleteMessage { message }
+        | Command::RestoreMessage { message }
+        | Command::RemoveFile { message, .. }
+        | Command::RestoreFile { message, .. }
+        | Command::React { message, .. }
+        | Command::PinMessage { message }
+        | Command::UnpinMessage { message }
+        | Command::SaveMessage { message }
+        | Command::UnsaveMessage { message } => [Some(*message), None],
+        Command::MarkThreadRead { thread, .. } | Command::FollowThread { thread, .. } => {
+            [Some(*thread), None]
+        }
+        _ => [None, None],
+    }
+}
+
+/// The row that a message is sent to.
+pub(super) fn lane_of(command: &Command) -> Option<wire::Lane> {
+    match command {
+        Command::SendMessage(message) => Some(wire::Lane {
+            conversation: message.conversation,
+            thread: message.thread,
+        }),
+        _ => None,
+    }
+}
+
+/// Lets everything that waits mean another conversation, and marks what
+/// changed with `revision`. The command that starts the conversation keeps
+/// its own name for it.
+pub(super) fn rename(queue: &mut [Entry], from: ConversationId, to: ConversationId, revision: u64) {
+    for entry in queue {
+        for command in &mut entry.batch.commands {
+            if let Some(chat) = chat_of(command).filter(|chat| **chat == from) {
+                *chat = to;
+                entry.since = revision;
+            }
+        }
+    }
+}
+
 /// Takes a refused entry out together with every later one that is about
 /// something it made. None of those ever left this computer, so what only
 /// stands next to such a task gets the place above it instead. Returns the
@@ -130,24 +380,32 @@ impl Entry {
 pub(super) fn take_out(queue: &mut Vec<Entry>, ix: usize, revision: u64) -> Vec<Entry> {
     let mut tasks: HashMap<TaskId, Option<TaskId>> = HashMap::new();
     let mut messages = HashSet::new();
+    let mut chats = HashSet::new();
+    let mut emoji = HashSet::new();
     let mut removed = Vec::new();
     let later = queue.split_off(ix);
     for mut entry in later {
-        let is_about = |command: &Command| match command {
-            Command::EditMessage { message, .. }
-            | Command::DeleteMessage { message }
-            | Command::RestoreMessage { message } => messages.contains(message),
-            Command::ChangeTask { task, .. }
-            | Command::PlaceTask { task, .. }
-            | Command::DeleteTask { task }
-            | Command::RestoreTask { task } => tasks.contains_key(task),
-            _ => false,
+        let is_about = |command: &mut Command| {
+            let mut about = messages_of(command).into_iter().flatten();
+            about.any(|message| messages.contains(&message))
+                || emoji_of(command).is_some_and(|it| emoji.contains(&it))
+                || chat_of(command).is_some_and(|chat| chats.contains(chat))
+                || match command {
+                    Command::ChangeTask { task, .. }
+                    | Command::PlaceTask { task, .. }
+                    | Command::DeleteTask { task }
+                    | Command::RestoreTask { task } => tasks.contains_key(task),
+                    _ => false,
+                }
         };
-        if removed.is_empty() || entry.batch.commands.iter().any(is_about) {
+        if removed.is_empty() || entry.batch.commands.iter_mut().any(is_about) {
             for command in &entry.batch.commands {
                 match command {
-                    Command::SendMessage { id, .. } => _ = messages.insert(*id),
+                    Command::SendMessage(message) => _ = messages.insert(message.id),
                     Command::CreateTask(task) => _ = tasks.insert(task.id, task.after),
+                    Command::CreateChannel(new) => _ = chats.insert(new.id),
+                    Command::StartChat { id, .. } => _ = chats.insert(*id),
+                    Command::AddEmoji { id, .. } => _ = emoji.insert(*id),
                     _ => {}
                 }
             }
@@ -193,8 +451,8 @@ pub(super) fn changes(queue: &[Entry]) -> impl Iterator<Item = (TaskId, &TaskFie
 }
 
 /// Lets whatever goes back to `old` in the queue go back to `new`, and marks it
-/// with `revision`. Returns whether anything does. The first batch that waits
-/// may have left already and stays as it is.
+/// with `revision`. Returns whether anything does. A batch that may have left
+/// already stays as it is.
 pub(super) fn rebase(
     queue: &mut [Entry],
     id: TaskId,
@@ -202,11 +460,16 @@ pub(super) fn rebase(
     new: &TaskField,
     revision: u64,
 ) -> bool {
-    let waiting = queue
-        .iter_mut()
-        .filter(|entry| entry.progress == Progress::Waiting);
+    // Besides the first one, the first that passed those with files.
+    let mut waiting = queue.iter();
+    let first = waiting.position(|it| it.progress == Progress::Waiting);
+    let passed = first_ready(queue, |it| it.files.is_empty());
     let mut is_any = false;
-    for entry in waiting.skip(1) {
+    for (ix, entry) in queue.iter_mut().enumerate() {
+        let is_out = Some(ix) == first || Some(ix) == passed;
+        if is_out || entry.progress != Progress::Waiting {
+            continue;
+        }
         for command in &mut entry.batch.commands {
             let Command::ChangeTask {
                 task,

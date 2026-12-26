@@ -444,6 +444,7 @@ async fn what_is_over_is_deleted(pool: PgPool) {
         listener,
         world.pool.clone(),
         accounts(&[]),
+        world.storage(),
         std::future::pending(),
     );
     let server = tokio::spawn(server);

@@ -62,6 +62,7 @@ class Server:
         self.port = free_port()
         self.address = f"http://127.0.0.1:{self.port}"
         self.log = open(folder / "server.log", "ab")
+        self.files = folder / "files"
         self.child = None
         self.secret = secrets.token_hex(32)
         seeded = subprocess.run(
@@ -80,10 +81,11 @@ class Server:
             "PATH": os.environ["PATH"],
             "DATABASE_URL": self.url,
             "INUPM_LISTEN": f"127.0.0.1:{self.port}",
+            "INUPM_FILES": str(self.files),
             # Needed to start. This script mails nothing.
             "INUPM_SECRET": self.secret,
             "INUPM_PUBLIC_URL": self.address,
-            "INUPM_SMTP_URL": "smtp://127.0.0.1:1025",
+            "INUPM_SMTP_URL": "smtp://127.0.0.1:9",
             "INUPM_MAIL_FROM": "inupm <hello@inupm.example>",
         }
 
@@ -118,7 +120,7 @@ class Server:
             data=None if body is None else json.dumps(body).encode(),
             headers={
                 "authorization": f"Bearer {person['token']}",
-                "inupm-protocol": "1",
+                "inupm-protocol": "2",
                 "content-type": "application/json",
             },
         )
@@ -147,7 +149,7 @@ def ask_ok(answer):
 
 
 def by_key(records):
-    names = ("id", "conversation")
+    names = ("id", "thread", "message", "conversation")
     return {
         (it["record"], next(it[name] for name in names if name in it)): it for it in records
     }
@@ -161,6 +163,8 @@ class Line:
         self.is_open = True
         self.passes = threading.Event()
         self.passes.set()
+        # Seconds that each piece waits, so that a file takes a while.
+        self.drag = 0
         self.ends = set()
         self.door = socket.create_server(("127.0.0.1", 0))
         self.address = f"http://127.0.0.1:{self.door.getsockname()[1]}"
@@ -189,6 +193,7 @@ class Line:
         try:
             while data := one.recv(65536):
                 self.passes.wait()
+                time.sleep(self.drag * len(data) / 65536)
                 other.sendall(data)
         except OSError:
             pass
@@ -226,8 +231,11 @@ class App:
         self.line = Line(server.port)
         self.data = folder / name / "data"
         self.home = folder / name / "home"
+        # What the system would do: choosing files, and the clipboard.
+        self.system = folder / name / "system"
         self.data.mkdir(parents=True)
         self.home.mkdir()
+        self.system.mkdir()
         self.shots = folder / "screens"
         self.shots.mkdir(exist_ok=True)
         self.log = open(folder / f"{name}.log", "ab")
@@ -242,6 +250,7 @@ class App:
             "HOME": str(self.home),
             "INUPM_DATA": str(self.data),
             "INUPM_SERVER": self.line.address,
+            "INUPM_SYSTEM": str(self.system),
             "INUPM_TOKEN": self.token(),
             "GPUI_KIT_DRIVER": "stdin",
             "GPUI_KIT_DRIVER_SIZE": "1440x900",

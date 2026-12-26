@@ -18,7 +18,7 @@ use gpui_kit::{
 use inupm_domain::{Conversation, Message, MessagePath, Saved, Workspace, markup::one_line};
 use inupm_ui::{
     Actor, IconTile, Returns, Sight, StartRing, TokenSize, TypeScale, app_tokens, exact_list,
-    list_sight, notice, recount_list, return_list, text, text_count, text_with,
+    list_sight, notice, recount_list, return_list, text, text_count, text_with, to_come_line,
 };
 
 use crate::{
@@ -415,7 +415,14 @@ fn empty(cx: &App) -> impl IntoElement + use<> {
 
 impl Render for SavedView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.rows.is_empty() {
+        let data = self.workspace.read(cx);
+        let missing = (data.missing_saved() > 0).then(|| {
+            let line = to_come_line(data, cx);
+            h_flex().flex_none().justify_center().py_3().child(line)
+        });
+        let body = if self.rows.is_empty() && missing.is_some() {
+            div().into_any_element()
+        } else if self.rows.is_empty() {
             empty(cx).into_any_element()
         } else {
             self.render_list(cx).into_any_element()
@@ -453,5 +460,6 @@ impl Render for SavedView {
                     }))
                     .child(body),
             )
+            .children(missing)
     }
 }

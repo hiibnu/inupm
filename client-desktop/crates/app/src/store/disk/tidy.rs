@@ -10,7 +10,10 @@ use std::{
 
 use inupm_domain::{NeededFiles, Workspace, is_pasted_name};
 
-use super::{Disk, ENDING, FILES, LOCK, MAIN, PREFERENCES, PREVIOUS, SESSION};
+use super::{
+    ACCOUNT, Disk, ENDING, FILES, KEYS, LOCK, MAIN, PREFERENCES, PREVIOUS, SESSION,
+    copies::{CACHE, FOLDER},
+};
 
 /// A younger file stays, whatever it is for.
 const YOUNGEST: Duration = Duration::from_hours(30 * 24);
@@ -47,7 +50,9 @@ impl Disk {
         }
         let mut needed = self.needed.clone();
         needed.note_workspace(workspace, &files);
-        self.note_copies(&mut needed)?;
+        if self.note_copies(&mut needed)? != 2 {
+            return Err(Unclear);
+        }
 
         let mut unused = Vec::new();
         for entry in fs::read_dir(&files)? {
@@ -63,15 +68,44 @@ impl Disk {
         Ok(gone.count())
     }
 
-    /// Notes what every version in the folder needs. The current one and the
-    /// one before it have to be there.
-    fn note_copies(&self, needed: &mut NeededFiles) -> Result<(), Unclear> {
+    /// Removes what was pasted for a server and that nothing else here needs.
+    /// What is unclear stays until `tidy` finds it.
+    pub(super) fn remove_pasted(&self, of: &NeededFiles, left: &Workspace) -> io::Result<()> {
+        let files = self.files();
+        let mut needed = NeededFiles::default();
+        needed.note_workspace(left, &files);
+        if self.note_copies(&mut needed).is_err() {
+            return Ok(());
+        }
+        // An error means that nothing was ever pasted.
+        let all = fs::read_dir(&files).into_iter().flatten();
+        for entry in all.filter_map(Result::ok) {
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .is_some_and(|name| of.has(name) && !needed.has(name))
+            {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes what every version in the folder needs. Returns how many there are
+    /// of the current one and the one before it.
+    fn note_copies(&self, needed: &mut NeededFiles) -> Result<usize, Unclear> {
         let mut found = 0;
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_str().ok_or(Unclear)?;
-            if [FILES, LOCK, FINDER].contains(&name) {
+            if [FILES, LOCK, FINDER, CACHE, ACCOUNT, KEYS].contains(&name) {
+                continue;
+            }
+            if name == FOLDER && entry.file_type()?.is_dir() {
+                for copy in fs::read_dir(entry.path())? {
+                    needed.note_bytes(&fs::read(copy?.path())?);
+                }
                 continue;
             }
             if !entry.file_type()?.is_file() {
@@ -88,7 +122,7 @@ impl Disk {
                 return Err(Unclear);
             }
         }
-        if found == 2 { Ok(()) } else { Err(Unclear) }
+        Ok(found)
     }
 }
 

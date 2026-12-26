@@ -12,6 +12,7 @@ mod event_line;
 mod find;
 mod format;
 mod forward;
+mod gap;
 mod header;
 mod host;
 mod message_row;

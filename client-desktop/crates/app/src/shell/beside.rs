@@ -58,6 +58,15 @@ impl Split {
         self.chat == Some(id)
     }
 
+    pub fn rename(&mut self, from: ConversationId, to: ConversationId) {
+        let all = self
+            .chat
+            .iter_mut()
+            .chain(&mut self.back)
+            .chain(&mut self.forward);
+        all.filter(|id| **id == from).for_each(|id| *id = to);
+    }
+
     pub fn views(&self) -> impl Iterator<Item = &Entity<ChatView>> {
         self.view.iter()
     }

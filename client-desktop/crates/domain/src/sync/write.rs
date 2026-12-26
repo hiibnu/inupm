@@ -7,21 +7,20 @@ use std::{
 };
 
 use inupm_protocol as wire;
-use wire::{MessageContent, Timestamp};
 
 use super::{
-    convert,
-    view::{Chat, Line, View},
+    convert::{self, Sources},
+    talk::Loading,
+    view::View,
+    write_talk::write_chats,
 };
 use crate::{
-    Access, Change, ChangeKind, ChatLine, Contact, Conversation, ConversationKind, Delivery, Hair,
-    Look, Member, MemberId, Message, MessageId, Moment, Presence, Project, ProjectId, TalkPlace,
-    Task, TaskId, Workspace,
-    chat_changes::{ChatLog, Fact, Value},
+    Access, Change, ChangeKind, Contact, CustomEmoji, Member, MemberId, Moment, Picture, Presence,
+    Project, ProjectId, Task, TaskId, Workspace,
 };
 
 /// Sets a value and tells whether it was another one.
-fn put<T: PartialEq>(slot: &mut T, value: T) -> bool {
+pub(super) fn put<T: PartialEq>(slot: &mut T, value: T) -> bool {
     let is_new = *slot != value;
     if is_new {
         *slot = value;
@@ -29,7 +28,7 @@ fn put<T: PartialEq>(slot: &mut T, value: T) -> bool {
     is_new
 }
 
-fn put_text(slot: &mut Arc<str>, value: &str) -> bool {
+pub(super) fn put_text(slot: &mut Arc<str>, value: &str) -> bool {
     let is_new = **slot != *value;
     if is_new {
         *slot = value.into();
@@ -37,14 +36,24 @@ fn put_text(slot: &mut Arc<str>, value: &str) -> bool {
     is_new
 }
 
+/// What a view does not know: how far something is, and what is on this
+/// computer.
+pub(super) struct Here<'a> {
+    pub loading: &'a Loading,
+    /// Files that did not arrive yet.
+    pub files: &'a Sources,
+    pub pictures: &'a HashMap<wire::FileId, Picture>,
+}
+
 /// Returns whether anything changed.
-pub(super) fn write(screen: &mut Workspace, view: &View) -> bool {
+pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> bool {
     let mut is_changed = write_about(screen, view);
-    is_changed |= write_members(screen, view);
+    is_changed |= write_members(screen, view, here.pictures);
+    is_changed |= write_emoji(screen, view, here.pictures);
     is_changed |= write_projects(screen, view);
     is_changed |= write_tasks(screen, view);
     is_changed |= write_order(screen, view);
-    is_changed | write_chats(screen, view)
+    is_changed | write_chats(screen, view, here)
 }
 
 fn write_about(screen: &mut Workspace, view: &View) -> bool {
@@ -61,7 +70,46 @@ fn write_about(screen: &mut Workspace, view: &View) -> bool {
 
 // People
 
-fn write_members(screen: &mut Workspace, view: &View) -> bool {
+type Pictures = HashMap<wire::FileId, Picture>;
+
+fn write_emoji(screen: &mut Workspace, view: &View, pictures: &Pictures) -> bool {
+    let ids = view.emoji.iter().map(|it| it.id.get());
+    let mut is_changed = !screen.emoji.iter().map(|it| it.id.0).eq(ids);
+    if is_changed {
+        let known = screen.emoji.drain(..);
+        let mut known: HashMap<_, _> = known.map(|it| (it.id, it)).collect();
+        for emoji in &view.emoji {
+            let id = emoji.id.into();
+            let new = || CustomEmoji {
+                id,
+                name: "".into(),
+                picture: Picture::blank(),
+                by: emoji.by.into(),
+                is_deleted: false,
+            };
+            screen.emoji.push(known.remove(&id).unwrap_or_else(new));
+        }
+    }
+    for (shown, emoji) in screen.emoji.iter_mut().zip(&view.emoji) {
+        is_changed |= put_text(&mut shown.name, &emoji.name);
+        is_changed |= put(&mut shown.by, emoji.by.into());
+        is_changed |= put(&mut shown.is_deleted, emoji.is_deleted);
+        if let Some(picture) = pictures.get(&emoji.file)
+            && !is_same_picture(&shown.picture, picture)
+        {
+            shown.picture = picture.clone();
+            is_changed = true;
+        }
+    }
+    is_changed
+}
+
+/// Views know a picture by its place in memory, and that is quicker too.
+fn is_same_picture(one: &Picture, other: &Picture) -> bool {
+    Arc::ptr_eq(&one.bytes, &other.bytes)
+}
+
+fn write_members(screen: &mut Workspace, view: &View, pictures: &Pictures) -> bool {
     let is_same = |list: &[Member], is_active: bool| {
         let wanted = view.members.iter().filter(|it| it.is_active == is_active);
         list.iter()
@@ -84,20 +132,42 @@ fn write_members(screen: &mut Workspace, view: &View) -> bool {
         }
         screen.index_members();
     }
+    let utc_offset = screen.utc_offset;
     for member in &view.members {
         if let Some(shown) = screen.member_mut(member.id.into()) {
             is_changed |= put_text(&mut shown.name, &member.name);
             is_changed |= put_text(&mut shown.role, &member.job);
             is_changed |= put(&mut shown.access, convert::access(member.access));
+            let profile = &member.profile;
+            is_changed |= put(
+                &mut shown.look,
+                convert::look(profile.look.as_ref(), shown.id),
+            );
+            let photo = profile.photo.and_then(|id| pictures.get(&id));
+            let is_right = match (&shown.photo, photo) {
+                (Some(shown), Some(photo)) => is_same_picture(shown, photo),
+                (None, None) => true,
+                _ => false,
+            };
+            if !is_right {
+                shown.photo = photo.cloned();
+                is_changed = true;
+            }
+            // Whether someone is there at all is no part of it, see
+            // `Workspace::presence_of`.
+            let presence = convert::presence(profile.availability);
+            is_changed |= put(&mut shown.presence, presence);
+            let status = profile.status.as_ref();
+            let status = status.map(|it| convert::status_line(it, utc_offset));
+            is_changed |= put(&mut shown.status, status);
+            let contact = convert::contact(profile.contact.as_ref());
+            is_changed |= put(&mut shown.contact, contact);
         }
     }
     is_changed
 }
 
-/// Someone whose look the server does not know yet.
 fn stranger(id: MemberId) -> Member {
-    let pick = |from: u64, count: u64| u8::try_from(id.0 / from % count).unwrap_or(0);
-    let hair = Hair::ALL[usize::from(pick(1, Hair::ALL.len() as u64))];
     Member {
         id,
         name: "".into(),
@@ -106,13 +176,7 @@ fn stranger(id: MemberId) -> Member {
         presence: Presence::Open,
         status: None,
         quiet_until: None,
-        look: Look {
-            skin: pick(1, 4),
-            hair,
-            hair_color: pick(3, 4),
-            outfit: pick(2, 6),
-            glasses: id.0.is_multiple_of(5),
-        },
+        look: convert::look(None, id),
         photo: None,
         contact: Contact::default(),
     }
@@ -219,7 +283,8 @@ fn write_tasks(screen: &mut Workspace, view: &View) -> bool {
     is_changed
 }
 
-/// As [`strip`] does for a message.
+/// Takes away what no server would tell the others, so nobody believes that
+/// they see it.
 fn strip_task(shown: &mut Task) -> bool {
     let is_plain = shown.helpers.is_empty()
         && shown.tags.is_empty()
@@ -304,212 +369,5 @@ fn write_order(screen: &mut Workspace, view: &View) -> bool {
     screen.task_order.clone_from(&view.order);
     // They only need some place, because the server knows the right one.
     screen.task_order.extend(deleted);
-    true
-}
-
-// Conversations
-
-fn write_chats(screen: &mut Workspace, view: &View) -> bool {
-    let gone = screen.conversations.iter().map(|chat| chat.id);
-    let gone: Vec<_> = gone.filter(|id| !view.chats.contains_key(id)).collect();
-    let mut is_changed = !gone.is_empty();
-    for id in gone {
-        screen.conversations.retain(|chat| chat.id != id);
-        screen.arrangement.remove(id);
-        screen.thread_marks.retain(|mark| mark.chat != id);
-    }
-    let mut new = None;
-    for (id, chat) in &view.chats {
-        if screen.conversation(*id).is_none() {
-            let blank = Conversation::new(*id, ConversationKind::Channel, "", Vec::new());
-            screen.start(blank);
-            is_changed = true;
-        }
-        let mut shown = screen.conversations.iter_mut();
-        let Some(shown) = shown.find(|shown| shown.id == *id) else {
-            continue;
-        };
-        is_changed |= write_facts(shown, &chat.about, &mut screen.chat_log);
-        let was_unread = shown.first_unread;
-        is_changed |= write_lines(&mut shown.messages, chat, view.me, screen.utc_offset);
-        is_changed |= write_unread(shown, chat, view.me);
-        if was_unread.is_none() && shown.first_unread.is_some() {
-            new = shown.first_unread.map(|message| (*id, message));
-        }
-    }
-    if let Some((chat, message)) = new {
-        // Whoever looks at the conversation has read it, see `see_fresh`.
-        screen.company.fresh = Some((TalkPlace::Chat(chat), Some(message)));
-    }
-    is_changed
-}
-
-fn write_facts(shown: &mut Conversation, about: &wire::Conversation, log: &mut ChatLog) -> bool {
-    let mut wanted = Vec::new();
-    if *shown.name != *about.name {
-        wanted.push((Fact::Name, Value::Text(about.name.as_str().into())));
-    }
-    if *shown.description != *about.description {
-        let purpose = about.description.as_str().into();
-        wanted.push((Fact::Purpose, Value::Text(purpose)));
-    }
-    let project = about.project.map(Into::into);
-    wanted.extend([
-        (Fact::IsPrivate, Value::Is(about.is_private)),
-        (Fact::IsArchived, Value::Is(about.is_archived)),
-        (
-            Fact::Posting,
-            Value::Posting(convert::posting(about.posting)),
-        ),
-        (Fact::Project, Value::Project(project)),
-    ]);
-    // One after the other, because the ledger knows people one by one.
-    let mut people = |shown: &[MemberId], wanted_ids: &[wire::MemberId], fact: fn(_) -> Fact| {
-        if convert::are_same(shown, wanted_ids) {
-            return;
-        }
-        let ids = convert::people(wanted_ids);
-        let gone = shown.iter().filter(|id| !ids.contains(id));
-        wanted.extend(gone.map(|id| (fact(*id), Value::Is(false))));
-        let new = ids.iter().filter(|id| !shown.contains(id));
-        wanted.extend(new.map(|id| (fact(*id), Value::Is(true))));
-    };
-    people(&shown.members, &about.members, Fact::Member);
-    people(&shown.managers, &about.managers, Fact::Manager);
-
-    let mut is_changed = put_kind(shown);
-    for (fact, value) in wanted {
-        let before = shown.value(fact);
-        if before == value {
-            continue;
-        }
-        is_changed = true;
-        let of = (shown.id, fact);
-        shown.set_value(fact, value.clone(), usize::MAX);
-        // So that taking back an older change does not undo this one.
-        if log.knows(of) {
-            log.note(of, before, value);
-        }
-    }
-    if !convert::are_same(&shown.members, &about.members) {
-        shown.members = convert::people(&about.members);
-        is_changed = true;
-    }
-    if !convert::are_same(&shown.managers, &about.managers) {
-        shown.managers = convert::people(&about.managers);
-        is_changed = true;
-    }
-    is_changed
-}
-
-fn put_kind(shown: &mut Conversation) -> bool {
-    put(&mut shown.kind, ConversationKind::Channel)
-}
-
-fn write_unread(shown: &mut Conversation, chat: &Chat, me: MemberId) -> bool {
-    let wanted = chat.first_unread(me);
-    if shown.mine.is_kept_unread {
-        let is_there = |id| shown.messages.iter().rev().any(|it| it.id == id);
-        if shown.first_unread.is_none_or(is_there) {
-            return false;
-        }
-        // The message with the mark is gone.
-        let last = shown.messages.last().map(|message| message.id);
-        return put(&mut shown.first_unread, wanted.or(last));
-    }
-    put(&mut shown.first_unread, wanted)
-}
-
-fn write_lines(shown: &mut Vec<Message>, chat: &Chat, me: MemberId, utc_offset: i64) -> bool {
-    let mut is_changed = false;
-    let mut wanted = chat.lines.iter().filter(|line| line.is_shown());
-    let mut ix = 0;
-    let mut missing = None;
-    for line in wanted.by_ref() {
-        let Some(message) = shown.get_mut(ix).filter(|shown| shown.id == line.id) else {
-            missing = Some(line);
-            break;
-        };
-        is_changed |= write_line(message, line, me, utc_offset);
-        ix += 1;
-    }
-    if missing.is_none() && ix == shown.len() {
-        return is_changed;
-    }
-    let mut known: HashMap<MessageId, Message> = shown
-        .drain(ix..)
-        .map(|message| (message.id, message))
-        .collect();
-    for line in missing.into_iter().chain(wanted) {
-        let message = known.remove(&line.id);
-        let mut message =
-            message.unwrap_or_else(|| Message::new(line.id, me, Moment::new(0, 0, 0), ""));
-        write_line(&mut message, line, me, utc_offset);
-        shown.push(message);
-    }
-    true
-}
-
-fn write_line(shown: &mut Message, line: &Line, me: MemberId, utc_offset: i64) -> bool {
-    let record = &line.record;
-    let is_waiting = line.is_waiting() && record.author.get() == me.0;
-    let delivery = if is_waiting {
-        Delivery::Sending
-    } else {
-        Delivery::Sent
-    };
-    let mut is_changed = put(&mut shown.author, record.author.into());
-    is_changed |= put(&mut shown.at, moment(record.at, utc_offset));
-    is_changed |= put(&mut shown.position, line.position());
-    is_changed |= put(&mut shown.delivery, delivery);
-    match &record.content {
-        MessageContent::Text { body, is_edited } => {
-            is_changed |= put_text(&mut shown.body, body);
-            is_changed |= put(&mut shown.is_edited, *is_edited);
-            is_changed |= shown.event.take().is_some();
-        }
-        MessageContent::Line { line } => {
-            is_changed |= put_text(&mut shown.body, "");
-            is_changed |= put(&mut shown.is_edited, false);
-            is_changed |= write_event(shown, line);
-        }
-        MessageContent::Unknown => {}
-    }
-    is_changed | strip(shown)
-}
-
-fn moment(at: Timestamp, utc_offset: i64) -> Moment {
-    Moment::of(at, utc_offset)
-}
-
-fn write_event(shown: &mut Message, line: &wire::ChatLine) -> bool {
-    let wanted: Option<ChatLine> = convert::line(line);
-    if shown.event.as_deref() == wanted.as_ref() {
-        return false;
-    }
-    shown.event = wanted.map(Arc::new);
-    true
-}
-
-/// Takes away what no server would tell the others, so nobody believes that
-/// they see it.
-fn strip(shown: &mut Message) -> bool {
-    let is_plain = !shown.brings_something()
-        && !shown.is_deleted
-        && shown.said_in.is_none()
-        && shown.replies.is_empty()
-        && shown.reactions.is_empty();
-    if is_plain {
-        return false;
-    }
-    let plain = Message::new(shown.id, shown.author, shown.at, shown.body.clone());
-    *shown = Message {
-        position: shown.position,
-        delivery: shown.delivery,
-        is_edited: shown.is_edited,
-        event: shown.event.take(),
-        task: shown.task,
-        ..plain
-    };
     true
 }

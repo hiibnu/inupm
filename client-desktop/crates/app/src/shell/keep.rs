@@ -7,6 +7,7 @@ use inupm_inbox::{SavedEvent, SavedView};
 use inupm_ui::{notice, text, undo_button};
 
 use super::{Place, Shell};
+use crate::remote;
 
 /// Identifies the notification that offers undo.
 struct Unpinned;
@@ -51,6 +52,11 @@ impl Shell {
             Ask::MakeTask(path) => self.make_task(path, window, cx),
             Ask::Later(place, at) => self.send_later(place, at, window, cx),
             Ask::Run(place, command) => self.run_slash(place, command, window, cx),
+            Ask::Writing(place) => {
+                if let Some(remote) = remote::current(cx) {
+                    remote.update(cx, |remote, cx| remote.write_at(place, cx));
+                }
+            }
             Ask::ShowScheduled => self.open_drafts(window, cx),
             Ask::ShowPicture(place, file) => self.show_picture(place, file, window, cx),
             Ask::OpenDoc(doc) => {

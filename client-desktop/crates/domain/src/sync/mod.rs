@@ -3,21 +3,28 @@
 //! [`Replica`] with what came, and asks it what to save and what to send.
 //!
 //! The rules, and why each one is there, are in `backend/docs/ARCHITECTURE.md`,
-//! sections 6 to 10.
+//! sections 6 to 10 and 20 to 23.
 
+mod asks;
 mod base;
 mod bin;
-mod convert;
+pub(crate) mod convert;
 mod diff;
+mod diff_talk;
 mod file;
+mod lanes;
 mod link;
+mod moves;
 mod order;
 mod queue;
+mod talk;
 #[cfg(test)]
 mod tests;
+mod uploads;
 mod view;
 pub(crate) mod wish;
 mod write;
+mod write_talk;
 
 use std::{
     collections::{HashMap, hash_map},
@@ -28,19 +35,23 @@ use std::{
 use inupm_protocol as wire;
 use wire::{
     Answer, Batch, Capability, ClientFrame, CommandId, Delivery, Epoch, Hello, IdMint, Outcome,
-    PROTOCOL, RefusalReason, Resume, Scope, Seq, Snapshot, TaskField,
+    PROTOCOL, RefusalReason, Replaced, Resume, Scope, Seq, Snapshot, TaskField,
 };
 
-use crate::{MemberId, Moment, Workspace, WorkspaceId, clock::real_time};
+use crate::{
+    ConversationId, MemberId, MessagePath, Picture, Workspace, WorkspaceId, clock::real_time,
+};
+use asks::Asks;
 use base::Base;
 use bin::Bin;
-use diff::{Diff, Own};
+use diff::{Diff, Own, OwnSetting};
 use queue::{Entry, Names, Progress};
-use view::View;
+use view::{Aliases, View};
 
-pub use file::CopyDamage;
+pub use file::{CopyDamage, pasted_for};
 pub(crate) use link::Link;
 pub use queue::{Refused, Unsent, UnsentPlace};
+pub use uploads::Upload;
 pub(crate) use wish::Wishes;
 
 /// The account of someone who never signed in on this computer.
@@ -57,6 +68,11 @@ pub struct Step {
     /// What the server did not take. The words in it are in
     /// [`Replica::unsent`].
     pub refused: Vec<Refused>,
+    /// Conversations that have another name from now on, because someone else
+    /// was first to start them. Whatever is open there goes along.
+    pub moved: Vec<(ConversationId, ConversationId)>,
+    /// Somebody wanted to see this message, and it is not there any more.
+    pub missed: Option<MessagePath>,
 }
 
 /// Why something from the server does not fit what is here.
@@ -92,8 +108,14 @@ pub struct Replica {
     queue: Vec<Entry>,
     bin: Bin,
     own: Vec<Own>,
+    settings: Vec<OwnSetting>,
     mint: IdMint,
     unsent: Vec<Unsent>,
+    /// The oldest first.
+    aliases: Vec<Replaced>,
+    /// The sums of what was pasted for this workspace. The files themselves
+    /// have to go with the account, also long after they were sent.
+    pasted: Vec<u64>,
 
     // Not in the file
     /// The base with the queue on top. The screen shows exactly this.
@@ -102,6 +124,16 @@ pub struct Replica {
     mark: Option<u128>,
     turn: u64,
     names: Names,
+    /// The batch that went out last, as long as it has no answer. Files that
+    /// arrive meanwhile must not put another one in its place.
+    leaving: Option<CommandId>,
+    /// Uploads that the server can forget.
+    dropped: Vec<wire::FileId>,
+    /// Photos and emoji, as far as they are here.
+    pictures: Arc<HashMap<wire::FileId, Picture>>,
+    asks: Asks,
+    /// Conversations that the screen still has under another name.
+    moves: Vec<Replaced>,
     /// Counts the changes of what belongs into the file.
     revision: u64,
     /// The last one that is on the disk.
@@ -123,12 +155,20 @@ impl Replica {
             queue: Vec::new(),
             bin: Bin::default(),
             own: Vec::new(),
+            settings: Vec::new(),
             mint: IdMint::default(),
             unsent: Vec::new(),
-            view: View::of(&Base::default(), me.into()),
+            aliases: Vec::new(),
+            pasted: Vec::new(),
+            view: View::of(&Base::default(), me.into(), Aliases::new()),
             mark: None,
             turn: 0,
             names: Names::default(),
+            leaving: None,
+            dropped: Vec::new(),
+            pictures: Arc::default(),
+            asks: Asks::default(),
+            moves: Vec::new(),
             revision: 0,
             saved: 0,
         }
@@ -186,7 +226,7 @@ impl Replica {
             .filter(|it| it.progress == Progress::Waiting);
         let is_real = |it: &&Entry| {
             let mut commands = it.batch.commands.iter();
-            commands.any(|it| !matches!(it, wire::Command::MarkRead { .. }))
+            commands.any(|it| !queue::is_mark(it))
         };
         waiting.filter(is_real).count()
     }
@@ -224,6 +264,13 @@ impl Replica {
             dice: u64::try_from(random >> 64).unwrap_or_default(),
             offers: 0,
         });
+        // Its file may be older than this copy.
+        self.moves.clone_from(&self.aliases);
+        self.look_around(screen);
+        // The file may hold what only the screen of the last run needed.
+        if self.base.drop_loose(&self.needed()) {
+            self.rebuild();
+        }
         self.show(screen);
         true
     }
@@ -257,7 +304,19 @@ impl Replica {
         }
         let commands = self.queue.iter().flat_map(|it| &it.batch.commands);
         is_changed |= screen.wishes.note(commands.filter_map(wish::member_of));
-        write::write(screen, &self.view) || is_changed
+        for it in std::mem::take(&mut self.moves) {
+            is_changed |= screen.move_chat(it.from.into(), it.to.into());
+        }
+        let here = write::Here {
+            loading: &self.asks.loading(),
+            files: &self.sources(),
+            pictures: &self.pictures,
+        };
+        is_changed |= write::write(screen, &self.view, &here);
+        is_changed |= self.show_uploads(screen);
+        let chats = &self.view.chats;
+        is_changed |= screen.finds.keep_only(|chat| chats.contains_key(&chat));
+        is_changed | self.asks.show(screen)
     }
 
     // Steps
@@ -276,38 +335,72 @@ impl Replica {
             self.look(screen);
         }
         let refused = act(self);
+        self.ask_for_view();
+        let moved = self.moves.iter().map(|it| (it.from.into(), it.to.into()));
+        let moved = moved.collect();
         let is_changed = screen.as_mut().is_some_and(|it| self.show(it));
         Step {
             is_changed,
             refused,
+            moved,
+            missed: None,
         }
     }
 
     fn look(&mut self, screen: &mut Workspace) {
+        self.find_changes(screen);
+        let is_changed = self.follow_choices(screen);
+        if self.look_around(screen) || is_changed {
+            self.rebuild();
+        }
+    }
+
+    fn find_changes(&mut self, screen: &mut Workspace) {
         let made = real_time();
         let mut diff = Diff {
             view: &mut self.view,
             bin: &mut self.bin,
             own: &mut self.own,
+            settings: &mut self.settings,
+            offers: &self.capabilities,
             made,
             commands: Vec::new(),
+            files: HashMap::new(),
         };
         diff.find(screen);
-        let commands = diff.commands;
+        let Diff {
+            commands,
+            files: mut offered,
+            ..
+        } = diff;
         if let Some(link) = &screen.link {
             self.mint = link.mint;
         }
         let wishes = screen.wishes.take();
+        let pictures = std::mem::take(&mut screen.uploads.offered);
+        offered.extend(pictures.into_iter().map(|it| (it.id, it.into())));
         if commands.is_empty() && wishes.is_empty() {
             return;
         }
         for wish in &wishes {
             self.view.apply(wish, made, &self.bin);
         }
+        let lanes: Vec<_> = commands.iter().filter_map(queue::lane_of).collect();
         self.revision += 1;
         // Apart, so that a wish that is refused takes nothing else with it.
-        for commands in [commands, wishes].into_iter().flat_map(queue::pieces) {
+        let all = [commands, wishes].into_iter();
+        let all = all.flat_map(|commands| uploads::apart(commands, &offered));
+        let all: Vec<_> = all.collect();
+        let all = all.into_iter().flat_map(|(commands, files)| {
+            let pieces = queue::pieces(commands).into_iter();
+            pieces.map(move |commands| (commands, files.clone()))
+        });
+        for (commands, files) in all {
+            self.keep_pictures(&files);
+            self.note_pasted(&files);
             self.queue.push(Entry {
+                files,
+                is_second: false,
                 batch: Batch {
                     id: self.names.next(),
                     commands,
@@ -317,13 +410,31 @@ impl Replica {
                 since: self.revision,
             });
         }
+        // Whoever writes while they read an older part goes to the end.
+        let left = lanes.into_iter().map(|lane| self.leave_island(lane));
+        if left.fold(false, |any, it| any | it) {
+            self.rebuild();
+        }
     }
 
     /// Computes the view again. Needed whenever the base changes or the queue
     /// loses something.
     fn rebuild(&mut self) {
-        self.view = View::of(&self.base, self.me.into());
+        let aliases = self.aliases.iter().map(|it| (it.from, it.to));
+        self.view = View::of(&self.base, self.me.into(), aliases.collect());
+        let twins = self.twins(&self.view);
+        if !twins.is_empty() {
+            // Someone else started the same conversation meanwhile.
+            for twin in twins {
+                self.replace(twin);
+            }
+            let aliases = self.aliases.iter().map(|it| (it.from, it.to));
+            self.view.aliases = aliases.collect();
+        }
         for entry in &self.queue {
+            for file in &entry.files {
+                self.bin.put_file(file.record());
+            }
             for command in &entry.batch.commands {
                 self.view.apply(command, entry.made, &self.bin);
             }
@@ -332,15 +443,24 @@ impl Replica {
         let view = &self.view;
         self.own
             .retain(|own| view.field(own.task.into(), &own.after).as_ref() == Some(&own.after));
+        self.settings.retain(|own| {
+            let chat = view.chats.get(&own.conversation.into());
+            let now = chat.and_then(|chat| talk::channel_field(&chat.about, &own.after));
+            now.as_ref() == Some(&own.after)
+        });
     }
 
     /// Drops what the copy holds by now.
     fn settle(&mut self) {
-        let cursor = self.cursor;
+        let (cursor, count) = (self.cursor, self.queue.len());
         self.queue.retain(|entry| match entry.progress {
             Progress::Accepted { seq } => seq > cursor,
             Progress::Waiting => true,
         });
+        if self.queue.len() < count {
+            // What it was about may have been here for it alone.
+            self.base.drop_loose(&self.needed());
+        }
     }
 
     /// What the server has where the queue changes a task, and how many
@@ -394,13 +514,35 @@ impl Replica {
             return Err(Mismatch::Gap);
         }
         let has_lost = !news.lost.is_empty();
-        let step = self.step(root, |this| {
+        let removed = news.removed.iter().filter_map(|key| match key {
+            wire::RecordKey::Message { id } => Some((*id).into()),
+            _ => None,
+        });
+        let removed: std::collections::HashSet<crate::MessageId> = removed.collect();
+        let is_found = self.screen(root).is_some_and(|screen| {
+            let offset = screen.utc_offset;
+            let mut is_changed = screen.finds.forget(&removed);
+            for record in &news.records {
+                if let wire::Record::Message(message) = record {
+                    is_changed |= screen.finds.learn(message, offset);
+                }
+            }
+            is_changed
+        });
+        let mut step = self.step(root, |this| {
             this.cursor = news.to;
             this.revision += 1;
             let lost = news.lost.clone();
             this.bin.keep_only(|scope| !lost.contains(&scope));
             let below = this.below_queue();
-            this.base.apply(news);
+            let readers = this.readers();
+            if !news.gained.is_empty() {
+                this.asks.begin_again();
+            }
+            let needed = this.needed();
+            this.base.apply(news, &needed);
+            this.base.trim(&this.asks.in_view, &needed);
+            this.return_to(readers);
             this.settle();
             this.rebase(below);
             this.rebuild();
@@ -409,6 +551,7 @@ impl Replica {
         if has_lost {
             self.forget(root);
         }
+        step.is_changed |= is_found;
         Ok(step)
     }
 
@@ -426,10 +569,14 @@ impl Replica {
         }
         let step = self.step(root, |this| match answer.outcome {
             Outcome::Accepted => {
+                this.leaving.take_if(|it| *it == answer.id);
                 let entry = this.queue.iter_mut().find(|it| it.batch.id == answer.id);
                 if let Some(entry) = entry {
                     entry.progress = Progress::Accepted { seq: answer.seq };
                     this.revision += 1;
+                    for replaced in &answer.replaced {
+                        this.replace(*replaced);
+                    }
                     this.settle();
                     this.rebuild();
                 }
@@ -446,17 +593,20 @@ impl Replica {
     }
 
     fn refuse(&mut self, id: CommandId, reason: RefusalReason) -> Vec<Refused> {
+        self.leaving.take_if(|it| *it == id);
         let Some(ix) = self.queue.iter().position(|it| it.batch.id == id) else {
             return Vec::new();
         };
         self.revision += 1;
-        let removed = queue::take_out(&mut self.queue, ix, self.revision);
-        self.unsent.extend(removed.iter().flat_map(Entry::texts));
-        self.rebuild();
-        vec![Refused {
-            reason,
-            batches: removed.into_iter().map(|entry| entry.batch).collect(),
-        }]
+        let entry = &mut self.queue[ix];
+        if reason == RefusalReason::Unavailable && !entry.files.is_empty() && !entry.is_second {
+            // Most likely the server threw the files away, because this computer
+            // was gone for days. A refused batch is refused for good, so it needs
+            // another name.
+            entry.begin_anew(self.names.next(), self.revision);
+            return Vec::new();
+        }
+        vec![self.take_out(ix, reason)]
     }
 
     /// Takes everything from the server again and keeps the queue.
@@ -465,7 +615,11 @@ impl Replica {
         if all.me != self.me || !has_workspace {
             return Err(Mismatch::Senseless);
         }
-        let step = self.step(root, |this| {
+        // What was deleted since then is not told.
+        let is_asking = self
+            .screen(root)
+            .is_some_and(|screen| screen.finds.begin_again());
+        let mut step = self.step(root, |this| {
             // The numbers mean something else now, or someone went back to a
             // backup and forgot to say so. It may not hold what was accepted.
             let is_other = this.epoch != Some(all.epoch) || all.seq < this.cursor;
@@ -480,13 +634,17 @@ impl Replica {
             let in_sight: Vec<_> = all.scopes.iter().map(|it| it.scope).collect();
             this.bin.keep_only(|scope| in_sight.contains(&scope));
             let below = this.below_queue();
-            this.base = Base::of(all.scopes);
+            let readers = this.readers();
+            this.asks.begin_again();
+            this.base = Base::of(all.scopes, &this.needed());
+            this.return_to(readers);
             this.settle();
             this.rebase(below);
             this.rebuild();
             Vec::new()
         });
         self.forget(root);
+        step.is_changed |= is_asking;
         Ok(step)
     }
 
@@ -518,10 +676,26 @@ impl Replica {
     /// The batch to send now, the same one until it has an answer. Nothing
     /// leaves before it is on the disk, see [`Self::saved`].
     pub fn next_batch(&self) -> Option<&Batch> {
-        let mut waiting = self.queue.iter();
-        let first = waiting.find(|entry| entry.progress == Progress::Waiting)?;
+        let leaving = self.leaving.and_then(|id| {
+            let mut all = self.queue.iter();
+            all.position(|it| it.batch.id == id && it.progress == Progress::Waiting)
+        });
+        let leaving = leaving.filter(|ix| self.queue[*ix].is_ready());
+        let ix = leaving.or_else(|| queue::first_ready(&self.queue, Entry::is_ready))?;
+        let first = &self.queue[ix];
         let may_go = first.since <= self.saved && !self.needs_snapshot();
         may_go.then_some(&first.batch)
+    }
+
+    /// The batch of [`Self::next_batch`] is on its way. It stays the next one
+    /// until it has an answer.
+    pub fn leaves(&mut self, id: CommandId) {
+        self.leaving = Some(id);
+    }
+
+    /// The server never saw it, because one of its files was not there.
+    pub fn stays(&mut self, id: CommandId) {
+        self.leaving.take_if(|it| *it == id);
     }
 
     // The file
@@ -560,117 +734,5 @@ impl Replica {
         }
         self.revision += 1;
         Some(self.unsent.remove(ix))
-    }
-}
-
-impl Workspace {
-    /// Opens a workspace on a server, which has nothing in it before
-    /// [`Replica::attach`]. One that is here already keeps what only this
-    /// computer knows about it, unless it is that of another member.
-    pub fn open_shared(&mut self, replica: &Replica) -> bool {
-        let (id, me) = (replica.workspace(), replica.me());
-        if !id.is_on_server() {
-            return false;
-        }
-        self.parked.retain(|it| it.id != id || it.me == me);
-        // The session of the server opens it, whoever was in here before.
-        let known = self.account.email.clone();
-        let email = if known.is_empty() {
-            SERVER.into()
-        } else {
-            known
-        };
-        self.let_in(&email);
-        if self.id == id && self.me == me {
-            self.owner = email;
-            return true;
-        }
-        let ix = self.parked.iter().position(|it| it.id == id);
-        let next = ix.map(|ix| self.parked.remove(ix));
-        let mut next = next.unwrap_or_else(|| {
-            let mut new = Self::empty(id, "", me, self.clock);
-            new.floor = Arc::new(crate::Floor::small(&[me]));
-            new
-        });
-        next.owner = email;
-        self.open(next);
-        self.parked
-            .retain(|it| it.id != id && it.id != WorkspaceId::VACANT);
-        true
-    }
-
-    /// Opens nothing, for someone who is in no workspace of the server yet.
-    /// What was open waits, so nothing in it goes on by itself.
-    pub fn open_vacant(&mut self) {
-        if self.id == WorkspaceId::VACANT {
-            return;
-        }
-        self.parked.retain(|it| it.id != WorkspaceId::VACANT);
-        let mut vacant = Self::empty(WorkspaceId::VACANT, "", MemberId(1), self.clock);
-        vacant.owner = self.account.email.clone();
-        self.open(vacant);
-    }
-
-    /// When something happened, in the time of this workspace.
-    pub fn moment_of(&self, at: wire::Timestamp) -> Moment {
-        Moment::of(at, self.utc_offset)
-    }
-
-    /// Texts in a workspace that someone began and never sent.
-    pub fn drafts_in(&self, id: WorkspaceId) -> usize {
-        let mut all = self.all().filter(|it| it.id == id);
-        all.next().map_or(0, |it| it.drafts.len())
-    }
-
-    /// Whose session of the server it is from now on.
-    pub fn set_account(&mut self, email: &str) {
-        self.let_in(&email.into());
-    }
-
-    /// Takes everything of a server out of this computer, also what is open.
-    pub fn forget_servers(&mut self) {
-        self.open_vacant();
-        self.parked.retain(|it| !it.id.is_on_server());
-        self.set_account("");
-        // The vacant one was made for the account that goes.
-        self.owner = self.account.email.clone();
-    }
-
-    /// Whether it is open or waits in the open one.
-    pub fn holds_workspace(&self, id: WorkspaceId) -> bool {
-        self.all().any(|it| it.id == id)
-    }
-
-    /// Nothing keeps this one up to date any more, so nobody can go on in it.
-    pub fn unlink(&mut self, id: WorkspaceId) {
-        if self.id == id {
-            self.link = None;
-        }
-        for parked in self.parked.iter_mut().filter(|it| it.id == id) {
-            parked.link = None;
-        }
-    }
-
-    /// Leaves a workspace on a server that nothing keeps up to date, because
-    /// what someone did in it would go nowhere. Without another one of the same
-    /// account they have to sign in. False if there is none at all.
-    pub fn leave_unlinked(&mut self) -> bool {
-        if !self.is_on_server() || self.link.is_some() {
-            return true;
-        }
-        let parked = self.parked.iter().enumerate();
-        let local = parked.filter(|(_, it)| !it.is_on_server());
-        let is_mine = |it: &Self| it.owner == self.account.email;
-        let last = local.max_by_key(|(_, it)| (is_mine(it), it.opened));
-        let Some((ix, is_mine)) = last.map(|(ix, it)| (ix, is_mine(it))) else {
-            return false;
-        };
-        let next = self.parked.remove(ix);
-        self.open(next);
-        if !is_mine {
-            self.sign_out();
-            self.account.email = "".into();
-        }
-        true
     }
 }
