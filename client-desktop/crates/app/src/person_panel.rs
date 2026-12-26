@@ -10,7 +10,9 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_chat::TaskSlip;
-use inupm_domain::{Contact, ConversationId, Member, MemberId, Presence, Status, Workspace};
+use inupm_domain::{
+    Capability, Contact, ConversationId, Member, MemberId, Presence, Status, Workspace,
+};
 use inupm_office::OfficeView;
 use inupm_settings::Section;
 use inupm_ui::{
@@ -35,7 +37,10 @@ pub fn render(
     let muted = cx.theme().muted_foreground;
     // The chat on screen has a composer already.
     let is_beside = here.is_some_and(|here| data.direct_with(id) == Some(here));
-    let message = (id != data.me() && !is_beside).then(|| message_button(id, shell));
+    let knows_people = data.offers(Capability::People);
+    let can_message = data.offers(Capability::DirectMessages) || data.direct_with(id).is_some();
+    let message = id != data.me() && !is_beside && can_message;
+    let message = message.then(|| message_button(id, shell));
     // From here others can be brought along.
     let add_people = here.filter(|_| is_beside && id != data.me()).map(|chat| {
         conversation_panel::action(
@@ -47,9 +52,11 @@ pub fn render(
             cx,
         )
     });
-    let call = (id != data.me()).then(|| call_button(id, shell, cx));
+    let can_call = id != data.me() && data.offers(Capability::Calls);
+    let call = can_call.then(|| call_button(id, shell, cx));
     // Whoever is offline is not on the floor either.
-    let is_there = member.presence != Presence::Offline && id != data.me();
+    let is_there =
+        member.presence != Presence::Offline && id != data.me() && data.offers(Capability::Office);
     let encounter = is_there.then(|| encounter(id, office, shell, cx));
     let pins = here
         .filter(|_| is_beside)
@@ -92,7 +99,7 @@ pub fn render(
                                         .child(SharedString::from(&member.role)),
                                 ),
                         )
-                        .child(
+                        .children(knows_people.then(|| {
                             h_flex()
                                 .px_3()
                                 .py_1p5()
@@ -101,11 +108,11 @@ pub fn render(
                                 .bg(cx.theme().muted)
                                 .type_meta()
                                 .child(PresenceDot::of(member, data))
-                                .child(availability_label(member, data)),
-                        )
+                                .child(availability_label(member, data))
+                        }))
                         .children(data.status(id).map(|status| status_line(status, data, cx)))
                         .children(message)
-                        .children((id == data.me()).then(|| edit_button(shell, cx)))
+                        .children((id == data.me() && knows_people).then(|| edit_button(shell, cx)))
                         .child(
                             h_flex()
                                 .flex_wrap()
@@ -116,7 +123,7 @@ pub fn render(
                                 .children(encounter),
                         ),
                 )
-                .child(contact(member, data, cx))
+                .children(knows_people.then(|| contact(member, data, cx)))
                 .children(hearing)
                 .children(meetings)
                 .children(pins)

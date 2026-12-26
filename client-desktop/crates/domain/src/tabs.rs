@@ -1,6 +1,8 @@
 //! What a channel holds besides its messages: the project it works on, and
 //! which side of it the current member looks at.
 
+use inupm_protocol::Capability;
+
 use crate::codec::stored;
 use crate::{Conversation, ConversationId, ProjectId, TaskId, Workspace};
 
@@ -18,12 +20,19 @@ impl ChatTab {
     pub const ALL: [Self; 4] = [Self::Messages, Self::Files, Self::Docs, Self::Tasks];
 
     /// The ones that a conversation has.
-    pub fn of(chat: &Conversation) -> &'static [Self] {
-        if chat.is_channel() {
-            &Self::ALL
-        } else {
-            &Self::ALL[..2]
-        }
+    pub fn of(chat: &Conversation, data: &Workspace) -> impl Iterator<Item = Self> + use<> {
+        let count = if chat.is_channel() { 4 } else { 2 };
+        let offered = Self::ALL.map(|tab| {
+            let needed = match tab {
+                Self::Messages => Capability::Messages,
+                Self::Files => Capability::Files,
+                Self::Docs => Capability::Documents,
+                // Shows what the messages here are about.
+                Self::Tasks => Capability::TaskLinks,
+            };
+            data.offers(needed).then_some(tab)
+        });
+        offered.into_iter().take(count).flatten()
     }
 }
 
@@ -34,8 +43,9 @@ impl Workspace {
     }
 
     pub fn set_chat_tab(&mut self, id: ConversationId, tab: ChatTab) -> bool {
-        let chat = self.conversation_mut(id);
-        let Some(chat) = chat.filter(|chat| ChatTab::of(chat).contains(&tab)) else {
+        let chat = self.conversation(id);
+        let is_there = chat.is_some_and(|chat| ChatTab::of(chat, self).any(|it| it == tab));
+        let Some(chat) = self.conversation_mut(id).filter(|_| is_there) else {
             return false;
         };
         std::mem::replace(&mut chat.mine.tab, tab) != tab

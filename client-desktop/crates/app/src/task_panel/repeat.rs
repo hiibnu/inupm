@@ -12,7 +12,7 @@ use gpui_kit::{
     },
     point, px, rems,
 };
-use inupm_domain::{Repeat, Task, TaskStatus, Weekdays, Workspace};
+use inupm_domain::{Capability, Repeat, Task, TaskStatus, Weekdays, Workspace};
 use inupm_tasks::{
     WeekdayPicker,
     menus::{self, Floating, Property},
@@ -106,7 +106,9 @@ impl TaskPanel {
         let (Some(task), Some(at)) = (task, self.repeat_place(cx)) else {
             return;
         };
-        if self.refuse_archived(window, cx) {
+        if self.refuse_archived(window, cx)
+            || !self.workspace.read(cx).offers(Capability::TaskDetails)
+        {
             return;
         }
         // Finished work does not come back.

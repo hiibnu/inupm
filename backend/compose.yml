@@ -1,0 +1,33 @@
+# What the server needs while it is developed. Not for production.
+#
+#   docker compose up -d
+#   DATABASE_URL=postgres://inupm:inupm@127.0.0.1:5432/inupm cargo run
+name: inupm
+
+services:
+  database:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: inupm
+      POSTGRES_PASSWORD: inupm
+      POSTGRES_DB: inupm
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # From 18 on the image keeps its data in a folder below this one.
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inupm"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Catches every mail. They are shown at http://127.0.0.1:8025.
+  mail:
+    image: axllent/mailpit
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  database:

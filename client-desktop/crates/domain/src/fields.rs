@@ -317,7 +317,8 @@ impl Workspace {
         kind: FieldKind,
     ) -> Result<FieldId, NameProblem> {
         let name = self.check_field_name(project, typed, None)?.into();
-        let id = FieldId(self.setup.fields.next_id());
+        let id = self.mint_id();
+        let id = FieldId(id.unwrap_or_else(|| self.setup.fields.next_id()));
         self.setup.fields.items.push(Field {
             id,
             project,
@@ -411,12 +412,13 @@ impl Workspace {
         typed: &str,
     ) -> Result<Option<OptionId>, NameProblem> {
         let name = self.check_option_name(field, typed, None)?.into();
+        let minted = self.mint_id();
         let mut fields = self.setup.fields.items.iter_mut();
         let Some(field) = fields.find(|it| it.id == field && it.kind == FieldKind::Choice) else {
             return Ok(None);
         };
         // Options are never removed, so the count is free.
-        let id = OptionId(field.options.len() as u64 + 1);
+        let id = OptionId(minted.unwrap_or(field.options.len() as u64 + 1));
         field.options.push(FieldOption {
             id,
             name,

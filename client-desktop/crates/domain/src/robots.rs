@@ -10,9 +10,10 @@ use crate::{
     setup::Register,
 };
 
-/// Far above every member, so nobody is ever mistaken for a robot.
-const RULES: u64 = 1 << 40;
-const APPS: u64 = 1 << 41;
+/// Above every member, also those of a server, so nobody is ever mistaken for a
+/// robot.
+const RULES: u64 = inupm_protocol::MemberId::LIMIT;
+const APPS: u64 = RULES << 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Robot {

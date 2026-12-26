@@ -4,6 +4,8 @@ use gpui_kit::{AppContext, Context, Window};
 use inupm_office::{OfficeEvent, OfficeView, World};
 
 use super::{Mode, Shell};
+use inupm_domain::Capability;
+
 use crate::panel::Panel;
 
 impl Shell {
@@ -15,7 +17,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         // The office is in the main window.
-        if mode == self.mode || self.is_apart() {
+        let is_offered = self.workspace.read(cx).offers(Capability::Office);
+        if mode == self.mode || self.is_apart() || mode == Mode::Office && !is_offered {
             return;
         }
         let before: Vec<_> = self.on_screen().collect();

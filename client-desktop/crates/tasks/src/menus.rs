@@ -12,7 +12,8 @@ use gpui_kit::{
     deferred, div, px,
 };
 use inupm_domain::{
-    Due, Moment, Priority, ProjectId, Repeat, StageId, Task, TaskStatus, Weekdays, Workspace,
+    Capability, Due, Moment, Priority, ProjectId, Repeat, StageId, Task, TaskStatus, Weekdays,
+    Workspace,
 };
 pub(crate) use inupm_ui::{Choices, choose, people};
 use inupm_ui::{date_label, due_date_label, priority_label, stage_label, text};
@@ -145,6 +146,17 @@ pub fn choose_repeat(
     choose(menu, &[(None, text("repeat.never"))], current, pick)
 }
 
+/// What a menu of days leads to besides the days.
+pub(crate) fn beyond_days(data: &Workspace) -> &'static [More] {
+    const ALL: [More; 3] = [
+        More::Day(DateField::Due),
+        More::Day(DateField::Start),
+        More::Repeat,
+    ];
+    let count = ALL.len() - usize::from(!data.offers(Capability::TaskDetails));
+    &ALL[..count]
+}
+
 /// The day that the rhythm of a task starts from.
 pub fn repeat_day(due: Option<Due>, now: Moment) -> u32 {
     due.map_or_else(|| now.day(), Due::day)
@@ -211,7 +223,9 @@ pub fn property(
                 More::Repeat,
             ];
             // Finished work does not come back.
-            let count = more.len() - usize::from(task.status == TaskStatus::Done);
+            let can_repeat = workspace.read(cx).offers(Capability::TaskDetails)
+                && task.status != TaskStatus::Done;
+            let count = more.len() - usize::from(!can_repeat);
             choose_due(
                 menu,
                 now,

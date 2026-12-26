@@ -4,8 +4,10 @@ One repository, one folder per part. Each part has its own `AGENTS.md` with its 
 
 | Folder | Holds |
 | --- | --- |
-| `client-desktop/` | The desktop app: Rust and GPUI Kit, UI only, on mock data. Rules: `client-desktop/AGENTS.md` |
+| `client-desktop/` | The desktop app: Rust and GPUI Kit. Rules: `client-desktop/AGENTS.md` |
+| `backend/` | The server for shared workspaces: Rust and PostgreSQL. Rules: `backend/AGENTS.md` |
 
 - Product scope: `client-desktop/docs/PRD.md`
 - Code, comments, and docs are in English. UI copy is in Indonesian first, then English.
-- Nothing in `client-desktop/` may depend on a file outside that folder.
+- Nothing in `client-desktop/` may depend on a file outside that folder. `backend/` may depend on `client-desktop/crates/protocol` and `client-desktop/crates/domain`.
+- How both sides stay the same: `backend/docs/ARCHITECTURE.md`. A change to it or to `protocol` concerns both folders.

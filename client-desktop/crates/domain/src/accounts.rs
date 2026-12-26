@@ -417,7 +417,8 @@ impl Workspace {
     }
 
     pub(crate) fn next_workspace(&self) -> WorkspaceId {
-        let last = self.all().map(|it| it.id.0).max();
+        let local = self.all().filter(|it| !it.is_on_server());
+        let last = local.map(|it| it.id.0).max();
         WorkspaceId(last.unwrap_or_default() + 1)
     }
 
@@ -429,7 +430,7 @@ impl Workspace {
         drop(waiting);
         let clock = self.clock;
         let home = self.workspace_mut(home)?;
-        home.clock = clock;
+        home.set_clock(clock);
         home.end_invite(id);
         Some((home, invite))
     }
@@ -538,14 +539,15 @@ impl Workspace {
     /// Other accounts keep what is theirs, and whoever is in stays in.
     #[must_use]
     pub fn with_fresh_sample(mut self) -> Self {
-        let (account, clock) = (self.account.clone(), self.clock);
+        let (account, clock) = (self.account.clone(), self.clock.showing(None));
         let mut next = mock::workspace();
         let parked = std::mem::take(&mut self.parked);
         let others = parked.into_iter().chain([self]);
-        let others: Vec<_> = others.filter(|it| *it.owner != *mock::ACCOUNT).collect();
+        let is_kept = |it: &Self| *it.owner != *mock::ACCOUNT || it.link.is_some();
+        let others: Vec<_> = others.filter(is_kept).collect();
         if !others.is_empty() && clock.now() > next.now() {
             // There is one clock for all, and nobody's may go back.
-            next.clock = clock;
+            next.set_clock(clock);
         }
         next.parked.extend(others);
         next.go_on_as(&account);
@@ -553,11 +555,32 @@ impl Workspace {
     }
 
     /// Lets the account that is in here go on in data that takes the place of
-    /// this one. Without a workspace there it has to sign in again.
+    /// this one. Without a workspace there it has to sign in again. What a
+    /// server keeps up to date stays as it is.
     #[must_use]
     pub fn succeeded_by(&self, mut next: Self) -> Self {
+        for shared in self.all().filter(|it| it.link.is_some()) {
+            next.take_shared(shared.clone());
+        }
         next.go_on_as(&self.account);
-        next
+        if next.leave_unlinked() {
+            next
+        } else {
+            mock::first_start()
+        }
+    }
+
+    fn take_shared(&mut self, mut shared: Self) {
+        shared.set_clock(self.clock);
+        if self.id == shared.id {
+            shared.parked = std::mem::take(&mut self.parked);
+            shared.account = self.account.clone();
+            *self = shared;
+        } else {
+            shared.parked.clear();
+            self.parked.retain(|it| it.id != shared.id);
+            self.parked.push(shared);
+        }
     }
 
     fn go_on_as(&mut self, account: &Account) {

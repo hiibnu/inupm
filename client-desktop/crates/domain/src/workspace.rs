@@ -19,11 +19,15 @@ use crate::{
     shelves::Arrangement,
     staff::Standing,
     step_order::StepLog,
+    sync::Link,
     tags::TagLog,
     threads::ThreadMark,
     transfer::Spot,
     workspaces::Account,
 };
+
+/// What the clock in the west of Indonesia shows more than UTC, in minutes.
+pub(crate) const WIB: i64 = 7 * 60;
 
 /// The single record of everything the interface shows. Every view reads tasks
 /// and people from here, so two views can never disagree.
@@ -135,6 +139,12 @@ pub struct Workspace {
     pub(crate) origin: Option<WorkspaceId>,
     /// The higher one was opened later.
     pub(crate) opened: u64,
+    /// How many minutes the clock on the wall shows more than UTC. Counts only
+    /// for a workspace on a server.
+    pub(crate) utc_offset: i64,
+    /// What ties a workspace on a server to its copy. Whatever takes the place
+    /// of this one has none, so it sends nothing.
+    pub(crate) link: Option<Link>,
 }
 
 impl Workspace {
@@ -276,7 +286,7 @@ impl Workspace {
         }
         let project = self.project(draft.project);
         let project = project.filter(|project| !project.is_archived)?;
-        let (prefix, keeper) = (&project.prefix, project.keeper);
+        let (prefix, keeper) = (project.prefix.clone(), project.keeper);
         let dates = Dates {
             start: draft.start,
             due: None,
@@ -285,7 +295,7 @@ impl Workspace {
         // Nobody gets new work after they left.
         let owner = Some(draft.owner).filter(|owner| self.is_active(*owner));
         let number = self.next_number(draft.project);
-        let id = TaskId(self.next_task);
+        let id = self.next_task_id();
         let wanted = draft.stage.filter(|stage| {
             let stage = self.stage(*stage);
             stage
@@ -323,7 +333,6 @@ impl Workspace {
             repeat: draft.repeat.filter(|_| status != TaskStatus::Done),
             follow_up: None,
         };
-        self.next_task += 1;
         self.tasks.insert(id, task);
         self.task_order.insert(0, id);
         self.fill_in(id, draft);
@@ -401,6 +410,10 @@ impl Workspace {
             return false;
         }
         self.tasks.insert(id, deleted.task.clone());
+        // A server may have taken its place away.
+        if !self.task_order.contains(&id) {
+            self.task_order.insert(0, id);
+        }
         self.settle_place(id);
         self.settle_setup(id);
         self.settle_series(id);
@@ -643,8 +656,7 @@ impl Workspace {
         if body.is_empty() && needs_words || !self.can_write(chat) {
             return None;
         }
-        let id = MessageId(self.next_message);
-        self.next_message += 1;
+        let id = self.next_message_id();
         let mut message = Message::new(id, self.me, self.now(), body);
         message.delivery = self.first_delivery();
         Some(message)
@@ -668,10 +680,10 @@ stored! {
         spot_log, parent_log, inbox, floor, next_message, sections, next_section, arrangement,
         chat_log, connection, outbox, saved, drafts, scheduled, docs, thread_marks, teams, emoji,
         recent_emoji, next_keep, setup, quiet, arrivals, company, calls, meetings, recent_searches,
-        robots, parked, account, owner, origin, opened,
+        robots, parked, account, owner, origin, opened, utc_offset = WIB,
     } except {
         clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),
-        has_lost_call = false,
+        has_lost_call = false, link = None,
     }
 }
 

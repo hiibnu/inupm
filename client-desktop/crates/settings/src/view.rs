@@ -21,7 +21,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Contact, Member, Permission, Workspace};
+use inupm_domain::{Capability, Contact, Member, Permission, Workspace};
 use inupm_ui::{Preferences, Returns, Scheme, Sight, TypeScale, color, id_of_words, text, to_hex};
 
 use crate::{
@@ -65,10 +65,12 @@ impl Section {
     pub fn offered(data: &Workspace) -> impl Iterator<Item = Self> + use<> {
         let has_tags = data.may(Permission::SetUpProjects);
         let has_teams = data.may(Permission::ManageTeamsAndEmoji);
+        let has_people = data.offers(Capability::People);
         let all = Self::ALL.into_iter();
         all.filter(move |section| match section {
             Self::Tags => has_tags,
             Self::Teams | Self::Emoji => has_teams,
+            Self::Profile | Self::Status => has_people,
             _ => true,
         })
     }
@@ -314,7 +316,8 @@ impl SettingsView {
         if is_offered {
             self.section
         } else {
-            Section::Profile
+            let first = Section::offered(self.workspace.read(cx)).next();
+            first.unwrap_or(Section::Appearance)
         }
     }
 

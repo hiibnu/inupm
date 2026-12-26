@@ -7,7 +7,7 @@ use gpui_kit::{
     component::menu::{PopupMenu, PopupMenuItem},
     point, px,
 };
-use inupm_domain::{Repeat, Task, TaskId, TaskStatus, Weekdays, Workspace};
+use inupm_domain::{Capability, Repeat, Task, TaskId, TaskStatus, Weekdays, Workspace};
 use inupm_ui::text;
 
 use super::{Layout, TasksEvent, TasksView};
@@ -117,6 +117,9 @@ impl TasksView {
         let Some(task) = self.workspace.read(cx).task(id) else {
             return;
         };
+        if !self.workspace.read(cx).offers(Capability::TaskDetails) {
+            return;
+        }
         let chosen = self.workspace.read(cx).tags_on(task);
         let workspace = self.workspace.clone();
         self.tag_picker = Some(TagPicker::open(
@@ -200,9 +203,16 @@ impl TasksView {
                 })
             };
             let menu = menu.item(item("task.open", Self::open));
-            if !workspace.read(cx).can_change_task(id) {
-                return menu.item(act((TaskAction::Share, "share.action")));
+            let has_details = data.offers(Capability::TaskDetails);
+            let all = |menu, acts: Vec<_>| {
+                let acts = acts.into_iter();
+                acts.fold(menu, |menu: PopupMenu, it| menu.item(act(it)))
+            };
+            let telling = telling(&task, data);
+            if !data.can_change_task(id) {
+                return all(menu, telling);
             }
+            let has_projects = data.projects().len() > 1;
             let mut menu = menu.separator();
             for property in [
                 (Property::Status, "task.status"),
@@ -215,26 +225,24 @@ impl TasksView {
                     menu = submenu(menu, property, window, cx);
                 }
             }
-            menu = menu.item(tags);
-            if !is_private {
+            if has_details {
+                menu = menu.item(tags);
+            }
+            if has_details && !is_private {
                 menu = menu.item(act((TaskAction::Helpers, "helper.menu")));
             }
             menu = menu.separator();
-            menu = ties.into_iter().fold(menu, |menu, tie| menu.item(act(tie)));
-            if workspace.read(cx).projects().len() > 1 {
+            menu = all(menu, ties);
+            if has_details && has_projects {
                 menu = submenu(menu, (Property::Project, "task.move_to"), window, cx);
             }
-            menu = copies
-                .into_iter()
-                .fold(menu, |menu, copy| menu.item(act(copy)))
-                .item(act((TaskAction::SaveAsTemplate, "template.save_task")))
-                .separator();
-            if !is_private {
+            menu = all(menu, copies);
+            if has_details {
                 menu = menu
-                    .item(act((TaskAction::Share, "share.action")))
-                    .item(act((TaskAction::AskApproval, "approval.ask")));
+                    .item(act((TaskAction::SaveAsTemplate, "template.save_task")))
+                    .separator();
             }
-            menu.item(act((TaskAction::Delete, "task.delete")))
+            all(menu, telling).item(act((TaskAction::Delete, "task.delete")))
         });
         let home = self.focus.clone();
         self.menu = Some(Floating::open(at, menu, window, cx, home, |this| {
@@ -279,7 +287,8 @@ impl TasksView {
         let Some(task) = self.workspace.read(cx).task(id).cloned() else {
             return;
         };
-        if task.status == TaskStatus::Done {
+        let is_offered = self.workspace.read(cx).offers(Capability::TaskDetails);
+        if task.status == TaskStatus::Done || !is_offered {
             return;
         }
         let (workspace, view) = (self.workspace.clone(), cx.weak_entity());
@@ -392,6 +401,19 @@ impl TasksView {
     }
 }
 
+/// The ways to bring a task to someone else, as far as there may be anyone.
+fn telling(task: &Task, data: &Workspace) -> Vec<(TaskAction, &'static str)> {
+    let mut ways = vec![(TaskAction::Share, "share.action")];
+    if data.can_change_task(task.id) {
+        ways.push((TaskAction::AskApproval, "approval.ask"));
+        if data.is_private_task(task.id) {
+            ways.clear();
+        }
+    }
+    ways.retain(|(way, _)| way.is_offered(data));
+    ways
+}
+
 /// What a task can have to do with others from here.
 fn ties(task: &Task, data: &Workspace) -> Vec<(TaskAction, &'static str)> {
     let mut ties = vec![(TaskAction::Relate, "relation.menu")];
@@ -400,5 +422,6 @@ fn ties(task: &Task, data: &Workspace) -> Vec<(TaskAction, &'static str)> {
     } else if data.can_be_part(task.id) {
         ties.push((TaskAction::Join, "task.join_whole"));
     }
+    ties.retain(|(tie, _)| tie.is_offered(data));
     ties
 }

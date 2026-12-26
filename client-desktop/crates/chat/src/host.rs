@@ -14,8 +14,8 @@ use gpui_kit::{
     prelude::FluentBuilder,
 };
 use inupm_domain::{
-    ApprovalId, Attachment, ConversationId, DocId, FileId, FilePlace, MeetingId, Message,
-    MessageId, MessagePath, Moment, Pin, SendPlace, TaskId, Workspace,
+    ApprovalId, Attachment, Capability, ConversationId, DocId, FileId, FilePlace, MeetingId,
+    Message, MessageId, MessagePath, Moment, Pin, SendPlace, TaskId, Workspace,
 };
 use inupm_ui::{files::FileGroup, notice, text, text_with};
 
@@ -358,12 +358,14 @@ pub fn message_block<V: MessageHost>(
         about: About::of(message, data),
         is_pinned: data.can_pin(path).then(|| data.pin_of(path).is_some()),
         is_saved: message.is_posted().then(|| data.is_saved(path)),
+        offered: NEEDED.map(|what| data.offers(what).then_some(what)),
     };
     let menu = {
         let actions = actions.clone();
         move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| actions.fill(menu)
     };
-    let react = (can_write && message.is_posted())
+    let can_react = can_write && data.offers(Capability::Reactions);
+    let react = (can_react && message.is_posted())
         .then(|| ReactionPicker::new(&workspace, target, &message.reactions, cx));
     let toolbar = h_flex().gap_1().children(react).child(
         Button::new(("more", path.id.0))
@@ -522,7 +524,18 @@ struct Actions<V> {
     is_pinned: Option<bool>,
     /// `None` if it was not sent, so it cannot be passed on either.
     is_saved: Option<bool>,
+    /// Which of [`NEEDED`] the workspace knows, see [`Workspace::offers`].
+    offered: [Option<Capability>; NEEDED.len()],
 }
+
+/// What some of the entries need.
+const NEEDED: [Capability; 5] = [
+    Capability::Threads,
+    Capability::TaskLinks,
+    Capability::Approvals,
+    Capability::Pins,
+    Capability::Forwarding,
+];
 
 // Derived, this would ask for a view that can be cloned.
 impl<V> Clone for Actions<V> {
@@ -538,26 +551,40 @@ impl<V> Clone for Actions<V> {
 }
 
 impl<V: MessageHost> Actions<V> {
+    fn offers(&self, what: Capability) -> bool {
+        self.offered.contains(&Some(what))
+    }
+
     /// A message holds one task at most.
     fn can_hold_task(&self) -> bool {
-        self.about == About::Nothing
+        self.about == About::Nothing && self.offers(Capability::TaskLinks)
     }
 
     /// The key of the task it can be taken off.
     fn detachable(&self) -> Option<&SharedString> {
         match &self.about {
-            About::Task(key) => Some(key),
+            About::Task(key) if self.offers(Capability::TaskLinks) => Some(key),
             _ => None,
         }
     }
 
     /// Whether people can be asked to agree to it, right where it was said.
     fn can_ask(&self) -> bool {
-        self.can_ask && self.is_saved.is_some() && self.about != About::Shared
+        let is_said = self.is_saved.is_some() && self.about != About::Shared;
+        self.can_ask && is_said && self.offers(Capability::Approvals)
+    }
+
+    /// Whether it is saved, where that can be changed.
+    fn is_saved(&self) -> Option<bool> {
+        self.is_saved.filter(|_| self.offers(Capability::Pins))
+    }
+
+    fn can_forward(&self) -> bool {
+        self.is_saved.is_some() && self.offers(Capability::Forwarding)
     }
 
     fn reply_action(&self) -> Option<fn(&mut V, MessageId, &mut Context<V>)> {
-        V::reply_action().filter(|_| self.can_write)
+        V::reply_action().filter(|_| self.can_write && self.offers(Capability::Threads))
     }
 
     /// Only what was sent can be news.
@@ -620,14 +647,16 @@ impl<V: MessageHost> Actions<V> {
             let label = if is_pinned { "keep.unpin" } else { "keep.pin" };
             menu.item(self.item(label, move |host, _, cx| host.toggle_pin(path, cx)))
         })
-        .when_some(self.is_saved, |menu, is_saved| {
+        .when_some(self.is_saved(), |menu, is_saved| {
             let label = if is_saved { "keep.unsave" } else { "keep.save" };
             menu.item(self.item(label, move |host, _, cx| host.toggle_saved(path, cx)))
-                .item(self.item("forward.action", move |host, window, cx| {
-                    // The menu disappears, like above.
-                    host.focus_composer(window, cx);
-                    V::ask(Ask::Forward(path), cx);
-                }))
+        })
+        .when(self.can_forward(), |menu| {
+            menu.item(self.item("forward.action", move |host, window, cx| {
+                // The menu disappears, like above.
+                host.focus_composer(window, cx);
+                V::ask(Ask::Forward(path), cx);
+            }))
         })
         .when_some(self.unread_action(), |menu, mark| {
             menu.item(self.item("chat.unread_from", move |host, _, cx| {
@@ -688,15 +717,17 @@ impl<V: MessageHost> Actions<V> {
                     host.update(cx, |host, cx| host.toggle_pin(path, cx));
                 })
             })
-            .when(self.is_saved.is_some(), |block| {
-                let (saving, passing) = (self.host.clone(), self.host.clone());
-                block
-                    .on_action(move |_: &SaveMessage, _, cx| {
-                        saving.update(cx, |host, cx| host.toggle_saved(path, cx));
-                    })
-                    .on_action(move |_: &ForwardMessage, _, cx| {
-                        passing.update(cx, |_, cx| V::ask(Ask::Forward(path), cx));
-                    })
+            .when(self.is_saved().is_some(), |block| {
+                let host = self.host.clone();
+                block.on_action(move |_: &SaveMessage, _, cx| {
+                    host.update(cx, |host, cx| host.toggle_saved(path, cx));
+                })
+            })
+            .when(self.can_forward(), |block| {
+                let host = self.host.clone();
+                block.on_action(move |_: &ForwardMessage, _, cx| {
+                    host.update(cx, |_, cx| V::ask(Ask::Forward(path), cx));
+                })
             })
             .when(self.reach == Reach::Change, |block| {
                 let host = self.host.clone();

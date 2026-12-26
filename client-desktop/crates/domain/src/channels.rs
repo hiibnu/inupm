@@ -2,8 +2,8 @@
 //! ones start.
 
 use crate::{
-    Conversation, ConversationId, ConversationKind, Member, MemberId, Permission, Posting,
-    Workspace,
+    Capability, Conversation, ConversationId, ConversationKind, Member, MemberId, Permission,
+    Posting, Workspace,
 };
 
 /// A name longer than this no longer fits where people read it.
@@ -147,16 +147,12 @@ impl Workspace {
         let name = self.check_channel_name(&draft.name, None)?;
         let mut members = vec![self.me];
         members.extend(self.others(&draft.members));
+        let id = self.next_conversation();
         Ok(self.start(Conversation {
             description: draft.description.trim().into(),
             is_private: draft.is_private,
             managers: vec![self.me],
-            ..Conversation::new(
-                self.next_conversation(),
-                ConversationKind::Channel,
-                name,
-                members,
-            )
+            ..Conversation::new(id, ConversationKind::Channel, name, members)
         }))
     }
 
@@ -170,7 +166,7 @@ impl Workspace {
             [other] => (ConversationKind::Direct(other), self.direct_with(other)),
             _ => (ConversationKind::Group, self.group_with(&others)),
         };
-        if known.is_some() {
+        if known.is_some() || !self.offers(Capability::DirectMessages) {
             return known;
         }
         let name = match others[..] {
@@ -215,7 +211,10 @@ impl Workspace {
         others
     }
 
-    pub(crate) fn next_conversation(&self) -> ConversationId {
+    pub(crate) fn next_conversation(&mut self) -> ConversationId {
+        if let Some(id) = self.mint_id() {
+            return ConversationId(id);
+        }
         let ids = self.conversations.iter().map(|chat| chat.id.0);
         ConversationId(ids.max().unwrap_or(self.id.first()) + 1)
     }

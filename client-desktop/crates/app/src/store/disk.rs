@@ -2,20 +2,22 @@
 //! interface, and runs in the background except at the start and the end.
 //!
 //! The folder holds `workspace.inupm` with its previous version, `files` with
-//! what was pasted, `preferences`, `session`, and `lock`. A workspace that
+//! what was pasted, `sync` with the copies of workspaces on a server,
+//! `preferences`, `session`, and `lock`. A workspace that
 //! could not be read, or that someone replaced, stays under a name of its own.
 
+mod copies;
 mod tidy;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, Write as _},
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-use inupm_domain::{FileDamage, KeptFile, NeededFiles, SavedFile, Workspace};
+use inupm_domain::{FileDamage, KeptFile, NeededFiles, SavedFile, Workspace, sync::Replica};
 
 /// The ending of every file with workspaces.
 pub const ENDING: &str = "inupm";
@@ -52,6 +54,9 @@ pub struct Loaded {
 /// What a save writes. Only what is given.
 #[derive(Default)]
 pub struct Work {
+    /// Written first: the workspace must never hold a change that this copy of
+    /// it does not have.
+    pub copy: Option<Replica>,
     pub workspace: Option<Workspace>,
     pub texts: Vec<(&'static str, String)>,
     /// Counts the saves, because they can overtake each other in the background.
@@ -70,6 +75,10 @@ pub struct Disk {
     /// The sum of the workspace that is in the file.
     written: Option<u64>,
     texts: HashMap<&'static str, String>,
+    /// The revision of each copy that is in its file since the start.
+    copies: HashMap<PathBuf, u64>,
+    /// Copies that could neither be read nor moved aside.
+    stuck: HashSet<PathBuf>,
     /// The last turn that came with small files, and with a workspace.
     turns: (u64, u64),
     /// Whether unused files may still go, see `tidy`.
@@ -101,6 +110,8 @@ impl Disk {
             is_blocked: false,
             written: None,
             texts: HashMap::new(),
+            copies: HashMap::new(),
+            stuck: HashSet::new(),
             turns: (0, 0),
             may_tidy: false,
             needed: NeededFiles::default(),
@@ -206,7 +217,8 @@ impl Disk {
 
     pub fn save(&mut self, work: Work) -> io::Result<()> {
         if self.is_busy {
-            return Ok(());
+            // Whoever thinks that a copy is safe would send what is in it.
+            return work.copy.map_or(Ok(()), |copy| self.save_copy(&copy));
         }
         // A save without a workspace must not keep an earlier one from being
         // written, because nothing else holds that change.
@@ -225,10 +237,12 @@ impl Disk {
             }
             Ok(())
         });
-        let saved = match workspace.filter(|_| !self.is_blocked) {
+        let copied = work.copy.map_or(Ok(()), |copy| self.save_copy(&copy));
+        let workspace = workspace.filter(|_| !self.is_blocked);
+        let saved = copied.and_then(|()| match workspace {
             Some(workspace) => self.save_workspace(&workspace, work.is_last),
             None => Ok(()),
-        };
+        });
         if work.is_last {
             // Closing the file lets another process have the folder.
             self.lock = None;
@@ -340,10 +354,15 @@ fn keep_previous(main: &Path, previous: &Path) -> io::Result<()> {
 /// Writes next to the old file and then replaces it, so an interrupted save
 /// cannot damage what was there.
 fn write_whole(path: &Path, content: &[u8]) -> io::Result<()> {
+    write_with(File::options(), path, content)
+}
+
+fn write_with(mut how: fs::OpenOptions, path: &Path, content: &[u8]) -> io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder)?;
     let draft = draft_of(path);
-    let written = File::create(&draft).and_then(|mut file| {
+    how.write(true).create(true).truncate(true);
+    let written = how.open(&draft).and_then(|mut file| {
         file.write_all(content)?;
         // Otherwise the name could reach the disk before the content.
         file.sync_all()

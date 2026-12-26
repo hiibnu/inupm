@@ -23,7 +23,7 @@ pub struct PlaceChange {
 }
 
 impl Task {
-    fn spot(&self) -> Spot {
+    pub(crate) fn spot(&self) -> Spot {
         Spot {
             project: self.project,
             number: self.number,

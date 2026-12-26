@@ -88,7 +88,7 @@ pub fn connection_line<V: MessageHost>(
     let words = match data.connection() {
         Connection::Online => return None,
         Connection::Failing => text("chat.bad_connection"),
-        Connection::Offline => match data.queued().count() {
+        Connection::Offline => match data.waiting() {
             0 => text("chat.offline"),
             count => text_count("chat.offline_one", "chat.offline_many", count as u64),
         },

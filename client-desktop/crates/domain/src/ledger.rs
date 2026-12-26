@@ -36,6 +36,11 @@ impl<K: Copy + PartialEq, V: Clone + PartialEq> Ledger<K, V> {
         self.entries.len() - 1
     }
 
+    /// Whether anything about it can still be taken back.
+    pub fn knows(&self, of: K) -> bool {
+        self.entries.iter().any(|entry| entry.of == of)
+    }
+
     /// What a change was about, and what it was before.
     pub fn origin(&self, ticket: usize) -> Option<(K, V)> {
         let entry = self.entries.get(ticket)?;

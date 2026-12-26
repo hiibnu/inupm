@@ -77,6 +77,24 @@ impl Entry for Stage {
 }
 
 impl Stage {
+    /// One that a server knows.
+    pub(crate) fn shared(
+        project: ProjectId,
+        id: StageId,
+        kind: TaskStatus,
+        name: Option<Arc<str>>,
+        color: Option<u64>,
+    ) -> Self {
+        Self {
+            id,
+            project,
+            kind,
+            name,
+            color,
+            fate: Fate::Live,
+        }
+    }
+
     fn is_live(&self) -> bool {
         self.fate == Fate::Live
     }
@@ -236,7 +254,8 @@ impl Workspace {
         kind: TaskStatus,
     ) -> Result<StageId, NameProblem> {
         let name = self.check_stage_name(project, typed, None, |_| String::new())?;
-        let id = StageId(self.setup.stages.next_id());
+        let id = self.mint_id();
+        let id = StageId(id.unwrap_or_else(|| self.setup.stages.next_id()));
         let stage = Stage {
             id,
             project,

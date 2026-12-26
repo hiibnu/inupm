@@ -34,6 +34,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !action.is_offered(self.workspace.read(cx)) {
+            return;
+        }
         if action.needs_others() && self.workspace.read(cx).is_private_task(task) {
             self.refuse("private.no_others", task, window, cx);
             return;

@@ -151,7 +151,8 @@ impl Workspace {
             return Ok(id);
         }
         // Tags are never removed, so the count is free.
-        let id = TagId(self.tags.len() as u64 + 1);
+        let next = self.tags.len() as u64 + 1;
+        let id = TagId(self.mint_id().unwrap_or(next));
         self.tags.push(Tag::new(id, name.into()));
         Ok(id)
     }

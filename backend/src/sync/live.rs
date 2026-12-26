@@ -1,0 +1,217 @@
+//! One open connection.
+
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+use axum::extract::ws::{Message, WebSocket};
+use inupm_protocol::{
+    Capability, ClientFrame, Epoch, GoodbyeReason, Hello, PROTOCOL, Resume, Seq, ServerFrame,
+};
+use tokio::{
+    sync::{mpsc, watch},
+    time::{Instant, MissedTickBehavior, interval, timeout},
+};
+
+use super::{
+    epoch, look,
+    sender::{Hub, Outgoing},
+};
+use crate::{
+    Result,
+    api::{App, Reader},
+    workspaces::visible,
+};
+
+/// For the first frame of the application.
+const START: Duration = Duration::from_secs(10);
+const PING: Duration = Duration::from_secs(20);
+/// After this long without a sign, nobody is there any more.
+const SILENCE: Duration = Duration::from_secs(60);
+const CLOSING: Duration = Duration::from_secs(5);
+/// With more than this many events to catch up on, a snapshot is cheaper.
+const EVENTS_TO_RELOAD: i64 = 5_000;
+
+/// Why a conversation is over.
+enum End {
+    /// Told to the application, if there is something to tell.
+    Say(Option<GoodbyeReason>),
+    /// Nobody is there to hear anything.
+    Gone,
+}
+
+/// Runs until either side ends it.
+pub async fn converse(app: Arc<App>, reader: Reader, mut socket: WebSocket) {
+    let end = talk(&app, reader, &mut socket).await;
+    // The sender may hold the last trace of this connection.
+    app.hub.wake(reader.workspace);
+    let End::Say(reason) = end else {
+        return;
+    };
+    let said = match reason {
+        Some(reason) => say(&mut socket, &ServerFrame::Goodbye { reason }).await,
+        None => true,
+    };
+    if !said || !pass_on(&mut socket, Message::Close(None)).await {
+        return;
+    }
+    // Until the application has closed as well. Closing with frames unread
+    // could destroy the goodbye on its way.
+    let rest = async { while let Some(Ok(_)) = socket.recv().await {} };
+    if timeout(CLOSING, rest).await.is_err() {
+        tracing::debug!("a connection was cut off");
+    }
+}
+
+async fn talk(app: &Arc<App>, reader: Reader, socket: &mut WebSocket) -> End {
+    let mut is_stopping = app.is_stopping.clone();
+    let start = tokio::select! {
+        start = timeout(START, start(socket)) => start,
+        () = stopped(&mut is_stopping) => return End::Say(Some(GoodbyeReason::ComeBack)),
+    };
+    let Ok(Some(ClientFrame::Start {
+        protocol,
+        epoch,
+        cursor,
+    })) = start
+    else {
+        return End::Say(None);
+    };
+    if protocol < PROTOCOL {
+        return End::Say(Some(GoodbyeReason::Outdated));
+    }
+    let hello = match hello(app, reader, epoch, cursor).await {
+        Ok(Some(hello)) => hello,
+        Ok(None) => return End::Say(Some(GoodbyeReason::Removed)),
+        Err(error) => {
+            tracing::error!(%error, "a connection could not begin");
+            return End::Say(Some(GoodbyeReason::ComeBack));
+        }
+    };
+    let resume = hello.resume;
+    if !say(socket, &ServerFrame::Hello(hello)).await {
+        return End::Gone;
+    }
+    // A cursor that the database cannot hold was not one to continue from.
+    match (resume, i64::try_from(cursor.0)) {
+        (Resume::Continue, Ok(cursor)) => {
+            let news = Hub::join(app, reader.workspace, reader.member, cursor);
+            listen(socket, news, is_stopping).await
+        }
+        _ => End::Say(None),
+    }
+}
+
+async fn stopped(is_stopping: &mut watch::Receiver<bool>) {
+    // Without anyone who could say so, the server is stopping too.
+    if is_stopping.wait_for(|it| *it).await.is_err() {
+        tracing::debug!("the server is gone");
+    }
+}
+
+/// The first frame that this server knows.
+async fn start(socket: &mut WebSocket) -> Option<ClientFrame> {
+    loop {
+        let Message::Text(text) = socket.recv().await?.ok()? else {
+            continue;
+        };
+        match serde_json::from_str(&text).ok()? {
+            ClientFrame::Unknown => {}
+            start @ ClientFrame::Start { .. } => return Some(start),
+        }
+    }
+}
+
+/// `None` if the reader is not in the workspace any more, which may have
+/// happened after the door.
+async fn hello(app: &App, reader: Reader, known: Epoch, cursor: Seq) -> Result<Option<Hello>> {
+    let workspace = reader.workspace;
+    let (mut tx, counter) = look(&app.pool, workspace).await?;
+    let nowhere = BTreeSet::new();
+    let visible = visible(&mut tx, workspace, &[reader.member], Some(&nowhere)).await?;
+    if !visible.is_active(reader.member) {
+        return Ok(None);
+    }
+    let epoch = epoch(&mut tx).await?;
+    let cursor = i64::try_from(cursor.0).ok();
+    let cursor = cursor.filter(|it| (counter.forgotten_seq..=counter.seq).contains(it));
+    let resume = match cursor {
+        Some(cursor) if known == epoch => {
+            let waiting = "
+                SELECT count(*) FROM (
+                    SELECT 1 FROM events WHERE workspace_id = $1 AND seq > $2 LIMIT $3 + 1
+                ) AS waiting
+            ";
+            let query = sqlx::query_scalar::<_, i64>(waiting).bind(i64::from(workspace));
+            let query = query.bind(cursor).bind(EVENTS_TO_RELOAD);
+            if query.fetch_one(&mut *tx).await? > EVENTS_TO_RELOAD {
+                Resume::Reload
+            } else {
+                Resume::Continue
+            }
+        }
+        _ => Resume::Reload,
+    };
+    tx.commit().await?;
+    Ok(Some(Hello {
+        protocol: PROTOCOL,
+        epoch,
+        seq: Seq(counter.seq.try_into()?),
+        me: reader.member,
+        capabilities: Capability::STEP_1.to_vec(),
+        resume,
+    }))
+}
+
+async fn listen(
+    socket: &mut WebSocket,
+    mut news: mpsc::Receiver<Outgoing>,
+    mut is_stopping: watch::Receiver<bool>,
+) -> End {
+    let mut ping = interval(PING);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut heard = Instant::now();
+    loop {
+        let message = tokio::select! {
+            () = stopped(&mut is_stopping) => return End::Say(Some(GoodbyeReason::ComeBack)),
+            frame = news.recv() => match frame {
+                Some(Outgoing::Frame(frame, place)) => {
+                    drop(place);
+                    Message::Text(frame.into())
+                }
+                Some(Outgoing::Goodbye(reason)) => return End::Say(Some(reason)),
+                None => return End::Say(Some(GoodbyeReason::ComeBack)),
+            },
+            heard_now = socket.recv() => match heard_now {
+                // Nothing an application says after its start means anything yet.
+                Some(Ok(_)) => {
+                    heard = Instant::now();
+                    continue;
+                }
+                Some(Err(_)) | None => return End::Gone,
+            },
+            _ = ping.tick() => {
+                if heard.elapsed() > SILENCE {
+                    return End::Gone;
+                }
+                Message::Ping(axum::body::Bytes::new())
+            }
+        };
+        if !pass_on(socket, message).await {
+            return End::Gone;
+        }
+    }
+}
+
+/// Whether the application is still there.
+async fn say(socket: &mut WebSocket, frame: &ServerFrame) -> bool {
+    match serde_json::to_string(frame) {
+        Ok(text) => pass_on(socket, Message::Text(text.into())).await,
+        Err(error) => {
+            tracing::error!(%error, "a frame could not be written");
+            false
+        }
+    }
+}
+
+async fn pass_on(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(timeout(SILENCE, socket.send(message)).await, Ok(Ok(())))
+}

@@ -3,12 +3,14 @@
 use gpui_kit::{
     App, AppContext, Context, Entity, SharedString, WeakEntity, Window, component::WindowExt,
 };
-use inupm_domain::{ConversationKind, Hit, MessageFilter, Permission, Presence, Workspace};
+use inupm_domain::{
+    Capability, ConversationKind, Hit, MessageFilter, Permission, Presence, Workspace,
+};
 use inupm_settings::Section;
 use inupm_tasks::{Scope, project_setup::Section as SetupSection};
 use inupm_ui::{Appearance, Locale, Preferences, Setting};
 
-use super::{Mode, Place, Shell};
+use super::{Mode, Place, Shell, session::is_there};
 use crate::{
     approvals::Origin,
     members::Side,
@@ -109,42 +111,46 @@ impl Shell {
             commands.extend(Self::project_commands(project, data));
         }
         commands.extend(self.call_commands(cx));
-        commands.push(Command::NewChat);
+        if data.offers(Capability::DirectMessages) {
+            commands.push(Command::NewChat);
+        }
         if data.may(Permission::CreateChannels) {
             commands.push(Command::NewChannel);
         }
         if data.may(Permission::SeeOpenPlaces) {
             commands.push(Command::BrowseChannels);
         }
-        commands.extend([
-            Command::Inbox,
-            Command::Threads,
-            Command::Saved,
-            Command::Drafts,
-            Command::Approvals,
-            Command::AskApproval,
-            Command::MyTasks,
-            Command::SearchMessages,
-        ]);
+        let pages = [
+            (Command::Inbox, Place::Inbox),
+            (Command::Threads, Place::Threads),
+            (Command::Saved, Place::Saved),
+            (Command::Drafts, Place::Drafts),
+            (Command::Approvals, Place::Approvals),
+            (Command::AskApproval, Place::Approvals),
+            (Command::MyTasks, Place::Tasks(Scope::Mine)),
+            (Command::SearchMessages, Place::Search),
+        ];
+        let pages = pages.into_iter();
+        let pages = pages.filter(|(_, place)| self.is_open_to_me(*place, cx));
+        commands.extend(pages.map(|(command, _)| command));
         // Rare enough to leave the first rows to the places above.
         if data.may(Permission::SetUpProjects) {
             commands.push(Command::NewProject);
         }
-        if data.may(Permission::SeeOpenPlaces) {
+        if self.is_open_to_me(Place::Goals, cx) {
             commands.extend([Command::Goals, Command::NewGoal]);
         }
         if self.subject_here(cx).is_some() {
             commands.push(Command::NewWindow);
         }
         if !self.is_apart() {
-            commands.extend([
-                match self.mode {
+            if data.offers(Capability::Office) {
+                commands.push(match self.mode {
                     Mode::Work => Command::Office,
                     Mode::Office => Command::Work,
-                },
-                Command::Sidebar,
-                Command::UnreadOnly,
-            ]);
+                });
+            }
+            commands.extend([Command::Sidebar, Command::UnreadOnly]);
         }
         if !self.is_apart() {
             commands.extend(Self::manage_commands(data));
@@ -155,7 +161,7 @@ impl Shell {
         commands.extend(
             Presence::OWN
                 .into_iter()
-                .filter(|option| Some(*option) != presence)
+                .filter(|option| Some(*option) != presence && data.offers(Capability::People))
                 .map(Command::Status),
         );
         commands.extend(
@@ -178,9 +184,13 @@ impl Shell {
     /// What runs the workspace, and the way to another one.
     fn manage_commands(data: &Workspace) -> Vec<Command> {
         let mut commands = Vec::new();
-        if data.may(Permission::SeeOpenPlaces) {
-            commands.extend([Command::Rules, Command::Apps, Command::Members]);
-        }
+        let pages = [
+            (Command::Rules, Place::Automation),
+            (Command::Apps, Place::Apps),
+            (Command::Members, Place::Members),
+        ];
+        let pages = pages.into_iter();
+        commands.extend(pages.filter(|it| is_there(it.1, data)).map(|it| it.0));
         if data.may(Permission::MakeRules) {
             commands.push(Command::NewRule);
         }
@@ -189,7 +199,10 @@ impl Shell {
         }
         let others = data.workspaces().into_iter().filter(|it| !it.is_open);
         commands.extend(others.map(|it| Command::SwitchWorkspace(it.id)));
-        commands.extend([Command::NewWorkspace, Command::SignOut]);
+        commands.push(Command::NewWorkspace);
+        if data.can_sign_out() {
+            commands.push(Command::SignOut);
+        }
         commands
     }
 

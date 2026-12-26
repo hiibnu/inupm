@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Task, Workspace};
+use inupm_domain::{Capability, ProjectId, Task, Workspace};
 use inupm_tasks::{
     DateField, TaskAction, helpers_named,
     menus::{self, Ask, Property},
@@ -31,7 +31,10 @@ use super::TaskPanel;
 impl TaskPanel {
     /// The value of a property as a button that offers the other values.
     fn picker(&self, property: Property, value: Value, cx: &Context<Self>) -> AnyElement {
-        if self.is_fixed(cx) {
+        // Moving gives a task another key, which has its own way to the server.
+        let is_offered = property != Property::Project
+            || TaskAction::MoveTo(ProjectId(0)).is_offered(self.workspace.read(cx));
+        if self.is_fixed(cx) || !is_offered {
             return plain(value).into_any_element();
         }
         let (id, name) = match property {
@@ -130,6 +133,7 @@ impl TaskPanel {
             cx,
         );
         let is_private = data.is_private_task(task.id);
+        let has_details = data.offers(Capability::TaskDetails);
         let owner = self.picker(
             Property::Owner,
             Value {
@@ -164,23 +168,19 @@ impl TaskPanel {
                     return rows.child(property(AppIcon::Lock, "private.seen_by", only_you, cx));
                 }
                 rows.child(property(AppIcon::UserRound, "task.owner", owner, cx))
-                    .child(property(
-                        AppIcon::HandHelping,
-                        "helper.title",
-                        Self::render_helpers(task, data, cx),
-                        cx,
-                    ))
+                    .children(has_details.then(|| {
+                        let helpers = Self::render_helpers(task, data, cx);
+                        property(AppIcon::HandHelping, "helper.title", helpers, cx)
+                    }))
             })
             .children(self.render_start(task, data, cx))
             .child(property(AppIcon::CalendarDays, "task.due", due, cx))
             .children(self.render_repeat(task, data, cx))
             .child(property(AppIcon::Flag, "task.priority", priority, cx))
-            .child(property(
-                AppIcon::Tag,
-                "tag.title",
-                self.render_tags(task, data, cx),
-                cx,
-            ))
+            .children(has_details.then(|| {
+                let tags = self.render_tags(task, data, cx);
+                property(AppIcon::Tag, "tag.title", tags, cx)
+            }))
             .child(property(AppIcon::FolderKanban, "task.project", project, cx))
             .children(self.render_parent(task, data, cx))
             .children(self.render_fields(task, data, cx))

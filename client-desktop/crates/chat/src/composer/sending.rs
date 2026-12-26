@@ -15,7 +15,7 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{DraftPlace, Emoji, Moment, NewFile};
+use inupm_domain::{Capability, DraftPlace, Emoji, Moment, NewFile};
 use inupm_ui::{TypeScale, emoji_text, plan_title, text, text_with};
 
 use super::{Composer, ComposerEvent};
@@ -132,12 +132,16 @@ impl Composer {
 
     /// Commands work where a message would go.
     pub(super) fn takes_commands(&self) -> bool {
-        !self.is_edit() && self.can_wait()
+        !self.is_edit() && self.is_message()
     }
 
     fn typed_command(&self, cx: &gpui_kit::App) -> Option<slash::Typed> {
-        self.takes_commands()
-            .then(|| slash::parse(&self.draft(cx)))?
+        let typed = self.takes_commands().then(|| slash::parse(&self.draft(cx)));
+        let data = self.workspace.read(cx);
+        typed.flatten().map(|typed| slash::Typed {
+            command: typed.command.filter(|command| command.is_known(data)),
+            ..typed
+        })
     }
 
     /// Nothing is called like that. The text stays, and may be a message after
@@ -185,7 +189,7 @@ impl Composer {
     }
 
     /// Only what goes to a conversation can wait for its time.
-    fn can_wait(&self) -> bool {
+    fn is_message(&self) -> bool {
         let place = self.kept.as_ref().map(|kept| kept.place);
         matches!(place, Some(DraftPlace::Chat(_) | DraftPlace::Thread(..)))
     }
@@ -267,7 +271,9 @@ impl Composer {
         } else {
             send.primary()
         };
-        let later = (self.can_wait() && self.question.is_none())
+        let data = self.workspace.read(cx);
+        let can_wait = self.is_message() && data.offers(Capability::ScheduledMessages);
+        let later = (can_wait && self.question.is_none())
             .then(|| self.later_button(is_empty, cx).into_any_element());
         h_flex().flex_none().gap_0p5().children(later).child(send)
     }
@@ -345,7 +351,7 @@ impl Composer {
             return;
         }
         let workspace = self.workspace.clone();
-        let takes_files = self.takes_files();
+        let takes_files = self.takes_files(cx);
         let panel = cx.new(|cx| {
             let panel = EmojiPanel::new(workspace, window, cx);
             if takes_files {

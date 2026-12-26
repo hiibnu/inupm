@@ -21,6 +21,7 @@ mod person_panel;
 mod person_row;
 mod pins;
 mod relate_form;
+mod remote;
 mod reveal;
 mod room_panel;
 mod section_form;
@@ -132,16 +133,28 @@ pub fn start(
 }
 
 fn show(left: store::Left, cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    let mut data = left.workspace.unwrap_or_else(mock::workspace);
+    let server = remote::address();
+    let server = server.map(|address| {
+        let copy = remote::prepare(&address, &mut data, cx);
+        (address, copy)
+    });
+    if server.is_none() && !data.leave_unlinked() {
+        data = mock::first_start();
+    }
     let session = Session::decode(&left.session);
     let options = window_options(&session, cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
-        let workspace = left.workspace.unwrap_or_else(mock::workspace);
-        let workspace = cx.new(|_| workspace);
+        let workspace = cx.new(|_| data);
         store::watch(&workspace, cx);
+        if let Some((address, copy)) = server {
+            remote::begin(address, copy, &workspace, cx);
+        }
         let shell = cx.new(|cx| {
             let mut shell = Shell::new(workspace, window, cx);
             shell.take_up(&session, window, cx);
             shell.tell_start(left.trouble, left.sent, window, cx);
+            shell.meet_server(window, cx);
             shell
         });
         #[cfg(feature = "perf")]

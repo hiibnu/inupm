@@ -76,7 +76,7 @@ impl ChatChange {
 }
 
 impl Conversation {
-    fn value(&self, fact: Fact) -> Value {
+    pub(crate) fn value(&self, fact: Fact) -> Value {
         match fact {
             Fact::Name => Value::Text(self.name.clone()),
             Fact::Purpose => Value::Text(self.description.clone()),
@@ -90,7 +90,7 @@ impl Conversation {
     }
 
     /// People who come back stand at `place` again.
-    fn set_value(&mut self, fact: Fact, value: Value, place: usize) {
+    pub(crate) fn set_value(&mut self, fact: Fact, value: Value, place: usize) {
         match (fact, value) {
             (Fact::Name, Value::Text(name)) => self.name = name,
             (Fact::Purpose, Value::Text(purpose)) => self.description = purpose,
@@ -232,12 +232,12 @@ impl Workspace {
         by: MemberId,
         event: ChatLine,
     ) -> Option<MessageId> {
-        let line = MessageId(self.next_message);
+        self.conversation(id)?;
+        let line = self.next_message_id();
         let mut message = Message::new(line, by, self.now(), "");
         message.event = Some(Arc::new(event));
         message.delivery = Delivery::Sent;
         self.conversation_mut(id)?.messages.push(message);
-        self.next_message += 1;
         Some(line)
     }
 }

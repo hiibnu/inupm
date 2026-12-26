@@ -16,7 +16,8 @@ use gpui_kit::{
     relative, rems,
 };
 use inupm_domain::{
-    Concern, Filter, Layout, Load, Scope, Stage, StageId, StatusFilter, TaskId, ViewSetup, Week,
+    Capability, Concern, Filter, Layout, Load, Scope, Stage, StageId, StatusFilter, TaskId,
+    ViewSetup, Week,
 };
 use inupm_ui::{
     Actor, IconTile, PersonToken, ProgressLine, StartRing, StatusGlyph, TokenSize, TypeScale,
@@ -87,14 +88,19 @@ impl TasksView {
         let is_private = matches!(self.scope, Scope::Project(id)
             if self.workspace.read(cx).is_private(id));
         let attention = self.marked("attention", self.render_attention(cx));
-        let latest = has_tasks.then(|| self.marked(LATEST, self.render_latest(cx)));
+        // Both read what happened to the tasks.
+        let has_history = self.workspace.read(cx).offers(Capability::TaskHistory);
+        let latest =
+            (has_tasks && has_history).then(|| self.marked(LATEST, self.render_latest(cx)));
         let numbers: Vec<AnyElement> = if has_tasks {
             let mut parts = vec![self.marked("progress", self.render_progress(cx))];
             // One person carries everything here.
             if !is_private && !self.overview.loads.is_empty() {
                 parts.push(self.marked("loads", self.render_loads(cx)));
             }
-            parts.push(self.marked("weeks", self.render_weeks(cx)));
+            if has_history {
+                parts.push(self.marked("weeks", self.render_weeks(cx)));
+            }
             let goals = self.render_goals(cx);
             parts.extend(goals.map(|goals| self.marked("goals", goals)));
             parts

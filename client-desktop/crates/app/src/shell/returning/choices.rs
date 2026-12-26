@@ -49,8 +49,9 @@ impl Shell {
     pub(in crate::shell) fn take_side(&mut self, id: ConversationId, cx: &App) -> Option<ChatTab> {
         let chosen = self.take_chosen(Place::Conversation(id))?;
         let side = value_of(&SIDES, chosen.get("side")?)?;
-        let chat = self.workspace.read(cx).conversation(id)?;
-        ChatTab::of(chat).contains(&side).then_some(side)
+        let data = self.workspace.read(cx);
+        let chat = data.conversation(id)?;
+        ChatTab::of(chat, data).find(|it| *it == side)
     }
 
     /// Forgets the sides of conversations that were not opened again. One of

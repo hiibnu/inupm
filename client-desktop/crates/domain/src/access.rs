@@ -1,5 +1,7 @@
 //! What each kind of member may do.
 
+use inupm_protocol::Capability;
+
 use crate::codec::stored;
 use crate::{Conversation, ConversationId, MemberId, NameProblem, Workspace};
 
@@ -48,6 +50,19 @@ pub enum Permission {
 }
 
 impl Permission {
+    /// What a server has to know for it.
+    const fn needs(self) -> Option<Capability> {
+        Some(match self {
+            Self::SeeOpenPlaces => return None,
+            Self::CreateChannels => Capability::Channels,
+            Self::SetUpProjects => Capability::Projects,
+            Self::ManageTeamsAndEmoji => Capability::TeamsAndEmoji,
+            Self::MakeRules => Capability::Automation,
+            Self::ConnectApps => Capability::Apps,
+            Self::InvitePeople | Self::ManageMembers | Self::ManageOwners => Capability::People,
+        })
+    }
+
     pub const ALL: [Self; 9] = [
         Self::SeeOpenPlaces,
         Self::CreateChannels,
@@ -74,7 +89,8 @@ impl Workspace {
 
     /// Whether the current member may do something.
     pub fn may(&self, what: Permission) -> bool {
-        self.access().may(what)
+        let is_offered = what.needs().is_none_or(|it| self.offers(it));
+        is_offered && self.access().may(what)
     }
 
     /// Whether the current member may change what projects set up: statuses,

@@ -1,8 +1,8 @@
 //! Who is in a conversation, who looks after a channel, and what they set.
 
 use crate::{
-    ChatChange, ChatLine, Conversation, ConversationId, ConversationKind, MemberId, NameProblem,
-    Permission, Posting, ProjectId, Workspace,
+    Capability, ChatChange, ChatLine, Conversation, ConversationId, ConversationKind, MemberId,
+    NameProblem, Permission, Posting, ProjectId, Workspace,
     chat_changes::{Fact, Value},
 };
 
@@ -58,7 +58,8 @@ impl Workspace {
     /// Whether the current member may make someone a manager, or an ordinary
     /// member again. A channel always keeps a manager.
     pub fn can_set_manager(&self, chat: &Conversation, member: MemberId) -> bool {
-        self.can_change(chat)
+        self.offers(Capability::Channels)
+            && self.can_change(chat)
             && chat.members.contains(&member)
             && (!self.is_manager(chat, member) || self.managers(chat).count() > 1)
     }

@@ -19,8 +19,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
 };
 use inupm_domain::{
-    Attachment, ChatTab, Conversation, ConversationId, ConversationKind, DraftPlace, Member,
-    Message, MessageId, MessagePath, Query, SendPlace, TalkPlace, Workspace, markup::one_line,
+    Attachment, Capability, ChatTab, Conversation, ConversationId, ConversationKind, DraftPlace,
+    Member, Message, MessageId, MessagePath, Query, SendPlace, TalkPlace, Workspace,
+    markup::one_line,
 };
 use inupm_ui::{
     Actor, AvatarStack, Elevation, PersonToken, TokenSize, TypeScale, date_label, files::drop_area,
@@ -425,7 +426,8 @@ impl ChatView {
 impl ChatView {
     /// Makes all of it a place to drop files.
     fn take_drops(&self, frame: Div, cx: &mut Context<Self>) -> Div {
-        if !self.can_write_here(cx) {
+        let takes_files = self.workspace.read(cx).offers(Capability::Files);
+        if !self.can_write_here(cx) || !takes_files {
             return frame;
         }
         let drop = cx.listener(|this, paths: &Vec<PathBuf>, window, cx| {

@@ -65,12 +65,14 @@ pub fn side_tab(
         .into_any_element()
 }
 
-/// The words in a row. They line up with the name above them.
+/// The words in a row. They line up with the name above them. A single side is
+/// no choice, so it has no word.
 pub fn side_tabs(
     tabs: Vec<AnyElement>,
     after: Option<SharedString>,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let is_choice = tabs.len() > 1;
     // What stands after the words goes to a second line, out of sight, where it
     // has no room.
     h_flex()
@@ -80,7 +82,8 @@ pub fn side_tabs(
         .h(rems(1.75))
         .flex_wrap()
         .overflow_hidden()
-        .child(
+        .when(!is_choice && after.is_none(), Styled::hidden)
+        .children(is_choice.then(|| {
             h_flex()
                 .id("side-tabs")
                 .role(Role::TabList)
@@ -90,8 +93,8 @@ pub fn side_tabs(
                 .flex_wrap()
                 .overflow_hidden()
                 .gap_x_1()
-                .children(tabs),
-        )
+                .children(tabs)
+        }))
         .children(after.map(|words| {
             div()
                 .flex_none()

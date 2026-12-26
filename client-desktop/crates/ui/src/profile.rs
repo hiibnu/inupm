@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, TestSupportExt, Window, component::ActiveTheme, div,
     prelude::FluentBuilder, rems,
 };
-use inupm_domain::{Member, MemberId, Moment, TalkPlace, Workspace, Zone};
+use inupm_domain::{Capability, Member, MemberId, Moment, TalkPlace, Workspace, Zone};
 
 use crate::{TypeScale, moment_label, plan_label, presence_label, text, text_with, text_with_all};
 
@@ -88,6 +88,10 @@ pub fn end_label(until: Moment, now: Moment) -> SharedString {
 /// Whether someone can be talked to: that they should be left alone, or their
 /// availability.
 pub fn availability_label(member: &Member, data: &Workspace) -> SharedString {
+    if !data.offers(Capability::People) {
+        // Nobody knows, so it says what they do here instead.
+        return (&member.role).into();
+    }
     match data.quiet_until(member.id) {
         Some(until) => text_with("quiet.until", "at", &end_label(until, data.now())),
         None => presence_label(member.presence),

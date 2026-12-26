@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui_kit::{SharedString, assets::IconName as AppIcon};
-use inupm_domain::{Connection, ConversationId, Permission, Workspace};
+use inupm_domain::{Capability, Connection, ConversationId, Permission, Workspace};
 use inupm_ui::{Locale, text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,9 +80,22 @@ impl SlashCommand {
         }
     }
 
+    /// Whether the workspace knows what it is about at all.
+    pub fn is_known(self, data: &Workspace) -> bool {
+        data.offers(match self {
+            Self::Task | Self::Remind => Capability::Tasks,
+            Self::Approval => Capability::Approvals,
+            Self::Meeting => Capability::Meetings,
+            Self::Call => Capability::Calls,
+            Self::Status => Capability::People,
+            Self::Later => Capability::ScheduledMessages,
+            Self::Mute | Self::Invite => return true,
+        })
+    }
+
     /// Whether it can do anything in a conversation.
     pub fn is_offered(self, chat: ConversationId, data: &Workspace) -> bool {
-        match self {
+        let is_possible = match self {
             Self::Task | Self::Remind => !data.projects().is_empty(),
             Self::Meeting => data.can_plan(chat),
             // The name of someone may follow, wherever this is.
@@ -94,7 +107,8 @@ impl SlashCommand {
                         .is_some_and(|chat| data.can_add_people(chat))
             }
             Self::Approval | Self::Status | Self::Mute | Self::Later => true,
-        }
+        };
+        is_possible && self.is_known(data)
     }
 
     pub(crate) fn fits(self, letters: &str) -> bool {

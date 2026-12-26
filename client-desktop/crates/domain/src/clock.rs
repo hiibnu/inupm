@@ -1,5 +1,7 @@
 use crate::codec::{Damage, Read, Reader, Stored, Writer};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use inupm_protocol::{Day, Timestamp};
 
 const MINUTES_PER_DAY: u32 = 24 * 60;
 
@@ -117,10 +119,46 @@ impl Moment {
     pub const fn minutes_since(self, earlier: Self) -> u32 {
         self.0.saturating_sub(earlier.0)
     }
+
+    /// What the wall shows at a real time, given how much it shows more than
+    /// UTC. Nothing is earlier than the first day.
+    pub(crate) fn of(at: Timestamp, utc_offset: i64) -> Self {
+        const FIRST: i64 = Day::FIRST_IN_APP.get() as i64 * MINUTES_PER_DAY as i64;
+        const MOST: i64 = MOST_DAYS as i64 * MINUTES_PER_DAY as i64;
+        let minutes = at.unix_millis().div_euclid(60_000);
+        let minutes = minutes.saturating_add(utc_offset).saturating_sub(FIRST);
+        Self(u32::try_from(minutes.clamp(0, MOST)).unwrap_or_default())
+    }
+}
+
+/// The real time by the clock of the computer.
+pub(crate) fn real_time() -> Timestamp {
+    #[cfg(test)]
+    if let Some(time) = still::TIME.get() {
+        return time;
+    }
+    let passed = SystemTime::now().duration_since(UNIX_EPOCH);
+    // An error means that the clock of the computer is before 1970.
+    let millis = passed.map_or(0, |it| i64::try_from(it.as_millis()).unwrap_or(i64::MAX));
+    Timestamp::from_unix_millis(millis)
+}
+
+/// Lets tests choose the real time.
+#[cfg(test)]
+pub(crate) mod still {
+    use std::cell::Cell;
+
+    use inupm_protocol::Timestamp;
+
+    thread_local! {
+        pub static TIME: Cell<Option<Timestamp>> = const { Cell::new(None) };
+    }
 }
 
 /// Runs forward in real time from a fixed mock moment, so screenshots and
-/// tests do not depend on the day they were made.
+/// tests do not depend on the day they were made. In a workspace on a server
+/// it shows the real time instead, and the mock time goes on behind it for the
+/// other workspaces.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkClock {
     origin: Moment,
@@ -128,6 +166,8 @@ pub struct WorkClock {
     /// The same time by the clock of the computer. `started` stands still
     /// while the computer sleeps.
     started_at: SystemTime,
+    /// How many minutes the wall shows more than UTC, if this is the real time.
+    utc_offset: Option<i64>,
 }
 
 impl WorkClock {
@@ -136,7 +176,13 @@ impl WorkClock {
             origin,
             started: Instant::now(),
             started_at: SystemTime::now(),
+            utc_offset: None,
         }
+    }
+
+    /// The same clock, which shows the real time or the mock time.
+    pub(crate) const fn showing(self, utc_offset: Option<i64>) -> Self {
+        Self { utc_offset, ..self }
     }
 
     /// The same clock, but some time ago.
@@ -162,12 +208,16 @@ impl WorkClock {
     }
 
     pub fn now(&self) -> Moment {
+        if let Some(utc_offset) = self.utc_offset {
+            return Moment::of(real_time(), utc_offset);
+        }
         let minutes = self.started.elapsed().as_secs() / 60;
         self.origin
             .plus_minutes(u32::try_from(minutes).unwrap_or(u32::MAX / 2))
     }
 
-    /// Seconds since the first day of the mock calendar.
+    /// Seconds since the first day of the mock calendar, also where the real
+    /// time is shown.
     pub(crate) fn seconds(&self) -> u64 {
         u64::from(self.origin.0) * 60 + self.started.elapsed().as_secs()
     }

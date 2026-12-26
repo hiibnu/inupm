@@ -18,10 +18,15 @@ use crate::{
     setup::{Setup, check_name},
     shelves::Arrangement,
     tags::TagLog,
+    workspace::WIB,
 };
 
 /// In characters. It stands above the sidebar.
 const LONGEST_NAME: usize = 32;
+
+/// Servers count their workspaces from here on, so they never meet the ID of one
+/// that is only on this computer.
+const FIRST_ON_SERVER: u64 = 1 << 31;
 
 /// Whoever uses the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +72,17 @@ impl WorkspaceId {
     /// Every ID in a workspace is above this one, so that an old one never
     /// means something in another workspace.
     pub(crate) const fn first(self) -> u64 {
-        self.0 * 10_000_000
+        match self.0.checked_sub(FIRST_ON_SERVER) {
+            // Only what has no server yet still counts here. Far above what any
+            // local workspace gets to, and below the end of all counters.
+            Some(place) => (1 << 54) + (place << 22),
+            None => self.0 * 10_000_000,
+        }
+    }
+
+    /// Whether a server decides about it, or else this computer alone.
+    pub const fn is_on_server(self) -> bool {
+        self.0 >= FIRST_ON_SERVER
     }
 }
 
@@ -104,7 +119,7 @@ impl Workspace {
             id,
             name: name.into(),
             me,
-            clock,
+            clock: clock.showing(id.is_on_server().then_some(WIB)),
             members: Vec::new(),
             member_ix: HashMap::new(),
             former_members: Vec::new(),
@@ -161,6 +176,8 @@ impl Workspace {
             owner: "".into(),
             origin: None,
             opened: 0,
+            utc_offset: WIB,
+            link: None,
             account: Account {
                 email: "".into(),
                 is_signed_in: true,
@@ -190,6 +207,8 @@ impl Workspace {
     /// on this computer have stays out of it.
     pub fn workspaces(&self) -> Vec<WorkspaceInfo> {
         let own = self.owned_by(&self.account.email);
+        // Without its server nobody can go on in it.
+        let own = own.filter(|it| !it.is_on_server() || it.link.is_some());
         let mut all: Vec<_> = own.map(|it| it.info(it.id == self.id)).collect();
         all.sort_by_key(|it| it.id);
         all
@@ -216,10 +235,12 @@ impl Workspace {
         self.has_lost_call = false;
         self.company.forget_moment();
         next.opened = self.next_opening();
-        next.clock = self.clock;
+        next.set_clock(self.clock);
         next.account = self.account.clone();
-        // It is that of the computer.
-        next.connection = self.connection;
+        // It is that of the computer, but a server has its own.
+        if next.is_on_server() == self.is_on_server() {
+            next.connection = self.connection;
+        }
         next.parked = std::mem::take(&mut self.parked);
         let old = std::mem::replace(self, next);
         self.parked.push(old);
@@ -309,8 +330,9 @@ impl Workspace {
         let first = ProjectId(id.first() + 1);
         new.projects.push(Project::new(first, project, prefix));
         new.setup = Setup::new(&new.projects);
+        let first_chat = new.next_conversation();
         let chat = Conversation::new(
-            new.next_conversation(),
+            first_chat,
             ConversationKind::Channel,
             draft.check_channel()?,
             vec![me],
@@ -340,6 +362,12 @@ impl Workspace {
 
     pub fn is_signed_in(&self) -> bool {
         self.account.is_signed_in
+    }
+
+    /// Whether signing out means anything. The session of a server is not that
+    /// of this computer, and it comes with the start.
+    pub fn can_sign_out(&self) -> bool {
+        !self.is_on_server()
     }
 
     /// Closes everything until someone signs in again. Everything stays.

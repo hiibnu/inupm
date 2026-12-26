@@ -293,8 +293,13 @@ impl Workspace {
 }
 
 fn insert_by_time(messages: &mut Vec<Message>, message: Message) {
-    let key = (message.at, message.id);
-    let ix = messages.partition_point(|item| (item.at, item.id) < key);
+    let ix = match message.position {
+        // On a server the time says nothing about the order.
+        Some(position) => {
+            messages.partition_point(|item| item.position.is_some_and(|it| it < position))
+        }
+        None => messages.partition_point(|it| (it.at, it.id) < (message.at, message.id)),
+    };
     messages.insert(ix, message);
 }
 

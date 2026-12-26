@@ -9,8 +9,14 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+getrandom = "0.4"
 gpui-kit = "=1.1.0"
 rust-i18n = "4.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+thiserror = "2.0.18"
+tungstenite = { version = "0.29", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+ureq = { version = "3.6", default-features = false, features = ["json", "rustls"] }
 inupm-channels = { path = "crates/channels" }
 inupm-chat = { path = "crates/chat" }
 inupm-docs = { path = "crates/docs" }
@@ -18,6 +24,7 @@ inupm-domain = { path = "crates/domain" }
 inupm-files = { path = "crates/files" }
 inupm-inbox = { path = "crates/inbox" }
 inupm-office = { path = "crates/office" }
+inupm-protocol = { path = "crates/protocol" }
 inupm-search = { path = "crates/search" }
 inupm-settings = { path = "crates/settings" }
 inupm-tasks = { path = "crates/tasks" }

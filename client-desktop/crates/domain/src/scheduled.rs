@@ -222,8 +222,12 @@ impl Workspace {
         })
     }
 
-    /// Sends everything whose time has come. What cannot be sent stays.
+    /// Sends everything whose time has come. What cannot be sent stays. A
+    /// server does that itself, once for all devices.
     pub fn send_due(&mut self) -> Vec<MessagePath> {
+        if self.is_on_server() {
+            return Vec::new();
+        }
         let now = self.now();
         let mut due: Vec<_> = self.scheduled.iter().filter(|it| it.at <= now).collect();
         due.sort_by_key(|it| (it.at, it.id));
@@ -235,6 +239,9 @@ impl Workspace {
 
     /// Minutes until the next message is due.
     pub fn next_send(&self) -> Option<u32> {
+        if self.is_on_server() {
+            return None;
+        }
         let now = self.now();
         let times = self.scheduled.iter().filter(|it| it.at > now);
         times.map(|it| it.at.minutes_since(now)).min()

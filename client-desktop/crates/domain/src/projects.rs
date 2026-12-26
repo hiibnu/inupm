@@ -182,8 +182,10 @@ impl Workspace {
         let prefix = self
             .check_prefix(&draft.prefix)
             .map_err(ProjectProblem::Prefix)?;
-        let last = self.projects.iter().map(|project| project.id.0).max();
-        let id = ProjectId(last.unwrap_or(self.id.first()) + 1);
+        let id = self.mint_project().unwrap_or_else(|| {
+            let last = self.projects.iter().map(|project| project.id.0).max();
+            ProjectId(last.unwrap_or(self.id.first()) + 1)
+        });
         let place = self.projects.iter().position(Project::is_private);
         self.projects.insert(
             place.unwrap_or(self.projects.len()),

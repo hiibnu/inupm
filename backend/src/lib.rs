@@ -1,0 +1,123 @@
+//! The server that several people share a workspace through. How it works is in
+//! `docs/ARCHITECTURE.md`.
+
+mod api;
+mod auth;
+mod chat;
+mod config;
+#[cfg(debug_assertions)]
+mod dev_seed;
+mod error;
+mod running;
+mod shares;
+mod sync;
+mod tasks;
+mod workspaces;
+
+use std::time::Duration;
+
+use sqlx::{
+    PgPool,
+    migrate::Migrator,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use tokio::{net::TcpListener, signal, sync::watch, time::timeout};
+
+pub use config::{Config, ConfigError};
+#[cfg(debug_assertions)]
+pub use dev_seed::{Seeded, dev_seed};
+pub use error::{Error, Result};
+
+use api::App;
+
+/// Every change of the database, in order.
+pub static MIGRATOR: Migrator = sqlx::migrate!();
+
+/// How long requests and connections may take to end when the server stops.
+const FAREWELL: Duration = Duration::from_secs(10);
+
+/// Brings the database up to date and serves until the process is told to end.
+pub async fn run(config: &Config) -> Result<()> {
+    let pool = connect(config).await?;
+    let listener = TcpListener::bind(config.listen).await?;
+    tracing::info!(address = %listener.local_addr()?, "listening");
+    serve(listener, pool.clone(), ended()).await?;
+    if timeout(FAREWELL, pool.close()).await.is_err() {
+        tracing::warn!("the database is still busy");
+    }
+    Ok(())
+}
+
+/// Opens the database and brings it up to date.
+pub async fn connect(config: &Config) -> Result<PgPool> {
+    // Nobody waits longer than an application waits for its answer.
+    let options = config.database_url.parse::<PgConnectOptions>()?.options([
+        ("statement_timeout", "20s"),
+        ("idle_in_transaction_session_timeout", "30s"),
+    ]);
+    let pool = PgPoolOptions::new()
+        .max_connections(config.connections)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_with(options)
+        .await?;
+    MIGRATOR.run(&pool).await?;
+    Ok(pool)
+}
+
+/// Serves until `stop` is done, and then lets everyone finish. The database
+/// must be up to date.
+pub async fn serve(
+    listener: TcpListener,
+    pool: PgPool,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let (stopping, is_stopping) = watch::channel(false);
+    let app = App::new(pool, is_stopping.clone());
+    sync::start_forgetting(&app);
+    let mut told = is_stopping.clone();
+    let server = axum::serve(listener, api::router(app.clone()))
+        .with_graceful_shutdown(async move {
+            stop.await;
+            stopping.send_replace(true);
+        })
+        .into_future();
+    let too_late = async {
+        // An error means that the server itself is gone already.
+        if told.wait_for(|it| *it).await.is_ok() {
+            tokio::time::sleep(FAREWELL).await;
+        }
+    };
+    tokio::select! {
+        ended = server => ended?,
+        () = too_late => tracing::warn!("a request did not end in time"),
+    }
+    app.running.finish(FAREWELL).await;
+    Ok(())
+}
+
+async fn ended() {
+    let interrupted = async {
+        if let Err(error) = signal::ctrl_c().await {
+            tracing::error!(%error, "cannot hear an interrupt");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminated = async {
+        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                terminate.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "cannot hear a request to end");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminated = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupted => {}
+        () = terminated => {}
+    }
+}

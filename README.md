@@ -4,9 +4,10 @@ Team chat and project management in one native desktop app, with a virtual offic
 
 | Folder | Holds |
 | --- | --- |
-| [`client-desktop/`](client-desktop/README.md) | The desktop app in Rust and GPUI Kit, on mock data, with its product and design documents |
+| [`client-desktop/`](client-desktop/README.md) | The desktop app in Rust and GPUI Kit, with its product and design documents |
+| [`backend/`](backend/AGENTS.md) | The server for shared workspaces in Rust and PostgreSQL, with its [architecture](backend/docs/ARCHITECTURE.md) |
 
-There is no backend yet. It gets a folder of its own next to the app.
+The backend is being built. Until it is ready, the app runs on sample data on one computer.
 
 ## Run the app
 

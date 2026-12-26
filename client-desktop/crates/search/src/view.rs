@@ -15,8 +15,8 @@ use gpui_kit::{
     px, rems, uniform_list,
 };
 use inupm_domain::{
-    CommentId, DocId, FileId, FilePlace, GoalId, MessageFilter, MessagePath, Query, TaskId,
-    Workspace,
+    Capability, CommentId, DocId, FileId, FilePlace, GoalId, MessageFilter, MessagePath, Query,
+    TaskId, Workspace,
 };
 use inupm_ui::{
     DOC_ROW, IconTile, Returns, Sight, TypeScale, app_tokens, doc_label, exact_list,
@@ -45,6 +45,16 @@ pub enum SearchKind {
 }
 
 impl SearchKind {
+    fn is_offered(self, data: &Workspace) -> bool {
+        match self {
+            Self::Messages => true,
+            Self::Files => data.offers(Capability::Files),
+            Self::Docs => data.offers(Capability::Documents),
+            Self::Comments => data.offers(Capability::TaskDetails),
+            Self::Goals => data.offers(Capability::Goals),
+        }
+    }
+
     pub const ALL: [Self; 5] = [
         Self::Messages,
         Self::Files,
@@ -446,8 +456,10 @@ impl SearchView {
                 this.show(kind, cx);
                 this.field.update(cx, |field, cx| field.focus(window, cx));
             });
-            side_tab(id, label, kind == self.kind, cx, show)
+            (kind, side_tab(id, label, kind == self.kind, cx, show))
         });
+        let data = self.workspace.read(cx);
+        let kinds = kinds.filter_map(|(kind, tab)| kind.is_offered(data).then_some(tab));
         let kinds = side_tabs(kinds.collect(), after, cx);
         h_flex()
             .flex_none()

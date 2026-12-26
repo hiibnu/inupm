@@ -2,6 +2,7 @@
 //! any other, see [`crate::Call`].
 
 use crate::codec::stored;
+use inupm_protocol::Capability;
 use std::sync::Arc;
 
 use crate::{
@@ -115,7 +116,7 @@ impl Workspace {
     }
 
     pub fn can_plan(&self, chat: ConversationId) -> bool {
-        self.can_post(chat)
+        self.offers(Capability::Meetings) && self.can_post(chat)
     }
 
     /// Only whoever planned a meeting changes it, and only until it is over.

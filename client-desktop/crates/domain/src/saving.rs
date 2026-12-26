@@ -316,10 +316,12 @@ impl Workspace {
             self.opened,
         ];
         self.member(self.me).is_some()
-            && !self.conversations.is_empty()
+            // A guest on a server may be in none.
+            && (self.is_on_server() || !self.conversations.is_empty())
             && count == ordered.len()
-            // A new task must not take the place of one that is there.
-            && ordered.last().is_none_or(|last| last.0 < self.next_task)
+            // A new task must not take the place of one that is there. On a
+            // server the counter is not used.
+            && (self.is_on_server() || ordered.last().is_none_or(|last| last.0 < self.next_task))
             && self.tasks.iter().all(|(id, task)| *id == task.id)
             && self
                 .tasks
@@ -364,17 +366,17 @@ impl Workspace {
         }
         let seconds = self.clock.seconds();
         self.end_calls(slept);
-        self.clock = WorkClock::resuming(seconds + slept);
+        self.set_clock(WorkClock::resuming(seconds + slept));
         self.follow_time();
         true
     }
 
     fn wake(&mut self, seconds: u64, away: u64) {
-        self.clock = WorkClock::resuming(seconds);
+        self.set_clock(WorkClock::resuming(seconds));
         self.leave_call();
         self.end_calls(away);
         self.company.forget_moment();
-        self.clock = WorkClock::resuming(seconds + away);
+        self.set_clock(WorkClock::resuming(seconds + away));
     }
 
     /// Ends the calls that did not last while nobody was here for some seconds.

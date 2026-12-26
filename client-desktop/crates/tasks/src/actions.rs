@@ -1,7 +1,7 @@
 //! What can be done with a task that needs more than its page: a dialog, an
 //! offer to undo it, or another task to go to.
 
-use inupm_domain::{ProjectId, Task, Workspace};
+use inupm_domain::{Capability, ProjectId, Task, Workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskAction {
@@ -35,6 +35,16 @@ impl TaskAction {
         }
     }
 
+    /// Whether the place that keeps the workspace knows of it.
+    pub fn is_offered(self, data: &Workspace) -> bool {
+        data.offers(match self {
+            Self::Delete => Capability::Tasks,
+            Self::Share => Capability::TaskLinks,
+            Self::AskApproval => Capability::Approvals,
+            _ => Capability::TaskDetails,
+        })
+    }
+
     /// Whether the action is only for tasks that others may see.
     pub fn needs_others(self) -> bool {
         matches!(self, Self::Helpers | Self::Share | Self::AskApproval)
@@ -52,6 +62,7 @@ impl TaskAction {
         if data.subtasks(task.id).next().is_some() {
             copies.push((Self::DuplicateWithParts, "task.duplicate_whole"));
         }
+        copies.retain(|(copy, _)| copy.is_offered(data));
         copies
     }
 }

@@ -15,11 +15,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use gpui_kit::{App, AppContext, Entity, Global, Task};
-use inupm_domain::{SavedFile, Workspace};
+use gpui_kit::{App, AppContext, Entity, Global, Task, WeakEntity};
+use inupm_domain::{SavedFile, Workspace, sync::Replica};
+use inupm_protocol::{MemberId, WorkspaceId};
 use inupm_ui::Preferences;
 
-use crate::{APP_NAME, shell};
+use crate::{APP_NAME, remote::Remote, shell};
 use disk::{Disk, Loaded, PREFERENCES, SESSION, Work};
 pub use disk::{ENDING, Trouble, export};
 
@@ -32,6 +33,8 @@ struct Store {
     folder: PathBuf,
     disk: Arc<Mutex<Disk>>,
     workspace: Option<Entity<Workspace>>,
+    /// Has the copy of a workspace on a server.
+    remote: Option<WeakEntity<Remote>>,
     session: String,
     is_workspace_changed: bool,
     /// Whether the timer runs. It never starts while nothing changes.
@@ -92,6 +95,7 @@ pub fn open(folder: &Path, cx: &mut App) -> Left {
         folder: folder.to_owned(),
         disk: Arc::new(Mutex::new(disk)),
         workspace: None,
+        remote: None,
         session: session.clone(),
         is_workspace_changed: false,
         is_waiting: false,
@@ -169,11 +173,21 @@ fn wait(cx: &mut App) {
         let saving = cx.update(|cx| {
             cx.global_mut::<Store>().is_waiting = false;
             let (disk, work) = work(false, cx);
-            cx.background_spawn(async move { with(&disk, |disk| disk.save(work)) })
+            let copy = work.copy.clone();
+            let saving = cx.background_spawn(async move { with(&disk, |disk| disk.save(work)) });
+            (saving, copy)
         });
+        let (saving, copy) = saving;
         let saved = saving.await;
         cx.update(|cx| match saved {
-            Ok(()) => cx.global_mut::<Store>().has_failed = false,
+            Ok(()) => {
+                cx.global_mut::<Store>().has_failed = false;
+                let remote = cx.global::<Store>().remote.clone();
+                if let Some((copy, remote)) = copy.zip(remote) {
+                    // An error means that the application ends.
+                    _ = remote.update(cx, |remote, _| remote.saved(&copy));
+                }
+            }
             Err(error) => report(&error, cx),
         });
     })
@@ -195,6 +209,13 @@ fn work(is_last: bool, cx: &mut App) -> (Arc<Mutex<Disk>>, Work) {
     if let Some(session) = shell::session_now(cx) {
         cx.global_mut::<Store>().session = session;
     }
+    // Before the workspace is read, because it may take something back.
+    let remote = cx.global::<Store>().remote.clone();
+    let copy = remote.and_then(|remote| {
+        // An error means that nothing talks to the server any more.
+        let copy = remote.update(cx, Remote::copy_to_save);
+        copy.ok().flatten()
+    });
     let store = cx.global_mut::<Store>();
     store.turn += 1;
     let is_changed = std::mem::take(&mut store.is_workspace_changed) || is_last;
@@ -203,6 +224,7 @@ fn work(is_last: bool, cx: &mut App) -> (Arc<Mutex<Disk>>, Work) {
     let workspace = store.workspace.clone().filter(|_| is_changed);
     let work = Work {
         workspace: workspace.map(|workspace| workspace.read(cx).clone()),
+        copy,
         texts,
         turn,
         is_last,
@@ -216,14 +238,55 @@ fn with<T>(disk: &Mutex<Disk>, then: impl FnOnce(&mut Disk) -> T) -> T {
 }
 
 /// The change still applies to this session, and the next one is saved again.
-fn report(error: &io::Error, cx: &mut App) {
+pub fn report(error: &io::Error, cx: &mut App) {
     eprintln!("{APP_NAME}: the changes were not saved: {error}");
+    if !cx.has_global::<Store>() {
+        return;
+    }
     let store = cx.global_mut::<Store>();
     // The next save has to try again.
     store.is_workspace_changed = true;
     if !std::mem::replace(&mut store.has_failed, true) {
         shell::tell_main("data.not_saved", cx);
     }
+}
+
+// The copy of a workspace on a server
+
+/// Saves this copy together with the workspace from now on, and before it.
+pub fn watch_copy(remote: &Entity<Remote>, cx: &mut App) {
+    if cx.has_global::<Store>() {
+        cx.global_mut::<Store>().remote = Some(remote.downgrade());
+    }
+}
+
+/// The copy of a workspace that someone has, or else the last one of this
+/// server.
+pub fn read_copy(
+    server: &str,
+    whose: Option<(WorkspaceId, MemberId)>,
+    cx: &App,
+) -> Option<Replica> {
+    let store = cx.try_global::<Store>()?;
+    with(&store.disk, |disk| disk.read_copy(server, whose))
+}
+
+/// Saves the copy of a workspace that is about to be left, and waits for it.
+pub fn save_left_copy(copy: &Replica, cx: &App) -> io::Result<()> {
+    let store = cx.try_global::<Store>();
+    store.map_or(Ok(()), |store| {
+        with(&store.disk, |disk| disk.save_copy(copy))
+    })
+}
+
+/// Saves it at once, because something in it waits to be sent. Without a folder
+/// nothing survives this run anyway.
+pub fn save_copy(copy: Replica, cx: &App) -> Task<io::Result<()>> {
+    let Some(store) = cx.try_global::<Store>() else {
+        return Task::ready(Ok(()));
+    };
+    let disk = store.disk.clone();
+    cx.background_spawn(async move { with(&disk, |disk| disk.save_copy(&copy)) })
 }
 
 // For the settings

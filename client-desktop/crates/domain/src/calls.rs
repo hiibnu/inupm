@@ -5,6 +5,8 @@
 
 mod others;
 
+use inupm_protocol::Capability;
+
 use crate::codec::stored;
 use crate::{
     CallId, ChatLine, Connection, ConversationId, ConversationKind, DocHome, DocId, DraftPlace,
@@ -182,7 +184,8 @@ impl Workspace {
 
     /// Whether the current member could call everyone in a conversation.
     pub fn can_call(&self, chat: ConversationId) -> bool {
-        self.connection == Connection::Online && self.can_post(chat)
+        let is_offered = self.offers(Capability::Calls);
+        is_offered && self.connection == Connection::Online && self.can_post(chat)
     }
 
     /// Whether the current member could join a call that runs.

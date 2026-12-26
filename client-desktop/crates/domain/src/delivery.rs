@@ -1,5 +1,5 @@
-//! How messages of the current member reach the others. There is no server yet,
-//! so the connection is only a choice in the settings.
+//! How messages of the current member reach the others. Without a server the
+//! connection is only a choice in the settings.
 
 use crate::codec::stored;
 use crate::{ConversationId, Delivery, MessageId, MessagePath, Workspace};
@@ -41,6 +41,8 @@ impl Workspace {
     /// What a message is right after it was written.
     pub(crate) fn first_delivery(&self) -> Delivery {
         match self.connection {
+            // Its copy knows how far it got, see `sync`.
+            _ if self.is_on_server() => Delivery::Sending,
             Connection::Online => Delivery::Sent,
             Connection::Offline | Connection::Failing => Delivery::Sending,
         }
@@ -48,7 +50,7 @@ impl Workspace {
 
     /// Notes a message that is still on its way.
     pub(crate) fn queue(&mut self, path: MessagePath) {
-        let is_waiting = self.is_sending(path);
+        let is_waiting = !self.is_on_server() && self.is_sending(path);
         if is_waiting && !self.outbox.contains(&path) {
             self.outbox.push(path);
         }
@@ -63,6 +65,17 @@ impl Workspace {
     pub fn queued(&self) -> impl Iterator<Item = MessagePath> {
         let outbox = self.outbox.iter().copied();
         outbox.filter(|path| self.is_sending(*path))
+    }
+
+    /// How many messages did not reach the server yet.
+    pub fn waiting(&self) -> usize {
+        if !self.is_on_server() {
+            return self.queued().count();
+        }
+        let messages = self.conversations.iter().flat_map(|chat| &chat.messages);
+        messages
+            .filter(|it| it.delivery == Delivery::Sending)
+            .count()
     }
 
     /// Lets the server answer everything on its way, in the order it was

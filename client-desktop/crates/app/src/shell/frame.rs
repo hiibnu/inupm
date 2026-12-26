@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Conversation, InboxReason, Member, Presence, Workspace};
+use inupm_domain::{Capability, Conversation, InboxReason, Member, Presence, Workspace};
 use inupm_settings::Section;
 use inupm_tasks::Scope;
 use inupm_ui::{
@@ -29,7 +29,7 @@ use inupm_ui::{
 
 use super::{
     COLLAPSE_BELOW, GUTTER, Mode, PANEL_WIDTH, Place, RAIL, Shell, TITLE_BAR, beside::SECOND_CHAT,
-    people::quiet_menu,
+    people::quiet_menu, session::is_there,
 };
 use crate::{
     OpenSettings,
@@ -103,6 +103,7 @@ impl Shell {
             .into_any_element()
         };
         let is_apart = self.is_apart();
+        let has_office = self.workspace.read(cx).offers(Capability::Office);
         TitleBar::new()
             .h(TITLE_BAR)
             .border_b_0()
@@ -157,7 +158,7 @@ impl Shell {
                     .px_3()
                     .children(bar)
             }))
-            .children((!is_apart).then(|| {
+            .children((!is_apart && has_office).then(|| {
                 h_flex()
                     .flex_none()
                     .mr_3()
@@ -190,6 +191,8 @@ impl Shell {
         };
         let chat_news = chat_news.filter(|dot| is_wanted(*dot, news));
         let inbox_news = inbox_news(data, news);
+        let has_inbox = is_there(Place::Inbox, data);
+        let has_saved = is_there(Place::Saved, data);
         let last_chat = self.chat.read(cx).conversation();
         let settings = Button::new("settings")
             .ghost()
@@ -226,11 +229,11 @@ impl Shell {
                 .selected(chatting)
                 .news(chat_news),
             )
-            .child(
+            .children(has_inbox.then(|| {
                 item("inbox", "nav.inbox", AppIcon::Inbox, Place::Inbox, cx)
                     .selected(is_at(Place::Inbox))
-                    .news(inbox_news),
-            )
+                    .news(inbox_news)
+            }))
             .child(
                 item(
                     "my-tasks",
@@ -241,10 +244,10 @@ impl Shell {
                 )
                 .selected(is_at(Place::Tasks(Scope::Mine))),
             )
-            .child(
+            .children(has_saved.then(|| {
                 item("saved", "nav.saved", AppIcon::Bookmark, Place::Saved, cx)
-                    .selected(is_at(Place::Saved)),
-            )
+                    .selected(is_at(Place::Saved))
+            }))
             .child(div().flex_1())
             .child(settings)
             .children(self.render_me(cx))
@@ -300,6 +303,9 @@ impl Shell {
                 ))
                 .child(PersonToken::new(me).presence(data, app_tokens(cx).frame[0]))
                 .dropdown_menu(move |menu, window, cx| {
+                    if !workspace.read(cx).offers(Capability::People) {
+                        return quiet_menu(menu, &shell, window, cx);
+                    }
                     let menu = menu.label(text("settings.my_status"));
                     let menu = Presence::OWN.into_iter().fold(menu, |menu, presence| {
                         let workspace = workspace.clone();

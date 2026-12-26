@@ -19,8 +19,11 @@ impl Workspace {
     // Noticing
 
     /// Lets every rule that waits for something know that it happened. Nothing
-    /// that a rule does is news to itself.
+    /// that a rule does is news to itself. A server runs its rules itself.
     fn hear(&mut self, subject: RuleSubject, is_wanted: impl Fn(&Self, &Rule) -> bool) {
+        if self.is_on_server() {
+            return;
+        }
         let rules = self.robots.rules.items.iter();
         let acting = self.robots.chain.last();
         let rules = rules.filter(|rule| Some(&rule.id) != acting);
@@ -112,6 +115,9 @@ impl Workspace {
     /// Notices tasks that became late, each once until it has more time again.
     fn hear_late(&mut self) {
         self.robots.has_new_dates = false;
+        if self.is_on_server() {
+            return;
+        }
         let rules: Vec<_> = self.awake_late_rules().collect();
         for id in rules {
             let late = self.late_for(id);
@@ -182,12 +188,15 @@ impl Workspace {
 
     /// Whether a rule has something to answer.
     pub fn has_rules_to_run(&self) -> bool {
-        !self.robots.heard.is_empty() || self.robots.has_new_dates
+        !self.is_on_server() && (!self.robots.heard.is_empty() || self.robots.has_new_dates)
     }
 
     /// Lets every rule answer what it noticed. A rule never answers what it
     /// caused itself, also not through others, so this always ends.
     pub fn run_rules(&mut self) {
+        if self.is_on_server() {
+            return;
+        }
         if self.robots.has_new_dates {
             self.hear_late();
         }

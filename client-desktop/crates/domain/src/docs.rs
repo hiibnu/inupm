@@ -2,6 +2,7 @@
 //! there.
 
 use crate::codec::stored;
+use inupm_protocol::Capability;
 use std::{cmp::Reverse, ops::Range, sync::Arc};
 
 use crate::{
@@ -153,6 +154,9 @@ impl Workspace {
     /// Whether the current member may write documents there and comment on
     /// them.
     pub fn can_write_docs(&self, home: DocHome) -> bool {
+        if !self.offers(Capability::Documents) {
+            return false;
+        }
         match home {
             DocHome::Channel(chat) => {
                 let is_channel = self

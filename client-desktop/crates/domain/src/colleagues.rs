@@ -115,8 +115,9 @@ impl Company {
 }
 
 impl Workspace {
+    /// People on a server answer for themselves.
     pub(crate) fn hope_for(&mut self, cue: Cue) {
-        self.company.cue = Some(cue);
+        self.company.cue = (!self.is_on_server()).then_some(cue);
     }
 
     /// Hands over the last thing that a colleague may answer, once.
@@ -386,7 +387,7 @@ impl Workspace {
         body: &str,
     ) -> Option<MessagePath> {
         let now = self.now();
-        let id = MessageId(self.next_message);
+        let id = self.next_message_id();
         let message = Message::new(id, author, now, body);
         let conversation = self.conversation_mut(chat)?;
         if let Some(parent) = parent {
@@ -400,7 +401,6 @@ impl Workspace {
             conversation.first_unread.get_or_insert(id);
             conversation.messages.push(message);
         }
-        self.next_message += 1;
         let path = MessagePath { chat, parent, id };
         let place = parent.map_or(TalkPlace::Chat(chat), |parent| {
             TalkPlace::Thread(chat, parent)

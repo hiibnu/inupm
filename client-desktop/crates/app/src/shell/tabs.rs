@@ -104,8 +104,9 @@ impl Shell {
         };
         match base {
             Place::Conversation(id) => {
-                let chat = self.workspace.read(cx).conversation(id);
-                if !chat.is_some_and(|chat| ChatTab::of(chat).contains(&tab)) {
+                let data = self.workspace.read(cx);
+                let chat = data.conversation(id);
+                if !chat.is_some_and(|chat| ChatTab::of(chat, data).any(|it| it == tab)) {
                     return cx.propagate();
                 }
                 if self.here() == Place::Conversation(id) {

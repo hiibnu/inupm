@@ -66,6 +66,8 @@ mod step_order;
 mod step_tasks;
 mod steps;
 mod subtasks;
+pub mod sync;
+pub use inupm_protocol::Capability;
 mod tabs;
 mod tags;
 mod task;

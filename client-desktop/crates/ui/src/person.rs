@@ -5,7 +5,7 @@ use gpui_kit::{
     RenderImage, RenderOnce, SharedString, Styled, Window, canvas, component::ActiveTheme, div,
     fill, img, point, prelude::FluentBuilder, px, quad, rems, size, transparent_black,
 };
-use inupm_domain::{Look, Member, MemberId, Picture, Presence, Workspace};
+use inupm_domain::{Capability, Look, Member, MemberId, Picture, Presence, Workspace};
 
 use crate::{
     FIGURE_HEIGHT, FIGURE_WIDTH, Facing, Step, TypeScale, app_tokens, figure_svg,
@@ -202,8 +202,9 @@ impl PersonToken {
     /// Adds the availability mark, cut out of the `surface` behind the token.
     #[must_use]
     pub fn presence(mut self, data: &Workspace, surface: Hsla) -> Self {
-        let mark = data
-            .member(self.member)
+        let known = data.member(self.member);
+        let mark = known
+            .filter(|_| data.offers(Capability::People))
             .map(|member| PresenceDot::of(member, data));
         self.presence = mark.map(|mark| (mark, surface));
         self

@@ -20,7 +20,7 @@ use gpui_kit::{
 use inupm_domain::{Access, Permission, Workspace, WorkspaceDraft, WorkspaceId};
 use inupm_ui::{TypeScale, text, text_count, text_with_all};
 
-use super::{Place, Session, Shell, TITLE_BAR, slash::Running, windows};
+use super::{Place, Session, Shell, TITLE_BAR, session::is_there, slash::Running, windows};
 use crate::{
     apps::AppsView,
     automation::RulesView,
@@ -46,6 +46,8 @@ pub(super) struct Manage {
 enum Cover {
     SignIn(Entity<SignIn>),
     New(Entity<NewWorkspace>),
+    /// Nothing came from the server yet.
+    Waiting,
 }
 
 impl Shell {
@@ -148,10 +150,19 @@ impl Shell {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Workspace),
     ) {
+        self.replace_workspace_with(window, cx, |workspace, _| change(workspace));
+    }
+
+    pub(super) fn replace_workspace_with(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Workspace, &mut Context<Workspace>),
+    ) {
         self.close_everything(window, cx);
         let workspace = self.workspace.clone();
         workspace.update(cx, |workspace, cx| {
-            change(workspace);
+            change(workspace, cx);
             cx.notify();
         });
         let left = std::mem::take(&mut self.manage.left);
@@ -196,7 +207,7 @@ impl Shell {
             .manage
             .cover
             .take()
-            .filter(|cover| matches!(cover, Cover::SignIn(_)));
+            .filter(|cover| !matches!(cover, Cover::New(_)));
     }
 
     pub(super) fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -210,6 +221,17 @@ impl Shell {
         self.manage.cover = Some(Cover::SignIn(view));
         self.manage.cover_scroll = ScrollHandle::new();
         cx.notify();
+    }
+
+    /// Covers everything until there is something from the server to show.
+    pub(super) fn wait_for_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.manage.cover = Some(Cover::Waiting);
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn waits_for_server(&self) -> bool {
+        matches!(self.manage.cover, Some(Cover::Waiting))
     }
 
     /// Shows the workspace that someone chose, as they left it.
@@ -239,7 +261,7 @@ impl Shell {
     /// Where whoever signed out of the open workspace was.
     pub(super) fn left_session(&self, cx: &App) -> Option<&Session> {
         let id = self.workspace.read(cx).id();
-        let is_out = matches!(self.manage.cover, Some(Cover::SignIn(_)));
+        let is_out = matches!(self.manage.cover, Some(Cover::SignIn(_) | Cover::Waiting));
         let mut left = self.manage.left.iter().filter(|_| is_out);
         left.find(|it| it.workspace() == Some(id))
     }
@@ -279,6 +301,7 @@ impl Shell {
         let focus = match &self.manage.cover {
             Some(Cover::SignIn(view)) => view.focus_handle(cx),
             Some(Cover::New(view)) => view.focus_handle(cx),
+            Some(Cover::Waiting) => self.focus.clone(),
             None => return false,
         };
         focus.focus(window, cx);
@@ -289,6 +312,7 @@ impl Shell {
         let view = match self.manage.cover.as_ref()? {
             Cover::SignIn(view) => view.clone().into_any_element(),
             Cover::New(view) => view.clone().into_any_element(),
+            Cover::Waiting => Self::render_waiting(cx),
         };
         Some(
             v_flex()
@@ -448,18 +472,22 @@ impl Shell {
             .when(data.may(Permission::SetUpProjects), |menu| {
                 menu.item(run(text("project.create"), Self::open_new_project))
             });
-        let menu = if data.may(Permission::SeeOpenPlaces) {
+        menu.when(is_there(Place::Members, data), |menu| {
             menu.item(run(text("member.page"), |shell, window, cx| {
                 shell.open_members(Side::People, window, cx);
             }))
-            .item(run(text("rule.page"), |shell, window, cx| {
+        })
+        .when(is_there(Place::Automation, data), |menu| {
+            menu.item(run(text("rule.page"), |shell, window, cx| {
                 shell.open_rules(None, window, cx);
             }))
-            .item(run(text("app.page"), Self::open_apps))
-            .separator()
-        } else {
-            menu
-        };
-        menu.item(run(text("workspace.sign_out"), Self::sign_out))
+        })
+        .when(is_there(Place::Apps, data), |menu| {
+            menu.item(run(text("app.page"), Self::open_apps))
+                .separator()
+        })
+        .when(data.can_sign_out(), |menu| {
+            menu.item(run(text("workspace.sign_out"), Self::sign_out))
+        })
     }
 }

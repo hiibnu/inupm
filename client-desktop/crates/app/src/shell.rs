@@ -24,6 +24,7 @@ mod projects;
 mod returning;
 mod search;
 mod send;
+mod server;
 mod session;
 mod settings;
 mod side_panel;
@@ -50,7 +51,7 @@ use gpui_kit::{
 };
 use inupm_channels::ChannelsView;
 use inupm_chat::{ChatView, ThreadView};
-use inupm_domain::{ApprovalId, TaskId, Workspace};
+use inupm_domain::{ApprovalId, ConversationId, TaskId, Workspace};
 use inupm_inbox::{DraftsView, InboxView, SavedView};
 use inupm_office::OfficeView;
 use inupm_search::SearchView;
@@ -193,7 +194,11 @@ impl Shell {
     ) -> Self {
         let data = workspace.read(cx);
         let known = data.first_conversation();
-        let first = known.unwrap_or_else(|| data.conversations()[0].id);
+        let first = known.unwrap_or_else(|| {
+            // A workspace on a server can have none, and says so then.
+            let any = data.conversations().first();
+            any.map_or(ConversationId(0), |chat| chat.id)
+        });
         let (first, place) = Self::start_place(subject, first);
         let chat = cx.new(|cx| ChatView::new(workspace.clone(), first, window, cx));
         let layout = cx.new(|_| ResizableState::default());

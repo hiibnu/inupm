@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Attachment, DraftPlace, FileId, FilePlace, FileProblem};
+use inupm_domain::{Attachment, Capability, DraftPlace, FileId, FilePlace, FileProblem};
 use inupm_ui::{
     TypeScale,
     files::{
@@ -42,8 +42,14 @@ impl Composer {
         Some(kept.place)
     }
 
-    pub(super) fn takes_files(&self) -> bool {
-        self.file_place().is_some()
+    /// Where a new file would go, if the workspace takes any.
+    fn new_file_place(&self, cx: &gpui_kit::App) -> Option<DraftPlace> {
+        let data = self.workspace.read(cx);
+        self.file_place().filter(|_| data.offers(Capability::Files))
+    }
+
+    pub(super) fn takes_files(&self, cx: &gpui_kit::App) -> bool {
+        self.new_file_place(cx).is_some()
     }
 
     /// The files that stand in the draft.
@@ -55,7 +61,7 @@ impl Composer {
 
     /// Asks the system for files.
     pub fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(place) = self.file_place() {
+        if let Some(place) = self.new_file_place(cx) {
             choose_files(window, cx, Self::adder(place));
         }
     }
@@ -67,13 +73,13 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(place) = self.file_place() {
+        if let Some(place) = self.new_file_place(cx) {
             read_later(paths, window, cx, Self::adder(place));
         }
     }
 
     pub(super) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(place) = self.file_place() else {
+        let Some(place) = self.new_file_place(cx) else {
             return;
         };
         match clipped(cx) {
@@ -146,7 +152,7 @@ impl Composer {
     }
 
     pub(super) fn attach_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        self.file_place().map(|_| {
+        self.new_file_place(cx).map(|_| {
             Button::new("attach-files")
                 .ghost()
                 .icon(AppIcon::Paperclip)

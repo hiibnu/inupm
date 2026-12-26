@@ -1,6 +1,8 @@
 //! Messages that must not get lost: pinned for everyone in a conversation, or
 //! saved by the current member for later.
 
+use inupm_protocol::Capability;
+
 use crate::codec::stored;
 use crate::{ConversationId, MemberId, Message, MessageId, MessagePath, Workspace};
 
@@ -49,7 +51,8 @@ impl Workspace {
 
     /// Whether the current member may pin a message or take its pin away.
     pub fn can_pin(&self, path: MessagePath) -> bool {
-        self.can_write(path.chat) && self.readable(path).is_some()
+        let is_offered = self.offers(Capability::Pins);
+        is_offered && self.can_write(path.chat) && self.readable(path).is_some()
     }
 
     pub fn pin_of(&self, path: MessagePath) -> Option<Pin> {

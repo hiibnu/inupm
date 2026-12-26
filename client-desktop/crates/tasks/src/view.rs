@@ -21,9 +21,9 @@ use gpui_kit::{
     px, rems,
 };
 use inupm_domain::{
-    ConversationId, Due, End, Filter, GoalId, Group, Grouping, Layout, MeetingId, Overview,
-    ProjectId, Row, Scope, Sort, TagId, TaskId, ViewId, ViewSetup, Workspace, covers, grouped,
-    rows, select,
+    Capability, ConversationId, Due, End, Filter, GoalId, Group, Grouping, Layout, MeetingId,
+    Overview, ProjectId, Row, Scope, Sort, TagId, TaskId, ViewId, ViewSetup, Workspace, covers,
+    grouped, rows, select,
 };
 use inupm_ui::{Marks, StartRing, recount_list, start_list_at, text};
 
@@ -82,6 +82,16 @@ pub enum ProjectTab {
     Tasks,
     Files,
     Docs,
+}
+
+impl ProjectTab {
+    pub fn is_offered(self, data: &Workspace) -> bool {
+        match self {
+            Self::Tasks => true,
+            Self::Files => data.offers(Capability::Files),
+            Self::Docs => data.offers(Capability::Documents),
+        }
+    }
 }
 
 /// Where an element was drawn last.
@@ -726,7 +736,9 @@ impl TasksView {
                 this.choose_tags(window, cx);
             }))
             .on_action(cx.listener(|this, _: &MoveTask, window, cx| {
-                this.choose(Property::Project, window, cx);
+                if this.workspace.read(cx).offers(Capability::TaskDetails) {
+                    this.choose(Property::Project, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &CreateTask, _, cx| {
                 this.create(None, cx);

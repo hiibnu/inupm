@@ -11,7 +11,7 @@ use gpui_kit::{
     },
 };
 use inupm_channels::{ChannelsEvent, ChannelsView, NewChannel, PeoplePicker};
-use inupm_domain::{ChannelDraft, ConversationId, MemberId};
+use inupm_domain::{Capability, ChannelDraft, ConversationId, MemberId};
 use inupm_ui::{RoomyDialog, text};
 
 use super::{Place, Shell};
@@ -140,6 +140,10 @@ impl Shell {
     }
 
     pub fn open_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = self.workspace.read(cx);
+        if !data.offers(Capability::DirectMessages) {
+            return;
+        }
         let people = cx.new(|cx| {
             let workspace = self.workspace.clone();
             PeoplePicker::new(workspace, Vec::new(), "channel.find_people", window, cx)

@@ -41,7 +41,7 @@ use gpui_kit::{
 };
 use inupm_chat::{Composer, ComposerEvent, MessageText, mentionable};
 use inupm_domain::{
-    CommentId, DraftPlace, Member, StepId, StepMove, TalkPlace, Task, TaskId, Workspace,
+    Capability, CommentId, DraftPlace, Member, StepId, StepMove, TalkPlace, Task, TaskId, Workspace,
 };
 use inupm_tasks::{
     Calendar, ChangeDue, ChangeOwner, ChangePriority, ChangeRepeat, ChangeStatus, ChangeTags,
@@ -462,7 +462,9 @@ impl TaskPanel {
     }
 
     fn open_tags(&mut self, home: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refuse_archived(window, cx) {
+        if self.refuse_archived(window, cx)
+            || !self.workspace.read(cx).offers(Capability::TaskDetails)
+        {
             return;
         }
         let (Some(button), Some(task)) = (
@@ -706,6 +708,43 @@ impl TaskPanel {
         };
         history::render(task, self.history, data, set, cx)
     }
+
+    fn listen_for_changes<E: InteractiveElement>(root: E, cx: &Context<Self>) -> E {
+        root.on_action(cx.listener(|this, _: &ChangeStatus, window, cx| {
+            this.choose(Property::Status, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ChangeOwner, window, cx| {
+            this.choose(Property::Owner, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ChangePriority, window, cx| {
+            this.choose(Property::Priority, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ChangeDue, window, cx| {
+            this.choose(Property::Due, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ChangeRepeat, window, cx| {
+            this.open_repeat(this.focus.clone(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ChangeTags, window, cx| {
+            this.open_tags(this.focus.clone(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &EditDescription, window, cx| {
+            this.write(Passage::Description, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &MoveTask, window, cx| {
+            if this.workspace.read(cx).offers(Capability::TaskDetails) {
+                this.choose(Property::Project, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &CreateTask, window, cx| {
+            let data = this.workspace.read(cx);
+            let project = data.task(this.task).map(|task| task.project);
+            // An error means the window closed.
+            _ = this
+                .shell
+                .update(cx, |shell, cx| shell.new_task_in(project, window, cx));
+        }))
+    }
 }
 
 impl Render for TaskPanel {
@@ -717,38 +756,7 @@ impl Render for TaskPanel {
             .size_full()
             .track_focus(&self.focus)
             .key_context(DETAILS_CONTEXT)
-            .on_action(cx.listener(|this, _: &ChangeStatus, window, cx| {
-                this.choose(Property::Status, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ChangeOwner, window, cx| {
-                this.choose(Property::Owner, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ChangePriority, window, cx| {
-                this.choose(Property::Priority, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ChangeDue, window, cx| {
-                this.choose(Property::Due, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ChangeRepeat, window, cx| {
-                this.open_repeat(this.focus.clone(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ChangeTags, window, cx| {
-                this.open_tags(this.focus.clone(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &EditDescription, window, cx| {
-                this.write(Passage::Description, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &MoveTask, window, cx| {
-                this.choose(Property::Project, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CreateTask, window, cx| {
-                let data = this.workspace.read(cx);
-                let project = data.task(this.task).map(|task| task.project);
-                // An error means the window closed.
-                _ = this
-                    .shell
-                    .update(cx, |shell, cx| shell.new_task_in(project, window, cx));
-            }))
+            .map(|root| Self::listen_for_changes(root, cx))
             .map(|root| Self::listen_for_acts(root, cx))
             .children(self.menu.as_ref().map(Floating::render))
             .children(self.calendar.as_ref().map(Floating::render))
@@ -756,6 +764,7 @@ impl Render for TaskPanel {
         let Some(task) = data.task(self.task) else {
             return root;
         };
+        let has_details = data.offers(Capability::TaskDetails);
         // Direct children of the scrolling area, so it can scroll to one.
         let details = v_flex()
             .id("task-details")
@@ -776,19 +785,34 @@ impl Render for TaskPanel {
             .child(self.render_title(window, cx))
             .child(self.render_properties(task, data, cx))
             .children(self.render_description(task, cx))
-            .children(self.render_files(task, data, cx))
-            .children(self.render_subtasks(task, data, cx))
-            .children(relations::render(task, data, cx))
+            .when(data.offers(Capability::Files), |details| {
+                details.children(self.render_files(task, data, cx))
+            })
+            .when(has_details, |details| {
+                details
+                    .children(self.render_subtasks(task, data, cx))
+                    .children(relations::render(task, data, cx))
+            })
             .children(approvals::render(task, data, &self.shell, cx))
-            .children(self.render_steps(task, data, cx))
-            .child(handoff::render(task, data, cx))
-            .child(self.render_history(task, data, cx))
+            .when(has_details, |details| {
+                details.children(self.render_steps(task, data, cx))
+            })
+            .when(data.offers(Capability::TaskHistory), |details| {
+                details
+                    .child(handoff::render(task, data, cx))
+                    .child(self.render_history(task, data, cx))
+            })
             .children(talk::render(task.id, &self.workspace, &self.shell, cx))
-            .child(self.render_comments(task, data, cx))
+            .when(has_details, |details| {
+                details.child(self.render_comments(task, data, cx))
+            })
             .child(actions::render(task, data, cx));
         if self.is_fixed(cx) {
             let bar = self.render_archived(task, data, cx);
             return root.child(details).child(bar);
+        }
+        if !has_details {
+            return root.child(details);
         }
         let write = self.comment.clone();
         let drop = move |paths: Vec<PathBuf>, window: &mut Window, cx: &mut App| {

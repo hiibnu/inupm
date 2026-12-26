@@ -152,7 +152,8 @@ impl Workspace {
     }
 
     fn make_next(&mut self, id: TaskId, from: StageId) {
-        if !self.can_change_task(id) {
+        // A server makes the next one itself, or two people would make two.
+        if self.is_on_server() || !self.can_change_task(id) {
             return;
         }
         let today = self.now().day();
@@ -198,7 +199,7 @@ impl Workspace {
 
     /// A next task that someone worked on stays, and goes on repeating.
     fn take_next_back(&mut self, id: TaskId) {
-        if !self.can_change_task(id) {
+        if self.is_on_server() || !self.can_change_task(id) {
             return;
         }
         let Some(follow) = self.tasks.get(&id).and_then(|task| task.follow_up.clone()) else {

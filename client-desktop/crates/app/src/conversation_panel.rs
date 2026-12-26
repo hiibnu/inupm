@@ -18,7 +18,7 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    Conversation, ConversationId, ConversationKind, MemberId, Permission, Workspace,
+    Capability, Conversation, ConversationId, ConversationKind, MemberId, Permission, Workspace,
 };
 use inupm_ui::{TypeScale, attention_button, choose, conversation_tile, member_count, text};
 
@@ -50,6 +50,7 @@ pub fn render(
     });
     let is_open = data.is_in(chat) && !chat.is_archived;
     let can_change = data.can_manage(chat) && !chat.is_archived;
+    let can_change = can_change && data.offers(Capability::Channels);
 
     div()
         .id("conversation-panel")
@@ -110,7 +111,7 @@ fn actions(
     shell: &WeakEntity<Shell>,
     cx: &App,
 ) -> Option<impl IntoElement + use<>> {
-    let is_manager = data.can_manage(chat);
+    let is_manager = data.can_manage(chat) && data.offers(Capability::Channels);
     let button = |id, label, icon, step| action(id, label, icon, (chat.id, step), shell, cx);
     let edit = (is_manager && !chat.is_archived).then(|| {
         button(
@@ -136,7 +137,8 @@ fn actions(
             DetailsAction::Leave,
         )
     });
-    let has_rules = chat.is_channel() && data.may(Permission::SeeOpenPlaces);
+    let has_rules = data.may(Permission::SeeOpenPlaces) && data.offers(Capability::Automation);
+    let has_rules = has_rules && chat.is_channel();
     let rules = has_rules.then(|| {
         button(
             "channel-rules",

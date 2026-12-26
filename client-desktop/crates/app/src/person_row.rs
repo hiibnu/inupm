@@ -77,7 +77,12 @@ fn row(
         (&member.name).into()
     };
     let detail = match role {
-        Some(role) => format!("{role} · {}", availability_label(member, data)).into(),
+        Some(role) => {
+            let parts = [role, availability_label(member, data)];
+            let parts = parts.iter().filter(|it| !it.is_empty());
+            let parts: Vec<_> = parts.map(SharedString::as_ref).collect();
+            parts.join(" · ").into()
+        }
         None => availability_label(member, data),
     };
     let shell = shell.clone();

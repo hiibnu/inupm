@@ -12,7 +12,7 @@ use gpui_kit::{
     },
     rems,
 };
-use inupm_domain::{Task, Workspace};
+use inupm_domain::{Capability, Task, Workspace};
 use inupm_tasks::{
     AskApproval, ChooseHelpers, DeleteTask, DuplicateTask, DuplicateWithParts, RelateTask,
     ShareTask, TaskAction, ToggleWhole,
@@ -75,8 +75,10 @@ pub(super) fn render(
     };
     if !data.can_change_task(task.id) {
         let share = TaskAction::Share;
-        let share = act("share-task", AppIcon::Forward, "share.action", share);
-        return h_flex().ml(rems(-0.625)).child(share);
+        let share = share
+            .is_offered(data)
+            .then(|| act("share-task", AppIcon::Forward, "share.action", share));
+        return h_flex().ml(rems(-0.625)).children(share);
     }
     let copies = TaskAction::copies(task, data);
     let duplicate = if copies.len() > 1 {
@@ -104,12 +106,14 @@ pub(super) fn render(
         )
         .into_any_element()
     };
+    let is_shared = !data.is_private_task(task.id);
+    let has_details = data.offers(Capability::TaskDetails);
     let can_join = data.parent_of(task.id).is_none() && data.can_be_part(task.id);
     h_flex()
         .flex_wrap()
         .gap_1()
         .ml(rems(-0.625))
-        .children((!data.is_private_task(task.id)).then(|| {
+        .children((is_shared && TaskAction::Share.is_offered(data)).then(|| {
             act(
                 "share-task",
                 AppIcon::Forward,
@@ -117,22 +121,26 @@ pub(super) fn render(
                 TaskAction::Share,
             )
         }))
-        .children((!data.is_private_task(task.id)).then(|| {
+        .children(
+            (is_shared && TaskAction::AskApproval.is_offered(data)).then(|| {
+                act(
+                    "ask-approval",
+                    AppIcon::Stamp,
+                    "approval.ask",
+                    TaskAction::AskApproval,
+                )
+            }),
+        )
+        .children(has_details.then_some(duplicate))
+        .children(has_details.then(|| {
             act(
-                "ask-approval",
-                AppIcon::Stamp,
-                "approval.ask",
-                TaskAction::AskApproval,
+                "save-template",
+                AppIcon::LayoutTemplate,
+                "template.save_task",
+                TaskAction::SaveAsTemplate,
             )
         }))
-        .child(duplicate)
-        .child(act(
-            "save-template",
-            AppIcon::LayoutTemplate,
-            "template.save_task",
-            TaskAction::SaveAsTemplate,
-        ))
-        .children(can_join.then(|| {
+        .children((has_details && can_join).then(|| {
             act(
                 "join-task",
                 AppIcon::ListTree,

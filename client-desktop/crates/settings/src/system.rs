@@ -89,17 +89,17 @@ pub fn render(
                 .child(h_flex().child(restore))
         }))
         .child(data)
-        .child(
+        .children((!workspace.read(cx).is_on_server()).then(|| {
             block("settings.connection", Some("settings.connection_hint"), cx)
-                .child(h_flex().child(connection(workspace, cx))),
-        )
+                .child(h_flex().child(connection(workspace, cx)))
+        }))
         .child(block("settings.about", None, cx).child(note(
             text_with("settings.version", "version", about.version),
             cx,
         )))
 }
 
-/// A stand-in for the network, because there is no server yet.
+/// A stand-in for the network, where there is no server.
 fn connection(workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement + use<> {
     let current = workspace.read(cx).connection();
     let options = Connection::ALL.map(|choice| {

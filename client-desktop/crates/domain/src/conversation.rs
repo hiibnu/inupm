@@ -61,6 +61,8 @@ pub struct Message {
     pub id: MessageId,
     pub author: MemberId,
     pub at: Moment,
+    /// Its place in the conversation, once a server gave it one.
+    pub(crate) position: Option<u64>,
     /// The own words. May be empty if the message brings something else along.
     pub body: Arc<str>,
     pub files: Vec<Attachment>,
@@ -92,6 +94,7 @@ impl Message {
             id,
             author,
             at,
+            position: None,
             body: body.into(),
             files: Vec::new(),
             quote: None,
@@ -278,7 +281,7 @@ stored! {
     }
     struct Mine { is_starred, section, is_kept_unread, tab }
     struct Message {
-        id, author, at, body, files, quote, shared, doc, asked, event, said_in, delivery, task,
+        id, author, at, position, body, files, quote, shared, doc, asked, event, said_in, delivery, task,
         replies, reactions, is_edited, is_deleted,
     }
     struct Reaction { kind, by }

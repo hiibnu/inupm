@@ -10,6 +10,7 @@ use gpui_kit::{
     },
     div, rems,
 };
+use inupm_domain::Capability;
 use inupm_ui::{TypeScale, text, text_with};
 
 use crate::host::MessageHost;
@@ -20,7 +21,8 @@ pub fn closed_bar<V: MessageHost>(host: &V, cx: &Context<V>) -> Option<impl Into
     let id = host.place();
     let chat = data.conversation(id)?;
     let (reason, action): (SharedString, _) = if chat.is_archived {
-        let action = data.can_manage(chat).then_some("channel.reopen");
+        let action = (data.can_manage(chat) && data.offers(Capability::Channels))
+            .then_some("channel.reopen");
         (text("channel.is_archived"), action)
     } else if data.can_write(id) {
         (text("channel.managers_only"), None)

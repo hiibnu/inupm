@@ -54,6 +54,10 @@ impl Arrangement {
         self.rows.insert(ix, id);
     }
 
+    pub fn remove(&mut self, id: ConversationId) {
+        self.rows.retain(|row| *row != id);
+    }
+
     fn place_of(&self, id: ConversationId) -> usize {
         let place = self.rows.iter().position(|row| *row == id);
         place.unwrap_or(self.rows.len())

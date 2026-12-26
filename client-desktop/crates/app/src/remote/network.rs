@@ -1,0 +1,336 @@
+//! The two threads that wait for the server, so that nothing else has to: one
+//! for requests, and one for the open connection. They know nothing about what
+//! they carry and decide nothing. Each one is asked for one thing at a time.
+
+use std::{
+    io,
+    net::{Shutdown, TcpStream, ToSocketAddrs as _},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
+    thread::{Builder, JoinHandle},
+    time::Duration,
+};
+
+use inupm_protocol::{
+    Answer, Batch, ClientFrame, CommandId, ErrorBody, ErrorCode, PROTOCOL, ServerFrame,
+    SessionInfo, Snapshot, WorkspaceId,
+    http::{self, PROTOCOL_HEADER},
+};
+use serde::de::DeserializeOwned;
+use tungstenite::{
+    HandshakeError, Message, WebSocket, client::IntoClientRequest as _, client_tls_with_config,
+    http::HeaderValue, protocol::WebSocketConfig, stream::MaybeTlsStream,
+};
+use ureq::Agent;
+
+use super::{
+    address::Address,
+    mailbox::{self, Sender, mailbox},
+};
+
+const CONNECT: Duration = Duration::from_secs(5);
+const ANSWER: Duration = Duration::from_secs(30);
+const SNAPSHOT: Duration = Duration::from_secs(60);
+/// The server says something at least every 20 seconds.
+const SILENCE: Duration = Duration::from_secs(60);
+/// For a delivery and for a snapshot, which hold a whole workspace at worst.
+const LARGEST: usize = 256 * 1024 * 1024;
+/// News that the interface has not looked at yet. Then the server has to wait.
+const WAITING: usize = 16;
+
+/// Why something did not come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The server can never answer this request.
+    Malformed,
+    SignedOut,
+    Unavailable,
+    Outdated,
+    /// Anything that may be over in a moment.
+    Unreachable,
+}
+
+pub enum Request {
+    Session,
+    Snapshot(WorkspaceId),
+    Commands(WorkspaceId, Batch),
+}
+
+#[derive(Debug)]
+pub enum News {
+    Session(Result<SessionInfo, Failure>),
+    Snapshot(Result<Snapshot, Failure>),
+    Answer(CommandId, Result<Answer, Failure>),
+    /// From the connection with this number.
+    Frame(u64, ServerFrame),
+    /// That connection is over, or never began.
+    Closed(u64, Failure),
+}
+
+struct Join {
+    number: u64,
+    workspace: WorkspaceId,
+    start: ClientFrame,
+}
+
+/// The connection that counts. Everything about an earlier one is ignored.
+#[derive(Default)]
+struct Line {
+    number: u64,
+    socket: Option<TcpStream>,
+}
+
+type SharedLine = Arc<Mutex<Line>>;
+
+/// Ends its threads when it goes: both notice that nobody asks any more.
+pub struct Network {
+    requests: SyncSender<Request>,
+    joins: SyncSender<Join>,
+    line: SharedLine,
+    _threads: [JoinHandle<()>; 2],
+}
+
+fn lock(line: &SharedLine) -> MutexGuard<'_, Line> {
+    line.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Network {
+    pub fn start(address: &Address) -> io::Result<(Self, mailbox::Receiver<News>)> {
+        let (news, incoming) = mailbox(WAITING);
+        // One request that runs, and one that waits for a slow one before it.
+        let (requests, asked) = sync_channel(2);
+        let (joins, wanted) = sync_channel(2);
+        let line = SharedLine::default();
+        let asking = {
+            let (address, news) = (address.clone(), news.clone());
+            let agent = agent();
+            let run = move || answer_all(&agent, &address, &asked, &news);
+            Builder::new().name("server requests".into()).spawn(run)?
+        };
+        let listening = {
+            let (address, line) = (address.clone(), line.clone());
+            let run = move || join_all(&address, &wanted, &line, &news);
+            Builder::new().name("server news".into()).spawn(run)?
+        };
+        let network = Self {
+            requests,
+            joins,
+            line,
+            _threads: [asking, listening],
+        };
+        Ok((network, incoming))
+    }
+
+    /// False if too much waits already.
+    pub fn ask(&self, request: Request) -> bool {
+        self.requests.try_send(request).is_ok()
+    }
+
+    /// Opens a connection in the place of the last one, and returns its number.
+    pub fn join(&self, workspace: WorkspaceId, start: ClientFrame) -> Option<u64> {
+        let number = self.cut();
+        let join = Join {
+            number,
+            workspace,
+            start,
+        };
+        self.joins.try_send(join).ok().map(|()| number)
+    }
+
+    /// Ends the connection at once, also while it is being made.
+    pub fn cut(&self) -> u64 {
+        let mut line = lock(&self.line);
+        line.number += 1;
+        if let Some(socket) = line.socket.take() {
+            // An error means that it is over already.
+            _ = socket.shutdown(Shutdown::Both);
+        }
+        line.number
+    }
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        self.cut();
+    }
+}
+
+fn agent() -> Agent {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        // The session goes to this server and to nobody else.
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_connect(Some(CONNECT))
+        .timeout_global(Some(ANSWER))
+        .build()
+        .new_agent()
+}
+
+fn answer_all(agent: &Agent, address: &Address, asked: &Receiver<Request>, news: &Sender<News>) {
+    for request in asked {
+        let found = match request {
+            Request::Session => News::Session(get(agent, address, http::SESSION, ANSWER)),
+            Request::Snapshot(workspace) => {
+                let path = http::snapshot(workspace);
+                News::Snapshot(get(agent, address, &path, SNAPSHOT))
+            }
+            Request::Commands(workspace, batch) => {
+                News::Answer(batch.id, send(agent, address, workspace, &batch))
+            }
+        };
+        if !news.send(found) {
+            return;
+        }
+    }
+}
+
+fn get<T: DeserializeOwned>(
+    agent: &Agent,
+    address: &Address,
+    path: &str,
+    patience: Duration,
+) -> Result<T, Failure> {
+    let request = agent
+        .get(address.request(path))
+        .header("authorization", address.bearer())
+        .header(PROTOCOL_HEADER, PROTOCOL.to_string());
+    let request = request.config().timeout_global(Some(patience)).build();
+    read(request.call())
+}
+
+fn send(
+    agent: &Agent,
+    address: &Address,
+    workspace: WorkspaceId,
+    batch: &Batch,
+) -> Result<Answer, Failure> {
+    let request = agent
+        .post(address.request(&http::commands(workspace)))
+        .header("authorization", address.bearer())
+        .header(PROTOCOL_HEADER, PROTOCOL.to_string());
+    read(request.send_json(batch))
+}
+
+/// Never says why, because an error can quote what was sent.
+fn read<T: DeserializeOwned>(
+    answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<T, Failure> {
+    let mut answer = answer.map_err(|_| Failure::Unreachable)?;
+    let status = answer.status().as_u16();
+    let body = answer.body_mut().with_config().limit(LARGEST as u64);
+    if status == 200 {
+        return body.read_json().map_err(|_| Failure::Unreachable);
+    }
+    Err(refusal(status, &body.read_to_vec().unwrap_or_default()))
+}
+
+/// Whatever stands between can answer with the same numbers, so only an answer
+/// in the words of the server ends anything.
+fn refusal(status: u16, body: &[u8]) -> Failure {
+    let error = serde_json::from_slice(body).map(|body: ErrorBody| body.error);
+    match (status, error) {
+        (400 | 413, Ok(ErrorCode::Malformed)) | (413, _) => Failure::Malformed,
+        (401, Ok(ErrorCode::SignedOut)) => Failure::SignedOut,
+        (404, Ok(ErrorCode::Unavailable)) => Failure::Unavailable,
+        (426, Ok(ErrorCode::Outdated)) => Failure::Outdated,
+        _ => Failure::Unreachable,
+    }
+}
+
+fn join_all(address: &Address, wanted: &Receiver<Join>, line: &SharedLine, news: &Sender<News>) {
+    for join in wanted {
+        let number = join.number;
+        let failure = match listen(address, &join, line, news) {
+            Ok(Listened::Closed) => Failure::Unreachable,
+            Ok(Listened::Alone) => return,
+            Err(failure) => failure,
+        };
+        if !news.send(News::Closed(number, failure)) {
+            return;
+        }
+    }
+}
+
+enum Listened {
+    Closed,
+    /// Nobody wants to hear anything any more.
+    Alone,
+}
+
+fn listen(
+    address: &Address,
+    join: &Join,
+    line: &SharedLine,
+    news: &Sender<News>,
+) -> Result<Listened, Failure> {
+    let mut socket = open(address, join, line)?;
+    let start = serde_json::to_string(&join.start).map_err(|_| Failure::Malformed)?;
+    let sent = socket.send(Message::text(start));
+    sent.map_err(|_| Failure::Unreachable)?;
+    loop {
+        // Reading answers the pings as well.
+        let Message::Text(text) = socket.read().map_err(|_| Failure::Unreachable)? else {
+            continue;
+        };
+        let frame = serde_json::from_str(&text).map_err(|_| Failure::Unreachable)?;
+        let is_last = matches!(frame, ServerFrame::Goodbye { .. });
+        if !news.send(News::Frame(join.number, frame)) {
+            return Ok(Listened::Alone);
+        }
+        if is_last {
+            return Ok(Listened::Closed);
+        }
+    }
+}
+
+type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+fn open(address: &Address, join: &Join, line: &SharedLine) -> Result<Socket, Failure> {
+    let stream = reach(address).map_err(|_| Failure::Unreachable)?;
+    {
+        let mut line = lock(line);
+        if line.number != join.number {
+            return Err(Failure::Unreachable);
+        }
+        line.socket = stream.try_clone().ok();
+    }
+    let request = address.live(&http::live(join.workspace));
+    let request = request.into_client_request();
+    let mut request = request.map_err(|_| Failure::Unreachable)?;
+    let bearer = HeaderValue::from_str(&address.bearer()).map_err(|_| Failure::SignedOut)?;
+    let headers = request.headers_mut();
+    headers.insert("authorization", bearer);
+    headers.insert(PROTOCOL_HEADER, HeaderValue::from(PROTOCOL));
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(LARGEST))
+        // One frame is much less without this, and the server sends one frame.
+        .max_frame_size(Some(LARGEST));
+    match client_tls_with_config(request, stream, Some(limits), None) {
+        Ok((socket, _)) => Ok(socket),
+        Err(HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
+            let body = answer.body().as_deref().unwrap_or_default();
+            Err(refusal(answer.status().as_u16(), body))
+        }
+        Err(_) => Err(Failure::Unreachable),
+    }
+}
+
+/// Tries every address of the host.
+fn reach(address: &Address) -> io::Result<TcpStream> {
+    let mut last = io::ErrorKind::NotFound.into();
+    for place in address.host().to_socket_addrs()? {
+        match TcpStream::connect_timeout(&place, CONNECT) {
+            Ok(stream) => {
+                stream.set_nodelay(true)?;
+                stream.set_read_timeout(Some(SILENCE))?;
+                stream.set_write_timeout(Some(ANSWER))?;
+                return Ok(stream);
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}

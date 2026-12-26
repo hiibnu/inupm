@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{ChatTab, Conversation, ConversationKind};
+use inupm_domain::{Capability, ChatTab, Conversation, ConversationKind};
 use inupm_ui::{
     AvatarStack, PersonToken, TokenSize, TypeScale, availability_label, conversation_tile,
     member_count, side_tab, side_tabs, text, text_count, text_with,
@@ -149,7 +149,7 @@ impl ChatView {
 
     fn render_tabs(&self, chat: &Conversation, cx: &Context<Self>) -> impl IntoElement + use<> {
         let current = self.tab;
-        let tabs = ChatTab::of(chat).iter().map(|&tab| {
+        let tabs = ChatTab::of(chat, self.workspace.read(cx)).map(|tab| {
             let (id, label) = tab_words(tab);
             side_tab(
                 id,
@@ -175,6 +175,9 @@ impl ChatView {
     /// talk.
     fn call_button(&self, chat: &Conversation, cx: &Context<Self>) -> Option<AnyElement> {
         let data = self.workspace.read(cx);
+        if !data.offers(Capability::Calls) {
+            return None;
+        }
         let id = chat.id;
         let ask = |ask| cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::Ask(ask)));
         let running = data.call_in_chat(id);

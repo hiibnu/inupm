@@ -16,7 +16,7 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    Conversation, ConversationId, ConversationKind, Permission, Project, ProjectId, SectionId,
+    Capability, Conversation, ConversationId, ConversationKind, Project, ProjectId, SectionId,
     Shelf,
 };
 use inupm_tasks::Scope;
@@ -125,30 +125,31 @@ impl Shell {
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        // Goals belong to the whole company, which a guest is not part of.
-        let may_see = self.workspace.read(cx).may(Permission::SeeOpenPlaces);
+        let is_there = |place| self.is_open_to_me(place, cx);
         let mut list = v_flex()
             .pt_2()
             .px_2()
             .pb_4()
             .gap(rems(0.1875))
-            .child(Reveal::new(
-                "threads-place",
-                &self.sidebar_scroll,
-                self.threads_row(cx),
-            ))
+            .children(
+                is_there(Place::Threads).then(|| {
+                    Reveal::new("threads-place", &self.sidebar_scroll, self.threads_row(cx))
+                }),
+            )
             .child(Reveal::new(
                 "drafts-place",
                 &self.sidebar_scroll,
                 self.drafts_row(cx),
             ))
-            .child(Reveal::new(
-                "approvals-place",
-                &self.sidebar_scroll,
-                self.approvals_row(cx),
-            ))
+            .children(is_there(Place::Approvals).then(|| {
+                Reveal::new(
+                    "approvals-place",
+                    &self.sidebar_scroll,
+                    self.approvals_row(cx),
+                )
+            }))
             .children(
-                may_see
+                is_there(Place::Goals)
                     .then(|| Reveal::new("goals-place", &self.sidebar_scroll, self.goals_row(cx))),
             );
         let parts = self.shelves(cx);
@@ -234,6 +235,10 @@ impl Shell {
         if part.chats.is_empty() && (is_filtered || group == Shelf::Starred && part.hidden == 0) {
             return None;
         }
+        let can_chat = data.offers(Capability::DirectMessages);
+        if part.chats.is_empty() && group == Shelf::Chats && !can_chat {
+            return None;
+        }
         let label = match group {
             Shelf::Starred => text("sidebar.starred"),
             Shelf::Section(id) => {
@@ -246,7 +251,7 @@ impl Shell {
         };
         let action = match group {
             Shelf::Channels => Some(Self::channels_menu(cx)),
-            Shelf::Chats => Some(Self::new_chat_button(cx)),
+            Shelf::Chats => can_chat.then(|| Self::new_chat_button(cx)),
             Shelf::Section(id) => Some(Self::section_menu(id, &label, cx)),
             Shelf::Projects => self.projects_menu(cx),
             Shelf::Starred => None,

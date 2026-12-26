@@ -9,7 +9,8 @@ use gpui_kit::{
     component::WindowExt, point, px, size,
 };
 use inupm_domain::{
-    ConversationId, DocId, Layout, Permission, ProjectId, Scope, ViewSetup, Workspace, WorkspaceId,
+    Capability, ConversationId, DocId, Layout, Permission, ProjectId, Scope, ViewSetup, Workspace,
+    WorkspaceId,
 };
 use inupm_inbox::Filter;
 use inupm_settings::Section;
@@ -392,6 +393,22 @@ fn is_scope_there(scope: Scope, data: &Workspace) -> bool {
 
 /// Whether someone could go to a place now.
 pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
+    let needed = match place {
+        Place::Inbox => Some(Capability::Inbox),
+        Place::Saved => Some(Capability::Pins),
+        Place::Threads => Some(Capability::Threads),
+        Place::Approvals => Some(Capability::Approvals),
+        Place::Goals => Some(Capability::Goals),
+        Place::Automation => Some(Capability::Automation),
+        Place::Apps => Some(Capability::Apps),
+        Place::Members => Some(Capability::People),
+        Place::Files(_) | Place::ChatFiles(_) => Some(Capability::Files),
+        Place::Docs(_) | Place::Doc(_) | Place::ChatDocs(_) => Some(Capability::Documents),
+        _ => None,
+    };
+    if !needed.is_none_or(|it| data.offers(it)) {
+        return false;
+    }
     match place {
         Place::Conversation(id) | Place::ChatFiles(id) | Place::ChatDocs(id) => data.is_visible(id),
         Place::Tasks(scope) => is_scope_there(scope, data),
@@ -444,6 +461,7 @@ impl Shell {
             Self::follow_bounds(window, cx),
             Self::follow_sleep(cx),
         ]);
+        self.subscriptions.extend(Self::follow_server(window, cx));
     }
 
     pub(super) fn follow_bounds(window: &mut Window, cx: &mut Context<Self>) -> Subscription {

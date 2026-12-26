@@ -176,7 +176,9 @@ impl TasksView {
             ("tab-files", "tabs.files", ProjectTab::Files),
             ("tab-docs", "tabs.docs", ProjectTab::Docs),
         ];
-        let tabs = tabs.into_iter().map(|(id, label, tab)| {
+        let data = self.workspace.read(cx);
+        let tabs = tabs.into_iter().filter(|(_, _, tab)| tab.is_offered(data));
+        let tabs = tabs.map(|(id, label, tab)| {
             side_tab(
                 id,
                 text(label),

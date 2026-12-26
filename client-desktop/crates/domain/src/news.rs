@@ -65,8 +65,12 @@ impl Workspace {
     }
 
     /// Adds what is due today, and what became late since. Call when a day
-    /// begins. Nothing is said twice about the same day.
+    /// begins. Nothing is said twice about the same day. A server says it to
+    /// everyone itself.
     pub fn note_due(&mut self) -> bool {
+        if self.is_on_server() {
+            return false;
+        }
         let now = self.now();
         let mut found: Vec<_> = self
             .tasks()

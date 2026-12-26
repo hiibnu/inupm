@@ -15,7 +15,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Dates, Due, Repeat, TagId, TaskDraft, TemplateId, Weekdays, Workspace, markup};
+use inupm_domain::{
+    Capability, Dates, Due, Repeat, TagId, TaskDraft, TemplateId, Weekdays, Workspace, markup,
+};
 use inupm_ui::{TypeScale, date_label, due_date_label, text, text_count, text_with};
 
 use crate::{
@@ -179,17 +181,14 @@ impl NewTask {
         let now = self.workspace.read(cx).now();
         let due = self.draft.due;
         let value = due.map_or_else(|| text("task.no_due"), |due| due_date_label(due, now));
+        let more = menus::beyond_days(self.workspace.read(cx));
         let menu = move |menu: PopupMenu, _: &mut Window, _: &mut App| {
             let (picked, calendar) = (form.clone(), form.clone());
             menus::choose_due(
                 menu,
                 now,
                 due,
-                &[
-                    More::Day(DateField::Due),
-                    More::Day(DateField::Start),
-                    More::Repeat,
-                ],
+                more,
                 move |due, _, cx| {
                     // An error means the dialog closed.
                     _ = picked.update(cx, |form, cx| form.set_due(due, cx));
@@ -529,6 +528,7 @@ impl NewTask {
 
     fn fields(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let data = self.workspace.read(cx);
+        let has_details = data.offers(Capability::TaskDetails);
         let draft = &self.draft;
         let stage = draft.stage.filter(|stage| data.is_stage_live(*stage));
         let stage = stage.unwrap_or_else(|| data.stage_for(draft.project, draft.status));
@@ -615,7 +615,7 @@ impl NewTask {
                 |draft, priority| draft.priority = priority,
                 cx,
             ))
-            .child(self.tags_field(cx))
+            .children(has_details.then(|| self.tags_field(cx)))
     }
 }
 
