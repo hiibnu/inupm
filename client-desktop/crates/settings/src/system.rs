@@ -106,7 +106,10 @@ fn connection(workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement + use
         let (id, label) = match choice {
             Connection::Online => ("connection-online", "settings.connection_online"),
             Connection::Offline => ("connection-offline", "settings.connection_offline"),
-            Connection::Failing => ("connection-failing", "settings.connection_failing"),
+            // Nobody chooses the last one.
+            Connection::Failing | Connection::Ended => {
+                ("connection-failing", "settings.connection_failing")
+            }
         };
         let (label, is_chosen) = (text(label), choice == current);
         let workspace = workspace.clone();

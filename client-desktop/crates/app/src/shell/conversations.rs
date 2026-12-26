@@ -32,6 +32,16 @@ pub(crate) struct Form {
 
 impl Form {
     pub fn open(self, window: &mut Window, cx: &mut App) {
+        self.open_with(|_| false, window, cx);
+    }
+
+    /// The same for a form that may wait for an answer, which its button shows.
+    pub fn open_with(
+        self,
+        is_waiting: impl Fn(&App) -> bool + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let is_new = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             if is_new.replace(false) {
@@ -56,6 +66,7 @@ impl Form {
                             Button::new("confirm-form")
                                 .primary()
                                 .large()
+                                .loading(is_waiting(cx))
                                 .label(text(self.confirm))
                                 .on_click(move |_, window, cx| {
                                     if click(window, cx) {

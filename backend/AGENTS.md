@@ -11,31 +11,36 @@ The server that several people share a workspace through. One Rust process with 
 | --- | --- |
 | `src/main.rs` | Arguments and logging. Nothing else |
 | `src/lib.rs` | Opening the database, the run and the end of the server |
-| `src/api.rs` | The requests, who may make them, and what an error looks like |
+| `src/api.rs`, `src/api/` | The requests, who may make them, and what an error looks like |
 | `src/config.rs`, `src/error.rs` | The environment, the error enum |
 | `src/running.rs` | Owns every task that outlives a request |
+| `src/patience.rs` | That a connection which leads nowhere is ended |
 | `src/shares.rs` | That nobody takes all connections: places for each workspace and each member |
-| `src/auth/` | Sessions |
-| `src/workspaces/` | `change.rs`: the one way to change a workspace. `visible.rs`: the one rule for who sees what |
+| `src/auth/` | Sessions, signing in with a code and with Google, the limits |
+| `src/mail/` | The mails, what they say in each language, and sending them |
+| `src/workspaces/` | `change.rs`: the one way to change a workspace. `visible.rs`: the one rule for who sees what. Making a workspace, people, invitations |
 | `src/chat/`, `src/tasks/` | The commands and the records of each |
 | `src/sync/` | Events, what a reader must hear (`news.rs`), the sender, connections, snapshots |
 | `src/dev_seed.rs` | Two companies for development. Only in debug builds |
 | `migrations/` | The schema, in order. A migration that ran anywhere never changes |
-| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries |
+| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries, the way to the mailbox, a Google that runs in the test, and what was logged |
 | `scripts/two_apps.py` | Two real applications and one real server, end to end. What it needs stands at its top |
+| `scripts/accounts.py` | Real people from the first screen to the last: codes out of the mailbox, a Google and a browser that the script plays, invitations, several workspaces, signing out. A picture of every step |
 | `compose.yml` | PostgreSQL and a mailbox for development |
 
 May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules such as `Access::may`. On nothing else in `client-desktop/`.
 
 ## Rules
 
-- Every change of a workspace locks its row in `workspace_counters` first, and ends with events and one new `seq`. `workspaces::accept` does this. Nothing writes around it.
+- Every change of a workspace locks its row in `workspace_counters` first, and ends with events and one new `seq`. `workspaces::accept` does this. Nothing writes around it. Invitations and links take the same lock but make no events, because only managers may know of them. Joining does both.
 - Every command checks the rights itself, on the server. Missing, deleted, taken, and forbidden get the same answer.
 - Every query names the `workspace_id`.
-- An event never holds content.
+- An event never holds content. Invitations, links, and addresses are no events and no records: only managers get them, on request.
+- Nothing before the right code or the answer of Google looks whether an account exists.
+- In clear stand only the addresses of accounts and of invitations. Every other address and every IP is keyed, and every secret is a hash.
 - SQL goes through `sqlx::query` and `query_as` with bound parameters, not through the checked macros. Every query is reached by a test.
 - Use nothing that only PostgreSQL 18 has.
-- Logs hold IDs, kinds, counts, and durations. Never a text, a name, a token, or an address.
+- Logs hold IDs, kinds, counts, and durations. Never a text, a name, a code, a token, or an address, and never the query of a path.
 - Nothing records when someone was last active.
 - Channels are bounded, network calls have a timeout, and every task has an owner that holds its `JoinHandle`.
 - Ask before adding a dependency. Approved, and added when first used: `tower-http`, `serde`, `hmac`, `sha2`, `getrandom`, `reqwest`, `lettre`, `object_store`.
@@ -48,10 +53,18 @@ May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules suc
 | `INUPM_LISTEN` | Address and port. `127.0.0.1:8787` without it |
 | `INUPM_DB_CONNECTIONS` | To the database, at most. 10 without it |
 | `RUST_LOG` | `info` without it |
+| `INUPM_SECRET` | The key of every keyed hash. Needed |
+| `INUPM_PUBLIC_URL` | Where people reach the server. Needed |
+| `INUPM_SMTP_URL`, `INUPM_MAIL_FROM` | How mails go out. Needed |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Both or neither. `docs/GOOGLE.md` |
+| `INUPM_BEHIND_PROXY` | `true` if a proxy in front tells who calls |
+
+`.env.example` explains each of them. `dev-seed` needs only the first. The exact rules are in section 19 of `docs/ARCHITECTURE.md`.
 
 ```bash
 docker compose up -d
-export DATABASE_URL=postgres://inupm:inupm@127.0.0.1:5432/inupm
+cp .env.example .env   # once, then fill it in
+set -a; . ./.env; set +a
 cargo run -- dev-seed
 cargo run
 ```
@@ -60,9 +73,10 @@ Migrations run at the start. `dev-seed` prints one line per person: name, worksp
 
 ## Checks
 
-`#[sqlx::test]` makes a database for each test on the server in `DATABASE_URL`, whose user must be allowed to create databases.
+`#[sqlx::test]` makes a database for each test on the server in `DATABASE_URL`, whose user must be allowed to create databases. Mails go to the mailbox of `compose.yml`, or to the one in `TEST_SMTP_URL` and `TEST_MAILBOX_URL`. Nothing reaches the real Google.
 
 ```bash
+export DATABASE_URL=postgres://inupm:inupm@127.0.0.1:5432/inupm
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
@@ -73,4 +87,5 @@ After a change of what goes over the wire, also both applications against the se
 ```bash
 cargo build && (cd ../client-desktop && cargo build --features inupm/driver)
 scripts/two_apps.py /tmp/two-apps
+scripts/accounts.py /tmp/accounts   # also needs the mailbox
 ```

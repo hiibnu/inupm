@@ -102,6 +102,13 @@ pub enum SignInProblem {
     Expired,
     /// There were too many wrong ones, so this code no longer counts.
     Void,
+    /// The server takes no more of these for a while.
+    TooMany {
+        /// In seconds.
+        wait: u32,
+    },
+    /// The server needs a later version of the application.
+    Outdated,
 }
 
 /// What an address leads to.
@@ -233,7 +240,7 @@ impl Workspace {
         match self.connection {
             Connection::Online => Ok(()),
             Connection::Offline => Err(SignInProblem::Offline),
-            Connection::Failing => Err(SignInProblem::Failing),
+            Connection::Failing | Connection::Ended => Err(SignInProblem::Failing),
         }
     }
 

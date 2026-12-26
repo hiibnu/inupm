@@ -278,6 +278,11 @@ impl Render for DataManager {
                     cx,
                 );
             }));
+        if self.workspace.read(cx).is_on_server() {
+            // Everything else is about workspaces that are only here.
+            let place = row(text("data.place"), Some(place), reveal, cx);
+            return block("data.title", Some("data.server_hint"), cx).child(rows([place], cx));
+        }
         let lines = [
             row(text("data.place"), Some(place), reveal, cx),
             row(text("data.export"), hint("data.export_hint"), export, cx),

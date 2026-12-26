@@ -17,14 +17,14 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Access, Permission, Workspace};
+use inupm_domain::{Access, Capability, Permission, Workspace};
 use inupm_ui::{
     Chosen, Marks, Returns, Sight, app_tokens, code_of, soft_input, switch_option, text,
     text_count, value_of,
 };
 
-use super::{audit, invite, open_invite, roles};
-use crate::pages;
+use super::{audit, invite, open_invite, requests::ServerInvites, roles};
+use crate::{pages, remote};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Side {
@@ -48,6 +48,8 @@ pub struct MembersView {
     side: Side,
     pub(super) scroll: ScrollHandle,
     pub(super) marks: Marks,
+    /// The invitations that a server keeps.
+    on_server: Option<Entity<ServerInvites>>,
     /// For the sides without a field.
     body: FocusHandle,
     _subscriptions: [Subscription; 2],
@@ -90,9 +92,8 @@ impl Returns for MembersView {
 
     fn choose_again(&mut self, chosen: &Chosen, window: &mut Window, cx: &mut Context<Self>) {
         let side = chosen.get("side").and_then(|side| value_of(&SIDES, side));
-        self.side = side
-            .filter(|side| self.can_show(*side, cx))
-            .unwrap_or_default();
+        let side = side.filter(|side| self.can_show(*side, cx));
+        self.turn_to(side.unwrap_or_default(), cx);
         let words = chosen.words().to_owned();
         self.field
             .update(cx, |field, cx| field.set_value(words, window, cx));
@@ -103,11 +104,13 @@ impl Returns for MembersView {
 impl MembersView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(text("member.find")));
+        let on_server = remote::current(cx)
+            .map(|remote| cx.new(|cx| ServerInvites::new(workspace.clone(), remote, cx)));
         let subscriptions = [
             cx.observe(&workspace, |this, _, cx| {
                 // Someone may have lost the right to read a side just now.
                 if !this.can_show(this.side, cx) {
-                    this.side = Side::People;
+                    this.turn_to(Side::People, cx);
                 }
                 cx.notify();
             }),
@@ -119,8 +122,16 @@ impl MembersView {
             side: Side::default(),
             scroll: ScrollHandle::new(),
             marks: Marks::default(),
+            on_server,
             body: cx.focus_handle(),
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn turn_to(&mut self, side: Side, cx: &mut Context<Self>) {
+        self.side = side;
+        if let Some(invites) = &self.on_server {
+            invites.update(cx, |it, cx| it.set_shown(side == Side::Invites, cx));
         }
     }
 
@@ -130,7 +141,7 @@ impl MembersView {
 
     pub fn show(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         if self.can_show(side, cx) && side != self.side {
-            self.side = side;
+            self.turn_to(side, cx);
             self.marks.forget();
         }
         self.scroll = ScrollHandle::new();
@@ -143,7 +154,7 @@ impl MembersView {
         match side {
             Side::People | Side::Roles => true,
             Side::Invites => data.may(Permission::InvitePeople),
-            Side::Audit => data.may(Permission::ManageMembers),
+            Side::Audit => data.offers(Capability::People) && data.may(Permission::ManageMembers),
         }
     }
 
@@ -260,7 +271,10 @@ impl Render for MembersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = match self.side {
             Side::People => self.render_people(cx),
-            Side::Invites => invite::render(&self.workspace, cx),
+            Side::Invites => match &self.on_server {
+                Some(invites) => invites.clone().into_any_element(),
+                None => invite::render(&self.workspace, cx),
+            },
             Side::Roles => roles::render(self.workspace.read(cx), cx),
             Side::Audit => audit::render(self.workspace.read(cx), cx),
         };

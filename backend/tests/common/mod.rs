@@ -3,6 +3,11 @@
 
 #![allow(dead_code, reason = "every test file uses another part")]
 
+pub mod device;
+pub mod google;
+pub mod logs;
+pub mod mailbox;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{ErrorKind, Write},
@@ -12,13 +17,14 @@ use std::{
     time::Duration,
 };
 
+pub use device::Device;
 use inupm_protocol::{
     Access, Answer, Batch, ClientFrame, Command, CommandId, Conversation, ConversationId, Dates,
     Delivery, Epoch, GoodbyeReason, Hello, IdMint, MemberId, MessageId, NewTask, Outcome, PROTOCOL,
     Priority, Project, ProjectId, Record, RecordKey, Refusal, RefusalReason, Resume, Scope, Seq,
     ServerFrame, Snapshot, StageId, TaskField, TaskId, Timestamp, WorkspaceId, http,
 };
-use inupm_server::{dev_seed, serve};
+use inupm_server::{Accounts, dev_seed, serve};
 use sqlx::PgPool;
 use tokio::{
     net::TcpListener,
@@ -58,6 +64,26 @@ pub fn batch(commands: Vec<Command>) -> Batch {
     }
 }
 
+/// What a test server is configured with, invented here. The later ones count.
+pub fn accounts(changed: &[(&str, &str)]) -> Accounts {
+    let smtp = mailbox::smtp_url();
+    let known = [
+        (
+            "INUPM_SECRET",
+            "6b0f2c94d1e7a35882c6194ebd70f35a1746e9032bd8c57f60a41e93dc285b7f",
+        ),
+        ("INUPM_PUBLIC_URL", "https://inupm.example"),
+        ("INUPM_SMTP_URL", &smtp),
+        ("INUPM_MAIL_FROM", "inupm <hello@inupm.example>"),
+    ];
+    let accounts = Accounts::read(|name| {
+        let mut values = known.iter().chain(changed).rev();
+        let value = values.find(|(known, _)| *known == name);
+        value.map(|(_, value)| (*value).to_owned())
+    });
+    accounts.unwrap()
+}
+
 pub struct World {
     pub pool: PgPool,
     pub address: SocketAddr,
@@ -72,6 +98,10 @@ pub struct World {
 
 impl World {
     pub async fn new(pool: PgPool) -> Self {
+        Self::with(pool, &[]).await
+    }
+
+    pub async fn with(pool: PgPool, changed: &[(&str, &str)]) -> Self {
         // The pool of a test is small, and some tests hold locks in it.
         let options = (*pool.connect_options()).clone();
         let pool = sqlx::postgres::PgPoolOptions::new()
@@ -79,11 +109,19 @@ impl World {
             .connect_with(options)
             .await
             .unwrap();
-        let people = dev_seed(&pool).await.unwrap();
+        let mut people = dev_seed(&pool).await.unwrap();
+        // Every test begins with the same numbers, and all share one mailbox.
+        for person in &mut people {
+            let new = mailbox::address(person.name);
+            let update = "UPDATE accounts SET email = lower($1) WHERE email = $2";
+            let query = sqlx::query(update).bind(&new).bind(&person.email);
+            query.execute(&pool).await.unwrap();
+            person.email = new.to_lowercase();
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
-        let serving = serve(listener, pool.clone(), async {
+        let serving = serve(listener, pool.clone(), accounts(changed), async {
             stopped.await.ok();
         });
         let server = tokio::spawn(serving);
@@ -94,6 +132,7 @@ impl World {
             workspace: it.workspace,
             id: it.member,
             token: it.token,
+            email: it.email,
         };
         let [rani, dewi, budi, sari] = people
             .into_iter()
@@ -114,10 +153,36 @@ impl World {
         }
     }
 
+    /// An application that nobody signed in to yet.
+    pub fn device(&self) -> Device {
+        Device::new(self.address, None)
+    }
+
     pub async fn stop(&mut self) {
         self.stop.take().unwrap().send(()).unwrap();
         let ended = timeout(PATIENCE, self.server.take().unwrap()).await;
         ended.expect("the server ends").unwrap().unwrap();
+    }
+
+    /// Every row of these tables as PostgreSQL writes it.
+    pub async fn dump(&self, tables: &[&str]) -> String {
+        let mut dump = String::new();
+        for table in tables {
+            let rows = format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t");
+            let query = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(rows));
+            dump += &query.fetch_one(&self.pool).await.unwrap();
+        }
+        dump
+    }
+
+    /// One statement without parameters, which must change something.
+    pub async fn run(&self, sql: &'static str) {
+        let done = sqlx::query(sql).execute(&self.pool).await.unwrap();
+        assert!(done.rows_affected() > 0, "{sql}");
+    }
+
+    pub async fn number(&self, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(&self.pool).await.unwrap()
     }
 
     pub async fn sql(&self, sql: &'static str, id: impl Into<i64>) {
@@ -162,9 +227,14 @@ pub struct Person {
     pub workspace: WorkspaceId,
     pub id: MemberId,
     pub token: String,
+    pub email: String,
 }
 
 impl Person {
+    pub fn device(&self) -> Device {
+        Device::new(self.address, Some(self.token.clone()))
+    }
+
     pub fn move_to(&mut self, address: SocketAddr) {
         self.address = address;
     }

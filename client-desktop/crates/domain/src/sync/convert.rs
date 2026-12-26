@@ -5,8 +5,8 @@ use std::sync::Arc;
 use inupm_protocol as wire;
 
 use crate::{
-    Access, ChatLine, ConversationId, Dates, Due, MemberId, MessageId, Moment, Posting, Priority,
-    ProjectId, Stage, StageId, TaskId, TaskStatus, WorkspaceId,
+    Access, ChatLine, ConversationId, Dates, Due, InviteId, MemberId, MessageId, Moment, Posting,
+    Priority, ProjectId, Stage, StageId, TaskId, TaskStatus, WorkspaceId,
 };
 
 macro_rules! from_wire {
@@ -21,6 +21,7 @@ macro_rules! from_wire {
 
 from_wire!(
     ConversationId,
+    InviteId,
     MemberId,
     MessageId,
     ProjectId,
@@ -33,14 +34,21 @@ macro_rules! on_wire {
     ($($name:ident),* $(,)?) => {$(
         impl $name {
             /// Nothing if no server can know it.
-            pub(super) fn on_wire(self) -> Option<wire::$name> {
+            pub fn on_wire(self) -> Option<wire::$name> {
                 wire::$name::new(self.0)
             }
         }
     )*};
 }
 
-on_wire!(MemberId, MessageId, StageId, TaskId);
+on_wire!(
+    ConversationId,
+    InviteId,
+    MemberId,
+    MessageId,
+    StageId,
+    TaskId
+);
 
 pub(super) fn access(of: wire::Access) -> Access {
     match of {
@@ -48,6 +56,23 @@ pub(super) fn access(of: wire::Access) -> Access {
         wire::Access::Admin => Access::Admin,
         wire::Access::Member => Access::Member,
         wire::Access::Guest | wire::Access::Unknown => Access::Guest,
+    }
+}
+
+impl From<wire::Access> for Access {
+    fn from(of: wire::Access) -> Self {
+        access(of)
+    }
+}
+
+impl From<Access> for wire::Access {
+    fn from(of: Access) -> Self {
+        match of {
+            Access::Owner => Self::Owner,
+            Access::Admin => Self::Admin,
+            Access::Member => Self::Member,
+            Access::Guest => Self::Guest,
+        }
     }
 }
 

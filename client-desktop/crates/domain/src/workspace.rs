@@ -1,6 +1,8 @@
 use crate::codec::stored;
 use std::{collections::HashMap, sync::Arc};
 
+use inupm_protocol::{Command, ProfileField};
+
 use crate::{
     Arrival, Attachment, AuditEntry, Call, Change, ChangeKind, Connection, Contact, Conversation,
     ConversationId, ConversationKind, Cue, CustomEmoji, Dates, DeletedComment, DeletedStep,
@@ -19,7 +21,7 @@ use crate::{
     shelves::Arrangement,
     staff::Standing,
     step_order::StepLog,
-    sync::Link,
+    sync::{Link, Wishes},
     tags::TagLog,
     threads::ThreadMark,
     transfer::Spot,
@@ -145,6 +147,8 @@ pub struct Workspace {
     /// What ties a workspace on a server to its copy. Whatever takes the place
     /// of this one has none, so it sends nothing.
     pub(crate) link: Option<Link>,
+    /// What only a server decides, on its way there.
+    pub(crate) wishes: Wishes,
 }
 
 impl Workspace {
@@ -505,16 +509,26 @@ impl Workspace {
     /// Everyone needs a name, so an empty one changes nothing, and neither does
     /// one that is too long.
     pub fn set_my_name(&mut self, name: &str) -> bool {
-        let name = Member::check_name(name);
-        let is_good = name.is_ok();
-        if let Ok(name) = name {
+        let Ok(name) = Member::check_name(name) else {
+            return false;
+        };
+        let is_other = self.member(self.me).is_some_and(|it| *it.name != name);
+        let to = ProfileField::Name {
+            value: name.clone(),
+        };
+        if is_other && self.decides(|| Command::ChangeProfile { to }) {
             self.edit_me(|me| me.name = name.into());
         }
-        is_good
+        true
     }
 
     pub fn set_my_role(&mut self, role: &str) {
-        self.edit_me(|me| me.role = role.trim().into());
+        let role = role.trim();
+        let is_other = self.member(self.me).is_some_and(|it| *it.role != *role);
+        let to = ProfileField::Job { value: role.into() };
+        if is_other && self.decides(|| Command::ChangeProfile { to }) {
+            self.edit_me(|me| me.role = role.into());
+        }
     }
 
     /// Changes how others reach the current member.
@@ -683,7 +697,7 @@ stored! {
         robots, parked, account, owner, origin, opened, utc_offset = WIB,
     } except {
         clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),
-        has_lost_call = false, link = None,
+        has_lost_call = false, link = None, wishes = Wishes::default(),
     }
 }
 

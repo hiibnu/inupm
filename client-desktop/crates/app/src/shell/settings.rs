@@ -30,6 +30,16 @@ impl Shell {
         }
     }
 
+    pub(super) fn finish_settings(&self, cx: &mut Context<Self>) {
+        if let Some(settings) = self
+            .settings
+            .as_ref()
+            .filter(|_| self.place == Place::Settings)
+        {
+            settings.update(cx, |settings, cx| settings.finish(cx));
+        }
+    }
+
     pub(super) fn ensure_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.restore_name(window, cx));

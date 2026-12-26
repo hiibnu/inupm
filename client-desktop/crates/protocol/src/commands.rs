@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommandId, ConversationId, Dates, Epoch, MemberId, MessageId, Position, Priority, ProjectId,
-    Seq, StageId, TaskId,
+    Access, CommandId, ConversationId, Dates, Epoch, MemberId, MessageId, Position, Priority,
+    ProjectId, Seq, StageId, TaskId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -79,6 +79,44 @@ pub enum Command {
     RemoveFromChannel {
         conversation: ConversationId,
         member: MemberId,
+    },
+    /// Of the workspace.
+    RenameWorkspace {
+        name: String,
+    },
+    /// Exactly one field of the member themselves.
+    ChangeProfile {
+        to: ProfileField,
+    },
+    SetAccess {
+        member: MemberId,
+        to: Access,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<Access>,
+    },
+    /// Ends someone's work here. The member themselves means that they leave.
+    DeactivateMember {
+        member: MemberId,
+    },
+    /// Lets someone work here again. They return to no channel.
+    RestoreMember {
+        member: MemberId,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// One field of a member that they decide about themselves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "field", rename_all = "snake_case")]
+pub enum ProfileField {
+    Name {
+        value: String,
+    },
+    /// May be empty.
+    Job {
+        value: String,
     },
     #[serde(other)]
     Unknown,

@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::{
-    Attachment, CallState, FileId, FileSource, Moment, WorkClock, Workspace,
+    Attachment, CallState, FileId, FileSource, Moment, WorkClock, Workspace, WorkspaceId,
     clock::MOST_DAYS,
     codec::{Damage, Kept, Read, Reader, Stored, Writer, stored},
     ids::MOST,
@@ -315,7 +315,9 @@ impl Workspace {
             self.robots.next_run,
             self.opened,
         ];
-        self.member(self.me).is_some()
+        let is_vacant = self.id == WorkspaceId::VACANT;
+        // Nobody is in the vacant one.
+        (is_vacant || self.member(self.me).is_some())
             // A guest on a server may be in none.
             && (self.is_on_server() || !self.conversations.is_empty())
             && count == ordered.len()
@@ -328,7 +330,7 @@ impl Workspace {
                 .keys()
                 .all(|id| ordered.binary_search(id).is_ok())
             && counters.into_iter().all(|next| next < MOST / 2)
-            && self.id.0 < MOST_WORKSPACES
+            && (is_vacant || self.id.0 < MOST_WORKSPACES)
             && self
                 .spent_numbers
                 .values()

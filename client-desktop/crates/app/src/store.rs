@@ -21,8 +21,8 @@ use inupm_protocol::{MemberId, WorkspaceId};
 use inupm_ui::Preferences;
 
 use crate::{APP_NAME, remote::Remote, shell};
-use disk::{Disk, Loaded, PREFERENCES, SESSION, Work};
-pub use disk::{ENDING, Trouble, export};
+use disk::{ACCOUNT, Disk, Loaded, PREFERENCES, SESSION, Work};
+pub use disk::{ENDING, KEYS, Trouble, export, read_private, write_private};
 
 /// Names the folder to use instead of the usual one.
 const FOLDER: &str = "INUPM_DATA";
@@ -285,8 +285,66 @@ pub fn save_copy(copy: Replica, cx: &App) -> Task<io::Result<()>> {
     let Some(store) = cx.try_global::<Store>() else {
         return Task::ready(Ok(()));
     };
-    let disk = store.disk.clone();
-    cx.background_spawn(async move { with(&disk, |disk| disk.save_copy(&copy)) })
+    let (disk, turn) = (store.disk.clone(), store.turn);
+    cx.background_spawn(async move {
+        with(&disk, |disk| {
+            if disk.is_forgotten(turn) {
+                return Ok(());
+            }
+            disk.save_copy(&copy)
+        })
+    })
+}
+
+/// Every copy of a server.
+pub fn read_copies(server: &str, cx: &App) -> Task<Vec<Replica>> {
+    let Some(store) = cx.try_global::<Store>() else {
+        return Task::ready(Vec::new());
+    };
+    let (disk, server) = (store.disk.clone(), server.to_owned());
+    cx.background_spawn(async move { with(&disk, |disk| disk.read_copies(&server)) })
+}
+
+/// The same for someone who waits for it.
+pub fn read_copies_now(server: &str, cx: &App) -> Vec<Replica> {
+    let store = cx.try_global::<Store>();
+    store.map_or_default(|store| with(&store.disk, |disk| disk.read_copies(server)))
+}
+
+/// Deletes every copy of a server, and every trace of its workspaces in the
+/// file of the others, which is `left` from now on.
+pub fn forget_server(server: &str, left: &Workspace, cx: &mut App) -> io::Result<()> {
+    if !cx.has_global::<Store>() {
+        return Ok(());
+    }
+    let store = cx.global_mut::<Store>();
+    // Whatever was on its way to the disk is older than this.
+    store.turn += 1;
+    store.session.clear();
+    let (disk, turn) = (store.disk.clone(), store.turn);
+    with(&disk, |disk| disk.forget_server(server, left, turn))
+}
+
+// The account on a server
+
+/// Another copy of the application has the folder, and only that one saves.
+pub fn is_busy(cx: &App) -> bool {
+    let store = cx.try_global::<Store>();
+    store.is_some_and(|store| with(&store.disk, |disk| disk.is_busy()))
+}
+
+pub fn read_account(cx: &App) -> Option<Vec<u8>> {
+    let store = cx.try_global::<Store>()?;
+    // An error means that somebody has to sign in, which is all that it says.
+    read_private(&store.folder.join(ACCOUNT)).ok().flatten()
+}
+
+/// Waits until it is on the disk. `None` deletes it.
+pub fn write_account(bytes: Option<&[u8]>, cx: &App) -> io::Result<()> {
+    let Some(store) = cx.try_global::<Store>() else {
+        return Ok(());
+    };
+    with(&store.disk, |disk| disk.write_account(bytes))
 }
 
 // For the settings

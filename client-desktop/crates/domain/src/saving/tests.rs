@@ -1132,3 +1132,18 @@ fn a_photo_is_kept_until_it_is_removed() {
     next.remove_my_photo().expect("a photo");
     assert!(!holds(&file_of(&next)));
 }
+
+#[test]
+fn a_file_without_anyone_signed_in_to_a_server_opens_again() {
+    let mut data = small();
+    let known = data.id();
+    data.open_vacant();
+    let mut back = back(&data);
+    assert!(back.is_on_server() && back.members().is_empty());
+    assert!(
+        back.holds_workspace(known),
+        "the one of this computer stays"
+    );
+    back.forget_servers();
+    assert!(back.members().is_empty());
+}

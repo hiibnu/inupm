@@ -114,7 +114,13 @@ impl Data {
                 conversation,
                 member,
             } => self.remove(by, *conversation, *member),
-            Command::Unknown => Err(Unsupported),
+            // The server of step 1. That of step 2 is tested in backend/.
+            Command::RenameWorkspace { .. }
+            | Command::ChangeProfile { .. }
+            | Command::SetAccess { .. }
+            | Command::DeactivateMember { .. }
+            | Command::RestoreMember { .. }
+            | Command::Unknown => Err(Unsupported),
         }
     }
 

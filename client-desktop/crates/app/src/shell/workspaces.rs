@@ -4,7 +4,7 @@
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, Focusable, FontWeight, InteractiveElement,
     IntoElement, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Window,
+    Task, Window,
     component::{
         ActiveTheme, Icon, IconName, Sizable, TitleBar, WindowExt,
         button::{Button, ButtonVariants},
@@ -20,12 +20,16 @@ use gpui_kit::{
 use inupm_domain::{Access, Permission, Workspace, WorkspaceDraft, WorkspaceId};
 use inupm_ui::{TypeScale, text, text_count, text_with_all};
 
-use super::{Place, Session, Shell, TITLE_BAR, session::is_there, slash::Running, windows};
+use super::{
+    Place, Session, Shell, TITLE_BAR, server::tell_to_stay, session::is_there, slash::Running,
+    windows,
+};
 use crate::{
     apps::AppsView,
     automation::RulesView,
     members::{MembersView, Side, access_label, open_invite},
-    welcome::{Arrival, NewWorkspace, NewWorkspaceEvent, SignIn, SignInEvent, initial},
+    remote,
+    welcome::{Arrival, NewWorkspace, NewWorkspaceEvent, PasteLink, SignIn, SignInEvent, initial},
 };
 
 /// The pages that run the workspace, each built on first visit.
@@ -34,18 +38,26 @@ pub(super) struct Manage {
     pub rules: Option<Entity<RulesView>>,
     pub apps: Option<Entity<AppsView>>,
     pub members: Option<Entity<MembersView>>,
-    cover: Option<Cover>,
+    pub cover: Option<Cover>,
+    /// The server is asked to open a workspace. Dropping it drops the answer.
+    pub entering: Option<Task<()>>,
     cover_scroll: ScrollHandle,
     /// Where someone was when they signed out, for each workspace.
-    left: Vec<Session>,
+    pub left: Vec<Session>,
+    /// What was told while something covered the window. Whatever opens next
+    /// clears the notices, so it is told once more.
+    pub told_behind: Vec<&'static str>,
     /// A command of the composer whose form is open.
     pub running: Option<Running>,
 }
 
 /// What stands in the place of everything else.
-enum Cover {
+pub(super) enum Cover {
     SignIn(Entity<SignIn>),
     New(Entity<NewWorkspace>),
+    Link(Entity<PasteLink>),
+    /// Everything of the account is being taken off this computer.
+    Leaving,
     /// Nothing came from the server yet.
     Waiting,
 }
@@ -139,6 +151,10 @@ impl Shell {
         if self.workspace.read(cx).id() == id {
             return;
         }
+        if let Some(remote) = remote::current(cx) {
+            self.switch_on_server(&remote, id, window, cx);
+            return;
+        }
         self.replace_workspace(window, cx, |workspace| {
             workspace.switch_workspace(id);
         });
@@ -166,12 +182,17 @@ impl Shell {
             cx.notify();
         });
         let left = std::mem::take(&mut self.manage.left);
+        let told = std::mem::take(&mut self.manage.told_behind);
         // Takes every view, panel, and step of the history with it.
         *self = Self::build(workspace, None, window, cx);
         self.manage.left = left;
         self.follow_session(window, cx);
         self.focus_main(window, cx);
         self.name_window(window, cx);
+        for words in told {
+            // The window shows notices only once it is complete.
+            cx.defer_in(window, move |_, window, cx| tell_to_stay(words, window, cx));
+        }
         cx.notify();
     }
 
@@ -186,6 +207,10 @@ impl Shell {
     // The account
 
     pub fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(remote) = remote::current(cx) {
+            self.sign_out_of_server(&remote, window, cx);
+            return;
+        }
         // Before anything closes.
         let session = self.session(window, cx).place_alone();
         self.replace_workspace(window, cx, |workspace| {
@@ -207,27 +232,25 @@ impl Shell {
             .manage
             .cover
             .take()
-            .filter(|cover| !matches!(cover, Cover::New(_)));
+            .filter(|cover| !matches!(cover, Cover::New(_) | Cover::Link(_)));
+        self.manage.entering = None;
     }
 
     pub(super) fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.new(|cx| SignIn::new(self.workspace.clone(), window, cx));
-        cx.subscribe_in(&view, window, |this, _, event, window, cx| {
-            let SignInEvent::Done(arrival) = event;
-            this.come_in(arrival, window, cx);
+        cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            SignInEvent::Done(arrival) => this.come_in(arrival, window, cx),
+            SignInEvent::Back => this.drop_cover(window, cx),
         })
         .detach();
         view.focus_handle(cx).focus(window, cx);
-        self.manage.cover = Some(Cover::SignIn(view));
-        self.manage.cover_scroll = ScrollHandle::new();
-        cx.notify();
+        self.cover(Cover::SignIn(view), cx);
     }
 
     /// Covers everything until there is something from the server to show.
     pub(super) fn wait_for_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.manage.cover = Some(Cover::Waiting);
         self.focus.focus(window, cx);
-        cx.notify();
+        self.cover(Cover::Waiting, cx);
     }
 
     pub(super) fn waits_for_server(&self) -> bool {
@@ -261,7 +284,10 @@ impl Shell {
     /// Where whoever signed out of the open workspace was.
     pub(super) fn left_session(&self, cx: &App) -> Option<&Session> {
         let id = self.workspace.read(cx).id();
-        let is_out = matches!(self.manage.cover, Some(Cover::SignIn(_) | Cover::Waiting));
+        let is_out = matches!(
+            self.manage.cover,
+            Some(Cover::SignIn(_) | Cover::Waiting | Cover::Leaving)
+        );
         let mut left = self.manage.left.iter().filter(|_| is_out);
         left.find(|it| it.workspace() == Some(id))
     }
@@ -270,18 +296,16 @@ impl Shell {
     pub fn open_new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.new(|cx| NewWorkspace::new(self.workspace.clone(), None, window, cx));
         cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
-            NewWorkspaceEvent::Cancelled => {
-                this.manage.cover = None;
-                this.focus_main(window, cx);
-                cx.notify();
-            }
-            NewWorkspaceEvent::Done(draft) => this.create_workspace(draft, window, cx),
+            NewWorkspaceEvent::Cancelled => this.drop_cover(window, cx),
+            NewWorkspaceEvent::Stopped => this.manage.entering = None,
+            NewWorkspaceEvent::Done(draft) => match remote::current(cx) {
+                Some(remote) => this.create_on_server(&remote, draft, window, cx),
+                None => this.create_workspace(draft, window, cx),
+            },
         })
         .detach();
         view.focus_handle(cx).focus(window, cx);
-        self.manage.cover = Some(Cover::New(view));
-        self.manage.cover_scroll = ScrollHandle::new();
-        cx.notify();
+        self.cover(Cover::New(view), cx);
     }
 
     fn create_workspace(
@@ -301,22 +325,45 @@ impl Shell {
         let focus = match &self.manage.cover {
             Some(Cover::SignIn(view)) => view.focus_handle(cx),
             Some(Cover::New(view)) => view.focus_handle(cx),
-            Some(Cover::Waiting) => self.focus.clone(),
+            Some(Cover::Link(view)) => view.focus_handle(cx),
+            Some(Cover::Waiting | Cover::Leaving) => self.focus.clone(),
             None => return false,
         };
         focus.focus(window, cx);
         true
     }
 
-    pub(super) fn render_cover(&self, cx: &App) -> Option<AnyElement> {
-        let view = match self.manage.cover.as_ref()? {
+    pub(super) fn cover(&mut self, cover: Cover, cx: &mut Context<Self>) {
+        self.manage.cover = Some(cover);
+        self.manage.cover_scroll = ScrollHandle::new();
+        self.manage.entering = None;
+        cx.notify();
+    }
+
+    /// Shows the workspace again.
+    pub(super) fn drop_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.manage.cover = None;
+        self.manage.entering = None;
+        self.focus_main(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn render_cover(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let cover = self.manage.cover.as_ref()?;
+        // These have no field of their own, and Tab goes on from what has the
+        // keyboard only if it is on screen.
+        let is_bare = matches!(cover, Cover::Waiting | Cover::Leaving);
+        let view = match cover {
             Cover::SignIn(view) => view.clone().into_any_element(),
             Cover::New(view) => view.clone().into_any_element(),
-            Cover::Waiting => Self::render_waiting(cx),
+            Cover::Link(view) => view.clone().into_any_element(),
+            Cover::Waiting => self.render_waiting(cx),
+            Cover::Leaving => Self::render_leaving(cx),
         };
         Some(
             v_flex()
                 .id("cover")
+                .when(is_bare, |cover| cover.track_focus(&self.focus))
                 .size_full()
                 .child(
                     TitleBar::new()
@@ -362,8 +409,7 @@ impl Shell {
         let name = SharedString::from(data.name());
         let count = data.members().len() as u64;
         let below = text_count("nav.one_member", "nav.members", count);
-        let has_news = data
-            .workspaces()
+        let has_news = remote::workspaces(data, cx)
             .iter()
             .any(|other| !other.is_open && other.unread > 0);
         let label = text_with_all("workspace.menu", &[("name", &name)]);
@@ -437,7 +483,7 @@ impl Shell {
                 });
             })
         };
-        let menu = data.workspaces().into_iter().fold(
+        let menu = remote::workspaces(data, cx).into_iter().fold(
             menu.label(text("workspace.yours")),
             |menu, other| {
                 let shell = shell.clone();
@@ -465,7 +511,13 @@ impl Shell {
         );
         let menu = menu
             .item(run(text("workspace.new"), Self::open_new_workspace))
+            .when(remote::current(cx).is_some(), |menu| {
+                menu.item(run(text("workspace.paste_link"), Self::open_paste_link))
+            })
             .separator()
+            .when(data.can_rename(), |menu| {
+                menu.item(run(text("workspace.rename"), Self::rename_workspace))
+            })
             .when(data.may(Permission::InvitePeople), |menu| {
                 menu.item(run(text("member.invite_menu"), Self::invite_people))
             })
@@ -486,7 +538,7 @@ impl Shell {
             menu.item(run(text("app.page"), Self::open_apps))
                 .separator()
         })
-        .when(data.can_sign_out(), |menu| {
+        .when(Self::can_sign_out(data, cx), |menu| {
             menu.item(run(text("workspace.sign_out"), Self::sign_out))
         })
     }

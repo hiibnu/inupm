@@ -14,6 +14,7 @@ use super::{Mode, Place, Shell, session::is_there};
 use crate::{
     approvals::Origin,
     members::Side,
+    remote,
     switcher::{self, Choice, Command, Switcher, SwitcherEvent},
 };
 
@@ -153,7 +154,7 @@ impl Shell {
             commands.extend([Command::Sidebar, Command::UnreadOnly]);
         }
         if !self.is_apart() {
-            commands.extend(Self::manage_commands(data));
+            commands.extend(Self::manage_commands(data, cx));
         }
         commands.push(Command::Quiet);
         let sections = Section::offered(data);
@@ -182,7 +183,7 @@ impl Shell {
     }
 
     /// What runs the workspace, and the way to another one.
-    fn manage_commands(data: &Workspace) -> Vec<Command> {
+    fn manage_commands(data: &Workspace, cx: &App) -> Vec<Command> {
         let mut commands = Vec::new();
         let pages = [
             (Command::Rules, Place::Automation),
@@ -197,10 +198,18 @@ impl Shell {
         if data.may(Permission::InvitePeople) {
             commands.push(Command::InvitePeople);
         }
-        let others = data.workspaces().into_iter().filter(|it| !it.is_open);
+        let others = remote::workspaces(data, cx)
+            .into_iter()
+            .filter(|it| !it.is_open);
         commands.extend(others.map(|it| Command::SwitchWorkspace(it.id)));
         commands.push(Command::NewWorkspace);
-        if data.can_sign_out() {
+        if data.can_rename() {
+            commands.push(Command::RenameWorkspace);
+        }
+        if remote::current(cx).is_some() {
+            commands.push(Command::PasteLink);
+        }
+        if Self::can_sign_out(data, cx) {
             commands.push(Command::SignOut);
         }
         commands
@@ -335,6 +344,8 @@ impl Shell {
             Command::InvitePeople => self.invite_people(window, cx),
             Command::SwitchWorkspace(id) => self.switch_workspace(id, window, cx),
             Command::NewWorkspace => self.open_new_workspace(window, cx),
+            Command::RenameWorkspace => self.rename_workspace(window, cx),
+            Command::PasteLink => self.open_paste_link(window, cx),
             Command::SignOut => self.sign_out(window, cx),
             Command::Call(chat) => self.call_in(chat, window, cx),
             Command::OpenCall => self.open_call(window, cx),

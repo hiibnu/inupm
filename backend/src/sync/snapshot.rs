@@ -26,7 +26,7 @@ pub async fn snapshot(pool: &PgPool, reader: Reader) -> Result<Option<Snapshot>>
         epoch,
         seq: Seq(counter.seq.try_into()?),
         me: member,
-        capabilities: Capability::STEP_1.to_vec(),
+        capabilities: Capability::STEP_2.to_vec(),
         scopes: scopes.into_iter().map(content).collect(),
     }))
 }

@@ -4,6 +4,8 @@
 use crate::codec::stored;
 use std::sync::Arc;
 
+use inupm_protocol::limits::clean_email;
+
 use crate::{Access, AuditKind, ConversationId, InviteId, MemberId, Moment, Permission, Workspace};
 
 /// At once, so a pasted list stays readable.
@@ -90,6 +92,25 @@ pub(crate) fn is_email(text: &str) -> bool {
         && name.chars().all(is_plain)
         && host.contains('.')
         && labels.all(|it| !it.is_empty() && it.chars().all(|it| it.is_alphanumeric() || it == '-'))
+}
+
+impl InviteDraft {
+    /// Checks everything that can be told without the server that sends them.
+    pub fn check_addresses(&self) -> Result<Vec<String>, InviteProblem> {
+        let emails = read_emails(&self.emails);
+        if emails.is_empty() {
+            return Err(InviteProblem::Missing);
+        }
+        if emails.len() > MOST {
+            return Err(InviteProblem::TooMany);
+        }
+        let clean = |email: String| clean_email(&email).ok_or(InviteProblem::Wrong(email));
+        let emails = emails.into_iter().map(clean).collect::<Result<_, _>>()?;
+        if self.access == Access::Guest && self.chat.is_none() {
+            return Err(InviteProblem::NoChannel);
+        }
+        Ok(emails)
+    }
 }
 
 impl Workspace {

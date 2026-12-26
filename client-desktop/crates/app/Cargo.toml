@@ -20,6 +20,7 @@ inupm-search.workspace = true
 inupm-settings.workspace = true
 inupm-tasks.workspace = true
 inupm-ui.workspace = true
+keyring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

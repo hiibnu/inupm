@@ -1,3 +1,4 @@
+mod account;
 mod approvals;
 mod apps;
 mod arrange;
@@ -72,12 +73,15 @@ use crate::{
 pub use navigation::Mode;
 pub use news::let_colleagues_answer;
 pub use session::{SMALLEST, Session};
-pub use windows::{Subject, finish_windows, init as follow_windows, session_now, tell_main};
+pub use windows::{
+    Subject, finish_others, finish_windows, init as follow_windows, session_now, tell_main,
+};
 
 use self::{
     arrange::DropMark, beside::Split, navigation::Place, news::Live, returning::Returning,
     tabs::Pages,
 };
+pub(crate) use account::Warning;
 pub(crate) use arrange::{DraggedRow, DraggedSection, ROW_CONTEXT};
 pub(crate) use conversations::Form;
 pub(crate) use managing::DetailsAction;

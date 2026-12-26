@@ -1,0 +1,251 @@
+//! That a connection which leads nowhere does not stay open.
+
+use std::{
+    io,
+    net::SocketAddr,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+
+use axum::{
+    extract::connect_info::Connected,
+    serve::{IncomingStream, Listener},
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::{TcpListener, TcpStream},
+    time::{Instant, Sleep, sleep},
+};
+
+/// Longer than any request takes, and than the time between two pings of a live
+/// connection.
+const PATIENCE: Duration = Duration::from_secs(75);
+
+/// Accepts connections and ends each one that takes nothing from the server for
+/// too long: one that never asks, asks letter by letter, or does not read.
+pub struct Patient {
+    listener: TcpListener,
+    patience: Duration,
+}
+
+impl Patient {
+    pub fn new(listener: TcpListener) -> Self {
+        let patience = PATIENCE;
+        Self { listener, patience }
+    }
+}
+
+impl Listener for Patient {
+    type Io = Watched;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Watched, SocketAddr) {
+        // The one of axum goes on after an error.
+        let (stream, address) = Listener::accept(&mut self.listener).await;
+        (Watched::new(stream, self.patience), address)
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+/// Who opened a connection.
+#[derive(Clone, Copy)]
+pub struct Peer(pub SocketAddr);
+
+impl Connected<IncomingStream<'_, Patient>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, Patient>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+pub struct Watched {
+    stream: TcpStream,
+    patience: Duration,
+    end: Pin<Box<Sleep>>,
+    /// Nothing came since the last answer. The first byte after it gets the
+    /// whole time once more, so that a request on an old connection has it too.
+    is_idle: bool,
+}
+
+impl Watched {
+    fn new(stream: TcpStream, patience: Duration) -> Self {
+        Self {
+            stream,
+            patience,
+            end: Box::pin(sleep(patience)),
+            is_idle: true,
+        }
+    }
+
+    fn begin_anew(&mut self) {
+        self.end.as_mut().reset(Instant::now() + self.patience);
+    }
+
+    fn wrote(
+        &mut self,
+        context: &mut Context<'_>,
+        done: Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
+        match done {
+            Poll::Ready(Ok(_)) => {
+                self.begin_anew();
+                self.is_idle = true;
+                done
+            }
+            Poll::Pending if self.end.as_mut().poll(context).is_ready() => {
+                Poll::Ready(Err(io::ErrorKind::TimedOut.into()))
+            }
+            _ => done,
+        }
+    }
+}
+
+impl AsyncRead for Watched {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.end.as_mut().poll(context).is_ready() {
+            return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+        }
+        let before = buffer.filled().len();
+        let done = Pin::new(&mut self.stream).poll_read(context, buffer);
+        if self.is_idle && buffer.filled().len() > before {
+            self.is_idle = false;
+            self.begin_anew();
+        }
+        done
+    }
+}
+
+impl AsyncWrite for Watched {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let done = Pin::new(&mut self.stream).poll_write(context, bytes);
+        self.wrote(context, done)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        parts: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let done = Pin::new(&mut self.stream).poll_write_vectored(context, parts);
+        self.wrote(context, done)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{Read, Write},
+        net::TcpStream as Client,
+        thread,
+    };
+
+    use axum::{Router, routing::get};
+
+    use super::*;
+
+    const SHORT: Duration = Duration::from_millis(400);
+    const LONG: Duration = Duration::from_secs(10);
+
+    async fn serve() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let patient = Patient {
+            listener,
+            patience: SHORT,
+        };
+        // More than any buffer on the way holds.
+        let large = get(async || vec![b'x'; 64 * 1024 * 1024]);
+        let router = Router::new()
+            .route("/", get(async || "here"))
+            .route("/large", large);
+        tokio::spawn(async move { axum::serve(patient, router).await });
+        address
+    }
+
+    fn open(address: SocketAddr) -> Client {
+        let client = Client::connect(address).unwrap();
+        client.set_read_timeout(Some(LONG)).unwrap();
+        client
+    }
+
+    /// Everything until the server ends the connection, which it must.
+    fn rest(client: &mut Client) -> usize {
+        let mut all = Vec::new();
+        match client.read_to_end(&mut all) {
+            Ok(_) => {}
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::ConnectionReset),
+        }
+        all.len()
+    }
+
+    #[tokio::test]
+    async fn whoever_asks_nothing_is_let_go() {
+        let address = serve().await;
+        let silent = tokio::task::spawn_blocking(move || rest(&mut open(address)));
+        let slow = tokio::task::spawn_blocking(move || {
+            let mut client = open(address);
+            let began = std::time::Instant::now();
+            // One more letter each time, and never the end.
+            while client.write_all(b"G").is_ok() {
+                assert!(began.elapsed() < LONG, "it stays open");
+                thread::sleep(SHORT / 20);
+            }
+        });
+        let deaf = tokio::task::spawn_blocking(move || {
+            let mut client = open(address);
+            client
+                .write_all(b"GET /large HTTP/1.1\r\nhost: it\r\n\r\n")
+                .unwrap();
+            thread::sleep(SHORT * 3);
+            assert!(rest(&mut client) < 64 * 1024 * 1024);
+        });
+        assert_eq!(silent.await.unwrap(), 0);
+        slow.await.unwrap();
+        deaf.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn whoever_goes_on_asking_stays() {
+        let address = serve().await;
+        let client = tokio::task::spawn_blocking(move || {
+            let mut client = open(address);
+            for _ in 0..6 {
+                client
+                    .write_all(b"GET / HTTP/1.1\r\nhost: it\r\n\r\n")
+                    .unwrap();
+                let mut answer = [0; 1024];
+                let mut length = 0;
+                while !answer[..length].ends_with(b"here") {
+                    let more = client.read(&mut answer[length..]).unwrap();
+                    assert!(more > 0, "it was cut off");
+                    length += more;
+                }
+                thread::sleep(SHORT / 3);
+            }
+        });
+        client.await.unwrap();
+    }
+}

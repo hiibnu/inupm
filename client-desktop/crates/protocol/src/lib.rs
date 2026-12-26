@@ -14,21 +14,33 @@ pub mod http;
 pub mod ids;
 pub mod limits;
 pub mod records;
+pub mod sign_in;
 pub mod values;
+pub mod workspaces;
 
-pub use commands::{Answer, Batch, Command, NewTask, Outcome, Refusal, RefusalReason, TaskField};
+pub use commands::{
+    Answer, Batch, Command, NewTask, Outcome, ProfileField, Refusal, RefusalReason, TaskField,
+};
 pub use frames::{Capability, ClientFrame, Delivery, GoodbyeReason, Hello, Resume, ServerFrame};
-pub use http::{ErrorBody, ErrorCode, Membership, SessionInfo, Snapshot};
+pub use http::{AccountInfo, ErrorBody, ErrorCode, Membership, SessionInfo, Snapshot};
 pub use ids::{
-    CommandId, ContentId, ConversationId, Epoch, IdMint, MemberId, MessageId, NotAnId, ProjectId,
-    StageId, TaskId, WorkspaceId,
+    CommandId, ContentId, ConversationId, Epoch, IdMint, InviteId, MemberId, MessageId, NotAnId,
+    ProjectId, ReturnTag, Secret, StageId, TaskId, WorkspaceId,
 };
 pub use records::{
     Access, ChatLine, Conversation, ConversationKind, Member, Message, MessageContent, Posting,
     Priority, Project, ReadMark, Record, RecordKey, Scope, ScopeContent, Stage, StageKind, Task,
     Workspace,
 };
+pub use sign_in::{
+    CodeCheck, CodeOutcome, CodeRequest, CodeSent, GoogleFinish, GoogleOutcome,
+    GoogleReturnProblem, GoogleStart, GoogleStarted, Language, SignedIn, Ways,
+};
 pub use values::{Dates, Day, Due, MinuteOfDay, NotAValue, Position, Rank, Seq, Timestamp};
+pub use workspaces::{
+    Decline, Done, Invitation, InvitationKey, Invitations, Invite, InviteLink, Invited, Join,
+    LinkChange, LinkRequest, LookAt, NewWorkspace, WaitingInvitation,
+};
 
 /// Goes up only when an older counterpart can no longer take part. Everything
 /// that an older one may skip is added without touching this.

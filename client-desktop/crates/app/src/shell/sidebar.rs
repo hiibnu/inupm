@@ -257,6 +257,7 @@ impl Shell {
             Shelf::Starred => None,
         };
         let is_folded = data.is_folded(group);
+        let is_bare = data.is_on_server() && action.is_none();
         let projects = if group == Shelf::Projects {
             // An archived one stays while it is on screen.
             let mut projects = data.projects();
@@ -268,6 +269,10 @@ impl Shell {
         };
         let mut projects = projects;
         let count = projects.len();
+        if group == Shelf::Projects && count == 0 && is_bare {
+            // A guest sees none and makes none.
+            return None;
+        }
         if is_folded {
             projects.retain(|it| self.is_project_here(it.id, cx));
         }

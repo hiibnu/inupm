@@ -3,11 +3,15 @@
 //!
 //! The folder holds `workspace.inupm` with its previous version, `files` with
 //! what was pasted, `sync` with the copies of workspaces on a server,
-//! `preferences`, `session`, and `lock`. A workspace that
+//! `account.json` with who is signed in there, `preferences`, `session`, and
+//! `lock`. In debug builds `keys.json` holds the session of the server, which
+//! is in the Keychain otherwise. A workspace that
 //! could not be read, or that someone replaced, stays under a name of its own.
 
 mod copies;
 mod tidy;
+
+pub use copies::{read_private, write_private};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -27,6 +31,11 @@ const FILES: &str = "files";
 const LOCK: &str = "lock";
 pub const PREFERENCES: &str = "preferences";
 pub const SESSION: &str = "session";
+pub const ACCOUNT: &str = "account.json";
+pub const KEYS: &str = "keys.json";
+/// Set aside while someone was signed in on a server.
+const DAMAGED_OF_ACCOUNT: &str = "damaged-account";
+const NEWER_OF_ACCOUNT: &str = "newer-account";
 
 /// What someone has to know about the start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +90,8 @@ pub struct Disk {
     stuck: HashSet<PathBuf>,
     /// The last turn that came with small files, and with a workspace.
     turns: (u64, u64),
+    /// Saves of copies up to this turn come too late.
+    forgotten: u64,
     /// Whether unused files may still go, see `tidy`.
     may_tidy: bool,
     /// The pasted files that came or were asked for since the start.
@@ -113,6 +124,7 @@ impl Disk {
             copies: HashMap::new(),
             stuck: HashSet::new(),
             turns: (0, 0),
+            forgotten: 0,
             may_tidy: false,
             needed: NeededFiles::default(),
         }
@@ -179,13 +191,16 @@ impl Disk {
 
     /// Sets aside what could not be read, so that no save replaces it.
     fn clear_the_way(&mut self, trouble: Trouble) -> Trouble {
+        // Then a server has all that is in it, and signing out has to delete it.
+        let has_account = self.folder.join(ACCOUNT).exists();
+        let of = |ending, of_account| if has_account { of_account } else { ending };
         let (names, ending): (&[_], _) = match trouble {
             Trouble::Busy => return trouble,
             Trouble::Unreadable => (&[], ""),
-            Trouble::Older => (&[MAIN], "damaged"),
-            Trouble::Damaged => (&[MAIN, PREVIOUS], "damaged"),
+            Trouble::Older => (&[MAIN], of("damaged", DAMAGED_OF_ACCOUNT)),
+            Trouble::Damaged => (&[MAIN, PREVIOUS], of("damaged", DAMAGED_OF_ACCOUNT)),
             // The previous version is most likely of that later version, too.
-            Trouble::Newer => (&[MAIN, PREVIOUS], "newer"),
+            Trouble::Newer => (&[MAIN, PREVIOUS], of("newer", NEWER_OF_ACCOUNT)),
         };
         let mut is_clear = trouble != Trouble::Unreadable;
         for name in names {
@@ -237,17 +252,24 @@ impl Disk {
             }
             Ok(())
         });
-        let copied = work.copy.map_or(Ok(()), |copy| self.save_copy(&copy));
+        let copy = work.copy.filter(|_| !self.is_forgotten(work.turn));
+        let copied = copy.map_or(Ok(()), |copy| self.save_copy(&copy));
         let workspace = workspace.filter(|_| !self.is_blocked);
         let saved = copied.and_then(|()| match workspace {
             Some(workspace) => self.save_workspace(&workspace, work.is_last),
             None => Ok(()),
         });
         if work.is_last {
-            // Closing the file lets another process have the folder.
+            // Closing the file lets another process have the folder. Whatever is
+            // still under way here must not write over what that one saves.
             self.lock = None;
+            self.is_busy = true;
         }
         saved.and(texts)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.is_busy
     }
 
     /// `is_last` writes also when nothing changed, because the clock went on.

@@ -46,7 +46,7 @@ pub async fn add(change: &mut Change<'_>, id: ConversationId, members: &[MemberI
     } else {
         !room.is_private || room.is_manager()
     };
-    if !may || change.is_guest || room.is_archived || !are_active(change, &members).await? {
+    if !may || change.is_guest() || room.is_archived || !are_active(change, &members).await? {
         return Err(Stop::UNAVAILABLE);
     }
     let present: BTreeSet<_> = people(change, id)
@@ -70,7 +70,25 @@ pub async fn add(change: &mut Change<'_>, id: ConversationId, members: &[MemberI
             members: new.clone(),
         }
     };
-    let position = tell(change, id, &line).await?;
+    let_in(change, id, &new, &line, is_joining).await?;
+    Ok(())
+}
+
+/// Lets in whoever changes something, who came to the workspace just now and
+/// has seen nothing of it yet.
+pub async fn enter(change: &mut Change<'_>, id: ConversationId) -> Result<()> {
+    let may_lead = !change.is_guest();
+    let_in(change, id, &[change.me], &ChatLine::Joined, may_lead).await
+}
+
+async fn let_in(
+    change: &mut Change<'_>,
+    id: ConversationId,
+    new: &[MemberId],
+    line: &ChatLine,
+    may_lead: bool,
+) -> Result<()> {
+    let position = tell(change, change.me, id, line).await?;
     // Someone who is added never leads the channel, and someone who joins one
     // that nobody leads does.
     let insert = "
@@ -91,11 +109,11 @@ pub async fn add(change: &mut Change<'_>, id: ConversationId, members: &[MemberI
     let ids: Vec<_> = new.iter().copied().map(i64::from).collect();
     let query = sqlx::query(insert).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(id)).bind(ids);
-    let query = query.bind(position).bind(is_joining);
+    let query = query.bind(position).bind(may_lead);
     query.execute(&mut *change.conn).await?;
 
     change.changed(RecordKey::Conversation { id }, Scope::Conversation { id });
-    for member in new {
+    for &member in new {
         change.marked(id, member, [false, true]);
     }
     Ok(())
@@ -122,15 +140,55 @@ pub async fn remove(change: &mut Change<'_>, id: ConversationId, member: MemberI
     change.before_access(&[member], &room.scopes(id)?).await?;
 
     if is_leaving {
-        if let Some(heir) = others.first()
-            && !others.iter().any(|it| it.is_manager)
-        {
-            promote(change, id, heir.id).await?;
-        }
-        tell(change, id, &ChatLine::Left).await?;
+        leave(change, id, member, &others).await?;
     } else {
-        tell(change, id, &ChatLine::Removed { member }).await?;
+        tell(change, change.me, id, &ChatLine::Removed { member }).await?;
+        take_out(change, id, member).await?;
     }
+    Ok(())
+}
+
+/// Takes someone who leaves the workspace out of every channel, also archived
+/// ones. They keep the private ones where nobody else could ever come in again.
+pub async fn leave_all(change: &mut Change<'_>, member: MemberId) -> Result<()> {
+    let channels = "
+        SELECT c.id, c.is_private
+        FROM conversation_members i JOIN conversations c
+            ON c.workspace_id = i.workspace_id AND c.id = i.conversation_id
+        WHERE i.workspace_id = $1 AND i.member_id = $2 ORDER BY c.id
+    ";
+    let query = sqlx::query_as::<_, (i64, bool)>(channels).bind(i64::from(change.workspace));
+    let query = query.bind(i64::from(member));
+    for (id, is_private) in query.fetch_all(&mut *change.conn).await? {
+        let id = id.try_into()?;
+        let others = people(change, id).await?.into_iter();
+        let others: Vec<_> = others
+            .filter(|it| it.id != member && it.is_active)
+            .collect();
+        if !is_private || !others.is_empty() {
+            leave(change, id, member, &others).await?;
+        }
+    }
+    Ok(())
+}
+
+/// `others` are active, whoever came first at the front.
+async fn leave(
+    change: &mut Change<'_>,
+    id: ConversationId,
+    member: MemberId,
+    others: &[Present],
+) -> Result<()> {
+    if let Some(heir) = others.first()
+        && !others.iter().any(|it| it.is_manager)
+    {
+        promote(change, id, member, heir.id).await?;
+    }
+    tell(change, member, id, &ChatLine::Left).await?;
+    take_out(change, id, member).await
+}
+
+async fn take_out(change: &mut Change<'_>, id: ConversationId, member: MemberId) -> Result<()> {
     let delete = "
         DELETE FROM conversation_members
         WHERE workspace_id = $1 AND conversation_id = $2 AND member_id = $3
@@ -144,7 +202,12 @@ pub async fn remove(change: &mut Change<'_>, id: ConversationId, member: MemberI
     Ok(())
 }
 
-async fn promote(change: &mut Change<'_>, id: ConversationId, member: MemberId) -> Result<()> {
+async fn promote(
+    change: &mut Change<'_>,
+    id: ConversationId,
+    by: MemberId,
+    member: MemberId,
+) -> Result<()> {
     let update = "
         UPDATE conversation_members SET is_manager = true
         WHERE workspace_id = $1 AND conversation_id = $2 AND member_id = $3
@@ -156,7 +219,7 @@ async fn promote(change: &mut Change<'_>, id: ConversationId, member: MemberId) 
         member,
         is_manager: true,
     };
-    tell(change, id, &line).await?;
+    tell(change, by, id, &line).await?;
     Ok(())
 }
 

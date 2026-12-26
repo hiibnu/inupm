@@ -112,6 +112,7 @@ impl Shell {
     pub(super) fn arrive(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         if place != self.place {
             self.leave_doc(cx);
+            self.finish_settings(cx);
             if self.back.last() == Some(&place) {
                 // What was in between is gone.
                 self.back.pop();

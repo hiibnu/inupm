@@ -1,6 +1,10 @@
 //! The requests: who may ask, what is read, and what an error looks like.
 
+mod sign_in;
+mod workspaces;
+
 use std::{
+    future::ready,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -9,33 +13,40 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{
-        DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Request, State,
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Request, State,
         rejection::BytesRejection,
         ws::{WebSocketUpgrade, rejection::WebSocketUpgradeRejection},
     },
-    http::{HeaderMap, StatusCode, header, request::Parts},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use inupm_protocol::{
-    Answer, Batch, ErrorBody, ErrorCode, MemberId, PROTOCOL, SessionInfo, Snapshot, WorkspaceId,
+    Answer, Batch, ErrorBody, ErrorCode, MemberId, PROTOCOL, Secret, SessionInfo, Snapshot,
+    WorkspaceId,
     http::{PROTOCOL_HEADER, SESSION},
     limits,
 };
+use serde::{Deserialize, de::DeserializeOwned};
 use sqlx::PgPool;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, oneshot, watch};
 
 use crate::{
-    Error, auth,
+    Accounts, Error, Result,
+    auth::{self, Caller, Google, Keys, Session},
+    mail::Mailer,
+    patience::Peer,
     running::Running,
     shares::Shares,
     sync::{self, Hub},
-    workspaces::{self, Mint},
+    workspaces::{Inviter, Mint, accept, access_of, is_manager},
 };
 
 /// Longer than anything but a broken connection takes.
 const REQUEST: Duration = Duration::from_secs(50);
+/// Everything but a batch is small.
+const BODY: usize = 16 * 1024;
 /// A `Start` is tiny, and nothing else comes from an application yet.
 const LIVE_FRAME: usize = 64 * 1024;
 /// Open connections of one member. One whose cable was cut counts until the
@@ -51,6 +62,12 @@ pub struct App {
     pub hub: Hub,
     pub running: Running,
     pub mint: Mint,
+    pub keys: Keys,
+    pub mailer: Mailer,
+    /// Without one, nobody is offered to sign in with Google.
+    pub google: Option<Google>,
+    pub public_url: String,
+    is_behind_proxy: bool,
     /// How many batches of one workspace may use the database, so that those who
     /// wait for its lock leave connections for everyone else.
     turns: Shares<WorkspaceId>,
@@ -59,7 +76,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(pool: PgPool, is_stopping: watch::Receiver<bool>) -> Arc<Self> {
+    pub fn new(pool: PgPool, accounts: Accounts, is_stopping: watch::Receiver<bool>) -> Arc<Self> {
         let connections = pool.options().get_max_connections();
         let turns = usize::try_from(connections / 3).unwrap_or(1).max(1);
         Arc::new(Self {
@@ -67,10 +84,34 @@ impl App {
             hub: Hub::default(),
             running: Running::default(),
             mint: Mint::default(),
+            keys: accounts.keys,
+            mailer: accounts.mailer,
+            google: accounts.google,
+            public_url: accounts.public_url,
+            is_behind_proxy: accounts.is_behind_proxy,
             turns: Shares::new(turns),
             seats: Shares::new(CONNECTIONS),
             is_stopping,
         })
+    }
+
+    /// Must be held by whoever is about to wait for the lock of a workspace.
+    pub async fn turn(&self, workspace: WorkspaceId) -> Result<OwnedSemaphorePermit> {
+        self.turns.wait(workspace, TURN).await
+    }
+
+    /// Does the work to its end, also if the application hangs up.
+    async fn finish<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<T, Refused>> + Send + 'static,
+    ) -> Result<T, Refused> {
+        let (answer, answered) = oneshot::channel();
+        self.running.spawn(async move {
+            if answer.send(work.await).is_err() {
+                tracing::debug!("nobody waited for an answer");
+            }
+        });
+        answered.await?
     }
 }
 
@@ -84,8 +125,11 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/v1/workspaces/{workspace}/live", get(live))
         .route("/healthz", get(health))
+        .merge(sign_in::routes())
+        .merge(workspaces::routes())
         .fallback(async || Refused::Unavailable)
         .method_not_allowed_fallback(async || Refused::Malformed(StatusCode::METHOD_NOT_ALLOWED))
+        .layer(DefaultBodyLimit::max(BODY))
         .layer(middleware::from_fn(watch_over))
         .with_state(app)
 }
@@ -97,7 +141,13 @@ pub enum Refused {
     SignedOut,
     Unavailable,
     Outdated,
+    /// With the seconds until it makes sense to ask again, if time helps.
+    TooMany(Option<u32>),
     Failed(Error),
+}
+
+impl Refused {
+    pub const MALFORMED: Self = Self::Malformed(StatusCode::BAD_REQUEST);
 }
 
 impl<E: Into<Error>> From<E> for Refused {
@@ -108,17 +158,22 @@ impl<E: Into<Error>> From<E> for Refused {
 
 impl IntoResponse for Refused {
     fn into_response(self) -> Response {
+        let mut wait = None;
         let (status, error) = match self {
             Self::Malformed(status) => (status, ErrorCode::Malformed),
             Self::SignedOut => (StatusCode::UNAUTHORIZED, ErrorCode::SignedOut),
             Self::Unavailable => (StatusCode::NOT_FOUND, ErrorCode::Unavailable),
             Self::Outdated => (StatusCode::UPGRADE_REQUIRED, ErrorCode::Outdated),
+            Self::TooMany(seconds) => {
+                wait = seconds;
+                (StatusCode::TOO_MANY_REQUESTS, ErrorCode::TooMany)
+            }
             Self::Failed(error) => {
                 tracing::error!(%error, "a request failed");
                 (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Failed)
             }
         };
-        (status, Json(ErrorBody { error })).into_response()
+        (status, Json(ErrorBody { error, wait })).into_response()
     }
 }
 
@@ -126,11 +181,18 @@ async fn watch_over(path: Option<MatchedPath>, request: Request, next: Next) -> 
     let began = Instant::now();
     let method = request.method().clone();
     let answer = tokio::time::timeout(REQUEST, next.run(request)).await;
-    let answer = answer.unwrap_or_else(|_| {
+    let mut answer = answer.unwrap_or_else(|_| {
         tracing::warn!("a request took too long");
         let error = ErrorCode::Failed;
-        (StatusCode::SERVICE_UNAVAILABLE, Json(ErrorBody { error })).into_response()
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ErrorBody::from(error)),
+        )
+            .into_response()
     });
+    // Answers hold tokens, and all of them are only for whoever asked.
+    let no_store = HeaderValue::from_static("no-store");
+    answer.headers_mut().insert(header::CACHE_CONTROL, no_store);
     // The pattern, because anyone can write anything into an address.
     let path = path.as_ref().map_or("unknown", MatchedPath::as_str);
     let status = answer.status().as_u16();
@@ -139,25 +201,66 @@ async fn watch_over(path: Option<MatchedPath>, request: Request, next: Next) -> 
     answer
 }
 
-/// Whoever has a session, on an application that is new enough.
-struct Account(i64);
+/// An application that is new enough, whoever uses it.
+struct Supported;
 
-impl FromRequestParts<Arc<App>> for Account {
+impl FromRequestParts<Arc<App>> for Supported {
+    type Rejection = Refused;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        _: &Arc<App>,
+    ) -> impl Future<Output = Result<Self, Refused>> {
+        let is_supported = is_supported(&parts.headers);
+        ready(is_supported.then_some(Self).ok_or(Refused::Outdated))
+    }
+}
+
+/// Whoever has a session, on an application that is new enough.
+impl FromRequestParts<Arc<App>> for Session {
     type Rejection = Refused;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Refused> {
-        if !is_supported(&parts.headers) {
-            return Err(Refused::Outdated);
-        }
+        Supported::from_request_parts(parts, app).await?;
         let token = parts.headers.get(header::AUTHORIZATION);
         let token = token
             .and_then(|it| it.to_str().ok())
             .and_then(|it| it.strip_prefix("Bearer "))
-            .and_then(auth::Token::read)
+            .and_then(|it| Secret::try_from(it.to_owned()).ok())
             .ok_or(Refused::SignedOut)?;
-        let account = auth::account(&app.pool, &token).await?;
-        account.map(Self).ok_or(Refused::SignedOut)
+        let session = auth::session(&app.pool, &token).await?;
+        session.ok_or(Refused::SignedOut)
     }
+}
+
+impl FromRequestParts<Arc<App>> for Caller {
+    type Rejection = Refused;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Refused> {
+        let ConnectInfo(Peer(peer)) = ConnectInfo::<Peer>::from_request_parts(parts, app)
+            .await
+            .map_err(|_| Error::Bug("nobody knows who is calling"))?;
+        // Whoever calls can write any address into this header. Only the last
+        // one is from the proxy itself.
+        let told = parts.headers.get_all("x-forwarded-for").iter().next_back();
+        let told = told
+            .filter(|_| app.is_behind_proxy)
+            .and_then(|it| it.to_str().ok())
+            .and_then(|it| it.rsplit(',').next())
+            .and_then(|it| it.trim().parse().ok());
+        Ok(Self::new(told.unwrap_or(peer.ip())))
+    }
+}
+
+/// The JSON of a request.
+fn read<T: DeserializeOwned>(body: Result<Bytes, BytesRejection>) -> Result<T, Refused> {
+    let body = body.map_err(|error| {
+        Refused::Malformed(match error.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
+            _ => StatusCode::BAD_REQUEST,
+        })
+    })?;
+    serde_json::from_slice(&body).map_err(|_| Refused::MALFORMED)
 }
 
 fn is_supported(headers: &HeaderMap) -> bool {
@@ -173,19 +276,59 @@ pub struct Reader {
     pub member: MemberId,
 }
 
+/// A reader with the session that lets them in.
+struct Entrant {
+    reader: Reader,
+    session: Session,
+}
+
+/// Some paths go on after the workspace.
+#[derive(Deserialize)]
+struct Place {
+    workspace: String,
+}
+
+impl FromRequestParts<Arc<App>> for Entrant {
+    type Rejection = Refused;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Refused> {
+        let session = Session::from_request_parts(parts, app).await?;
+        let Path(place) = Path::<Place>::from_request_parts(parts, app)
+            .await
+            .map_err(|_| Refused::Unavailable)?;
+        let workspace = place.workspace.parse().ok().and_then(WorkspaceId::new);
+        let workspace = workspace.ok_or(Refused::Unavailable)?;
+        let member = auth::membership(&app.pool, session.account, workspace).await?;
+        let member = member.ok_or(Refused::Unavailable)?;
+        let reader = Reader { workspace, member };
+        Ok(Self { reader, session })
+    }
+}
+
 impl FromRequestParts<Arc<App>> for Reader {
     type Rejection = Refused;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Refused> {
-        let Account(account) = Account::from_request_parts(parts, app).await?;
-        let Path(workspace) = Path::<String>::from_request_parts(parts, app)
-            .await
-            .map_err(|_| Refused::Unavailable)?;
-        let workspace = workspace.parse().ok().and_then(WorkspaceId::new);
-        let workspace = workspace.ok_or(Refused::Unavailable)?;
-        let member = auth::membership(&app.pool, account, workspace).await?;
-        let member = member.ok_or(Refused::Unavailable)?;
-        Ok(Self { workspace, member })
+        let entrant = Entrant::from_request_parts(parts, app).await?;
+        Ok(entrant.reader)
+    }
+}
+
+/// Someone who runs the workspace, at least until the lock says otherwise.
+impl FromRequestParts<Arc<App>> for Inviter {
+    type Rejection = Refused;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Refused> {
+        let Entrant { reader, session } = Entrant::from_request_parts(parts, app).await?;
+        let mut conn = app.pool.acquire().await?;
+        let access = access_of(&mut conn, reader).await?;
+        if !access.is_some_and(is_manager) {
+            return Err(Refused::Unavailable);
+        }
+        Ok(Self {
+            reader,
+            account: session.account,
+        })
     }
 }
 
@@ -196,10 +339,11 @@ async fn health(State(app): State<Arc<App>>) -> Result<StatusCode, Refused> {
 
 async fn session(
     State(app): State<Arc<App>>,
-    Account(account): Account,
+    session: Session,
 ) -> Result<Json<SessionInfo>, Refused> {
-    let memberships = auth::memberships(&app.pool, account).await?;
-    Ok(Json(SessionInfo { memberships }))
+    let mut conn = app.pool.acquire().await?;
+    let info = auth::session_info(&mut conn, session.account).await?;
+    Ok(Json(info))
 }
 
 async fn snapshot(State(app): State<Arc<App>>, reader: Reader) -> Result<Json<Snapshot>, Refused> {
@@ -212,42 +356,28 @@ async fn commands(
     reader: Reader,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Answer>, Refused> {
-    let body = body.map_err(|error| {
-        Refused::Malformed(match error.status() {
-            StatusCode::PAYLOAD_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
-            _ => StatusCode::BAD_REQUEST,
-        })
-    })?;
-    let malformed = Refused::Malformed(StatusCode::BAD_REQUEST);
-    let Ok(batch) = serde_json::from_slice::<Batch>(&body) else {
-        return Err(malformed);
-    };
+    let batch = read::<Batch>(body)?;
     if batch.commands.is_empty() || batch.commands.len() > limits::BATCH_COMMANDS {
-        return Err(malformed);
+        return Err(Refused::MALFORMED);
     }
-    // In a task of its own: a request ends when the application hangs up, and
-    // a batch that was stored by then must still wake the sender.
-    let (answer, answered) = oneshot::channel();
+    // To its end, because a batch that was stored must still wake the sender.
     let work = app.clone();
-    app.running.spawn(async move {
+    let answer = app.finish(async move {
         let done = async {
-            let _turn = work.turns.wait(reader.workspace, TURN).await?;
-            workspaces::accept(&work.pool, &work.mint, reader, &batch).await
+            let _turn = work.turn(reader.workspace).await?;
+            accept(&work.pool, &work.mint, reader, &batch).await
         };
         let done = done.await;
         // Also after an error, which may hide a commit that went through.
         work.hub.wake(reader.workspace);
-        if answer.send(done).is_err() {
-            tracing::debug!("nobody waited for an answer");
-        }
+        Ok(done?)
     });
-    let answer = answered.await??;
-    answer.map(Json).ok_or(Refused::Unavailable)
+    answer.await?.map(Json).ok_or(Refused::Unavailable)
 }
 
 async fn live(
     State(app): State<Arc<App>>,
-    reader: Reader,
+    Entrant { reader, session }: Entrant,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, Refused> {
     let upgrade = upgrade.map_err(|_| Refused::Malformed(StatusCode::BAD_REQUEST))?;
@@ -258,7 +388,7 @@ async fn live(
     Ok(upgrade.on_upgrade(async move |socket| {
         let work = app.clone();
         app.running.spawn(async move {
-            sync::converse(work, reader, socket).await;
+            sync::converse(work, reader, session, socket).await;
             drop(seat);
         });
     }))

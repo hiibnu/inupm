@@ -569,7 +569,12 @@ async fn too_far_behind_means_loading_again(pool: PgPool) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut rani = world.rani.clone();
     rani.move_to(listener.local_addr().unwrap());
-    let server = inupm_server::serve(listener, world.pool.clone(), std::future::pending());
+    let server = inupm_server::serve(
+        listener,
+        world.pool.clone(),
+        accounts(&[]),
+        std::future::pending(),
+    );
     let server = tokio::spawn(server);
     let forgotten = async {
         let query = "SELECT count(*) FROM events";

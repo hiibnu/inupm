@@ -64,6 +64,13 @@ impl<T> Sender<T> {
     }
 }
 
+impl<T> Sender<T> {
+    /// Whether anyone still listens.
+    pub fn is_heard(&self) -> bool {
+        !self.0.queue().is_closed
+    }
+}
+
 impl<T> Clone for Sender<T> {
     fn clone(&self) -> Self {
         self.0.queue().senders += 1;

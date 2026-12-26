@@ -18,7 +18,7 @@ pub async fn send(
     if !Room::find(change, conversation).await?.may_post() {
         return Err(Stop::UNAVAILABLE);
     }
-    let position = append(change, conversation, id, Content::Text(body)).await?;
+    let position = append(change, change.me, conversation, id, Content::Text(body)).await?;
     position.map(|_| ()).ok_or(Stop::UNAVAILABLE)
 }
 

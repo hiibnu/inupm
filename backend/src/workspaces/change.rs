@@ -3,13 +3,13 @@
 use std::collections::BTreeMap;
 
 use inupm_protocol::{
-    Answer, Batch, Command, CommandId, ConversationId, Epoch, MemberId, Outcome, RecordKey,
+    Access, Answer, Batch, Command, CommandId, ConversationId, Epoch, MemberId, Outcome, RecordKey,
     Refusal, RefusalReason, Scope, Seq, WorkspaceId,
 };
 use sqlx::{Connection, PgConnection, PgPool};
 use time::OffsetDateTime;
 
-use super::{Mint, visible, word};
+use super::{Mint, managing, visible, word};
 use crate::{Error, Result, api::Reader, chat, sync::Events, tasks};
 
 /// Why a command did not happen.
@@ -38,7 +38,10 @@ pub struct Change<'a> {
     pub conn: &'a mut PgConnection,
     pub workspace: WorkspaceId,
     pub me: MemberId,
-    pub is_guest: bool,
+    /// Of whoever changes something, which the batch itself can change.
+    pub access: Access,
+    /// They ended their own work here. Nothing can follow that.
+    pub has_left: bool,
     /// When the batch was accepted, the same for all of it.
     pub now: OffsetDateTime,
     pub mint: &'a Mint,
@@ -47,7 +50,34 @@ pub struct Change<'a> {
     seen_before: BTreeMap<(MemberId, Scope), bool>,
 }
 
+impl<'a> Change<'a> {
+    /// The lock must be held.
+    pub fn begin(
+        conn: &'a mut PgConnection,
+        reader: Reader,
+        access: Access,
+        now: OffsetDateTime,
+        mint: &'a Mint,
+    ) -> Self {
+        Self {
+            conn,
+            workspace: reader.workspace,
+            me: reader.member,
+            access,
+            has_left: false,
+            now,
+            mint,
+            events: Events::default(),
+            seen_before: BTreeMap::new(),
+        }
+    }
+}
+
 impl Change<'_> {
+    pub fn is_guest(&self) -> bool {
+        self.access == Access::Guest
+    }
+
     pub fn created(&mut self, record: RecordKey, scope: Scope) {
         self.events.note(record, None, None, Some(scope));
     }
@@ -117,13 +147,27 @@ impl Change<'_> {
             Command::PlaceTask { task, after } => tasks::place(self, *task, *after).await,
             Command::DeleteTask { task } => tasks::delete(self, *task).await,
             Command::RestoreTask { task } => tasks::restore(self, *task).await,
+            Command::RenameWorkspace { name } => managing::rename(self, name).await,
+            Command::ChangeProfile { to } => managing::change_profile(self, to).await,
+            Command::SetAccess {
+                member,
+                to,
+                only_if,
+            } => managing::set_access(self, *member, *to, *only_if).await,
+            Command::DeactivateMember { member } => managing::deactivate(self, *member).await,
+            Command::RestoreMember { member } => managing::restore(self, *member).await,
             Command::Unknown => Err(Stop::UNSUPPORTED),
         }
     }
 
     async fn run_all(&mut self, commands: &[Command]) -> Result<Option<Refusal>> {
         for (place, command) in commands.iter().enumerate() {
-            match self.run(command).await {
+            let done = if self.has_left {
+                Err(Stop::UNAVAILABLE)
+            } else {
+                self.run(command).await
+            };
+            match done {
                 Ok(()) => {}
                 Err(Stop::Failed(error)) => return Err(error),
                 Err(Stop::Refused(reason)) => {
@@ -136,7 +180,7 @@ impl Change<'_> {
     }
 
     /// Everything that happened, with who gained or lost sight of what.
-    async fn finish(self) -> Result<Events> {
+    pub async fn finish(self) -> Result<Events> {
         let mut events = self.events;
         if self.seen_before.is_empty() {
             return Ok(events);
@@ -152,6 +196,30 @@ impl Change<'_> {
     }
 }
 
+/// Must be the first statement of everything that changes a workspace, so that
+/// whatever is read from here on stays true. Returns the last number, or `None`
+/// without such a workspace.
+pub async fn lock(conn: &mut PgConnection, workspace: WorkspaceId) -> Result<Option<i64>> {
+    let lock = "SELECT seq FROM workspace_counters WHERE workspace_id = $1 FOR UPDATE";
+    let query = sqlx::query_scalar(lock).bind(i64::from(workspace));
+    Ok(query.fetch_optional(conn).await?)
+}
+
+/// The moment that everything in one change happens at.
+pub async fn moment(conn: &mut PgConnection) -> Result<OffsetDateTime> {
+    let now = "SELECT date_trunc('milliseconds', clock_timestamp())";
+    Ok(sqlx::query_scalar(now).fetch_one(conn).await?)
+}
+
+/// What someone is in a workspace, if they are still in it.
+pub async fn access_of(conn: &mut PgConnection, reader: Reader) -> Result<Option<Access>> {
+    let access = "SELECT access FROM members WHERE workspace_id = $1 AND id = $2 AND is_active";
+    let query = sqlx::query_scalar::<_, String>(access).bind(i64::from(reader.workspace));
+    let query = query.bind(i64::from(reader.member));
+    let access = query.fetch_optional(conn).await?;
+    access.map(|it| word(&it)).transpose()
+}
+
 /// Runs a batch as a whole or not at all, once. `None` if the member is not in
 /// the workspace any more.
 pub async fn accept(
@@ -164,18 +232,11 @@ pub async fn accept(
     let mut tx = pool
         .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
         .await?;
-    // First of all, so that whatever is read from here on stays true.
-    let lock = "SELECT seq FROM workspace_counters WHERE workspace_id = $1 FOR UPDATE";
-    let query = sqlx::query_scalar::<_, i64>(lock).bind(i64::from(workspace));
-    let Some(seq) = query.fetch_optional(&mut *tx).await? else {
+    let Some(seq) = lock(&mut tx, workspace).await? else {
         return Ok(None);
     };
-    let now = "SELECT date_trunc('milliseconds', clock_timestamp())";
-    let now: OffsetDateTime = sqlx::query_scalar(now).fetch_one(&mut *tx).await?;
-    let access = "SELECT access FROM members WHERE workspace_id = $1 AND id = $2 AND is_active";
-    let query = sqlx::query_scalar::<_, String>(access).bind(i64::from(workspace));
-    let query = query.bind(i64::from(member));
-    let Some(access) = query.fetch_optional(&mut *tx).await? else {
+    let now = moment(&mut tx).await?;
+    let Some(access) = access_of(&mut tx, reader).await? else {
         return Ok(None);
     };
 
@@ -195,16 +256,7 @@ pub async fn accept(
     }
 
     let mut trial = tx.begin().await?;
-    let mut change = Change {
-        conn: &mut trial,
-        workspace,
-        me: member,
-        is_guest: access == "guest",
-        now,
-        mint,
-        events: Events::default(),
-        seen_before: BTreeMap::new(),
-    };
+    let mut change = Change::begin(&mut trial, reader, access, now, mint);
     let (seq, outcome) = if let Some(refusal) = change.run_all(&batch.commands).await? {
         trial.rollback().await?;
         (seq, Outcome::Refused(refusal))

@@ -30,10 +30,10 @@ pub fn delivery_line<V: MessageHost>(
         .gap_2()
         .type_meta();
     if message.delivery == Delivery::Sending {
-        let words = text(if data.connection() == Connection::Offline {
-            "chat.waits_for_connection"
-        } else {
-            "chat.sending"
+        let words = text(match data.connection() {
+            Connection::Offline => "chat.waits_for_connection",
+            Connection::Ended => "chat.not_sent",
+            Connection::Online | Connection::Failing => "chat.sending",
         });
         return Some(
             line.aria_label(words.clone())
@@ -88,6 +88,7 @@ pub fn connection_line<V: MessageHost>(
     let words = match data.connection() {
         Connection::Online => return None,
         Connection::Failing => text("chat.bad_connection"),
+        Connection::Ended => text("chat.ended"),
         Connection::Offline => match data.waiting() {
             0 => text("chat.offline"),
             count => text_count("chat.offline_one", "chat.offline_many", count as u64),

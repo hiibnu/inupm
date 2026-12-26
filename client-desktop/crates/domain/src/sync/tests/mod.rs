@@ -3,6 +3,7 @@ mod client;
 mod cost;
 mod server;
 mod walk;
+mod wishes;
 
 use std::sync::Arc;
 

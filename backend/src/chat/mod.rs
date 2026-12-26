@@ -4,7 +4,7 @@ mod channels;
 mod messages;
 mod records;
 
-use inupm_protocol::{ChatLine, ConversationId, MessageId, ProjectId, RecordKey, Scope};
+use inupm_protocol::{ChatLine, ConversationId, MemberId, MessageId, ProjectId, RecordKey, Scope};
 use sqlx::{FromRow, types::Json};
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     workspaces::{Change, Step, Stop},
 };
 
-pub use channels::{add, mark_read, remove};
+pub use channels::{add, enter, leave_all, mark_read, remove};
 pub use messages::{delete, edit, restore, send};
 pub use records::{load, load_marks};
 
@@ -79,6 +79,7 @@ enum Content<'a> {
 /// taken.
 async fn append(
     change: &mut Change<'_>,
+    author: MemberId,
     conversation: ConversationId,
     id: MessageId,
     content: Content<'_>,
@@ -102,7 +103,7 @@ async fn append(
     ";
     let query = sqlx::query_scalar(insert).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(conversation)).bind(i64::from(id));
-    let query = query.bind(i64::from(change.me)).bind(change.now);
+    let query = query.bind(i64::from(author)).bind(change.now);
     let query = query.bind(body).bind(line);
     let position = query.fetch_optional(&mut *change.conn).await?;
     if position.is_some() {
@@ -112,15 +113,18 @@ async fn append(
     Ok(position)
 }
 
-/// Writes down in the conversation what just happened to it.
+/// Writes down in the conversation what someone just did to it.
 async fn tell(
     change: &mut Change<'_>,
+    author: MemberId,
     conversation: ConversationId,
     line: &ChatLine,
 ) -> Result<i64> {
     loop {
         let id = change.mint.next(change.now)?.into();
-        if let Some(position) = append(change, conversation, id, Content::Line(line)).await? {
+        if let Some(position) =
+            append(change, author, conversation, id, Content::Line(line)).await?
+        {
             return Ok(position);
         }
     }

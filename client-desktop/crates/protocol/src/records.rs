@@ -116,7 +116,7 @@ pub struct Workspace {
     pub utc_offset_minutes: i16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
     Owner,
@@ -124,6 +124,7 @@ pub enum Access {
     Member,
     Guest,
     /// Counts as a guest.
+    #[default]
     #[serde(other)]
     Unknown,
 }

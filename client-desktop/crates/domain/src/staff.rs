@@ -5,7 +5,9 @@ use crate::{
     Access, AuditKind, ChatChange, ChatLine, Conversation, ConversationId, ConversationKind,
     Member, MemberId, Permission, Workspace,
     chat_changes::{Fact, Value},
+    sync::wish,
 };
+use inupm_protocol::Command;
 
 /// Something about a member that others decide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,9 +18,31 @@ pub(crate) enum Standing {
 
 /// One change of a member, with all it takes to take it back.
 #[derive(Clone, Debug)]
-pub struct StaffChange {
-    ticket: usize,
-    chats: Vec<ChatChange>,
+pub struct StaffChange(Kind);
+
+#[derive(Clone, Debug)]
+enum Kind {
+    Here {
+        ticket: usize,
+        chats: Vec<ChatChange>,
+    },
+    /// The server was asked for it, and nothing here changed.
+    Asked {
+        id: MemberId,
+        /// The role before and after, if that is what changes.
+        access: Option<(Access, Access)>,
+    },
+}
+
+impl StaffChange {
+    /// Whether it waits for a server.
+    pub fn is_asked(&self) -> bool {
+        matches!(self.0, Kind::Asked { .. })
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !matches!(self.0, Kind::Asked { access: None, .. })
+    }
 }
 
 impl Workspace {
@@ -55,6 +79,7 @@ impl Workspace {
             && self.can_manage_member(id)
             && (to != Access::Owner || self.may(Permission::ManageOwners))
             && (to == Access::Owner || !self.is_last_owner(id))
+            && !self.waits_for(id)
     }
 
     pub fn set_access(&mut self, id: MemberId, to: Access) -> Option<StaffChange> {
@@ -62,17 +87,24 @@ impl Workspace {
         if from == to || !self.can_set_access(id, to) {
             return None;
         }
+        if self.is_on_server() {
+            let command = wish::set_access(id, to, None)?;
+            return self.ask(command, id, Some((from, to)));
+        }
         Some(self.change_standing(id, Standing::Access(from), Standing::Access(to), Vec::new()))
     }
 
     /// Whether the current member may end someone's work here. Nobody does that
     /// to themselves.
     pub fn can_deactivate(&self, id: MemberId) -> bool {
-        id != self.me && self.is_active(id) && self.can_manage_member(id)
+        id != self.me && self.is_active(id) && self.can_manage_member(id) && !self.waits_for(id)
     }
 
     pub fn can_restore(&self, id: MemberId) -> bool {
-        !self.is_active(id) && self.member(id).is_some() && self.can_manage_member(id)
+        !self.is_active(id)
+            && self.member(id).is_some()
+            && self.can_manage_member(id)
+            && !self.waits_for(id)
     }
 
     /// Ends someone's work here. They leave every channel and group, while
@@ -80,6 +112,10 @@ impl Workspace {
     pub fn deactivate(&mut self, id: MemberId) -> Option<StaffChange> {
         if !self.can_deactivate(id) {
             return None;
+        }
+        if self.is_on_server() {
+            let member = id.on_wire()?;
+            return self.ask(Command::DeactivateMember { member }, id, None);
         }
         let chats: Vec<_> = self
             .conversations
@@ -123,8 +159,22 @@ impl Workspace {
         if !self.can_restore(id) {
             return None;
         }
+        if self.is_on_server() {
+            let member = id.on_wire()?;
+            return self.ask(Command::RestoreMember { member }, id, None);
+        }
         let (from, to) = (Standing::IsActive(false), Standing::IsActive(true));
         Some(self.change_standing(id, from, to, Vec::new()))
+    }
+
+    fn ask(
+        &mut self,
+        command: Command,
+        id: MemberId,
+        access: Option<(Access, Access)>,
+    ) -> Option<StaffChange> {
+        let is_on_its_way = self.wish(command);
+        is_on_its_way.then_some(StaffChange(Kind::Asked { id, access }))
     }
 
     fn change_standing(
@@ -137,7 +187,7 @@ impl Workspace {
         let aspect = matches!(to, Standing::IsActive(_));
         let ticket = self.staff_log.note((id, aspect), from, to);
         self.put_standing(id, to);
-        StaffChange { ticket, chats }
+        StaffChange(Kind::Here { ticket, chats })
     }
 
     /// Changes someone and puts that on record, unless they are so already.
@@ -191,7 +241,19 @@ impl Workspace {
     /// Takes a change of a member back, once and in any order. The last owner
     /// stays one.
     pub fn undo_staff_change(&mut self, change: &StaffChange) -> bool {
-        let Some(of) = self.staff_log.undo(change.ticket) else {
+        let (ticket, chats) = match &change.0 {
+            Kind::Here { ticket, chats } => (*ticket, chats),
+            // Only if nobody decided something else since.
+            Kind::Asked {
+                id,
+                access: Some((from, to)),
+            } => {
+                let back = wish::set_access(*id, *from, Some(*to));
+                return back.is_some_and(|back| self.wish(back));
+            }
+            Kind::Asked { access: None, .. } => return false,
+        };
+        let Some(of) = self.staff_log.undo(ticket) else {
             return false;
         };
         let Some(to) = self.staff_log.outcome(of) else {
@@ -206,7 +268,7 @@ impl Workspace {
         }
         let is_changed = self.put_standing(of.0, to);
         if self.is_active(of.0) {
-            for chat in &change.chats {
+            for chat in chats {
                 self.undo_chat_change(chat);
             }
         }

@@ -3,13 +3,13 @@
 //! is further behind.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
 use inupm_protocol::{GoodbyeReason, MemberId, ServerFrame, WorkspaceId};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::{
     sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc},
     task::AbortHandle,
@@ -17,7 +17,12 @@ use tokio::{
 };
 
 use super::{look, news::News};
-use crate::{Result, api::App};
+use crate::{
+    Result,
+    api::{App, Reader},
+    auth::still_open,
+    workspaces::visible,
+};
 
 /// Frames that wait for one connection at most.
 const QUEUE: usize = 16;
@@ -36,6 +41,7 @@ pub enum Outgoing {
 
 struct Connection {
     reader: MemberId,
+    session: i64,
     /// The reader has everything up to here, or it is in the queue.
     cursor: i64,
     queue: mpsc::Sender<Outgoing>,
@@ -51,14 +57,10 @@ impl Connection {
         place.is_ok_and(|place| self.queue.try_send(Outgoing::Frame(frame, place)).is_ok())
     }
 
-    fn say_goodbye(&self) {
+    fn say_goodbye(&self, reason: GoodbyeReason) {
         // Without room for it, the end of the queue says that they should come
         // back, and the door tells them the rest.
-        if self
-            .queue
-            .try_send(Outgoing::Goodbye(GoodbyeReason::Removed))
-            .is_err()
-        {
+        if self.queue.try_send(Outgoing::Goodbye(reason)).is_err() {
             tracing::debug!("no room for a goodbye");
         }
     }
@@ -84,11 +86,19 @@ impl Hub {
         }
     }
 
-    /// Adds a reader who has everything up to `cursor`.
+    /// Tells every sender, if nobody knows which of them it is for.
+    pub fn wake_all(&self) {
+        let rooms = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for (room, _) in rooms.values() {
+            room.wake.notify_one();
+        }
+    }
+
+    /// Adds a reader who has everything up to `cursor`, let in by a session.
     pub fn join(
         app: &Arc<App>,
-        workspace: WorkspaceId,
-        reader: MemberId,
+        Reader { workspace, member }: Reader,
+        session: i64,
         cursor: i64,
     ) -> mpsc::Receiver<Outgoing> {
         let (queue, outgoing) = mpsc::channel(QUEUE);
@@ -107,7 +117,8 @@ impl Hub {
             room
         };
         room.arrivals().push(Connection {
-            reader,
+            reader: member,
+            session,
             cursor,
             queue,
             room: Arc::new(Semaphore::new(QUEUE_BYTES as usize)),
@@ -170,6 +181,14 @@ async fn pass(
 ) -> Result<()> {
     let (mut tx, counter) = look(pool, workspace).await?;
     let to = counter.seq;
+    let gone = gone(&mut tx, workspace, connections).await?;
+    connections.retain(|it| match gone(it) {
+        Some(reason) => {
+            it.say_goodbye(reason);
+            false
+        }
+        None => true,
+    });
     // What they miss is gone, or never was. The next hello tells them so.
     connections.retain(|it| (counter.forgotten_seq..=to).contains(&it.cursor));
     let behind = connections.iter().filter(|it| it.cursor < to);
@@ -184,7 +203,7 @@ async fn pass(
 
     let mut frames = Vec::with_capacity(connections.len());
     for it in connections.iter() {
-        frames.push(if it.cursor < to && news.is_active(it.reader) {
+        frames.push(if it.cursor < to {
             let delivery = news.delivery(it.reader, it.cursor)?;
             Some(serde_json::to_string(&ServerFrame::Delivery(delivery))?)
         } else {
@@ -199,11 +218,29 @@ async fn pass(
         }
         it.cursor = to;
         // One reader who does not keep up must not hold up the others.
-        let Some(frame) = frame else {
-            it.say_goodbye();
-            return false;
-        };
-        it.pass_on(frame)
+        frame.is_some_and(|frame| it.pass_on(frame))
     });
     Ok(())
+}
+
+/// Why a connection must end, looked up for all of them, because signing out
+/// has no number.
+async fn gone(
+    conn: &mut PgConnection,
+    workspace: WorkspaceId,
+    connections: &[Connection],
+) -> Result<impl Fn(&Connection) -> Option<GoodbyeReason> + use<>> {
+    let sessions: Vec<_> = connections.iter().map(|it| it.session).collect();
+    let open: HashSet<_> = still_open(conn, &sessions).await?.into_iter().collect();
+    let readers: Vec<_> = connections.iter().map(|it| it.reader).collect();
+    let visible = visible(conn, workspace, &readers, Some(&BTreeSet::new())).await?;
+    Ok(move |it: &Connection| {
+        if !open.contains(&it.session) {
+            Some(GoodbyeReason::SignedOut)
+        } else if !visible.is_active(it.reader) {
+            Some(GoodbyeReason::Removed)
+        } else {
+            None
+        }
+    })
 }

@@ -1,7 +1,8 @@
 # What the server needs while it is developed. Not for production.
 #
 #   docker compose up -d
-#   DATABASE_URL=postgres://inupm:inupm@127.0.0.1:5432/inupm cargo run
+#
+# `.env.example` says how the server finds both.
 name: inupm
 
 services:

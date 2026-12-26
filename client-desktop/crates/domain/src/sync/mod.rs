@@ -16,6 +16,7 @@ mod queue;
 #[cfg(test)]
 mod tests;
 mod view;
+pub(crate) mod wish;
 mod write;
 
 use std::{
@@ -30,7 +31,7 @@ use wire::{
     PROTOCOL, RefusalReason, Resume, Scope, Seq, Snapshot, TaskField,
 };
 
-use crate::{MemberId, Workspace, WorkspaceId, clock::real_time};
+use crate::{MemberId, Moment, Workspace, WorkspaceId, clock::real_time};
 use base::Base;
 use bin::Bin;
 use diff::{Diff, Own};
@@ -40,6 +41,7 @@ use view::View;
 pub use file::CopyDamage;
 pub(crate) use link::Link;
 pub use queue::{Refused, Unsent, UnsentPlace};
+pub(crate) use wish::Wishes;
 
 /// The account of someone who never signed in on this computer.
 const SERVER: &str = "server";
@@ -175,6 +177,26 @@ impl Replica {
         self.queue.len()
     }
 
+    /// How many of them only this computer knows. That someone read something
+    /// is no loss.
+    pub fn unsent_changes(&self) -> usize {
+        let waiting = self
+            .queue
+            .iter()
+            .filter(|it| it.progress == Progress::Waiting);
+        let is_real = |it: &&Entry| {
+            let mut commands = it.batch.commands.iter();
+            commands.any(|it| !matches!(it, wire::Command::MarkRead { .. }))
+        };
+        waiting.filter(is_real).count()
+    }
+
+    /// Of the workspace.
+    pub fn name(&self) -> Arc<str> {
+        let about = self.view.workspace.as_ref();
+        about.map_or_default(|it| it.name.as_str().into())
+    }
+
     // The screen
 
     /// Puts the copy on the screen: the workspace with its ID, open or not.
@@ -233,6 +255,8 @@ impl Replica {
             link.turn = self.turn;
             is_changed = std::mem::replace(&mut link.offers, offers) != offers;
         }
+        let commands = self.queue.iter().flat_map(|it| &it.batch.commands);
+        is_changed |= screen.wishes.note(commands.filter_map(wish::member_of));
         write::write(screen, &self.view) || is_changed
     }
 
@@ -248,7 +272,7 @@ impl Replica {
     /// what came of it.
     fn step(&mut self, root: &mut Workspace, act: impl FnOnce(&mut Self) -> Vec<Refused>) -> Step {
         let mut screen = self.screen(root);
-        if let Some(screen) = &screen {
+        if let Some(screen) = &mut screen {
             self.look(screen);
         }
         let refused = act(self);
@@ -259,7 +283,7 @@ impl Replica {
         }
     }
 
-    fn look(&mut self, screen: &Workspace) {
+    fn look(&mut self, screen: &mut Workspace) {
         let made = real_time();
         let mut diff = Diff {
             view: &mut self.view,
@@ -273,11 +297,16 @@ impl Replica {
         if let Some(link) = &screen.link {
             self.mint = link.mint;
         }
-        if commands.is_empty() {
+        let wishes = screen.wishes.take();
+        if commands.is_empty() && wishes.is_empty() {
             return;
         }
+        for wish in &wishes {
+            self.view.apply(wish, made, &self.bin);
+        }
         self.revision += 1;
-        for commands in queue::pieces(commands) {
+        // Apart, so that a wish that is refused takes nothing else with it.
+        for commands in [commands, wishes].into_iter().flat_map(queue::pieces) {
             self.queue.push(Entry {
                 batch: Batch {
                     id: self.names.next(),
@@ -565,8 +594,46 @@ impl Workspace {
         });
         next.owner = email;
         self.open(next);
-        self.parked.retain(|it| it.id != id);
+        self.parked
+            .retain(|it| it.id != id && it.id != WorkspaceId::VACANT);
         true
+    }
+
+    /// Opens nothing, for someone who is in no workspace of the server yet.
+    /// What was open waits, so nothing in it goes on by itself.
+    pub fn open_vacant(&mut self) {
+        if self.id == WorkspaceId::VACANT {
+            return;
+        }
+        self.parked.retain(|it| it.id != WorkspaceId::VACANT);
+        let mut vacant = Self::empty(WorkspaceId::VACANT, "", MemberId(1), self.clock);
+        vacant.owner = self.account.email.clone();
+        self.open(vacant);
+    }
+
+    /// When something happened, in the time of this workspace.
+    pub fn moment_of(&self, at: wire::Timestamp) -> Moment {
+        Moment::of(at, self.utc_offset)
+    }
+
+    /// Texts in a workspace that someone began and never sent.
+    pub fn drafts_in(&self, id: WorkspaceId) -> usize {
+        let mut all = self.all().filter(|it| it.id == id);
+        all.next().map_or(0, |it| it.drafts.len())
+    }
+
+    /// Whose session of the server it is from now on.
+    pub fn set_account(&mut self, email: &str) {
+        self.let_in(&email.into());
+    }
+
+    /// Takes everything of a server out of this computer, also what is open.
+    pub fn forget_servers(&mut self) {
+        self.open_vacant();
+        self.parked.retain(|it| !it.id.is_on_server());
+        self.set_account("");
+        // The vacant one was made for the account that goes.
+        self.owner = self.account.email.clone();
     }
 
     /// Whether it is open or waits in the open one.

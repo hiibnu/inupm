@@ -1,8 +1,10 @@
-//! Signing in, and beginning a workspace. Both take the whole window, and
-//! nothing they ask for leaves the computer.
+//! Signing in, and beginning a workspace. Both take the whole window. Without
+//! a server nothing they ask for leaves the computer.
 
 mod choose;
 mod create;
+mod door;
+mod link;
 mod profile;
 mod sign_in;
 
@@ -12,9 +14,13 @@ use gpui_kit::{
     component::{ActiveTheme, h_flex, v_flex},
     div, rems,
 };
-use inupm_ui::{Elevation, TypeScale};
+use inupm_ui::{Elevation, TypeScale, text_with_all};
+
+use crate::remote::Loss;
 
 pub use create::{NewWorkspace, NewWorkspaceEvent};
+pub use door::enter_words;
+pub use link::{PasteLink, PasteLinkEvent};
 pub use sign_in::{Arrival, SignIn, SignInEvent};
 
 /// The one card on an empty window.
@@ -67,6 +73,7 @@ fn complaint(words: SharedString, cx: &App) -> AnyElement {
         .id("welcome-problem")
         .test_support()
         .role(Role::Alert)
+        .aria_label(words.clone())
         .type_meta()
         .text_color(cx.theme().danger)
         .child(words)
@@ -78,10 +85,20 @@ fn news(words: SharedString, cx: &App) -> AnyElement {
         .id("welcome-news")
         .test_support()
         .role(Role::Status)
+        .aria_label(words.clone())
         .type_meta()
         .text_color(cx.theme().muted_foreground)
         .child(words)
         .into_any_element()
+}
+
+/// What would be gone, and where.
+pub fn loss_words(one: &str, many: &str, losses: &[Loss]) -> SharedString {
+    let count: usize = losses.iter().map(|it| it.count).sum();
+    let names: Vec<_> = losses.iter().map(|it| &*it.workspace).collect();
+    let (count, names) = (count.to_string(), names.join(", "));
+    let key = if count == "1" { one } else { many };
+    text_with_all(key, &[("count", &count), ("names", &names)])
 }
 
 /// Buttons at the bottom of the card: what goes back, and what goes on.

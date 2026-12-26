@@ -41,6 +41,11 @@ pub struct ProfileForm {
     /// Whether there was something else to choose.
     has_choice: bool,
     problem: Option<NameProblem>,
+    /// A server keeps no look and no photo yet.
+    is_plain: bool,
+    is_waiting: bool,
+    /// Why it did not go on.
+    failure: Option<SharedString>,
     _changes: [Subscription; 3],
 }
 
@@ -61,6 +66,7 @@ impl ProfileForm {
             InputEvent::PressEnter { .. } => this.go_on(cx),
             InputEvent::Change => {
                 this.problem = None;
+                this.failure = None;
                 cx.notify();
             }
             _ => {}
@@ -81,8 +87,28 @@ impl ProfileForm {
             invitation: None,
             has_choice,
             problem: None,
+            is_plain: false,
+            is_waiting: false,
+            failure: None,
             _changes: changes,
         }
+    }
+
+    /// Asks for nothing but the name.
+    pub fn plain(mut self) -> Self {
+        self.is_plain = true;
+        self
+    }
+
+    pub fn set_waiting(&mut self, is_waiting: bool, cx: &mut Context<Self>) {
+        self.is_waiting = is_waiting;
+        cx.notify();
+    }
+
+    pub fn fail(&mut self, words: Option<SharedString>, cx: &mut Context<Self>) {
+        self.is_waiting = false;
+        self.failure = words;
+        cx.notify();
     }
 
     pub fn set_invitation(&mut self, invitation: Option<Invitation>, cx: &mut Context<Self>) {
@@ -113,6 +139,10 @@ impl ProfileForm {
     }
 
     fn go_on(&mut self, cx: &mut Context<Self>) {
+        if self.is_waiting {
+            return;
+        }
+        self.failure = None;
         let profile = self.profile(cx);
         match profile.check_name() {
             Ok(_) => cx.emit(ProfileEvent::Done(profile)),
@@ -196,7 +226,11 @@ impl Render for ProfileForm {
             ),
             None => (
                 text("welcome.person_title"),
-                text("welcome.person_about"),
+                text(if self.is_plain {
+                    "welcome.person_plain"
+                } else {
+                    "welcome.person_about"
+                }),
                 "welcome.go_on",
             ),
         };
@@ -207,6 +241,8 @@ impl Render for ProfileForm {
             };
             complaint(text(words), cx)
         });
+        let failure = self.failure.clone().map(|words| complaint(words, cx));
+        let problem = problem.or(failure);
         let back = Button::new("leave-profile")
             .ghost()
             .large()
@@ -219,6 +255,7 @@ impl Render for ProfileForm {
         let next = Button::new("finish-profile")
             .primary()
             .large()
+            .loading(self.is_waiting)
             .label(text(next))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.go_on(cx);
@@ -246,18 +283,20 @@ impl Render for ProfileForm {
                     )
                     .children(problem),
             )
-            .child(PhotoPicker::drop_on(
-                &self.picker,
-                v_flex()
-                    .px_5()
-                    .py_4()
-                    .gap_4()
-                    .rounded(rems(1.25))
-                    .bg(app_tokens(cx).own_message)
-                    .child(self.render_look(cx))
-                    .child(self.render_photo(cx)),
-                cx,
-            ))
+            .children((!self.is_plain).then(|| {
+                PhotoPicker::drop_on(
+                    &self.picker,
+                    v_flex()
+                        .px_5()
+                        .py_4()
+                        .gap_4()
+                        .rounded(rems(1.25))
+                        .bg(app_tokens(cx).own_message)
+                        .child(self.render_look(cx))
+                        .child(self.render_photo(cx)),
+                    cx,
+                )
+            }))
             .child(ways(
                 Some(back.into_any_element()),
                 Some(next.into_any_element()),

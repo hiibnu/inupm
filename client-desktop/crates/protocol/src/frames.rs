@@ -110,7 +110,7 @@ pub enum Capability {
     /// Tasks with their title, description, status, owner, priority, dates, and
     /// order.
     Tasks,
-    // Everything from here on has no server yet.
+    // From here to `Office` nothing has a server yet.
     /// Making channels, and changing what is set about them.
     Channels,
     /// Direct messages and groups.
@@ -131,7 +131,8 @@ pub enum Capability {
     TaskHistory,
     /// Tasks made from messages, and shared in them.
     TaskLinks,
-    /// Invitations, roles, and one's own profile and presence.
+    /// Invitations, roles, and one's own profile and presence: all of it. The
+    /// parts of it that a server has are named one by one further below.
     People,
     TeamsAndEmoji,
     Inbox,
@@ -143,6 +144,16 @@ pub enum Capability {
     Automation,
     Apps,
     Office,
+    // Parts of `People`, which the server has from step 2 on.
+    /// The page of members, changing access, deactivating, and bringing back.
+    Members,
+    /// Inviting by address and by link.
+    Invitations,
+    /// One's own name and job. Not the photo, the look, how to be reached, the
+    /// status, or the presence.
+    Profile,
+    /// Changing the name of the workspace.
+    WorkspaceName,
     #[serde(other)]
     Unknown,
 }
@@ -150,4 +161,14 @@ pub enum Capability {
 impl Capability {
     /// What the server of step 1 announces.
     pub const STEP_1: [Self; 3] = [Self::Messages, Self::ChannelMembers, Self::Tasks];
+    /// What the server of step 2 announces.
+    pub const STEP_2: [Self; 7] = [
+        Self::Messages,
+        Self::ChannelMembers,
+        Self::Tasks,
+        Self::Members,
+        Self::Invitations,
+        Self::Profile,
+        Self::WorkspaceName,
+    ];
 }

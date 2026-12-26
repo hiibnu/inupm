@@ -30,7 +30,7 @@ impl SignIn {
             _ => "welcome.demo_hint",
         };
         let cut = match self.workspace.read(cx).connection() {
-            Connection::Online => None,
+            Connection::Online | Connection::Ended => None,
             Connection::Offline => Some("settings.connection_offline"),
             Connection::Failing => Some("settings.connection_failing"),
         };

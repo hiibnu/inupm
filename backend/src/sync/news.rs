@@ -188,10 +188,6 @@ impl News {
         })
     }
 
-    pub fn is_active(&self, reader: MemberId) -> bool {
-        self.visible.is_active(reader)
-    }
-
     /// What one reader must hear, complete from `after` on.
     pub fn delivery(&self, reader: MemberId, after: i64) -> Result<Delivery> {
         let mut lost = BTreeSet::new();

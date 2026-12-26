@@ -128,6 +128,19 @@ fn activate(handle: AnyWindowHandle, cx: &mut App) -> bool {
         .is_ok()
 }
 
+/// The same for every window but this one, which is being changed.
+pub fn finish_others(window: &Window, cx: &mut App) {
+    let this = window.window_handle();
+    for (handle, shell) in cx.global::<Windows>().shells.clone() {
+        if handle != this {
+            // An error means the window or its content is gone already.
+            _ = handle.update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.finish(window, cx))
+            });
+        }
+    }
+}
+
 /// Keeps what is typed in every window, because the application ends.
 pub fn finish_windows(cx: &mut App) {
     for (handle, shell) in cx.global::<Windows>().shells.clone() {
@@ -512,6 +525,7 @@ impl Shell {
     /// Everything that counts as done once the window is gone.
     pub(crate) fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_open_text(window, cx);
+        self.finish_settings(cx);
         let shown = match &self.panel {
             Some(Panel::Task(panel)) => Some(panel),
             _ => None,

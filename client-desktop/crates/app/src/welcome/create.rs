@@ -16,14 +16,17 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{NameProblem, Verified, Workspace, WorkspaceDraft, WorkspaceProblem};
+use inupm_domain::{InviteDraft, NameProblem, Workspace, WorkspaceDraft, WorkspaceProblem};
+use inupm_protocol as wire;
 use inupm_ui::{TypeScale, text, text_with_all};
 
-use super::{card, complaint, heading, ways};
-use crate::{members::invite_problem, pages::CloseEntry};
+use super::{card, complaint, door::Who, heading, ways};
+use crate::{members::invite_problem, pages::CloseEntry, remote};
 
 pub enum NewWorkspaceEvent {
     Cancelled,
+    /// Whoever waits for the server does not want to any more.
+    Stopped,
     /// Everything is there and was checked.
     Done(WorkspaceDraft),
 }
@@ -50,13 +53,19 @@ impl Step {
 pub struct NewWorkspace {
     workspace: Entity<Workspace>,
     /// Who makes it, unless that is the current member.
-    who: Option<Verified>,
+    who: Option<Who>,
     step: Step,
     name: Entity<InputState>,
     emails: Entity<TextareaState>,
     channel: Entity<InputState>,
     project: Entity<InputState>,
     problem: Option<WorkspaceProblem>,
+    is_waiting: bool,
+    /// Why the server made none.
+    failure: Option<SharedString>,
+    /// What the server was asked for last. The same again keeps its key, so it
+    /// never makes two.
+    asked: Option<wire::NewWorkspace>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -76,7 +85,7 @@ impl Focusable for NewWorkspace {
 impl NewWorkspace {
     pub fn new(
         workspace: Entity<Workspace>,
-        who: Option<Verified>,
+        who: Option<Who>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -102,6 +111,7 @@ impl NewWorkspace {
                 InputEvent::PressEnter { .. } => this.go_on(window, cx),
                 InputEvent::Change => {
                     this.problem = None;
+                    this.failure = None;
                     cx.notify();
                 }
                 _ => {}
@@ -116,8 +126,59 @@ impl NewWorkspace {
             channel,
             project,
             problem: None,
+            is_waiting: false,
+            failure: None,
+            asked: None,
             _subscriptions: subscriptions.into(),
         }
+    }
+
+    pub fn set_waiting(&mut self, is_waiting: bool, cx: &mut Context<Self>) {
+        self.is_waiting = is_waiting;
+        cx.notify();
+    }
+
+    pub fn fail(&mut self, words: Option<SharedString>, cx: &mut Context<Self>) {
+        self.is_waiting = false;
+        self.failure = words;
+        cx.notify();
+    }
+
+    /// What to ask a server for, and whom to invite then. `None` only without
+    /// random numbers.
+    pub fn request(
+        &mut self,
+        draft: &WorkspaceDraft,
+        person: String,
+    ) -> Option<(wire::NewWorkspace, Vec<String>)> {
+        // The steps checked all of it already.
+        let [name, channel, project] = draft.names().ok()?;
+        let mut new = wire::NewWorkspace {
+            key: remote::new_key()?,
+            name,
+            channel,
+            project,
+            person,
+        };
+        if let Some(asked) = &self.asked {
+            let key = std::mem::replace(&mut new.key, asked.key);
+            if new != *asked {
+                new.key = key;
+            }
+        }
+        self.asked = Some(new.clone());
+        Some((new, invited(draft).unwrap_or_default()))
+    }
+
+    fn check_people(&self, draft: &WorkspaceDraft, cx: &App) -> Result<(), WorkspaceProblem> {
+        if remote::current(cx).is_some() {
+            return invited(draft).map(drop);
+        }
+        let who = match &self.who {
+            Some(Who::Simulated(who)) => Some(who),
+            _ => None,
+        };
+        self.workspace.read(cx).check_first_invites(draft, who)
     }
 
     fn draft(&self, cx: &App) -> WorkspaceDraft {
@@ -130,13 +191,14 @@ impl NewWorkspace {
     }
 
     fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_waiting {
+            return;
+        }
+        self.failure = None;
         let draft = self.draft(cx);
-        let data = self.workspace.read(cx);
         let checked = match self.step {
             Step::Name => draft.check_name().map(|_| Some(Step::People)),
-            Step::People => data
-                .check_first_invites(&draft, self.who.as_ref())
-                .map(|()| Some(Step::Places)),
+            Step::People => self.check_people(&draft, cx).map(|()| Some(Step::Places)),
             Step::Places => draft.check_places().map(|()| None),
         };
         match checked {
@@ -156,7 +218,14 @@ impl NewWorkspace {
 
     /// One step back, or away from the first.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_waiting {
+            self.is_waiting = false;
+            cx.emit(NewWorkspaceEvent::Stopped);
+            cx.notify();
+            return;
+        }
         self.problem = None;
+        self.failure = None;
         self.step = match self.step {
             Step::Name => {
                 cx.emit(NewWorkspaceEvent::Cancelled);
@@ -182,6 +251,7 @@ impl NewWorkspace {
     }
 
     fn render_fields(&self, cx: &App) -> AnyElement {
+        let failure = self.failure.clone().map(|words| complaint(words, cx));
         let problem = self.problem_words().map(|words| complaint(words, cx));
         let is_project = matches!(self.problem, Some(WorkspaceProblem::Project(_)));
         let labelled = |label: &str, field: &Entity<InputState>| {
@@ -217,10 +287,24 @@ impl NewWorkspace {
                     .gap_4()
                     .child(labelled("welcome.channel", &self.channel).children(channel))
                     .child(labelled("welcome.project", &self.project).children(project))
+                    .children(failure)
             }
         }
         .into_any_element()
     }
+}
+
+/// The addresses to ask in, checked as far as this computer can. There may be
+/// none.
+fn invited(draft: &WorkspaceDraft) -> Result<Vec<String>, WorkspaceProblem> {
+    if draft.emails.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let invites = InviteDraft {
+        emails: draft.emails.clone(),
+        ..InviteDraft::default()
+    };
+    invites.check_addresses().map_err(WorkspaceProblem::Emails)
 }
 
 /// Which of the three steps this is.
@@ -258,7 +342,9 @@ impl Render for NewWorkspace {
         }
         .map(|key| text(&format!("welcome.{key}")));
         // On the way in there is a step before the first.
-        let back = if self.who.is_some() {
+        let back = if self.is_waiting {
+            text("welcome.cancel")
+        } else if self.who.is_some() {
             text("welcome.back")
         } else {
             back
@@ -271,6 +357,7 @@ impl Render for NewWorkspace {
         let next = Button::new("step-on")
             .primary()
             .large()
+            .loading(self.is_waiting)
             .label(next)
             .on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)));
         v_flex()

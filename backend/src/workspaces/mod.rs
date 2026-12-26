@@ -2,18 +2,28 @@
 //! what, and the people.
 
 mod change;
+mod founding;
+mod invitations;
+mod joining;
+mod managing;
 mod people;
 mod visible;
 
 use std::sync::{Mutex, PoisonError};
 
-use inupm_protocol::{ContentId, IdMint, Timestamp};
+use inupm_protocol::{ContentId, IdMint, ProjectId, Timestamp};
 use serde::{Deserialize, de::IntoDeserializer};
 use time::OffsetDateTime;
 
 use crate::Result;
 
-pub use change::{Change, Step, Stop, accept};
+pub use change::{Change, Step, Stop, accept, access_of};
+#[cfg(debug_assertions)]
+pub use founding::Company;
+pub use founding::found;
+pub use invitations::{Inviter, change_link, invite, list, resend, withdraw};
+pub use joining::{decline, invitations_for, join, look};
+pub use managing::is_manager;
 pub use people::load;
 pub use visible::{Visible, visible};
 
@@ -28,8 +38,7 @@ impl Mint {
         Ok(mint.next(timestamp(now), random))
     }
 
-    #[cfg(debug_assertions)]
-    pub fn next_project(&self, now: OffsetDateTime) -> Result<inupm_protocol::ProjectId> {
+    pub fn next_project(&self, now: OffsetDateTime) -> Result<ProjectId> {
         let random = getrandom::u64()?;
         let mut mint = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(mint.next_project(timestamp(now), random))

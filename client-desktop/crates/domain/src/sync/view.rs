@@ -7,7 +7,7 @@ use std::{
 };
 
 use inupm_protocol as wire;
-use wire::{Command, MessageContent, RecordKey, TaskField, Timestamp};
+use wire::{Command, MessageContent, ProfileField, RecordKey, TaskField, Timestamp};
 
 use super::{base::Base, bin::Bin, convert};
 use crate::{ConversationId, MemberId, MessageId, ProjectId, TaskId};
@@ -251,7 +251,27 @@ impl View {
                     chat.seen = None;
                 }
             }
-            Command::Unknown => {}
+            Command::RenameWorkspace { name } => {
+                if let Some(workspace) = &mut self.workspace {
+                    workspace.name.clone_from(name);
+                }
+            }
+            Command::ChangeProfile { to } => {
+                let me = self.me.0;
+                let mut members = self.members.iter_mut();
+                if let Some(member) = members.find(|it| it.id.get() == me) {
+                    match to {
+                        ProfileField::Name { value } => member.name.clone_from(value),
+                        ProfileField::Job { value } => member.job.clone_from(value),
+                        ProfileField::Unknown => {}
+                    }
+                }
+            }
+            // Nobody may believe that someone is out before the server says so.
+            Command::SetAccess { .. }
+            | Command::DeactivateMember { .. }
+            | Command::RestoreMember { .. }
+            | Command::Unknown => {}
         }
     }
 

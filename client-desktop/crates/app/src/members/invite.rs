@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, App, AppContext, ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Task,
+    TestSupportExt, Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, IconName, Sizable, WindowExt,
@@ -26,9 +26,10 @@ use inupm_ui::{
     text_with_all, undo_button, when_label,
 };
 
-use super::access_label;
+use super::{access_label, requests};
 use crate::{
     automation::{channels, chat_name},
+    remote,
     shell::Form,
 };
 
@@ -42,7 +43,11 @@ pub struct InviteForm {
     access: Access,
     /// Only a guest is asked into one channel.
     chat: Option<ConversationId>,
-    problem: Option<InviteProblem>,
+    pub problem: Option<InviteProblem>,
+    /// The server is asked. Dropping it drops the answer.
+    pub asking: Option<Task<()>>,
+    /// Why the server did not take it.
+    pub failure: Option<SharedString>,
 }
 
 impl InviteForm {
@@ -64,6 +69,8 @@ impl InviteForm {
             access,
             chat,
             problem: None,
+            asking: None,
+            failure: None,
         }
     }
 
@@ -72,7 +79,7 @@ impl InviteForm {
             .update(cx, |emails, cx| emails.focus(window, cx));
     }
 
-    fn draft(&self, cx: &App) -> InviteDraft {
+    pub fn draft(&self, cx: &App) -> InviteDraft {
         InviteDraft {
             emails: self.emails.read(cx).value().into(),
             access: self.access,
@@ -80,7 +87,7 @@ impl InviteForm {
         }
     }
 
-    fn refuse(&mut self, problem: InviteProblem, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn refuse(&mut self, problem: InviteProblem, window: &mut Window, cx: &mut Context<Self>) {
         if problem != InviteProblem::NoChannel {
             self.focus(window, cx);
         }
@@ -122,7 +129,8 @@ pub fn open_invite(
                 .update(cx, |emails, cx| emails.set_value(typed, window, cx));
         });
     }
-    let field = form.clone();
+    let (field, asking) = (form.clone(), form.clone());
+    let done: Rc<dyn Fn(&mut App)> = Rc::new(done);
     Form {
         title: text("member.invite_title"),
         confirm: "member.send_invites",
@@ -131,6 +139,10 @@ pub fn open_invite(
             field.update(cx, |form, cx| form.focus(window, cx));
         }),
         submit: Rc::new(move |window, cx| {
+            if let Some(remote) = remote::current(cx) {
+                requests::invite(&form, &remote, done.clone(), window, cx);
+                return false;
+            }
             let draft = form.read(cx).draft(cx);
             let sent = workspace.update(cx, |workspace, cx| {
                 cx.notify();
@@ -149,7 +161,7 @@ pub fn open_invite(
             }
         }),
     }
-    .open(window, cx);
+    .open_with(move |cx| asking.read(cx).asking.is_some(), window, cx);
 }
 
 fn offer_undo(
@@ -258,6 +270,13 @@ impl Render for InviteForm {
             Access::Guest => "member.guest_hint",
         });
         let problem = self.problem.as_ref().map(invite_problem);
+        let problem = problem.or_else(|| self.failure.clone());
+        // Nothing is sent without a server.
+        let note = match (remote::current(cx).is_some(), self.asking.is_some()) {
+            (false, _) => Some(text("member.invite_mock")),
+            (true, true) => Some(text("member.sending")),
+            (true, false) => None,
+        };
         v_flex()
             .pt_2()
             .gap_4()
@@ -270,6 +289,7 @@ impl Render for InviteForm {
                             .id("invite-problem")
                             .test_support()
                             .role(Role::Alert)
+                            .aria_label(words.clone())
                             .type_meta()
                             .text_color(theme.danger)
                             .child(words)
@@ -283,7 +303,7 @@ impl Render for InviteForm {
                     .type_meta()
                     .text_color(theme.muted_foreground)
                     .child(hint)
-                    .child(text("member.invite_mock")),
+                    .children(note.map(|it| div().id("invite-note").test_support().child(it))),
             )
     }
 }

@@ -4,21 +4,23 @@ use gpui_kit::{
     AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, IconName, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         scroll::ScrollableElement,
+        spinner::Spinner,
         v_flex,
     },
     div,
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Found, Invitation, InviteId, Verified, WorkspaceId, WorkspaceInfo};
+use inupm_domain::{Found, Invitation, InviteId, WorkspaceId, WorkspaceInfo};
 use inupm_ui::{TypeScale, text, text_count, text_with, text_with_all};
 
-use super::{card, heading, initial, ways};
+use super::{card, complaint, heading, initial, ways};
 use crate::{
     members::access_label,
     pages::{
@@ -32,6 +34,8 @@ pub enum Choice {
     Open(WorkspaceId),
     Join(InviteId),
     Create,
+    /// Someone got a link. Only a server knows any.
+    Link,
 }
 
 pub enum ChooseEvent {
@@ -45,6 +49,10 @@ pub struct Choose {
     /// Turned down here. That counts only once someone is in.
     declined: Vec<InviteId>,
     selected: Choice,
+    has_links: bool,
+    /// The one that is being opened.
+    waiting: Option<Choice>,
+    problem: Option<SharedString>,
     focus: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -73,13 +81,17 @@ pub fn invited_words(invitation: &Invitation) -> SharedString {
 impl Choose {
     /// Nothing else changes while this covers everything, so what was found
     /// stays as it is.
-    pub fn new(who: &Verified, found: Found, cx: &mut Context<Self>) -> Self {
-        let selected = choices(&found).next().unwrap_or(Choice::Create);
+    pub fn new(email: &str, found: Found, has_links: bool, cx: &mut Context<Self>) -> Self {
+        let selected = choices(&found, has_links);
+        let selected = selected.into_iter().next().unwrap_or(Choice::Create);
         Self {
-            email: who.email().into(),
+            email: email.to_owned().into(),
             found,
             declined: Vec::new(),
             selected,
+            has_links,
+            waiting: None,
+            problem: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
         }
@@ -93,8 +105,22 @@ impl Choose {
         &self.declined
     }
 
+    pub fn set_waiting(&mut self, waiting: Option<Choice>, cx: &mut Context<Self>) {
+        self.waiting = waiting;
+        if waiting.is_some() {
+            self.problem = None;
+        }
+        cx.notify();
+    }
+
+    pub fn fail(&mut self, words: Option<SharedString>, cx: &mut Context<Self>) {
+        self.waiting = None;
+        self.problem = words;
+        cx.notify();
+    }
+
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let all: Vec<_> = choices(&self.found).collect();
+        let all = choices(&self.found, self.has_links);
         if let Some(next) = neighbour(&all, Some(self.selected), forward) {
             self.selected = next;
             if let Some(ix) = all.iter().position(|it| *it == next) {
@@ -105,6 +131,9 @@ impl Choose {
     }
 
     fn take(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        if self.waiting.is_some() {
+            return;
+        }
         self.selected = choice;
         cx.notify();
         match choice {
@@ -114,6 +143,9 @@ impl Choose {
     }
 
     fn set_declined(&mut self, id: InviteId, is_declined: bool, cx: &mut Context<Self>) {
+        if self.waiting.is_some() {
+            return;
+        }
         self.declined.retain(|it| *it != id);
         if is_declined {
             self.declined.push(id);
@@ -135,6 +167,7 @@ impl Choose {
             Choice::Open(id) => ("open-workspace", id.0),
             Choice::Join(id) => ("invitation", id.0),
             Choice::Create => ("create-workspace", 0),
+            Choice::Link => ("paste-link", 0),
         };
         h_flex()
             .id(id)
@@ -164,11 +197,7 @@ impl Choose {
             .on_click(cx.listener(move |this, _, _, cx| this.take(choice, cx)))
             .child(initial(&own.name, 2.625, cx).type_heading())
             .child(lines((&own.name).into(), below.into(), cx))
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .small()
-                    .text_color(cx.theme().muted_foreground),
-            )
+            .child(self.render_end(choice, cx))
             .into_any_element()
     }
 
@@ -199,6 +228,7 @@ impl Choose {
                 .child(
                     Button::new(("join", id.0))
                         .outline()
+                        .loading(self.waiting == Some(choice))
                         .label(text("welcome.join"))
                         .accessibility_label(label("welcome.join_title"))
                         .on_click(cx.listener(move |this, _, _, cx| this.take(choice, cx))),
@@ -230,11 +260,32 @@ impl Choose {
             .into_any_element()
     }
 
-    fn render_new(&self, cx: &Context<Self>) -> AnyElement {
-        let [title, hint] = ["welcome.new", "welcome.new_hint"].map(text);
+    /// Where a row leads on, or that it does just now.
+    fn render_end(&self, choice: Choice, cx: &App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        if self.waiting == Some(choice) {
+            return Spinner::new().small().color(muted).into_any_element();
+        }
+        let icon = Icon::new(IconName::ChevronRight).small();
+        icon.text_color(muted).into_any_element()
+    }
+
+    /// What nobody found under the address.
+    fn render_other(&self, choice: Choice, cx: &Context<Self>) -> AnyElement {
+        let (icon, words) = match choice {
+            Choice::Link => (
+                Icon::new(AppIcon::Link2),
+                ["welcome.link", "welcome.link_about"],
+            ),
+            _ => (
+                Icon::new(IconName::Plus),
+                ["welcome.new", "welcome.new_hint"],
+            ),
+        };
+        let [title, hint] = words.map(text);
         let theme = cx.theme();
-        self.row(Choice::Create, format!("{title}, {hint}"), cx)
-            .on_click(cx.listener(|this, _, _, cx| this.take(Choice::Create, cx)))
+        self.row(choice, format!("{title}, {hint}"), cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.take(choice, cx)))
             .child(
                 div()
                     .flex()
@@ -245,22 +296,20 @@ impl Choose {
                     .rounded(rems(0.8125))
                     .bg(theme.muted)
                     .text_color(theme.muted_foreground)
-                    .child(Icon::new(IconName::Plus)),
+                    .child(icon),
             )
             .child(lines(title, hint, cx))
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
+            .child(self.render_end(choice, cx))
             .into_any_element()
     }
 }
 
-fn choices(found: &Found) -> impl Iterator<Item = Choice> {
+fn choices(found: &Found, has_links: bool) -> Vec<Choice> {
     let own = found.workspaces.iter().map(|it| Choice::Open(it.id));
     let invitations = found.invitations.iter().map(|it| Choice::Join(it.id));
-    own.chain(invitations).chain([Choice::Create])
+    let link = has_links.then_some(Choice::Link);
+    let all = own.chain(invitations).chain([Choice::Create]).chain(link);
+    all.collect()
 }
 
 /// A name, and what is worth knowing about it. A long sentence wraps.
@@ -315,7 +364,8 @@ impl Render for Choose {
             .track_scroll(&self.scroll)
             .children(own)
             .children(invitations)
-            .child(self.render_new(cx));
+            .child(self.render_other(Choice::Create, cx))
+            .children(self.has_links.then(|| self.render_other(Choice::Link, cx)));
         // The kit scrolls to what Tab reaches only next to its scrollbar.
         let list = v_flex()
             .relative()
@@ -330,13 +380,21 @@ impl Render for Choose {
             .large()
             .label(text("welcome.back"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChooseEvent::Back)));
+        // Whoever has nothing yet has nothing to choose from.
+        let is_new = self.found.workspaces.is_empty() && self.found.invitations.is_empty();
+        let title = if is_new && self.has_links {
+            "welcome.begin_title"
+        } else {
+            "welcome.choose_title"
+        };
         card(cx)
             .child(heading(
-                text("welcome.choose_title"),
+                text(title),
                 text_with("welcome.choose_hint", "email", &self.email),
                 cx,
             ))
             .child(list)
+            .children(self.problem.clone().map(|words| complaint(words, cx)))
             .child(ways(Some(back.into_any_element()), None))
     }
 }

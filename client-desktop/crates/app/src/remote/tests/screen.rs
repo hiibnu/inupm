@@ -170,7 +170,7 @@ async fn windows_of_their_own_outlive_what_they_show(cx: &mut TestAppContext) {
     })
     .expect("the window stays open");
     seen.heard.workspace.read_with(cx, |data, _| {
-        assert!(!data.is_on_server());
+        assert!(data.members().is_empty(), "nothing of it is left");
     });
 }
 

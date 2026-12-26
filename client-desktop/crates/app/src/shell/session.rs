@@ -401,7 +401,7 @@ pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
         Place::Goals => Some(Capability::Goals),
         Place::Automation => Some(Capability::Automation),
         Place::Apps => Some(Capability::Apps),
-        Place::Members => Some(Capability::People),
+        Place::Members => Some(Capability::Members),
         Place::Files(_) | Place::ChatFiles(_) => Some(Capability::Files),
         Place::Docs(_) | Place::Doc(_) | Place::ChatDocs(_) => Some(Capability::Documents),
         _ => None,

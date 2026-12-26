@@ -5,6 +5,7 @@ mod audit;
 mod invite;
 mod page;
 mod people;
+mod requests;
 mod roles;
 
 use gpui_kit::SharedString;

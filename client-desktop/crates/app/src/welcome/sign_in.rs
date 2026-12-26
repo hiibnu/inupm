@@ -3,6 +3,7 @@
 //! Nothing is stored before the last step, which leaves with [`Arrival`].
 
 mod demo;
+mod server;
 #[cfg(test)]
 mod tests;
 
@@ -24,9 +25,10 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    CODE_DIGITS, GoogleAnswer, GoogleProblem, GoogleRequest, Invitation, InviteId, Profile,
-    SignInCode, SignInProblem, Verified, Workspace, WorkspaceDraft, WorkspaceId,
+    CODE_DIGITS, Found, GoogleAnswer, GoogleProblem, GoogleRequest, Invitation, InviteId, Profile,
+    SignInProblem, Workspace, WorkspaceDraft, WorkspaceId,
 };
+use inupm_protocol::Secret;
 use inupm_ui::{GoogleMark, TypeScale, text, text_count, text_with};
 
 use super::{
@@ -34,26 +36,33 @@ use super::{
     choose::{Choice, Choose, ChooseEvent},
     complaint,
     create::{NewWorkspace, NewWorkspaceEvent},
-    heading, letter_tile, news,
+    door::{Door, Inside, Sent, Who, wait_words},
+    heading, letter_tile,
+    link::PasteLink,
+    news,
     profile::{ProfileEvent, ProfileForm},
     ways,
 };
 use crate::{
     APP_NAME,
     pages::{CODE_CONTEXT, CloseEntry, LeaveCode, OpenEntry, PasteCode},
+    remote::Loss,
 };
 
 const SECOND: Duration = Duration::from_secs(1);
 
 pub enum SignInEvent {
-    /// Someone answered everything.
-    Done(Arrival),
+    /// Someone answered everything in the simulation.
+    Done(Box<Arrival>),
+    /// The workspace behind this goes on. The same person is in again, or did
+    /// not want to be.
+    Back,
 }
 
 /// What someone chose on the way in.
 #[derive(Clone)]
 pub struct Arrival {
-    who: Verified,
+    who: Who,
     declined: Vec<InviteId>,
     /// Only of someone without a workspace.
     profile: Option<Profile>,
@@ -64,13 +73,18 @@ pub struct Arrival {
 enum Way {
     Open(WorkspaceId),
     Join(InviteId),
+    /// With a link, only on a server.
+    Link(Secret),
     Create(WorkspaceDraft),
 }
 
 impl Arrival {
     /// Puts all of it into the workspace, which is the only thing that counts.
     pub fn arrive(&self, data: &mut Workspace) {
-        let (who, profile) = (&self.who, self.profile.as_ref());
+        let Who::Simulated(who) = &self.who else {
+            return;
+        };
+        let profile = self.profile.as_ref();
         // Should one fail after all, nobody is in, and the screen stays.
         let is_in = match &self.way {
             Way::Open(id) => data.sign_in(who, *id),
@@ -79,6 +93,7 @@ impl Arrival {
                 data.accept_invitation(who, *id, profile, &channel)
                     .is_some()
             }
+            Way::Link(_) => false,
             Way::Create(draft) => data.create_workspace_for(who, profile, draft).is_ok(),
         };
         if is_in {
@@ -93,38 +108,62 @@ enum Step {
     Code,
     /// Someone answers in the browser.
     Google,
+    /// Another account was here, and has something to lose.
+    Replace,
     Choose,
+    Link,
     Profile,
     Create,
 }
 
+/// What the server was asked, so that the right button shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Question {
+    Code,
+    Check,
+    Google,
+    Enter,
+}
+
 pub struct SignIn {
     workspace: Entity<Workspace>,
+    door: Door,
     step: Step,
+    /// Dropping it drops the answer.
+    waiting: Option<(Question, Task<()>)>,
     email: Entity<InputState>,
     code: Entity<OtpState>,
     /// The code that was sent last.
-    sent: Option<SignInCode>,
+    sent: Option<Sent>,
     /// The question that Google has not answered yet, only during that step.
     google: Option<GoogleRequest>,
-    waiting: FocusHandle,
+    /// Has the keyboard where nothing can be typed.
+    card: FocusHandle,
     problem: Option<SharedString>,
     google_problem: Option<GoogleProblem>,
     /// Something went well that nothing else shows.
     news: Option<SharedString>,
     /// Whose steps follow. They stay as they are until another address is
     /// proven.
-    who: Option<Verified>,
+    who: Option<Who>,
     /// Whether Google proved it, which leaves no code to go back to.
     is_by_google: bool,
     choose: Option<Entity<Choose>>,
     profile: Option<Entity<ProfileForm>>,
     create: Option<Entity<NewWorkspace>>,
+    link: Option<Entity<PasteLink>>,
+    /// The link that someone joins with, behind the question for their name.
+    token: Option<Secret>,
+    /// Whoever has to say first that the other account may go, and what goes
+    /// with it.
+    pending: Option<(Inside, Vec<Loss>)>,
     /// Who someone new said they are.
     said: Option<Profile>,
     /// Counts the seconds until another code, while someone sees that.
     countdown: Option<Task<()>>,
-    _subscriptions: [Subscription; 3],
+    /// Asks how the server lets people in.
+    _ways: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<SignInEvent> for SignIn {}
@@ -134,7 +173,8 @@ impl Focusable for SignIn {
         let next = match self.step {
             Step::Email => None,
             Step::Code => Some(self.code.focus_handle(cx)),
-            Step::Google => Some(self.waiting.clone()),
+            Step::Google | Step::Replace => Some(self.card.clone()),
+            Step::Link => self.link.as_ref().map(|it| it.focus_handle(cx)),
             Step::Choose => self.choose.as_ref().map(|it| it.focus_handle(cx)),
             Step::Profile => self.profile.as_ref().map(|it| it.focus_handle(cx)),
             Step::Create => self.create.as_ref().map(|it| it.focus_handle(cx)),
@@ -145,14 +185,18 @@ impl Focusable for SignIn {
 
 impl SignIn {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let known = SharedString::from(workspace.read(cx).account_email());
+        let door = Door::of_this_run(cx);
+        let known = match door.server() {
+            Some(remote) => SharedString::from(remote.read(cx).email().to_owned()),
+            None => SharedString::from(workspace.read(cx).account_email()),
+        };
         let email = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(text("welcome.email_hint"))
                 .default_value(known)
         });
         let code = cx.new(|cx| OtpState::new(CODE_DIGITS, window, cx));
-        let subscriptions = [
+        let mut subscriptions = vec![
             cx.observe(&workspace, |_, _, cx| cx.notify()),
             cx.subscribe_in(&email, window, |this, _, event, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.send(window, cx),
@@ -172,14 +216,20 @@ impl SignIn {
                 _ => {}
             }),
         ];
+        let ways = door.server().cloned().map(|remote| {
+            subscriptions.extend(Self::follow_remote(&remote, cx));
+            remote.update(cx, |remote, cx| remote.ask_ways(cx))
+        });
         Self {
             workspace,
+            door,
             step: Step::Email,
+            waiting: None,
             email,
             code,
             sent: None,
             google: None,
-            waiting: cx.focus_handle(),
+            card: cx.focus_handle(),
             problem: None,
             google_problem: None,
             news: None,
@@ -188,13 +238,18 @@ impl SignIn {
             choose: None,
             profile: None,
             create: None,
+            link: None,
+            token: None,
+            pending: None,
             said: None,
             countdown: None,
+            _ways: ways,
             _subscriptions: subscriptions,
         }
     }
 
     fn go(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_waiting(cx);
         self.step = step;
         self.problem = None;
         self.google_problem = None;
@@ -210,23 +265,35 @@ impl SignIn {
     // The address
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting.is_some() {
+            return;
+        }
         let typed = self.email.read(cx).value();
-        let now = cx.background_executor().now();
-        let data = self.workspace.read(cx);
-        match data.request_code(&typed, self.sent.as_ref(), now) {
-            Ok(code) => {
-                if self.sent.as_ref() != Some(&code) {
+        let last = self.sent.as_ref();
+        let reply = self.door.send_code(&typed, last, &self.workspace, cx);
+        self.ask(Question::Code, reply, window, cx, Self::take_sent);
+    }
+
+    fn take_sent(
+        &mut self,
+        sent: Result<Sent, SignInProblem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match sent {
+            Ok(sent) => {
+                let now = cx.background_executor().now();
+                let last = self.sent.as_ref();
+                let is_same = last
+                    .is_some_and(|it| it.email() == sent.email() && it.wait(now) == sent.wait(now));
+                if !is_same {
                     self.clear_code(window, cx);
                 }
-                self.sent = Some(code);
+                self.sent = Some(sent);
                 self.go(Step::Code, window, cx);
             }
             Err(problem) => {
-                self.problem = Some(match problem {
-                    SignInProblem::Offline => text("welcome.send_offline"),
-                    SignInProblem::Failing => text("welcome.send_failing"),
-                    _ => text("welcome.email_wrong"),
-                });
+                self.problem = Some(send_words(problem));
                 self.google_problem = None;
                 self.focus_handle(cx).focus(window, cx);
                 cx.notify();
@@ -268,34 +335,58 @@ impl SignIn {
         let Some(last) = self.sent.clone().filter(|_| self.wait(cx) == 0) else {
             return;
         };
-        let now = cx.background_executor().now();
-        let data = self.workspace.read(cx);
+        if self.waiting.is_some() {
+            return;
+        }
         self.problem = None;
         self.news = None;
-        match data.request_code(last.email(), Some(&last), now) {
-            Ok(code) => {
-                self.news = Some(text_with("welcome.resent", "email", code.email()));
-                self.sent = Some(code);
-                self.clear_code(window, cx);
-                self.count_down(cx);
-            }
-            Err(SignInProblem::Offline) => self.problem = Some(text("welcome.send_offline")),
-            Err(_) => self.problem = Some(text("welcome.send_failing")),
-        }
-        self.focus_handle(cx).focus(window, cx);
-        cx.notify();
+        let reply = self
+            .door
+            .send_code(last.email(), Some(&last), &self.workspace, cx);
+        self.ask(
+            Question::Code,
+            reply,
+            window,
+            cx,
+            |this, sent, window, cx| {
+                match sent {
+                    Ok(sent) => {
+                        this.news = Some(text_with("welcome.resent", "email", sent.email()));
+                        this.sent = Some(sent);
+                        this.clear_code(window, cx);
+                        this.count_down(cx);
+                    }
+                    Err(problem) => this.problem = Some(send_words(problem)),
+                }
+                this.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            },
+        );
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting.is_some() {
+            return;
+        }
         let typed = self.code.read(cx).value().clone();
-        let Some(code) = &mut self.sent else {
+        let Some(sent) = &mut self.sent else {
             return;
         };
         self.news = None;
-        let problem = match self.workspace.read(cx).check_code(code, &typed) {
-            Ok(who) => {
+        let reply = self.door.check_code(sent, &typed, &self.workspace, cx);
+        self.ask(Question::Check, reply, window, cx, Self::take_check);
+    }
+
+    fn take_check(
+        &mut self,
+        checked: Result<Inside, SignInProblem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let problem = match checked {
+            Ok(inside) => {
                 self.is_by_google = false;
-                self.find(&who, window, cx);
+                self.let_in(inside, window, cx);
                 return;
             }
             Err(problem) => problem,
@@ -317,6 +408,8 @@ impl SignIn {
             SignInProblem::Wrong { left } => {
                 text_count("welcome.code_wrong_one", "welcome.code_wrong", left.into())
             }
+            SignInProblem::TooMany { wait } => wait_words(wait),
+            SignInProblem::Outdated => text("server.outdated"),
         });
         self.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -345,6 +438,14 @@ impl SignIn {
     // Google
 
     fn ask_google(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting.is_some() {
+            return;
+        }
+        if let Some(asked) = self.door.ask_google(cx) {
+            self.go(Step::Google, window, cx);
+            self.ask(Question::Google, asked, window, cx, Self::take_google);
+            return;
+        }
         match self.workspace.read(cx).request_google() {
             Ok(request) => {
                 self.google = Some(request);
@@ -365,7 +466,11 @@ impl SignIn {
             Ok(who) => {
                 self.google = None;
                 self.is_by_google = true;
-                self.find(&who, window, cx);
+                let inside = Inside {
+                    found: self.workspace.read(cx).found_by(&who),
+                    who: Who::Simulated(who),
+                };
+                self.let_in(inside, window, cx);
             }
             Err(GoogleProblem::Unasked) => {}
             Err(problem) => {
@@ -377,35 +482,54 @@ impl SignIn {
 
     // What the address leads to
 
-    fn find(&mut self, who: &Verified, window: &mut Window, cx: &mut Context<Self>) {
-        if self.who.as_ref().map(Verified::email) != Some(who.email()) {
+    fn find(&mut self, inside: Inside, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside { who, found } = inside;
+        let is_same = self.who.as_ref().map(Who::email) == Some(who.email());
+        if !is_same {
             (self.choose, self.profile, self.create) = (None, None, None);
-            self.said = None;
+            (self.said, self.token, self.link) = (None, None, None);
         }
-        self.who = Some(who.clone());
-        let found = self.workspace.read(cx).found_by(who);
+        let on_server = self.door.server().is_some();
+        if on_server {
+            // Something may have changed there since.
+            self.choose = None;
+        }
+        self.who = Some(who);
         match (&found.workspaces[..], &found.invitations[..]) {
-            ([only], []) => self.finish(Way::Open(only.id), cx),
-            ([], []) => self.ask_profile(None, false, window, cx),
+            ([only], []) => {
+                let way = Way::Open(only.id);
+                if on_server {
+                    // Below it, for the case that it does not open.
+                    self.show_choice(found, window, cx);
+                }
+                self.finish(way, window, cx);
+            }
+            ([], []) if !on_server => self.ask_profile(None, false, window, cx),
             (own, invitations) => {
                 let only = match (own, invitations) {
                     ([], [only]) => Some(only.clone()),
                     _ => None,
                 };
-                if self.choose.is_none() {
-                    let choose = cx.new(|cx| Choose::new(who, found, cx));
-                    cx.subscribe_in(&choose, window, Self::follow_choice)
-                        .detach();
-                    self.choose = Some(choose);
-                    // One invitation needs no list first.
-                    if only.is_some() {
-                        self.ask_profile(only, true, window, cx);
-                        return;
-                    }
+                let is_new = self.choose.is_none();
+                self.show_choice(found, window, cx);
+                // One invitation needs no list first.
+                if is_new && only.is_some() {
+                    self.ask_profile(only, true, window, cx);
                 }
-                self.go(Step::Choose, window, cx);
             }
         }
+    }
+
+    fn show_choice(&mut self, found: Found, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choose.is_none() {
+            let email = self.who.as_ref().map_or_default(|it| it.email().to_owned());
+            let has_links = self.door.server().is_some();
+            let choose = cx.new(|cx| Choose::new(&email, found, has_links, cx));
+            cx.subscribe_in(&choose, window, Self::follow_choice)
+                .detach();
+            self.choose = Some(choose);
+        }
+        self.go(Step::Choose, window, cx);
     }
 
     fn follow_choice(
@@ -418,19 +542,24 @@ impl SignIn {
         let choice = match event {
             ChooseEvent::Chosen(choice) => *choice,
             ChooseEvent::Back => {
-                self.go(self.before_proof(), window, cx);
+                self.leave_choice(window, cx);
                 return;
             }
         };
         let found = choose.read(cx).found();
-        let is_known = !found.workspaces.is_empty();
+        let is_known = !found.workspaces.is_empty() && self.has_name(cx);
+        self.token = None;
         let invitation = match choice {
             Choice::Open(id) => {
-                self.finish(Way::Open(id), cx);
+                self.finish(Way::Open(id), window, cx);
                 return;
             }
             Choice::Join(id) if is_known => {
-                self.finish(Way::Join(id), cx);
+                self.finish(Way::Join(id), window, cx);
+                return;
+            }
+            Choice::Link => {
+                self.ask_link(window, cx);
                 return;
             }
             Choice::Join(id) => found.invitations.iter().find(|it| it.id == id).cloned(),
@@ -451,13 +580,18 @@ impl SignIn {
         cx: &mut Context<Self>,
     ) {
         let form = self.profile.clone().unwrap_or_else(|| {
-            let form = cx.new(|cx| ProfileForm::new(has_choice, window, cx));
+            let on_server = self.door.server().is_some();
+            let form = cx.new(|cx| {
+                let form = ProfileForm::new(has_choice, window, cx);
+                if on_server { form.plain() } else { form }
+            });
             cx.subscribe_in(&form, window, |this, form, event, window, cx| match event {
                 ProfileEvent::Back => this.go_back(window, cx),
                 ProfileEvent::Done(profile) => {
                     this.said = Some(profile.clone());
-                    match form.read(cx).joins() {
-                        Some(id) => this.finish(Way::Join(id), cx),
+                    let way = this.token.map(Way::Link);
+                    match way.or_else(|| form.read(cx).joins().map(Way::Join)) {
+                        Some(way) => this.finish(way, window, cx),
                         None => this.ask_workspace(window, cx),
                     }
                 }
@@ -465,7 +599,7 @@ impl SignIn {
             .detach();
             form
         });
-        let name = self.who.as_ref().and_then(Verified::name);
+        let name = self.who.as_ref().and_then(Who::name);
         form.update(cx, |form, cx| {
             form.set_invitation(invitation, cx);
             if let Some(name) = name {
@@ -483,7 +617,10 @@ impl SignIn {
             let form = cx.new(|cx| NewWorkspace::new(workspace, who, window, cx));
             cx.subscribe_in(&form, window, |this, _, event, window, cx| match event {
                 NewWorkspaceEvent::Cancelled => this.go_back(window, cx),
-                NewWorkspaceEvent::Done(draft) => this.finish(Way::Create(draft.clone()), cx),
+                NewWorkspaceEvent::Stopped => this.stop_waiting(cx),
+                NewWorkspaceEvent::Done(draft) => {
+                    this.finish(Way::Create(draft.clone()), window, cx);
+                }
             })
             .detach();
             self.create = Some(form);
@@ -491,22 +628,28 @@ impl SignIn {
         self.go(Step::Create, window, cx);
     }
 
-    fn finish(&self, way: Way, cx: &mut Context<Self>) {
+    fn finish(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
         let Some(who) = self.who.clone() else {
             return;
         };
         let declined = self.choose.as_ref();
-        cx.emit(SignInEvent::Done(Arrival {
+        let declined = declined.map_or_default(|it| it.read(cx).declined().to_vec());
+        if let Some(remote) = self.door.server().cloned() {
+            self.enter(&remote, &way, declined, window, cx);
+            return;
+        }
+        cx.emit(SignInEvent::Done(Box::new(Arrival {
             who,
-            declined: declined.map_or_default(|it| it.read(cx).declined().to_vec()),
+            declined,
             profile: self.said.clone(),
             way,
-        }));
+        })));
     }
 
     /// Where someone goes back to from the first step behind the proof.
     fn before_proof(&self) -> Step {
-        if self.is_by_google {
+        // A code opens a server only once.
+        if self.is_by_google || self.door.server().is_some() {
             Step::Email
         } else {
             Step::Code
@@ -515,15 +658,34 @@ impl SignIn {
 
     /// One step back. Whatever was typed stays for coming here again.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_browser = self.step == Step::Google;
+        if self.waiting.is_some() && !is_browser && self.step != Step::Code {
+            self.stop_waiting(cx);
+            return;
+        }
         let before = if self.choose.is_some() {
             Step::Choose
         } else {
             self.before_proof()
         };
         let step = match self.step {
-            Step::Email => return,
+            Step::Email => {
+                if self.can_leave(cx) {
+                    cx.emit(SignInEvent::Back);
+                }
+                return;
+            }
             Step::Code | Step::Google => Step::Email,
-            Step::Choose => self.before_proof(),
+            Step::Replace => {
+                self.refuse_replacement(cx);
+                Step::Email
+            }
+            Step::Link => Step::Choose,
+            Step::Profile if self.token.is_some() => Step::Link,
+            Step::Choose => {
+                self.leave_choice(window, cx);
+                return;
+            }
             Step::Create if self.said.is_some() => Step::Profile,
             Step::Profile | Step::Create => before,
         };
@@ -537,8 +699,19 @@ impl SignIn {
         let next = Button::new("send-code")
             .primary()
             .large()
+            .loading(self.waits_for(Question::Code))
             .label(text("welcome.go_on"))
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+        let back = self.can_leave(cx).then(|| {
+            Button::new("leave-sign-in")
+                .ghost()
+                .large()
+                .label(text("welcome.back"))
+                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
+                .into_any_element()
+        });
+        let google = self.door.offers_google(cx);
+        let google = google.then(|| self.render_google(cx));
         card(cx)
             .child(letter_tile(APP_NAME.chars().take(1).collect(), 3., cx).type_heading())
             .child(heading(
@@ -556,8 +729,8 @@ impl SignIn {
                     )
                     .children(problem),
             )
-            .child(ways(None, Some(next.into_any_element())))
-            .child(self.render_google(cx))
+            .child(ways(back, Some(next.into_any_element())))
+            .children(google)
             .into_any_element()
     }
 
@@ -577,6 +750,8 @@ impl SignIn {
             GoogleProblem::Failing => complaint(text("welcome.google_failing"), cx),
             // It was their own choice, so nothing is wrong.
             GoogleProblem::Cancelled => news(text("welcome.google_cancelled"), cx),
+            GoogleProblem::TooMany { wait } => complaint(wait_words(wait), cx),
+            GoogleProblem::Outdated => complaint(text("server.outdated"), cx),
             GoogleProblem::Failed | GoogleProblem::Unasked => {
                 complaint(text("welcome.google_failed"), cx)
             }
@@ -585,6 +760,7 @@ impl SignIn {
             .outline()
             .large()
             .w_full()
+            .disabled(self.waiting.is_some())
             .accessibility_label(text("welcome.google"))
             .child(
                 h_flex()
@@ -609,7 +785,7 @@ impl SignIn {
         card(cx)
             .id("google")
             .test_support()
-            .track_focus(&self.waiting)
+            .track_focus(&self.card)
             .role(Role::Group)
             .aria_label(format!("{title}. {hint}"))
             .child(letter_tile(APP_NAME.chars().take(1).collect(), 3., cx).type_heading())
@@ -626,6 +802,7 @@ impl SignIn {
         let again = Button::new("send-again")
             .ghost()
             .disabled(wait > 0)
+            .loading(self.waits_for(Question::Code))
             .label(if wait > 0 {
                 text_count("welcome.resend_in_one", "welcome.resend_in", wait)
             } else {
@@ -646,6 +823,7 @@ impl SignIn {
         let next = Button::new("confirm-code")
             .primary()
             .large()
+            .loading(self.waits_for(Question::Check))
             .label(text("welcome.go_on"))
             .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx)));
         let field = div()
@@ -691,13 +869,26 @@ impl SignIn {
     }
 }
 
+/// Why no code was sent.
+fn send_words(problem: SignInProblem) -> SharedString {
+    match problem {
+        SignInProblem::Offline => text("welcome.send_offline"),
+        SignInProblem::TooMany { wait } => wait_words(wait),
+        SignInProblem::Outdated => text("server.outdated"),
+        SignInProblem::NotAnAddress => text("welcome.email_wrong"),
+        _ => text("welcome.send_failing"),
+    }
+}
+
 impl Render for SignIn {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = match self.step {
             Step::Email => Some(self.render_email(cx)),
             Step::Code => Some(self.render_code(cx)),
             Step::Google => Some(self.render_browser(cx)),
+            Step::Replace => self.render_replacement(cx),
             Step::Choose => self.choose.clone().map(IntoElement::into_any_element),
+            Step::Link => self.link.clone().map(IntoElement::into_any_element),
             Step::Profile => self.profile.clone().map(IntoElement::into_any_element),
             Step::Create => self.create.clone().map(IntoElement::into_any_element),
         };
@@ -712,6 +903,6 @@ impl Render for SignIn {
             .gap_5()
             .max_w_full()
             .children(step)
-            .child(self.render_demo(cx))
+            .children(self.door.server().is_none().then(|| self.render_demo(cx)))
     }
 }

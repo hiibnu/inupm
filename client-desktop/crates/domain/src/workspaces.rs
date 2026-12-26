@@ -17,6 +17,7 @@ use crate::{
     robots::Robots,
     setup::{Setup, check_name},
     shelves::Arrangement,
+    sync::Wishes,
     tags::TagLog,
     workspace::WIB,
 };
@@ -80,6 +81,10 @@ impl WorkspaceId {
         }
     }
 
+    /// What someone has open before they are in any workspace of a server. No
+    /// server gives this ID to one.
+    pub(crate) const VACANT: Self = Self(1 << 32);
+
     /// Whether a server decides about it, or else this computer alone.
     pub const fn is_on_server(self) -> bool {
         self.0 >= FIRST_ON_SERVER
@@ -97,6 +102,15 @@ impl WorkspaceDraft {
             return Err(WorkspaceProblem::Channel(NameProblem::Missing));
         }
         Ok(name)
+    }
+
+    /// The checked names of the workspace, the channel, and the project.
+    pub fn names(&self) -> Result<[String; 3], WorkspaceProblem> {
+        Ok([
+            self.check_name()?,
+            self.check_channel()?,
+            self.check_project()?,
+        ])
     }
 
     fn check_project(&self) -> Result<String, WorkspaceProblem> {
@@ -178,6 +192,7 @@ impl Workspace {
             opened: 0,
             utc_offset: WIB,
             link: None,
+            wishes: Wishes::default(),
             account: Account {
                 email: "".into(),
                 is_signed_in: true,
@@ -364,8 +379,8 @@ impl Workspace {
         self.account.is_signed_in
     }
 
-    /// Whether signing out means anything. The session of a server is not that
-    /// of this computer, and it comes with the start.
+    /// Whether signing out ends anything here. The session of a server is not
+    /// that of this computer.
     pub fn can_sign_out(&self) -> bool {
         !self.is_on_server()
     }

@@ -12,9 +12,12 @@ pub enum Connection {
     Offline,
     /// The server refuses every message.
     Failing,
+    /// The server takes nothing more from here, also with a connection.
+    Ended,
 }
 
 impl Connection {
+    /// What the simulation can choose from.
     pub const ALL: [Self; 3] = [Self::Online, Self::Offline, Self::Failing];
 }
 
@@ -27,7 +30,7 @@ impl Workspace {
     /// ends, and so does one that rings.
     pub fn set_connection(&mut self, connection: Connection) -> bool {
         let is_changed = std::mem::replace(&mut self.connection, connection) != connection;
-        if is_changed && connection == Connection::Offline {
+        if is_changed && matches!(connection, Connection::Offline | Connection::Ended) {
             self.has_lost_call |= self.hang_up();
         }
         is_changed
@@ -44,7 +47,7 @@ impl Workspace {
             // Its copy knows how far it got, see `sync`.
             _ if self.is_on_server() => Delivery::Sending,
             Connection::Online => Delivery::Sent,
-            Connection::Offline | Connection::Failing => Delivery::Sending,
+            _ => Delivery::Sending,
         }
     }
 
@@ -82,7 +85,7 @@ impl Workspace {
     /// written. Without a connection all of it goes on waiting.
     pub fn deliver(&mut self) -> bool {
         let answer = match self.connection {
-            Connection::Offline => return false,
+            Connection::Offline | Connection::Ended => return false,
             Connection::Online => Delivery::Sent,
             Connection::Failing => Delivery::Failed,
         };
@@ -122,7 +125,7 @@ impl Workspace {
 }
 
 stored! {
-    enum Connection { Online, Offline, Failing }
+    enum Connection { Online, Offline, Failing, Ended }
 }
 
 #[cfg(test)]

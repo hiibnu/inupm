@@ -114,11 +114,19 @@ pub fn launch(
     folder: Option<&Path>,
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    launch_at(folder, remote::address(), cx)
+}
+
+fn launch_at(
+    folder: Option<&Path>,
+    server: Option<remote::Address>,
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let mut left = folder.map(|folder| store::open(folder, cx));
     if let Some(left) = &mut left {
         left.workspace.get_or_insert_with(mock::first_start);
     }
-    show(left.unwrap_or_default(), cx)
+    show(left.unwrap_or_default(), server, cx)
 }
 
 /// Opens the main window with everything as it was left in a folder. Without
@@ -129,16 +137,16 @@ pub fn start(
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let left = folder.map(|folder| store::open(folder, cx));
-    show(left.unwrap_or_default(), cx)
+    show(left.unwrap_or_default(), remote::address(), cx)
 }
 
-fn show(left: store::Left, cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+fn show(
+    left: store::Left,
+    server: Option<remote::Address>,
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let mut data = left.workspace.unwrap_or_else(mock::workspace);
-    let server = remote::address();
-    let server = server.map(|address| {
-        let copy = remote::prepare(&address, &mut data, cx);
-        (address, copy)
-    });
+    let server = server.map(|address| remote::prepare(address, &mut data, cx));
     if server.is_none() && !data.leave_unlinked() {
         data = mock::first_start();
     }
@@ -147,8 +155,8 @@ fn show(left: store::Left, cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity
     gpui_kit::open_window(options, cx, move |window, cx| {
         let workspace = cx.new(|_| data);
         store::watch(&workspace, cx);
-        if let Some((address, copy)) = server {
-            remote::begin(address, copy, &workspace, cx);
+        if let Some(prepared) = server {
+            remote::begin(prepared, &workspace, cx);
         }
         let shell = cx.new(|cx| {
             let mut shell = Shell::new(workspace, window, cx);

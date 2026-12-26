@@ -66,11 +66,13 @@ impl Section {
         let has_tags = data.may(Permission::SetUpProjects);
         let has_teams = data.may(Permission::ManageTeamsAndEmoji);
         let has_people = data.offers(Capability::People);
+        let has_name = data.offers(Capability::Profile);
         let all = Self::ALL.into_iter();
         all.filter(move |section| match section {
             Self::Tags => has_tags,
             Self::Teams | Self::Emoji => has_teams,
-            Self::Profile | Self::Status => has_people,
+            Self::Profile => has_people || has_name,
+            Self::Status => has_people,
             _ => true,
         })
     }
@@ -249,7 +251,7 @@ impl SettingsView {
             }),
             cx.subscribe_in(&fields.name, window, Self::edit_name),
             cx.subscribe(&fields.role, |this, input, event, cx| {
-                if matches!(event, InputEvent::Change) {
+                if this.takes_words(event, cx) {
                     let role = input.read(cx).value();
                     this.edit_profile(cx, |workspace| workspace.set_my_role(&role));
                 }
@@ -359,12 +361,37 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let name = input.read(cx).value();
-        match event {
-            InputEvent::Change => self.edit_profile(cx, |workspace| {
+        if self.takes_words(event, cx) {
+            self.edit_profile(cx, |workspace| {
                 workspace.set_my_name(&name);
-            }),
+            });
+        }
+        match event {
             InputEvent::Blur => self.restore_name(window, cx),
+            InputEvent::Change => cx.notify(),
             _ => {}
+        }
+    }
+
+    /// Everyone sees each letter only as long as nothing goes to a server.
+    fn takes_words(&self, event: &InputEvent, cx: &App) -> bool {
+        if self.workspace.read(cx).is_on_server() {
+            matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. })
+        } else {
+            matches!(event, InputEvent::Change)
+        }
+    }
+
+    /// Someone leaves this page, and the field with the keyboard is not told.
+    pub fn finish(&self, cx: &mut Context<Self>) {
+        let data = self.workspace.read(cx);
+        if data.is_on_server() && data.offers(Capability::Profile) {
+            let (name, role) = (&self.fields.name, &self.fields.role);
+            let (name, role) = (name.read(cx).value(), role.read(cx).value());
+            self.edit_profile(cx, |workspace| {
+                workspace.set_my_name(&name);
+                workspace.set_my_role(&role);
+            });
         }
     }
 

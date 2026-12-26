@@ -6,10 +6,10 @@ use inupm_protocol::{
     Access, Answer, Batch, Capability, ChatLine, ClientFrame, Command, CommandId, Conversation,
     ConversationId, ConversationKind, Dates, Day, Delivery, Due, Epoch, ErrorBody, ErrorCode,
     GoodbyeReason, Hello, Member, MemberId, Membership, Message, MessageContent, MessageId,
-    MinuteOfDay, NewTask, Outcome, PROTOCOL, Position, Posting, Priority, Project, ProjectId, Rank,
-    ReadMark, Record, RecordKey, Refusal, RefusalReason, Resume, Scope, ScopeContent, Seq,
-    ServerFrame, SessionInfo, Snapshot, Stage, StageId, StageKind, Task, TaskField, TaskId,
-    Timestamp, Workspace, WorkspaceId,
+    MinuteOfDay, NewTask, Outcome, PROTOCOL, Position, Posting, Priority, ProfileField, Project,
+    ProjectId, Rank, ReadMark, Record, RecordKey, Refusal, RefusalReason, Resume, Scope,
+    ScopeContent, Seq, ServerFrame, SessionInfo, Snapshot, Stage, StageId, StageKind, Task,
+    TaskField, TaskId, Timestamp, Workspace, WorkspaceId,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_string, to_value};
@@ -204,6 +204,26 @@ fn commands() -> Vec<Command> {
             conversation: id(5),
             member: id(3),
         },
+        Command::RenameWorkspace {
+            name: "Rakit".into(),
+        },
+        Command::ChangeProfile {
+            to: ProfileField::Name {
+                value: "Rani".into(),
+            },
+        },
+        Command::ChangeProfile {
+            to: ProfileField::Job {
+                value: String::new(),
+            },
+        },
+        Command::SetAccess {
+            member: id(3),
+            to: Access::Guest,
+            only_if: Some(Access::Member),
+        },
+        Command::DeactivateMember { member: id(3) },
+        Command::RestoreMember { member: id(3) },
     ];
     for field in fields {
         for only_if in [None, Some(field.clone())] {
@@ -289,11 +309,13 @@ fn everything_returns_as_it_was() {
             workspace: id(1 << 31),
             member: id(1),
             name: "Rakit".into(),
+            people: 3,
+            access: Access::Admin,
         }],
+        account: None,
+        invitations: Vec::new(),
     });
-    returns(&ErrorBody {
-        error: ErrorCode::Unavailable,
-    });
+    returns(&ErrorBody::from(ErrorCode::Unavailable));
 }
 
 /// Saved copies and other versions read these names, so they never change.
@@ -429,6 +451,10 @@ fn every_open_list_knows_the_unknown() {
     reads(json!({ "frame": "typing", "in": 1 }), &ClientFrame::Unknown);
     reads(json!({ "command": "react", "to": 1 }), &Command::Unknown);
     reads(json!({ "field": "tags", "add": [1] }), &TaskField::Unknown);
+    reads(
+        json!({ "field": "photo", "file": 1 }),
+        &ProfileField::Unknown,
+    );
 }
 
 #[test]

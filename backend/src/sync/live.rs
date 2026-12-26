@@ -6,9 +6,10 @@ use axum::extract::ws::{Message, WebSocket};
 use inupm_protocol::{
     Capability, ClientFrame, Epoch, GoodbyeReason, Hello, PROTOCOL, Resume, Seq, ServerFrame,
 };
+use time::OffsetDateTime;
 use tokio::{
     sync::{mpsc, watch},
-    time::{Instant, MissedTickBehavior, interval, timeout},
+    time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
 
 use super::{
@@ -18,6 +19,7 @@ use super::{
 use crate::{
     Result,
     api::{App, Reader},
+    auth::{Session, still_open},
     workspaces::visible,
 };
 
@@ -39,8 +41,8 @@ enum End {
 }
 
 /// Runs until either side ends it.
-pub async fn converse(app: Arc<App>, reader: Reader, mut socket: WebSocket) {
-    let end = talk(&app, reader, &mut socket).await;
+pub async fn converse(app: Arc<App>, reader: Reader, session: Session, mut socket: WebSocket) {
+    let end = talk(&app, reader, session, &mut socket).await;
     // The sender may hold the last trace of this connection.
     app.hub.wake(reader.workspace);
     let End::Say(reason) = end else {
@@ -61,7 +63,7 @@ pub async fn converse(app: Arc<App>, reader: Reader, mut socket: WebSocket) {
     }
 }
 
-async fn talk(app: &Arc<App>, reader: Reader, socket: &mut WebSocket) -> End {
+async fn talk(app: &Arc<App>, reader: Reader, session: Session, socket: &mut WebSocket) -> End {
     let mut is_stopping = app.is_stopping.clone();
     let start = tokio::select! {
         start = timeout(START, start(socket)) => start,
@@ -78,9 +80,9 @@ async fn talk(app: &Arc<App>, reader: Reader, socket: &mut WebSocket) -> End {
     if protocol < PROTOCOL {
         return End::Say(Some(GoodbyeReason::Outdated));
     }
-    let hello = match hello(app, reader, epoch, cursor).await {
-        Ok(Some(hello)) => hello,
-        Ok(None) => return End::Say(Some(GoodbyeReason::Removed)),
+    let hello = match hello(app, reader, session, epoch, cursor).await {
+        Ok(Ok(hello)) => hello,
+        Ok(Err(reason)) => return End::Say(Some(reason)),
         Err(error) => {
             tracing::error!(%error, "a connection could not begin");
             return End::Say(Some(GoodbyeReason::ComeBack));
@@ -93,8 +95,13 @@ async fn talk(app: &Arc<App>, reader: Reader, socket: &mut WebSocket) -> End {
     // A cursor that the database cannot hold was not one to continue from.
     match (resume, i64::try_from(cursor.0)) {
         (Resume::Continue, Ok(cursor)) => {
-            let news = Hub::join(app, reader.workspace, reader.member, cursor);
-            listen(socket, news, is_stopping).await
+            let news = Hub::join(app, reader, session.id, cursor);
+            let left = session.expires_at - OffsetDateTime::now_utc();
+            let left = left.try_into().unwrap_or(Duration::ZERO);
+            tokio::select! {
+                end = listen(socket, news, is_stopping) => end,
+                () = sleep(left) => End::Say(Some(GoodbyeReason::SignedOut)),
+            }
         }
         _ => End::Say(None),
     }
@@ -120,15 +127,24 @@ async fn start(socket: &mut WebSocket) -> Option<ClientFrame> {
     }
 }
 
-/// `None` if the reader is not in the workspace any more, which may have
-/// happened after the door.
-async fn hello(app: &App, reader: Reader, known: Epoch, cursor: Seq) -> Result<Option<Hello>> {
+/// Or why there is none: the session may have ended after the door, and the
+/// reader may have left the workspace.
+async fn hello(
+    app: &App,
+    reader: Reader,
+    session: Session,
+    known: Epoch,
+    cursor: Seq,
+) -> Result<Result<Hello, GoodbyeReason>> {
     let workspace = reader.workspace;
     let (mut tx, counter) = look(&app.pool, workspace).await?;
+    if still_open(&mut tx, &[session.id]).await?.is_empty() {
+        return Ok(Err(GoodbyeReason::SignedOut));
+    }
     let nowhere = BTreeSet::new();
     let visible = visible(&mut tx, workspace, &[reader.member], Some(&nowhere)).await?;
     if !visible.is_active(reader.member) {
-        return Ok(None);
+        return Ok(Err(GoodbyeReason::Removed));
     }
     let epoch = epoch(&mut tx).await?;
     let cursor = i64::try_from(cursor.0).ok();
@@ -151,12 +167,12 @@ async fn hello(app: &App, reader: Reader, known: Epoch, cursor: Seq) -> Result<O
         _ => Resume::Reload,
     };
     tx.commit().await?;
-    Ok(Some(Hello {
+    Ok(Ok(Hello {
         protocol: PROTOCOL,
         epoch,
         seq: Seq(counter.seq.try_into()?),
         me: reader.member,
-        capabilities: Capability::STEP_1.to_vec(),
+        capabilities: Capability::STEP_2.to_vec(),
         resume,
     }))
 }

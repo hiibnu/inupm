@@ -6,7 +6,7 @@
 //! | project | the application, with [`IdMint`] | 2^52 |
 //! | stage | `project * 10 + kind` for the standard five | 2^56 |
 //! | conversation | the server, later the application | 2^55 |
-//! | member | the server | 2^40 |
+//! | member, invitation | the server | 2^40 |
 //! | workspace | the server, from 2^31 on | 2^32 |
 //!
 //! The limits come from the application: a saved ID stays below 2^56, a member
@@ -90,6 +90,7 @@ macro_rules! id {
 id!(
     WorkspaceId below 32,
     MemberId below 40,
+    InviteId below 40,
     ProjectId below 52,
     ConversationId below 55,
     MessageId below 55,
@@ -223,4 +224,66 @@ random_id!(
     /// Names one history of the database. It changes when a backup is restored,
     /// because the numbers after the backup are then given out a second time.
     Epoch,
+    /// Part of the path on which the application waits for the browser, so that
+    /// it takes no answer that some other page invents. Made by the application.
+    ReturnTag,
 );
+
+/// 32 random bytes from the operating system that open something: a session, an
+/// attempt to sign in, or an invitation. On the wire 64 lowercase hex digits.
+/// Whoever writes one down must mean it, so `Debug` shows nothing and there is
+/// no `Display`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Secret([u8; 32]);
+
+impl Secret {
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub fn reveal(&self) -> String {
+        let digit = |it: u8| char::from(b"0123456789abcdef"[usize::from(it)]);
+        let digits = self.0.iter();
+        digits
+            .flat_map(|it| [digit(it >> 4), digit(it & 15)])
+            .collect()
+    }
+}
+
+impl TryFrom<String> for Secret {
+    type Error = NotAnId;
+
+    fn try_from(text: String) -> Result<Self, NotAnId> {
+        let digit = |it: u8| match it {
+            b'0'..=b'9' => Ok(it - b'0'),
+            b'a'..=b'f' => Ok(it - b'a' + 10),
+            _ => Err(NotAnId("Secret")),
+        };
+        let mut secret = [0; 32];
+        if text.len() != 2 * secret.len() {
+            return Err(NotAnId("Secret"));
+        }
+        for (byte, pair) in secret.iter_mut().zip(text.as_bytes().as_chunks().0) {
+            let [high, low] = *pair;
+            *byte = digit(high)? << 4 | digit(low)?;
+        }
+        Ok(Self(secret))
+    }
+}
+
+impl From<Secret> for String {
+    fn from(secret: Secret) -> Self {
+        secret.reveal()
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}

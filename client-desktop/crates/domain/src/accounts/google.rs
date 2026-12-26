@@ -53,6 +53,13 @@ pub enum GoogleProblem {
     Cancelled,
     /// Google proved no address.
     Failed,
+    /// The server takes no more of these for a while.
+    TooMany {
+        /// In seconds.
+        wait: u32,
+    },
+    /// The server needs a later version of the application.
+    Outdated,
     /// Nobody waits for this answer any more, so it means nothing.
     Unasked,
 }

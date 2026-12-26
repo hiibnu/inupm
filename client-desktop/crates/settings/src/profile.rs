@@ -10,7 +10,7 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{Hair, Look, Member, NameProblem, Workspace, Zone};
+use inupm_domain::{Capability, Hair, Look, Member, NameProblem, Workspace, Zone};
 use inupm_ui::{
     Figure, PersonToken, TokenSize, TypeScale, app_tokens, look_colors, notice, soft_input, text,
     text_with, undo_button, zone_label,
@@ -39,6 +39,7 @@ pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyEl
     let Some(me) = data.member(data.me()) else {
         return div().into_any_element();
     };
+    let knows_people = data.offers(Capability::People);
     let problem = Member::check_name(&fields.name.read(cx).value()).err();
     let problem = problem.map(|problem| match problem {
         NameProblem::TooLong => "settings.name_long",
@@ -70,9 +71,15 @@ pub fn render(workspace: &Entity<Workspace>, fields: &Fields, cx: &App) -> AnyEl
             ),
             field_row("settings.role", &fields.role, cx),
             field_row("settings.team", &fields.team, cx),
-        ],
+        ]
+        .into_iter()
+        // The team is part of what no server knows yet.
+        .take(if knows_people { 3 } else { 2 }),
         cx,
     );
+    if !knows_people {
+        return details.into_any_element();
+    }
     let contact = rows(
         [
             field_row("settings.phone", &fields.phone, cx),

@@ -21,6 +21,7 @@ use inupm_ui::{
 };
 
 use super::{access_label, page::MembersView};
+use crate::shell::Warning;
 
 /// Identifies the notification about a change of someone.
 struct StaffChanged;
@@ -103,7 +104,14 @@ impl MembersView {
             .map(|it| &**it)
             .filter(|it| !it.is_empty())
             .collect();
-        let below = SharedString::from(below.join(" · "));
+        let mut below = below.join(" · ");
+        if data.waits_for(id) {
+            if !below.is_empty() {
+                below.push_str(" · ");
+            }
+            below.push_str(&text("member.waits"));
+        }
+        let below = SharedString::from(below);
         let role = access_label(member.access);
         let theme = cx.theme();
         let (muted, hover) = (theme.muted_foreground, theme.list_hover);
@@ -153,7 +161,9 @@ impl MembersView {
                                     )
                                 }),
                         )
-                        .child(div().type_meta().truncate().text_color(muted).child(below)),
+                        .when(!below.is_empty(), |words| {
+                            words.child(div().type_meta().truncate().text_color(muted).child(below))
+                        }),
                 )
                 .child(self.render_role(id, member.access, cx))
                 .child(self.render_menu(id, cx))
@@ -223,7 +233,7 @@ impl MembersView {
                     let end = PopupMenuItem::new(text("member.deactivate"));
                     menu.separator().item(end.on_click(move |_, window, cx| {
                         // An error means the window closed.
-                        _ = view.update(cx, |view, cx| view.deactivate(id, window, cx));
+                        _ = view.update(cx, |view, cx| view.ask_deactivate(id, window, cx));
                     }))
                 })
             })
@@ -236,7 +246,13 @@ impl MembersView {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let can_restore = data.can_restore(id);
-        let below = format!("{} · {}", member.role, member.contact.email);
+        let below = [&member.role, &member.contact.email];
+        let mut below: Vec<_> = below.into_iter().map(ToString::to_string).collect();
+        below.retain(|it| !it.is_empty());
+        if data.waits_for(id) {
+            below.push(text("member.waits").to_string());
+        }
+        let below = below.join(" · ");
         Some(
             h_flex()
                 .id(("former", id.0))
@@ -261,7 +277,9 @@ impl MembersView {
                         .gap_0p5()
                         .text_color(muted)
                         .child(div().type_row().truncate().child(name))
-                        .child(div().type_meta().truncate().child(below)),
+                        .when(!below.is_empty(), |words| {
+                            words.child(div().type_meta().truncate().child(below))
+                        }),
                 )
                 .when(can_restore, |row| {
                     row.child(
@@ -294,6 +312,32 @@ impl MembersView {
             cx,
             |data| data.set_access(id, to),
             move |name| text_with_all("member.now", &[("name", name), ("role", &role)]),
+        );
+    }
+
+    /// A server does not bring the channels of someone back, so there it asks
+    /// first instead of offering to undo it.
+    fn ask_deactivate(&mut self, id: MemberId, window: &mut Window, cx: &mut Context<Self>) {
+        let data = self.workspace.read(cx);
+        if !data.is_on_server() {
+            self.deactivate(id, window, cx);
+            return;
+        }
+        let name = data.member(id).map_or_default(|it| it.name.to_string());
+        let view = cx.weak_entity();
+        Warning {
+            title: text_with("member.end_title", "name", &name),
+            words: text("member.end_words"),
+            stay: text("welcome.cancel"),
+            go_on: text("member.deactivate"),
+        }
+        .open(
+            move |window, cx| {
+                // An error means the window closed.
+                _ = view.update(cx, |view, cx| view.deactivate(id, window, cx));
+            },
+            window,
+            cx,
         );
     }
 
@@ -332,6 +376,10 @@ impl MembersView {
         let Some(change) = change else {
             return;
         };
+        if change.is_asked() && !change.can_undo() {
+            // The row says that it waits.
+            return;
+        }
         let (workspace, words) = (self.workspace.clone(), words(&name));
         let undo = notice(move || words.clone())
             .id1::<StaffChanged>(("staff", id.0))

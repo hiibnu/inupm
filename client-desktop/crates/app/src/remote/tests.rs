@@ -1,19 +1,28 @@
 //! What is decided here, without a network: the answers are put in by hand. The
 //! threads and a real server are in `backend/scripts/two_apps.py`.
 
+mod account;
 mod screen;
+mod server;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui_kit::TestAppContext;
-use inupm_domain::{ConversationId, mock};
-use inupm_protocol::{Epoch, Outcome, Refusal, RefusalReason, Resume};
+use inupm_domain::{Connection, ConversationId, mock};
+use inupm_protocol::{
+    Answer, Epoch, Hello, Outcome, Refusal, RefusalReason, Resume, ServerFrame, Snapshot,
+};
 use serde_json::{Value, from_value, json};
 
-use super::*;
+use super::{network::News, *};
 
 const LINE: u64 = 7;
 const COMPANY: u64 = (1 << 31) + 7;
+/// The workspace that every answer here is about.
+fn company() -> inupm_protocol::WorkspaceId {
+    COMPANY.try_into().expect("an ID")
+}
+
 const GENERAL: ConversationId = ConversationId(1);
 
 struct Heard {
@@ -65,7 +74,7 @@ impl Heard {
     /// One that is connected and misses nothing, with its workspace on screen.
     fn online(cx: &mut TestAppContext) -> Self {
         let heard = Self::new(cx);
-        heard.hear(News::Snapshot(Ok(all(5))), cx);
+        heard.hear(News::Snapshot(company(), Ok(all(5))), cx);
         assert_eq!(*heard.events.borrow(), [RemoteEvent::Ready]);
         heard.open(cx);
         heard.remote.update(cx, |remote, _| {
@@ -78,10 +87,9 @@ impl Heard {
     }
 
     fn new(cx: &mut TestAppContext) -> Self {
-        let address = Address::new("http://127.0.0.1:1", &"0a".repeat(32)).expect("an address");
-        let company = COMPANY.try_into().expect("an ID");
+        let address = Address::new("http://127.0.0.1:1").expect("an address");
         let me = 1_u64.try_into().expect("an ID");
-        let replica = Replica::new(address.server().clone(), company, me);
+        let replica = Replica::new(address.server().clone(), company(), me);
         let workspace = cx.new(|_| mock::workspace());
         let shown = workspace.clone();
         let remote = cx.new(|cx| Remote::new(address, Some(replica), None, shown, cx));
@@ -172,10 +180,10 @@ fn only_the_last_connection_counts(cx: &mut TestAppContext) {
 fn an_ended_session_is_told_once_and_ends_the_tries(cx: &mut TestAppContext) {
     let heard = Heard::online(cx);
     heard.hear(News::Closed(LINE, Failure::SignedOut), cx);
-    heard.hear(News::Snapshot(Err(Failure::SignedOut)), cx);
+    heard.hear(News::Snapshot(company(), Err(Failure::SignedOut)), cx);
     let stopped = [RemoteEvent::Stopped(Stop::SignedOut)];
     assert_eq!(*heard.events.borrow(), stopped);
-    assert_eq!(heard.connection(cx), Connection::Offline);
+    assert_eq!(heard.connection(cx), Connection::Ended);
     heard.workspace.read_with(cx, |data, _| {
         assert!(data.conversation(GENERAL).is_some(), "everything stays");
     });

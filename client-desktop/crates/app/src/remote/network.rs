@@ -14,7 +14,7 @@ use std::{
 };
 
 use inupm_protocol::{
-    Answer, Batch, ClientFrame, CommandId, ErrorBody, ErrorCode, PROTOCOL, ServerFrame,
+    Answer, Batch, ClientFrame, CommandId, ErrorBody, ErrorCode, PROTOCOL, Secret, ServerFrame,
     SessionInfo, Snapshot, WorkspaceId,
     http::{self, PROTOCOL_HEADER},
 };
@@ -48,7 +48,11 @@ pub enum Failure {
     SignedOut,
     Unavailable,
     Outdated,
-    /// Anything that may be over in a moment.
+    /// Too many of these, and how many seconds to wait.
+    TooMany(u32),
+    /// Something answers, but not as it should. That may be over in a moment.
+    Failing,
+    /// Nothing answers.
     Unreachable,
 }
 
@@ -61,12 +65,24 @@ pub enum Request {
 #[derive(Debug)]
 pub enum News {
     Session(Result<SessionInfo, Failure>),
-    Snapshot(Result<Snapshot, Failure>),
+    Snapshot(WorkspaceId, Result<Snapshot, Failure>),
     Answer(CommandId, Result<Answer, Failure>),
     /// From the connection with this number.
     Frame(u64, ServerFrame),
     /// That connection is over, or never began.
     Closed(u64, Failure),
+}
+
+/// Where to ask, and as whom.
+#[derive(Clone)]
+struct Place {
+    address: Address,
+    session: Secret,
+}
+
+/// The value of the header that opens a session.
+pub(super) fn bearer(session: &Secret) -> String {
+    format!("Bearer {}", session.reveal())
 }
 
 struct Join {
@@ -97,7 +113,14 @@ fn lock(line: &SharedLine) -> MutexGuard<'_, Line> {
 }
 
 impl Network {
-    pub fn start(address: &Address) -> io::Result<(Self, mailbox::Receiver<News>)> {
+    pub fn start(
+        address: &Address,
+        session: Secret,
+    ) -> io::Result<(Self, mailbox::Receiver<News>)> {
+        let address = &Place {
+            address: address.clone(),
+            session,
+        };
         let (news, incoming) = mailbox(WAITING);
         // One request that runs, and one that waits for a slow one before it.
         let (requests, asked) = sync_channel(2);
@@ -157,7 +180,7 @@ impl Drop for Network {
     }
 }
 
-fn agent() -> Agent {
+pub(super) fn agent() -> Agent {
     Agent::config_builder()
         .http_status_as_error(false)
         // The session goes to this server and to nobody else.
@@ -169,13 +192,13 @@ fn agent() -> Agent {
         .new_agent()
 }
 
-fn answer_all(agent: &Agent, address: &Address, asked: &Receiver<Request>, news: &Sender<News>) {
+fn answer_all(agent: &Agent, address: &Place, asked: &Receiver<Request>, news: &Sender<News>) {
     for request in asked {
         let found = match request {
             Request::Session => News::Session(get(agent, address, http::SESSION, ANSWER)),
             Request::Snapshot(workspace) => {
                 let path = http::snapshot(workspace);
-                News::Snapshot(get(agent, address, &path, SNAPSHOT))
+                News::Snapshot(workspace, get(agent, address, &path, SNAPSHOT))
             }
             Request::Commands(workspace, batch) => {
                 News::Answer(batch.id, send(agent, address, workspace, &batch))
@@ -189,40 +212,41 @@ fn answer_all(agent: &Agent, address: &Address, asked: &Receiver<Request>, news:
 
 fn get<T: DeserializeOwned>(
     agent: &Agent,
-    address: &Address,
+    place: &Place,
     path: &str,
     patience: Duration,
 ) -> Result<T, Failure> {
     let request = agent
-        .get(address.request(path))
-        .header("authorization", address.bearer())
+        .get(place.address.request(path))
+        .header("authorization", bearer(&place.session))
         .header(PROTOCOL_HEADER, PROTOCOL.to_string());
     let request = request.config().timeout_global(Some(patience)).build();
-    read(request.call())
+    read(request.call(), LARGEST as u64)
 }
 
 fn send(
     agent: &Agent,
-    address: &Address,
+    place: &Place,
     workspace: WorkspaceId,
     batch: &Batch,
 ) -> Result<Answer, Failure> {
     let request = agent
-        .post(address.request(&http::commands(workspace)))
-        .header("authorization", address.bearer())
+        .post(place.address.request(&http::commands(workspace)))
+        .header("authorization", bearer(&place.session))
         .header(PROTOCOL_HEADER, PROTOCOL.to_string());
-    read(request.send_json(batch))
+    read(request.send_json(batch), LARGEST as u64)
 }
 
 /// Never says why, because an error can quote what was sent.
-fn read<T: DeserializeOwned>(
+pub(super) fn read<T: DeserializeOwned>(
     answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    largest: u64,
 ) -> Result<T, Failure> {
     let mut answer = answer.map_err(|_| Failure::Unreachable)?;
     let status = answer.status().as_u16();
-    let body = answer.body_mut().with_config().limit(LARGEST as u64);
+    let body = answer.body_mut().with_config().limit(largest);
     if status == 200 {
-        return body.read_json().map_err(|_| Failure::Unreachable);
+        return body.read_json().map_err(|_| Failure::Failing);
     }
     Err(refusal(status, &body.read_to_vec().unwrap_or_default()))
 }
@@ -230,17 +254,19 @@ fn read<T: DeserializeOwned>(
 /// Whatever stands between can answer with the same numbers, so only an answer
 /// in the words of the server ends anything.
 fn refusal(status: u16, body: &[u8]) -> Failure {
-    let error = serde_json::from_slice(body).map(|body: ErrorBody| body.error);
-    match (status, error) {
+    let body = serde_json::from_slice::<ErrorBody>(body);
+    let wait = body.as_ref().ok().and_then(|it| it.wait);
+    match (status, body.map(|it| it.error)) {
         (400 | 413, Ok(ErrorCode::Malformed)) | (413, _) => Failure::Malformed,
         (401, Ok(ErrorCode::SignedOut)) => Failure::SignedOut,
         (404, Ok(ErrorCode::Unavailable)) => Failure::Unavailable,
         (426, Ok(ErrorCode::Outdated)) => Failure::Outdated,
-        _ => Failure::Unreachable,
+        (429, _) => Failure::TooMany(wait.unwrap_or(60)),
+        _ => Failure::Failing,
     }
 }
 
-fn join_all(address: &Address, wanted: &Receiver<Join>, line: &SharedLine, news: &Sender<News>) {
+fn join_all(address: &Place, wanted: &Receiver<Join>, line: &SharedLine, news: &Sender<News>) {
     for join in wanted {
         let number = join.number;
         let failure = match listen(address, &join, line, news) {
@@ -261,7 +287,7 @@ enum Listened {
 }
 
 fn listen(
-    address: &Address,
+    address: &Place,
     join: &Join,
     line: &SharedLine,
     news: &Sender<News>,
@@ -288,7 +314,8 @@ fn listen(
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
-fn open(address: &Address, join: &Join, line: &SharedLine) -> Result<Socket, Failure> {
+fn open(place: &Place, join: &Join, line: &SharedLine) -> Result<Socket, Failure> {
+    let address = &place.address;
     let stream = reach(address).map_err(|_| Failure::Unreachable)?;
     {
         let mut line = lock(line);
@@ -300,7 +327,7 @@ fn open(address: &Address, join: &Join, line: &SharedLine) -> Result<Socket, Fai
     let request = address.live(&http::live(join.workspace));
     let request = request.into_client_request();
     let mut request = request.map_err(|_| Failure::Unreachable)?;
-    let bearer = HeaderValue::from_str(&address.bearer()).map_err(|_| Failure::SignedOut)?;
+    let bearer = HeaderValue::from_str(&bearer(&place.session)).map_err(|_| Failure::SignedOut)?;
     let headers = request.headers_mut();
     headers.insert("authorization", bearer);
     headers.insert(PROTOCOL_HEADER, HeaderValue::from(PROTOCOL));

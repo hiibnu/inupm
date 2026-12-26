@@ -38,7 +38,7 @@ pub enum ProjectProblem {
 
 /// The first letters of the words, or of the only word. Only plain letters,
 /// because people type keys, and a digit would run into the number: "pg21".
-pub(crate) fn prefix_of(name: &str) -> String {
+pub fn prefix_of(name: &str) -> String {
     let plain = |word: &str| -> String {
         let letters = word.chars().filter(char::is_ascii_alphabetic);
         letters.collect()

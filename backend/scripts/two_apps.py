@@ -17,6 +17,7 @@ with a screen to open windows on, because the applications really paint.
 import json
 import os
 import pathlib
+import secrets
 import signal
 import socket
 import subprocess
@@ -62,6 +63,7 @@ class Server:
         self.address = f"http://127.0.0.1:{self.port}"
         self.log = open(folder / "server.log", "ab")
         self.child = None
+        self.secret = secrets.token_hex(32)
         seeded = subprocess.run(
             [SERVER, "dev-seed"], env=self.env(), capture_output=True, text=True, timeout=60,
         )
@@ -78,6 +80,11 @@ class Server:
             "PATH": os.environ["PATH"],
             "DATABASE_URL": self.url,
             "INUPM_LISTEN": f"127.0.0.1:{self.port}",
+            # Needed to start. This script mails nothing.
+            "INUPM_SECRET": self.secret,
+            "INUPM_PUBLIC_URL": self.address,
+            "INUPM_SMTP_URL": "smtp://127.0.0.1:1025",
+            "INUPM_MAIL_FROM": "inupm <hello@inupm.example>",
         }
 
     def start(self):
@@ -147,11 +154,13 @@ def by_key(records):
 
 
 class Line:
-    """The way of one application to the server, which can be cut."""
+    """The way of one application to the server, which can be cut or held."""
 
-    def __init__(self, port):
-        self.to = port
+    def __init__(self, port, host="127.0.0.1"):
+        self.to = (host, port)
         self.is_open = True
+        self.passes = threading.Event()
+        self.passes.set()
         self.ends = set()
         self.door = socket.create_server(("127.0.0.1", 0))
         self.address = f"http://127.0.0.1:{self.door.getsockname()[1]}"
@@ -167,7 +176,7 @@ class Line:
                 near.close()
                 continue
             try:
-                far = socket.create_connection(("127.0.0.1", self.to), timeout=5)
+                far = socket.create_connection(self.to, timeout=5)
             except OSError:
                 near.close()
                 continue
@@ -179,6 +188,7 @@ class Line:
     def pass_on(self, one, other):
         try:
             while data := one.recv(65536):
+                self.passes.wait()
                 other.sendall(data)
         except OSError:
             pass
@@ -200,6 +210,13 @@ class Line:
     def mend(self):
         self.is_open = True
 
+    def hold(self):
+        """Everything waits on its way until `release`."""
+        self.passes.clear()
+
+    def release(self):
+        self.passes.set()
+
 
 class App:
     """One application with a folder and a home of its own."""
@@ -216,21 +233,27 @@ class App:
         self.log = open(folder / f"{name}.log", "ab")
         self.child = None
 
-    def start(self):
+    def token(self):
+        return self.server.people[self.name]["token"]
+
+    def env(self):
         env = {
             "PATH": os.environ["PATH"],
             "HOME": str(self.home),
             "INUPM_DATA": str(self.data),
             "INUPM_SERVER": self.line.address,
-            "INUPM_TOKEN": self.server.people[self.name]["token"],
+            "INUPM_TOKEN": self.token(),
             "GPUI_KIT_DRIVER": "stdin",
             "GPUI_KIT_DRIVER_SIZE": "1440x900",
         }
         for kept in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "TMPDIR"):
             if kept in os.environ:
                 env[kept] = os.environ[kept]
+        return env
+
+    def start(self):
         self.child = subprocess.Popen(
-            [APP], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [APP], env=self.env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=self.log, text=True, bufsize=1,
         )
 

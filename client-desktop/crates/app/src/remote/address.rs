@@ -1,21 +1,21 @@
-//! Which server this run talks to, and as whom.
+//! Which server this run talks to.
 
-use std::{env, fmt, net::IpAddr, sync::Arc};
+use std::{env, net::IpAddr, sync::Arc};
 
+use inupm_protocol::Secret;
 use tungstenite::http::Uri;
 
 const SERVER: &str = "INUPM_SERVER";
 const TOKEN: &str = "INUPM_TOKEN";
 
-/// Where the server is, and the session that opens it.
-#[derive(Clone)]
+/// Where the server is. Who talks to it is in `keys.rs`.
+#[derive(Clone, Debug)]
 pub struct Address {
     /// Without a slash at the end. It names the copies on the disk as well.
     server: Arc<str>,
     host: Arc<str>,
     port: u16,
     is_secret: bool,
-    token: Arc<str>,
 }
 
 /// Never repeats the value, which may be a secret.
@@ -25,24 +25,24 @@ pub enum AddressError {
     Unclear,
     #[error("INUPM_SERVER needs https, because it is not on this computer")]
     Open,
-    #[error("INUPM_TOKEN is missing or no session")]
+    #[error("INUPM_TOKEN is no session")]
     Token,
 }
 
 impl Address {
-    /// `None` without a server. Signing in replaces this in step 2, so a release
-    /// build never looks.
+    /// `None` without a server. A release build has the one it was built with,
+    /// so nothing around it can send its session somewhere else.
     pub fn from_env() -> Result<Option<Self>, AddressError> {
-        if !cfg!(debug_assertions) {
-            return Ok(None);
-        }
-        let value = |name| env::var(name).ok().filter(|it| !it.is_empty());
-        let server = value(SERVER);
-        let token = value(TOKEN).unwrap_or_default();
-        server.map(|it| Self::new(&it, &token)).transpose()
+        let server = if cfg!(debug_assertions) {
+            value(SERVER)
+        } else {
+            option_env!("INUPM_SERVER").map(str::to_owned)
+        };
+        let server = server.filter(|it| !it.is_empty());
+        server.map(|it| Self::new(&it)).transpose()
     }
 
-    pub fn new(server: &str, token: &str) -> Result<Self, AddressError> {
+    pub fn new(server: &str) -> Result<Self, AddressError> {
         let server = server.trim_end_matches('/');
         let uri: Uri = server.parse().map_err(|_| AddressError::Unclear)?;
         let is_secret = match uri.scheme_str() {
@@ -60,10 +60,6 @@ impl Address {
         if !is_secret && !is_here {
             return Err(AddressError::Open);
         }
-        let is_token = token.len() == 64 && token.bytes().all(|it| it.is_ascii_hexdigit());
-        if !is_token {
-            return Err(AddressError::Token);
-        }
         Ok(Self {
             server: server.into(),
             host: host.into(),
@@ -71,7 +67,6 @@ impl Address {
                 .port_u16()
                 .unwrap_or(if is_secret { 443 } else { 80 }),
             is_secret,
-            token: token.into(),
         })
     }
 
@@ -95,27 +90,39 @@ impl Address {
         format!("{scheme}:{rest}{path}")
     }
 
-    /// The value of the header that opens the session.
-    pub fn bearer(&self) -> String {
-        format!("Bearer {}", self.token)
+    /// Whether an address in front of a path is this one.
+    pub fn is_at(&self, other: &str) -> bool {
+        let other = other.trim();
+        let whole = if other.contains("://") {
+            other.to_owned()
+        } else {
+            format!("https://{other}")
+        };
+        Self::new(&whole).is_ok_and(|other| {
+            (other.host.to_lowercase(), other.port) == (self.host.to_lowercase(), self.port)
+        })
     }
 }
 
-impl fmt::Debug for Address {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Address").finish_non_exhaustive()
-    }
+fn value(name: &str) -> Option<String> {
+    env::var(name).ok()
+}
+
+/// A session from outside, for `backend/scripts/two_apps.py`. With it nobody
+/// signs in, and nothing about an account is kept.
+pub fn session_from_env() -> Result<Option<Secret>, AddressError> {
+    let token = value(TOKEN).filter(|it| cfg!(debug_assertions) && !it.is_empty());
+    let token = token.map(|it| it.to_lowercase().try_into());
+    token.transpose().map_err(|_| AddressError::Token)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const TOKEN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-
     #[test]
     fn nothing_leaves_this_computer_in_the_open() {
-        let read = |server| Address::new(server, TOKEN).map(|it| it.live("/x"));
+        let read = |server| Address::new(server).map(|it| it.live("/x"));
         assert_eq!(
             read("http://127.0.0.1:8787/").as_deref(),
             Ok("ws://127.0.0.1:8787/x")
@@ -138,11 +145,22 @@ mod tests {
     }
 
     #[test]
-    fn a_token_is_checked_and_never_shown() {
-        let server = "http://127.0.0.1:1";
-        assert_eq!(Address::new(server, "").err(), Some(AddressError::Token));
-        let address = Address::new(server, TOKEN).expect("good");
-        assert_eq!(address.host(), ("127.0.0.1", 1));
-        assert!(!format!("{address:?}").contains("0011"));
+    fn a_link_of_another_server_is_noticed() {
+        let address = Address::new("https://kerja.example").expect("good");
+        for same in [
+            "https://kerja.example",
+            "kerja.example",
+            " https://Kerja.example/",
+        ] {
+            assert!(address.is_at(same), "{same}");
+        }
+        for other in [
+            "https://kerja.example.test",
+            "https://kerja.example:444",
+            "",
+            "kerja",
+        ] {
+            assert!(!address.is_at(other), "{other}");
+        }
     }
 }

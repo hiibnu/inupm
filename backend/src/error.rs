@@ -24,6 +24,10 @@ pub enum Error {
     Number(#[from] std::num::TryFromIntError),
     #[error("the database holds an impossible date: {0}")]
     Date(#[from] time::error::ComponentRange),
+    #[error("a mail did not go out: {0}")]
+    Mail(&'static str),
+    #[error("Google was no help: {0}")]
+    Google(&'static str),
     #[error("the server is broken: {0}")]
     Bug(&'static str),
     #[error("the server is busy: {0}")]

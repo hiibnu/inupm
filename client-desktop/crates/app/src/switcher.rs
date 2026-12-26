@@ -34,7 +34,7 @@ use inupm_ui::{
 
 use crate::{
     BrowseChannels, NewChat, OpenBeside, OpenThreads, SearchMessages, ToggleOffice, ToggleQuiet,
-    ToggleSidebar, ToggleSwitcher, ToggleUnreadOnly, calls::LeaveCall,
+    ToggleSidebar, ToggleSwitcher, ToggleUnreadOnly, calls::LeaveCall, remote,
 };
 
 pub const CONTEXT: &str = "Switcher";
@@ -89,11 +89,14 @@ pub enum Command {
     InvitePeople,
     SwitchWorkspace(WorkspaceId),
     NewWorkspace,
+    /// Only on a server.
+    RenameWorkspace,
+    PasteLink,
     SignOut,
 }
 
 impl Command {
-    fn label(self, data: &Workspace) -> SharedString {
+    fn label(self, data: &Workspace, cx: &App) -> SharedString {
         match self {
             Self::UseTemplate(id) => {
                 let name = data.template(id).map_or("", |template| &template.name);
@@ -123,11 +126,13 @@ impl Command {
             Self::Members => text("member.page"),
             Self::InvitePeople => text("member.invite_menu"),
             Self::SwitchWorkspace(id) => {
-                let all = data.workspaces();
+                let all = remote::workspaces(data, cx);
                 let name = all.iter().find(|it| it.id == id).map_or("", |it| &it.name);
                 text_with("workspace.switch_to", "name", name)
             }
             Self::NewWorkspace => text("workspace.new"),
+            Self::RenameWorkspace => text("workspace.rename"),
+            Self::PasteLink => text("workspace.paste_link"),
             Self::SignOut => text("workspace.sign_out"),
             Self::MyTasks => text("nav.my_tasks"),
             Self::SearchMessages => text("search.open"),
@@ -165,9 +170,9 @@ impl Command {
     }
 
     /// How well the typed words fit one of its names.
-    fn score(self, query: &Query, data: &Workspace) -> Option<Score> {
+    fn score(self, query: &Query, data: &Workspace, cx: &App) -> Option<Score> {
         let other = self.other_name().and_then(|name| query.score(&name));
-        query.score(&self.label(data)).max(other)
+        query.score(&self.label(data, cx)).max(other)
     }
 
     /// Which project it is about, where its name does not say so.
@@ -192,7 +197,7 @@ impl Command {
             Self::Inbox => AppIcon::Inbox,
             Self::Threads => AppIcon::MessageCircle,
             Self::Saved => AppIcon::Bookmark,
-            Self::Drafts => AppIcon::Pencil,
+            Self::Drafts | Self::RenameWorkspace => AppIcon::Pencil,
             Self::Approvals | Self::AskApproval => AppIcon::Stamp,
             Self::Goals | Self::NewGoal => AppIcon::Target,
             Self::MyTasks => AppIcon::ListTodo,
@@ -214,6 +219,7 @@ impl Command {
             Self::Members => AppIcon::UsersRound,
             Self::InvitePeople => AppIcon::UserPlus,
             Self::Office | Self::SwitchWorkspace(_) | Self::NewWorkspace => AppIcon::Building2,
+            Self::PasteLink => AppIcon::Link2,
             Self::SignOut => AppIcon::LogOut,
         }
     }
@@ -434,7 +440,7 @@ impl Switcher {
             .iter()
             .chain(&self.more)
             .filter_map(|command| {
-                let score = command.score(query, data)?;
+                let score = command.score(query, data, cx)?;
                 Some((Choice::Run(*command), score))
             })
             .collect();
@@ -553,7 +559,7 @@ impl Switcher {
                 shortcut = command.shortcut().and_then(|action| {
                     Kbd::binding_for_action(action.as_ref(), Some("Shell"), window)
                 });
-                (command.label(data), command.detail(data))
+                (command.label(data, cx), command.detail(data))
             }
         };
         Some(Row {

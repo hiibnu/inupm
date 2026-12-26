@@ -139,7 +139,7 @@ pub use messages::{DeletedMessage, MessagePath};
 pub use overview::{Concern, Load, Overview, Week};
 pub use photo::RemovedPhoto;
 pub use place::{Decor, DecorKind, Desk, Floor, Rect, Room, RoomKind, Vec2};
-pub use projects::{PrefixProblem, ProjectDraft, ProjectProblem};
+pub use projects::{PrefixProblem, ProjectDraft, ProjectProblem, prefix_of};
 pub use quiet::{Attention, QuietHours};
 pub use relations::{Relation, RelationChange, RelationProblem};
 pub use repeat::{NextTask, Repeat, Weekdays};

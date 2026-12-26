@@ -59,7 +59,8 @@ impl Permission {
             Self::ManageTeamsAndEmoji => Capability::TeamsAndEmoji,
             Self::MakeRules => Capability::Automation,
             Self::ConnectApps => Capability::Apps,
-            Self::InvitePeople | Self::ManageMembers | Self::ManageOwners => Capability::People,
+            Self::InvitePeople => Capability::Invitations,
+            Self::ManageMembers | Self::ManageOwners => Capability::Members,
         })
     }
 
