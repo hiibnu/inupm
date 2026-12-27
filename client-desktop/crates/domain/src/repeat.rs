@@ -79,6 +79,20 @@ pub(crate) struct FollowUp {
     repeat: Repeat,
 }
 
+impl FollowUp {
+    /// One that a server made. It also takes it back, and knows how often.
+    pub(crate) fn by_server(next: TaskId) -> Self {
+        Self {
+            tasks: vec![next],
+            repeat: Repeat::Daily,
+        }
+    }
+
+    pub(crate) fn next(&self) -> Option<TaskId> {
+        self.tasks.first().copied()
+    }
+}
+
 /// A task that was made because another one was finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NextTask {
@@ -119,6 +133,10 @@ impl Workspace {
         &self.setup.repeats
     }
 
+    pub(crate) fn note_next(&mut self, made: NextTask) {
+        self.setup.repeats.push(made);
+    }
+
     /// Opens a finished task again, which takes the next one back as long as
     /// nobody worked on it.
     pub fn undo_repeat(&mut self, made: NextTask) -> bool {
@@ -157,7 +175,7 @@ impl Workspace {
             return;
         }
         let today = self.now().day();
-        let Some(task) = self.tasks.get_mut(&id) else {
+        let Some(task) = self.tasks.get_mut(id) else {
             return;
         };
         let Some(repeat) = task.repeat.take() else {
@@ -173,21 +191,21 @@ impl Workspace {
         let later = day - old;
         let tasks = self.duplicate_task(id, &title, true);
         for copy in &tasks {
-            if let Some(copy) = self.tasks.get_mut(copy) {
+            if let Some(copy) = self.tasks.get_mut(*copy) {
                 copy.put_off(later);
             }
         }
         let Some(next) = tasks.first().copied() else {
             return;
         };
-        if let Some(next) = self.tasks.get_mut(&next) {
+        if let Some(next) = self.tasks.get_mut(next) {
             next.repeat = Some(repeat);
             next.due = next.due.or(Some(Due::on(day)));
             for change in &mut next.history {
                 change.what = ChangeKind::Repeated(key.clone());
             }
         }
-        if let Some(task) = self.tasks.get_mut(&id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.follow_up = Some(FollowUp { tasks, repeat });
         }
         self.setup.repeats.push(NextTask {
@@ -209,7 +227,7 @@ impl Workspace {
             return;
         }
         self.unmake_tasks(&follow.tasks);
-        if let Some(task) = self.tasks.get_mut(&id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.follow_up = None;
             task.repeat = Some(follow.repeat);
         }
@@ -232,13 +250,13 @@ impl Workspace {
             };
             let went_on = self.next_of(finished).map(|task| task.id);
             if went_on.is_some_and(|other| other != next) {
-                if let Some(next) = self.tasks.get_mut(&next) {
+                if let Some(next) = self.tasks.get_mut(next) {
                     next.repeat = None;
                 }
             } else if old.repeat.is_some() && old.follow_up.is_none() {
                 let parts = self.subtasks(next).map(|part| part.id);
                 let tasks = [next].into_iter().chain(parts).collect();
-                if let Some(old) = self.tasks.get_mut(&finished) {
+                if let Some(old) = self.tasks.get_mut(finished) {
                     old.repeat = None;
                     old.follow_up = Some(FollowUp { tasks, repeat });
                 }

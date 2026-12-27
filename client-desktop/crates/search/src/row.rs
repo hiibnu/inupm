@@ -14,7 +14,7 @@ use inupm_domain::{
 use inupm_ui::{
     Actor, DOC_ROW, TokenSize, TypeScale, date_label, doc_row,
     files::{FILE_ROW, file_row},
-    found_text, moment_label, quarter_label, text_with,
+    found_text, message_words, moment_label, quarter_label, text_with,
 };
 
 use crate::{
@@ -166,14 +166,14 @@ impl Found {
                 Some(_) => text_with("search.in_thread", "place", &place),
                 None => place,
             },
-            excerpt: query.excerpt(&message.text()),
+            excerpt: query.excerpt(&message_words(message)),
             time: time_label(message.at, data.now()),
         })
     }
 
     pub fn comment(task: TaskId, id: CommentId, query: &Query, data: &Workspace) -> Option<Self> {
+        let comment = data.known_comment(task, id)?;
         let task = data.task(task)?;
-        let comment = task.comments.iter().find(|it| it.id == id)?;
         let author = Actor::of(comment.author, data);
         Some(Self {
             name: author.as_ref().map_or_default(Actor::name),

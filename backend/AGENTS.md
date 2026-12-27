@@ -21,16 +21,19 @@ The server that several people share a workspace through. One Rust process with 
 | `src/auth/` | Sessions, signing in with a code and with Google, the limits |
 | `src/mail/` | The mails, what they say in each language, and sending them |
 | `src/workspaces/` | `change.rs`: the one way to change a workspace. `visible.rs`: the one rule for who sees what. Making a workspace, people, invitations |
-| `src/chat/`, `src/tasks/` | The commands and the records of each |
+| `src/chat/` | The commands and the records of conversations, and which task a message is about (`links.rs`, `about.rs`) |
+| `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |
+| `src/tasks/` | Tasks and all that hangs on them. `mod.rs` finds a task and the project it is in, and who may work there. `stage.rs` is the only place that changes a status, `history.rs` the only one that writes a history. `lists.rs`: the order of steps, fields, and tags. `repeating.rs` makes the next task of a series, `changes.rs` reads a history for one reader, `forget.rs` removes tasks and comments for good |
 | `src/files/` | The bytes: `uploads.rs` part by part, `downloads.rs` and who may read, `attach.rs` what a message brings, `picture.rs` what is shown as a picture, `depot.rs` the only place that touches the folder |
-| `src/search/` | Looking for messages and files |
+| `src/search/` | Looking for messages, comments, and their files |
 | `src/sync/` | Events, what a reader must hear (`news.rs`), the sender and its connections (`hub.rs`, `live.rs`), parts of histories (`loads.rs`), who writes and who is there (`ephemeral.rs`), snapshots, and what the server announces (`mod.rs`) |
 | `src/dev_seed.rs` | Two companies for development. Only in debug builds |
 | `migrations/` | The schema, in order. A migration that ran anywhere never changes |
-| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries and holds parts of histories (`copy.rs`), the way to the mailbox, a Google that runs in the test, and what was logged |
+| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries and holds parts of histories (`copy.rs`), what people do with tasks (`work.rs`), the way to the mailbox, a Google that runs in the test, and what was logged |
 | `scripts/two_apps.py` | Two real applications and one real server, end to end. What it needs stands at its top |
 | `scripts/accounts.py` | Real people from the first screen to the last: codes out of the mailbox, a Google and a browser that the script plays, invitations, several workspaces, signing out. A picture of every step |
 | `scripts/chat.py` | The whole chat in three stages side by side: `talk`, `files`, and `past`, each with a server, a database, and applications of its own. A picture of every step. What the stages share is in `scripts/chat_stage.py` |
+| `scripts/tasks.py` | Projects and tasks in three stages side by side: `project`, `panel`, and `links`, with the classes of `chat.py`. What the stages share is in `scripts/tasks_stage.py` |
 | `compose.yml` | PostgreSQL and a mailbox for development |
 
 May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules such as `Access::may`. On nothing else in `client-desktop/`.
@@ -90,7 +93,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Two tests only run when asked for: `how_long_it_takes_with_much_to_look_through` measures the search, and `a_write_that_does_not_fit_leaves_nothing` fills the small disk in `TEST_SMALL_DISK`.
+Three tests only run when asked for: `how_long_it_takes_with_much_to_look_through` measures the search, `how_much_five_thousand_tasks_cost` measures tasks, and `a_write_that_does_not_fit_leaves_nothing` fills the small disk in `TEST_SMALL_DISK`.
 
 After a change of what goes over the wire, also both applications against the server:
 
@@ -99,4 +102,5 @@ cargo build && (cd ../client-desktop && cargo build --features inupm/driver)
 scripts/two_apps.py /tmp/two-apps
 scripts/accounts.py /tmp/accounts   # also needs the mailbox
 scripts/chat.py /tmp/chat           # or one stage: scripts/chat.py /tmp/chat past
+scripts/tasks.py /tmp/tasks         # or one stage: scripts/tasks.py /tmp/tasks panel
 ```

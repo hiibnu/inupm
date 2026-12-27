@@ -350,6 +350,12 @@ class App:
         """The tasks in the list on the screen, as they are read aloud."""
         return [it["label"] for it in self.tell("find role:listboxoption")["elements"]]
 
+    def delete_open_task(self):
+        """The button stands at the end of the panel."""
+        self.do("scroll id:task-details 0 -5000")
+        self.do("wait 200")
+        self.do("click id:delete-task")
+
     def until_row(self, words, is_there=True, most=SELECTOR_WAIT):
         end = time.monotonic() + most
         while any(words in row for row in self.rows()) != is_there:
@@ -555,7 +561,7 @@ def undo(server, rani, dewi):
     settle(server, [rani, dewi])
     rani.line.cut()
     rani.open_task("Hitung palet")
-    rani.do("click id:delete-task")
+    rani.delete_open_task()
     rani.until("id:undo-delete-task")
     dewi.open_task("Hitung palet")
     dewi.rename("Hitung palet kayu")
@@ -579,7 +585,7 @@ def refused(server, rani, dewi):
     dewi.rename("Hitung palet plastik")
     dewi.do("wait 500")
     rani.open_task("Hitung palet kayu")
-    rani.do("click id:delete-task")
+    rani.delete_open_task()
     rani.until_row("Hitung palet kayu", False)
     dewi.line.mend()
     dewi.until("id:copy-refused", most=60)

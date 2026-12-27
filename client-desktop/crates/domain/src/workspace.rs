@@ -11,6 +11,7 @@ use crate::{
     chat_changes::ChatLog,
     colleagues::Company,
     finds::Finds,
+    held_tasks::HeldTasks,
     ledger::Ledger,
     links::Claim,
     quiet::Quiet,
@@ -54,7 +55,7 @@ pub struct Workspace {
     pub(crate) audit: Vec<AuditEntry>,
     pub(crate) conversations: Vec<Conversation>,
     pub(crate) projects: Vec<Project>,
-    pub(crate) tasks: HashMap<TaskId, Task>,
+    pub(crate) tasks: HeldTasks,
     /// Every task once, in the order people arranged them. A deleted task keeps
     /// its place, so it returns there whatever else moved.
     pub(crate) task_order: Vec<TaskId>,
@@ -343,6 +344,7 @@ impl Workspace {
             fields: Vec::new(),
             repeat: draft.repeat.filter(|_| status != TaskStatus::Done),
             follow_up: None,
+            told: None,
         };
         self.tasks.insert(id, task);
         self.task_order.insert(0, id);
@@ -372,7 +374,7 @@ impl Workspace {
         for (field, value) in &draft.fields {
             self.set_task_field(id, *field, Some(value.clone()));
         }
-        if let Some(task) = self.tasks.get_mut(&id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             // Everything so far belongs to its first entry.
             task.history.truncate(1);
         }
@@ -405,7 +407,7 @@ impl Workspace {
         if !self.can_change_task(id) {
             return None;
         }
-        let task = self.tasks.remove(&id)?;
+        let task = self.tasks.remove(id)?;
         self.spend_number(task.project, task.number);
         let is_about = |item: &mut InboxItem| item.source.task() == Some(id);
         let inbox = self.inbox.extract_if(.., is_about).collect();
@@ -441,6 +443,21 @@ impl Workspace {
             self.restore_comment(&comment);
         }
         true
+    }
+
+    /// Forgets the words of tasks that are neither here nor deleted by this
+    /// person, who could put those back.
+    pub(crate) fn forget_tasks(&mut self, is_deleted: impl Fn(TaskId) -> bool) {
+        self.last_names.retain(|id, _| is_deleted(*id));
+        self.late_steps.retain(|it| is_deleted(it.task));
+        self.late_comments.retain(|it| is_deleted(it.task));
+    }
+
+    /// The same for the order of their steps.
+    pub(crate) fn forget_step_logs(&mut self, is_deleted: impl Fn(TaskId) -> bool) {
+        let tasks = &self.tasks;
+        self.step_log
+            .retain(|id, _| tasks.contains_key(id) || is_deleted(*id));
     }
 
     /// The project a conversation works on, or that of the latest task made in
@@ -480,7 +497,7 @@ impl Workspace {
         change: impl FnOnce(&mut Task) -> Option<ChangeKind>,
     ) -> bool {
         let (by, at) = (self.actor(), self.now());
-        let Some(task) = self.tasks.get_mut(&id) else {
+        let Some(task) = self.tasks.get_mut(id) else {
             return false;
         };
         let Some(what) = change(task) else {

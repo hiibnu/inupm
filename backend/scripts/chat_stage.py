@@ -160,6 +160,8 @@ class Person(App):
 class Stage:
     """One server with the people of one part of the script."""
 
+    person_kind = Person
+
     def __init__(self, name, folder, admin, shots):
         self.name, self.folder, self.shots, self.count = name, folder / name, shots, 0
         self.folder.mkdir(parents=True)
@@ -167,7 +169,7 @@ class Stage:
         self.people = []
 
     def person(self, *about, **more):
-        person = Person(self, *about, **more)
+        person = self.person_kind(self, *about, **more)
         self.people.append(person)
         person.begin()
         return person

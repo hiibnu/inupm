@@ -7,7 +7,7 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_domain::sync::{Refused, Unsent};
-use inupm_protocol::{ChannelField, Command, RefusalReason, limits};
+use inupm_protocol::{ChannelField, Command, ProjectField, RefusalReason, TaskField, limits};
 use inupm_ui::{copy_words, notice, text, text_with};
 
 use crate::remote::Remote;
@@ -65,19 +65,88 @@ fn what(command: Option<&Command>) -> SharedString {
         Some(Command::EditMessage { .. }) => "server.refused_edit",
         Some(Command::PinMessage { .. }) => "server.refused_pin",
         Some(Command::SaveMessage { .. }) => "server.refused_save",
-        Some(Command::React { .. }) => "server.refused_reaction",
+        Some(Command::React { .. } | Command::ReactToComment { .. }) => "server.refused_reaction",
         Some(Command::SetAccess { .. }) => "server.refused_access",
         Some(Command::DeactivateMember { .. }) => "server.refused_deactivate",
         Some(Command::RestoreMember { .. }) => "server.refused_restore",
         Some(Command::ChangeProfile { .. }) => "server.refused_profile",
         Some(Command::RenameWorkspace { .. }) => "server.refused_rename",
         Some(Command::CreateTask(_)) => "server.refused_task",
-        Some(
-            Command::ChangeTask { .. }
-            | Command::PlaceTask { .. }
-            | Command::DeleteTask { .. }
-            | Command::RestoreTask { .. },
-        ) => "server.refused_task_change",
+        Some(command) => return what_of_work(command),
+        None => "server.refused_change",
+    })
+}
+
+/// The same for projects and all that belongs to tasks.
+fn what_of_work(command: &Command) -> SharedString {
+    text(match command {
+        Command::CreateProject(new) => {
+            return text_with("server.refused_project", "name", &new.name);
+        }
+        Command::ChangeProject {
+            to: ProjectField::Name { value },
+            ..
+        } => return text_with("server.refused_project_name", "name", value),
+        Command::ChangeProject { .. } => "server.refused_project_change",
+        Command::AddStage(new) => {
+            return text_with("server.refused_stage", "name", &new.name);
+        }
+        Command::ChangeStage { .. }
+        | Command::PlaceStage { .. }
+        | Command::DeleteStage { .. }
+        | Command::RestoreStage { .. } => "server.refused_stage_change",
+        Command::AddField(new) => {
+            return text_with("server.refused_field", "name", &new.name);
+        }
+        Command::ChangeField { .. }
+        | Command::PlaceField { .. }
+        | Command::DeleteField { .. }
+        | Command::RestoreField { .. }
+        | Command::AddOption { .. }
+        | Command::ChangeOption { .. }
+        | Command::DeleteOption { .. }
+        | Command::RestoreOption { .. } => "server.refused_field_change",
+        Command::CreateTag { name, .. } => {
+            return text_with("server.refused_tag", "name", name);
+        }
+        Command::ChangeTag { .. }
+        | Command::MergeTag { .. }
+        | Command::DeleteTag { .. }
+        | Command::RestoreTag { .. } => "server.refused_tag_change",
+        Command::TagTask { .. } => "server.refused_tagging",
+        Command::SetHelper { .. } => "server.refused_helper",
+        Command::CreateTasks { .. } => "server.refused_tasks",
+        Command::MoveTask { .. } => "server.refused_move",
+        Command::Relate { .. } => "server.refused_relation",
+        Command::AddStep { .. } => "server.refused_step",
+        Command::ChangeStep { .. }
+        | Command::PlaceStep { .. }
+        | Command::DeleteStep { .. }
+        | Command::RestoreStep { .. } => "server.refused_step_change",
+        Command::ChangeTask {
+            to: TaskField::Whole { .. },
+            ..
+        } => "server.refused_part",
+        Command::AddComment(_) => "server.refused_comment",
+        Command::EditComment { .. } => "server.refused_comment_edit",
+        Command::DeleteComment { .. } | Command::RestoreComment { .. } => {
+            "server.refused_comment_change"
+        }
+        Command::AddTaskFiles { .. } => "server.refused_task_files",
+        Command::RemoveTaskFile { .. } | Command::RestoreTaskFile { .. } => {
+            "server.refused_task_file"
+        }
+        Command::LinkMessage { .. } => "server.refused_link",
+        Command::SaveTemplate(new) => {
+            return text_with("server.refused_template", "name", &new.name);
+        }
+        Command::RenameTemplate { .. }
+        | Command::DeleteTemplate { .. }
+        | Command::RestoreTemplate { .. } => "server.refused_template_change",
+        Command::ChangeTask { .. }
+        | Command::PlaceTask { .. }
+        | Command::DeleteTask { .. }
+        | Command::RestoreTask { .. } => "server.refused_task_change",
         _ => "server.refused_change",
     })
 }
@@ -93,6 +162,17 @@ fn why(command: Option<&Command>, reason: RefusalReason) -> SharedString {
     );
     text(match (reason, command) {
         (RefusalReason::Unavailable, _) if is_about_access => "server.why_people",
+        // Each of the two would have been fine alone.
+        (RefusalReason::Unavailable, Some(Command::Relate { .. })) => "server.why_relation",
+        (
+            RefusalReason::Unavailable,
+            Some(Command::ChangeTask {
+                to: TaskField::Whole { .. },
+                ..
+            }),
+        ) => "server.why_part",
+        (RefusalReason::Unavailable, Some(Command::DeleteStage { .. })) => "server.why_stage",
+        (RefusalReason::Unavailable, Some(Command::MoveTask { .. })) => "server.why_move",
         (RefusalReason::Unavailable, _) => "server.why_unavailable",
         (RefusalReason::Invalid, _) => "server.why_invalid",
         (RefusalReason::Taken, _) => "server.why_taken",
@@ -101,6 +181,13 @@ fn why(command: Option<&Command>, reason: RefusalReason) -> SharedString {
         }
         (RefusalReason::Full, Some(Command::SaveMessage { .. })) => {
             return text_with("server.why_saved", "count", &limits::SAVED.to_string());
+        }
+        (RefusalReason::Full, Some(Command::SaveTemplate(_))) => {
+            return text_with(
+                "server.why_templates",
+                "count",
+                &limits::TEMPLATES.to_string(),
+            );
         }
         (RefusalReason::Full, _) => "server.why_full",
         (RefusalReason::Unsupported | RefusalReason::Unknown, _) => "server.why_unsupported",
@@ -215,6 +302,40 @@ mod tests {
             let reason = why(Some(&command), RefusalReason::Taken);
             assert_eq!(reason, text("server.why_taken"));
         }
+    }
+
+    #[test]
+    fn what_belongs_to_tasks_has_words_of_its_own() {
+        let task = 8_u64.try_into().expect("an ID");
+        let other = 9_u64.try_into().expect("an ID");
+        let relate = Command::Relate {
+            task,
+            other,
+            kind: None,
+            only_if: None,
+        };
+        let tag = Command::CreateTag {
+            id: 5_u64.try_into().expect("an ID"),
+            name: "gudang".into(),
+            color: 1,
+            private_in: None,
+        };
+        let comment = 10_u64.try_into().expect("an ID");
+        let said = [
+            Command::DeleteComment { comment },
+            Command::RemoveTaskFile {
+                task,
+                file: 11_u64.try_into().expect("an ID"),
+            },
+        ];
+        for command in [&relate, &tag].into_iter().chain(&said) {
+            let words = what(Some(command));
+            assert!(!words.contains("server."), "{words}");
+            assert_ne!(words, text("server.refused_change"));
+        }
+        assert!(what(Some(&tag)).contains("gudang"));
+        let reason = why(Some(&relate), RefusalReason::Unavailable);
+        assert_eq!(reason, text("server.why_relation"));
     }
 
     #[test]

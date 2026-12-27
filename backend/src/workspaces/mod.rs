@@ -20,9 +20,9 @@ use crate::Result;
 
 pub use change::{Change, Step, Stop, accept, access_of, lock};
 pub use emoji::load as load_emoji;
-#[cfg(debug_assertions)]
-pub use founding::Company;
 pub use founding::found;
+#[cfg(debug_assertions)]
+pub use founding::{Company, add_private_project};
 pub use invitations::{Inviter, change_link, invite, list, resend, withdraw};
 pub use joining::{decline, invitations_for, join, look};
 pub use managing::{is_manager, may};

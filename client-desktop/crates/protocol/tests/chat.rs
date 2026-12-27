@@ -312,6 +312,7 @@ fn commands() -> Vec<Command> {
             echo: Some(id(22)),
             files: vec![id(30), id(31)],
             forwards: Some(id(3)),
+            shares: None,
             ..NewMessage::text(id(21), id(5), "")
         }),
         Command::RemoveFile {
@@ -396,6 +397,7 @@ fn everything_returns_as_it_was() {
             at: AT,
             thread: id(20),
         }),
+        ..Page::default()
     }));
     returns(&NewFile {
         id: id(30),
@@ -505,6 +507,7 @@ fn the_names_on_the_wire_stay() {
                 from: id(8),
                 to: id(6),
             }],
+            replaced_tags: Vec::new(),
         },
         &json!({
             "id": "01".repeat(16), "epoch": "02".repeat(16), "seq": 4,

@@ -75,7 +75,7 @@ impl ProjectSetup {
                 v_flex()
                     .id("setup-rows")
                     .max_h(rems(20.))
-                    .map(scrolling)
+                    .map(|rows| scrolling(rows, &self.rows))
                     .gap_1()
                     .children(rows),
             )

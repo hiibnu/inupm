@@ -1,4 +1,5 @@
 //! Files: how their bytes come and go, and which messages hold them.
+//! Those of tasks are in `tasks::files`.
 
 mod attach;
 mod cleaning;

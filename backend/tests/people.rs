@@ -92,8 +92,9 @@ async fn a_new_workspace_has_what_it_begins_with(pool: PgPool) {
     let umum = rani.channel("umum").await;
     assert_eq!(members(&copy, umum), [rani.id]);
     let projects: Vec<_> = copy.projects().collect();
-    assert_eq!(projects.len(), 1);
-    assert_eq!(projects[0].stages.len(), 5);
+    let private: Vec<_> = projects.iter().map(|it| it.is_private).collect();
+    assert_eq!(private, [false, true]);
+    assert!(projects.iter().all(|it| it.stages.len() == 5));
     // Everything in it works like in any other.
     rani.say(umum, "Halo").await;
     rani.plan(projects[0].id, "Beli kopi").await;
@@ -136,6 +137,19 @@ async fn a_new_workspace_has_what_it_begins_with(pool: PgPool) {
     assert_eq!(over, Err(TOO_MANY));
     // What is there already is no new one.
     assert_eq!(device.post(WORKSPACES, &wanted).await, Ok(made));
+}
+
+/// Also the one that private projects would have had, which get another one.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_first_project_can_have_any_prefix(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (device, _) = world.device().sign_in(&address("rani")).await;
+    let mut wanted = new_workspace("Raya");
+    wanted.project = "Proyek Raya".to_owned();
+    let made: Membership = device.post(WORKSPACES, &wanted).await.unwrap();
+    let copy = device.person(&made).copy().await;
+    let prefixes: Vec<_> = copy.projects().map(|it| it.prefix.as_str()).collect();
+    assert_eq!(prefixes, ["PR", "PB"]);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

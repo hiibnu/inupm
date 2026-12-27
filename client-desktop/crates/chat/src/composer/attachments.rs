@@ -45,7 +45,10 @@ impl Composer {
     /// Where a new file would go, if the workspace takes any.
     fn new_file_place(&self, cx: &gpui_kit::App) -> Option<DraftPlace> {
         let data = self.workspace.read(cx);
-        self.file_place().filter(|_| data.offers(Capability::Files))
+        self.file_place().filter(|place| {
+            let is_on_task = matches!(place, DraftPlace::Task(_));
+            data.offers(Capability::Files) && (!is_on_task || data.offers(Capability::TaskFiles))
+        })
     }
 
     pub(super) fn takes_files(&self, cx: &gpui_kit::App) -> bool {

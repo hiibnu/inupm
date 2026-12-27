@@ -11,6 +11,7 @@ use crate::{
     Result,
     api::{App, Refused},
     auth::{self, Limit},
+    projects::insert_project,
 };
 
 const FOR_ACCOUNT: i32 = 10;
@@ -56,12 +57,20 @@ pub async fn found(app: &App, account: i64, wanted: &NewWorkspace) -> Result<Mem
             .await?;
         auth::remember_name(&mut tx, account, person).await?;
         let prefix = inupm_domain::prefix_of(&wanted.project);
+        // The first project may take what private ones begin with, because there
+        // are none yet.
+        let give_way = "
+            UPDATE workspaces SET private_prefix = 'PB' WHERE id = $1 AND private_prefix = $2
+        ";
+        let query = sqlx::query(give_way).bind(id).bind(&prefix);
+        query.execute(&mut *tx).await?;
         company
             .project(&mut tx, &wanted.project, &prefix, None)
             .await?;
         company
             .channel(&mut tx, &wanted.channel, false, &[founder])
             .await?;
+        add_private_project(&mut tx, &app.mint, company.id, founder).await?;
         id
     } else {
         let known = "SELECT id FROM workspaces WHERE founder_id = $1 AND founding_key = $2";
@@ -135,25 +144,24 @@ impl<'a> Company<'a> {
         keeper: Option<MemberId>,
     ) -> Result<()> {
         let id = self.mint.next_project(OffsetDateTime::now_utc())?;
-        let id = i64::from(id);
-        let insert = "
-            INSERT INTO projects (workspace_id, id, name, prefix, keeper_id)
-            VALUES ($1, $2, $3, $4, $5)
-        ";
-        let query = sqlx::query(insert).bind(i64::from(self.id)).bind(id);
-        let query = query.bind(name).bind(prefix).bind(keeper.map(i64::from));
-        query.execute(&mut *conn).await?;
-        // The application derives the number of a standard stage from its kind.
-        let insert = "
-            INSERT INTO stages (workspace_id, id, project_id, kind, place)
-            SELECT $1, $2 * 10 + number, $2, kind, number
-            FROM (VALUES (0, 'not_started'), (1, 'in_progress'), (2, 'in_review'),
-                (3, 'blocked'), (4, 'done')) AS standard (number, kind)
-        ";
-        let query = sqlx::query(insert).bind(i64::from(self.id)).bind(id);
-        query.execute(conn).await?;
-        Ok(())
+        let keeper = keeper.map(i64::from);
+        insert_project(conn, self.id.into(), id.into(), name, prefix, keeper).await
     }
+}
+
+/// What someone has for themselves. With them for as long as the workspace is.
+pub async fn add_private_project(
+    conn: &mut PgConnection,
+    mint: &Mint,
+    workspace: WorkspaceId,
+    keeper: MemberId,
+) -> Result<()> {
+    let prefix = "SELECT private_prefix FROM workspaces WHERE id = $1";
+    let query = sqlx::query_scalar::<_, String>(prefix).bind(i64::from(workspace));
+    let prefix = query.fetch_one(&mut *conn).await?;
+    let id = i64::from(mint.next_project(OffsetDateTime::now_utc())?);
+    let keeper = Some(keeper.into());
+    insert_project(conn, workspace.into(), id, "Pribadi", &prefix, keeper).await
 }
 
 pub async fn add_member(

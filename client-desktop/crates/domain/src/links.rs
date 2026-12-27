@@ -1,7 +1,7 @@
 //! What messages and tasks have to do with each other.
 
 use crate::codec::stored;
-use std::{cmp::Reverse, sync::Arc};
+use std::{cmp::Reverse, collections::HashSet, sync::Arc};
 
 use crate::{
     Conversation, ConversationId, Destination, Message, MessageId, MessagePath, ProjectId, Query,
@@ -17,6 +17,18 @@ pub struct SharedTask {
 }
 
 impl SharedTask {
+    /// One in a project out of sight, of which this device knows nothing.
+    pub(crate) fn unseen() -> Self {
+        Self {
+            key: "".into(),
+            title: "".into(),
+        }
+    }
+
+    pub fn is_unseen(&self) -> bool {
+        self.key.is_empty()
+    }
+
     pub(crate) fn of(task: &Task) -> Arc<Self> {
         Arc::new(Self {
             key: task.key.clone(),
@@ -150,11 +162,13 @@ impl Workspace {
 
     /// Messages about a task that the current member may read, oldest first.
     pub fn messages_about(&self, id: TaskId) -> Vec<(MessagePath, &Message)> {
-        let mut found: Vec<_> = self
-            .visible_conversations()
-            .flat_map(with_replies)
-            .filter(|(_, message)| message.task == Some(id))
-            .collect();
+        let mut found: Vec<_> = if self.is_on_server() {
+            self.far_messages_about(id)
+        } else {
+            let all = self.visible_conversations().flat_map(with_replies);
+            all.filter(|(_, message)| message.task == Some(id))
+                .collect()
+        };
         found.sort_by_key(|(_, message)| (message.at, message.id));
         found
     }
@@ -245,6 +259,14 @@ impl Workspace {
             if message.shared.is_some() && shared.is_some() {
                 message.shared = shared;
             }
+        }
+    }
+
+    /// Forgets what was claimed about messages that the server knows better.
+    pub(crate) fn forget_claims(&mut self, messages: &HashSet<MessageId>) {
+        if !messages.is_empty() {
+            let claims = &mut self.task_claims;
+            claims.retain(|claim| !messages.contains(&claim.message));
         }
     }
 

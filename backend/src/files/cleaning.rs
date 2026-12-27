@@ -16,6 +16,7 @@ const NAMES: usize = 1_000;
 /// Whether anything holds the file `f`.
 const IS_USED: &str = "(
     EXISTS (SELECT 1 FROM message_files WHERE workspace_id = $1 AND file_id = f.id)
+    OR EXISTS (SELECT 1 FROM task_files WHERE workspace_id = $1 AND file_id = f.id)
     OR EXISTS (SELECT 1 FROM members WHERE workspace_id = $1 AND photo_id = f.id)
     OR EXISTS (SELECT 1 FROM emoji WHERE workspace_id = $1 AND file_id = f.id)
 )";
@@ -50,7 +51,8 @@ async fn locked(
     Ok(tx)
 }
 
-/// What an author took out of a message long ago does not come back.
+/// What someone took out of a message, a comment, or a task long ago does not
+/// come back.
 async fn forget_removed(pool: &PgPool, workspace: i64) -> Result<bool> {
     let mut tx = locked(pool, workspace).await?;
     let delete = "
@@ -60,7 +62,15 @@ async fn forget_removed(pool: &PgPool, workspace: i64) -> Result<bool> {
         )
     ";
     let done = sqlx::query(delete).bind(workspace).bind(STEP);
-    let count = done.execute(&mut *tx).await?.rows_affected();
+    let mut count = done.execute(&mut *tx).await?.rows_affected();
+    let delete = "
+        DELETE FROM task_files WHERE workspace_id = $1 AND (task_id, file_id) IN (
+            SELECT task_id, file_id FROM task_files
+            WHERE workspace_id = $1 AND removed_at < now() - interval '30 days' LIMIT $2
+        )
+    ";
+    let done = sqlx::query(delete).bind(workspace).bind(STEP);
+    count += done.execute(&mut *tx).await?.rows_affected();
     tx.commit().await?;
     Ok(count > 0)
 }

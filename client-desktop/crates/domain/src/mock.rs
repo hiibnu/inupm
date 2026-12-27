@@ -205,7 +205,7 @@ fn set_up(workspace: &mut Workspace) {
         (TaskId(3004), Repeat::Weekly),
     ];
     for (id, repeat) in series {
-        if let Some(task) = workspace.tasks.get_mut(&id) {
+        if let Some(task) = workspace.tasks.get_mut(id) {
             task.repeat = Some(repeat);
         }
     }
@@ -217,7 +217,7 @@ fn set_up_projects(workspace: &mut Workspace) -> Result<(), NameProblem> {
     let signing =
         workspace.add_stage(YEARLY_AUDIT, "Menunggu tanda tangan", TaskStatus::InReview)?;
     workspace.recolor_stage(signing, Some(3));
-    if let Some(task) = workspace.tasks.get_mut(&TaskId(2014)) {
+    if let Some(task) = workspace.tasks.get_mut(TaskId(2014)) {
         task.stage = signing;
     }
 
@@ -230,7 +230,7 @@ fn set_up_projects(workspace: &mut Workspace) -> Result<(), NameProblem> {
     let hours = workspace.add_field(PORTAL, "Perkiraan jam", FieldKind::Number)?;
     let approved = workspace.add_field(YEARLY_AUDIT, "Disetujui direksi", FieldKind::Checkbox)?;
     let mut fill = |id: u64, field: FieldId, value: FieldValue| {
-        if let Some(task) = workspace.tasks.get_mut(&TaskId(id)) {
+        if let Some(task) = workspace.tasks.get_mut(TaskId(id)) {
             task.fields.push((field, value));
         }
     };
@@ -983,6 +983,7 @@ fn task(project: u64, prefix: &str, row: &Row) -> Task {
         fields: Vec::new(),
         repeat: None,
         follow_up: None,
+        told: None,
     }
 }
 
@@ -1210,6 +1211,7 @@ fn comment(author: u64, at: Moment, body: &str) -> Comment {
         is_edited: false,
         answers: None,
         reactions: Vec::new(),
+        is_waiting: false,
     }
 }
 

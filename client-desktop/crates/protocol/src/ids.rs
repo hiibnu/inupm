@@ -4,8 +4,9 @@
 //! | --- | --- | --- |
 //! | message, task | the application, with [`IdMint`] | 2^55 |
 //! | project | the application, with [`IdMint`] | 2^52 |
-//! | stage | `project * 10 + kind` for the standard five | 2^56 |
+//! | stage | `project * 10 + kind` for the standard five, the others with [`IdMint`] | 2^56 |
 //! | conversation, file, emoji | the application, with [`IdMint`] | 2^55 |
+//! | tag, field, option, step, comment, template | the application, with [`IdMint`] | 2^55 |
 //! | member, invitation | the server | 2^40 |
 //! | workspace | the server, from 2^31 on | 2^32 |
 //!
@@ -98,8 +99,16 @@ id!(
     StageId below 56,
     FileId below 55,
     EmojiId below 55,
-    /// What [`IdMint`] makes. It becomes the ID of a message, a task, a
-    /// conversation, a file, or an emoji.
+    TagId below 55,
+    /// Of something that a project asks about its tasks.
+    FieldId below 55,
+    /// Of a value that people can choose in a field.
+    OptionId below 55,
+    StepId below 55,
+    CommentId below 55,
+    TemplateId below 55,
+    /// What [`IdMint`] makes. It becomes the ID of anything that the
+    /// application makes, but not of a project, which has its own.
     ContentId below 55,
 );
 
@@ -113,7 +122,20 @@ macro_rules! minted {
     )*};
 }
 
-minted!(MessageId, TaskId, ConversationId, FileId, EmojiId);
+minted!(
+    MessageId,
+    TaskId,
+    ConversationId,
+    FileId,
+    EmojiId,
+    TagId,
+    FieldId,
+    OptionId,
+    StepId,
+    CommentId,
+    TemplateId,
+    StageId,
+);
 
 /// 1 January 2026, 00:00 UTC.
 const FIRST_MILLISECOND: i64 = 1_767_225_600_000;

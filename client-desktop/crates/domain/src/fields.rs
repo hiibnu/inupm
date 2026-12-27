@@ -102,6 +102,14 @@ impl Amount {
         Self(number * Self::UNIT)
     }
 
+    pub(crate) const fn thousandths(number: i64) -> Self {
+        Self(number)
+    }
+
+    pub(crate) const fn in_thousandths(self) -> i64 {
+        self.0
+    }
+
     /// Reads what someone typed. The other mark of the language only groups the
     /// digits: 1.250,5 with a decimal comma is one thousand and some.
     pub fn parse(typed: &str, decimal: char) -> Option<Self> {
@@ -204,7 +212,62 @@ impl Entry for Field {
     }
 }
 
+impl FieldOption {
+    /// One that a server knows.
+    pub(crate) fn shared(id: OptionId, name: Arc<str>, color: u64) -> Self {
+        Self {
+            id,
+            name,
+            color,
+            is_gone: false,
+        }
+    }
+}
+
 impl Field {
+    /// One that a server knows.
+    pub(crate) fn shared(
+        id: FieldId,
+        project: ProjectId,
+        name: Arc<str>,
+        kind: FieldKind,
+        is_shown: bool,
+        options: Vec<FieldOption>,
+    ) -> Self {
+        Self {
+            id,
+            project,
+            name,
+            kind,
+            is_shown,
+            options,
+            is_gone: false,
+        }
+    }
+
+    /// Takes over new options, colours, and the order of a server. Returns what
+    /// else changed, for [`Register::follow`](crate::setup::Register::follow).
+    fn follow_options(&mut self, wanted: &[FieldOption]) -> Vec<FieldTrait> {
+        let mut changes = Vec::new();
+        for option in &self.options {
+            let known = wanted.iter().find(|it| it.id == option.id);
+            changes.push(FieldTrait::IsOptionGone(option.id, known.is_none()));
+            if let Some(known) = known {
+                changes.push(FieldTrait::OptionName(option.id, known.name.clone()));
+            }
+        }
+        for option in wanted {
+            match self.option_mut(option.id) {
+                Some(known) => known.color = option.color,
+                None => self.options.push(option.clone()),
+            }
+        }
+        let place = |id| wanted.iter().position(|it| it.id == id);
+        self.options
+            .sort_by_key(|it| place(it.id).unwrap_or(usize::MAX));
+        changes
+    }
+
     /// What people can choose from.
     pub fn options(&self) -> impl Iterator<Item = &FieldOption> {
         self.options.iter().filter(|option| !option.is_gone)
@@ -230,7 +293,7 @@ impl Field {
 
 impl Workspace {
     /// The fields of a project, in the order they were added.
-    pub fn fields(&self, project: ProjectId) -> impl Iterator<Item = &Field> {
+    pub fn fields(&self, project: ProjectId) -> impl Iterator<Item = &Field> + Clone {
         let fields = self.setup.fields.items.iter();
         fields.filter(move |field| field.project == project && !field.is_gone)
     }
@@ -387,6 +450,41 @@ impl Workspace {
         self.setup.fields.change(field, to).map(|_| ())
     }
 
+    /// Takes over the fields that a server says a project has. A deleted one
+    /// stays, and so does what tasks say in it.
+    pub(crate) fn follow_fields(&mut self, project: ProjectId, wanted: &[Field]) -> bool {
+        let shown = self.fields(project);
+        let is_same = |(shown, wanted): (&Field, &Field)| {
+            (shown.id, &shown.name, shown.is_shown) == (wanted.id, &wanted.name, wanted.is_shown)
+                && shown.options().eq(&wanted.options)
+        };
+        if shown.clone().count() == wanted.len() && shown.clone().zip(wanted).all(is_same) {
+            return false;
+        }
+        let gone = shown.filter(|it| wanted.iter().all(|other| other.id != it.id));
+        let gone: Vec<_> = gone.map(|it| it.id).collect();
+        let fields = &mut self.setup.fields;
+        for field in wanted {
+            let Some(known) = fields.items.iter_mut().find(|it| it.id == field.id) else {
+                fields.items.push(field.clone());
+                continue;
+            };
+            for change in known.follow_options(&field.options) {
+                fields.follow(field.id, change);
+            }
+            fields.follow(field.id, FieldTrait::Name(field.name.clone()));
+            fields.follow(field.id, FieldTrait::IsShown(field.is_shown));
+            fields.follow(field.id, FieldTrait::IsGone(false));
+        }
+        for id in gone {
+            fields.follow(id, FieldTrait::IsGone(true));
+        }
+        let place = |id| wanted.iter().position(|it| it.id == id);
+        let items = &mut fields.items;
+        items.sort_by_key(|it| (it.project != project, place(it.id).unwrap_or(usize::MAX)));
+        true
+    }
+
     /// Tasks keep what they say in it, so everything returns with the field.
     pub fn delete_field(&mut self, id: FieldId) -> Option<SetupChange> {
         self.change_field(id, FieldTrait::IsGone(true))
@@ -417,12 +515,14 @@ impl Workspace {
         let Some(field) = fields.find(|it| it.id == field && it.kind == FieldKind::Choice) else {
             return Ok(None);
         };
-        // Options are never removed, so the count is free.
-        let id = OptionId(minted.unwrap_or(field.options.len() as u64 + 1));
+        // Options are never removed, so the count is free. As a colour it is
+        // another one than those beside it.
+        let next = field.options.len() as u64 + 1;
+        let id = OptionId(minted.unwrap_or(next));
         field.options.push(FieldOption {
             id,
             name,
-            color: id.0,
+            color: next,
             is_gone: false,
         });
         Ok(Some(id))

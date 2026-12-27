@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use inupm_chat::Ask;
 use inupm_domain::{Message, MessagePath, TaskId, Workspace, markup::plain_text};
-use inupm_ui::{Actor, TokenSize, TypeScale, text, text_with, when_label};
+use inupm_ui::{Actor, TokenSize, TypeScale, more_button, text, text_with, when_label};
 
 use super::heading;
 use crate::Shell;
@@ -46,8 +46,23 @@ impl RenderOnce for Talk {
         let is_open = window.use_keyed_state(("all-talk", self.task.0), cx, |_, _| false);
         let data = self.workspace.read(cx);
         let messages = data.messages_about(self.task);
-        let count = messages.len();
-        let shown = if *is_open.read(cx) { count } else { SHOWN };
+        // Of those on a server only a part may be here.
+        let far = data.talk_about(self.task);
+        let count = far.map_or(messages.len(), |far| far.count);
+        let is_all = *is_open.read(cx);
+        let shown = if is_all { usize::MAX } else { SHOWN };
+        let more = far.filter(|far| is_all && !far.is_whole).map(|far| {
+            let (id, workspace) = (self.task, self.workspace.clone());
+            more_button("more-talk", text("task.load_talk"), far.is_loading, data)
+                .border_color(cx.theme().border)
+                .on_click(move |_, _, cx| {
+                    workspace.update(cx, |data, cx| {
+                        if data.load_more_talk(id) {
+                            cx.notify();
+                        }
+                    });
+                })
+        });
         let rows: Vec<_> = messages
             .into_iter()
             .take(shown)
@@ -58,6 +73,7 @@ impl RenderOnce for Talk {
             .test_support()
             .gap_3()
             .child(heading(text("task.talk")))
+            .children(more.map(|more| h_flex().child(more)))
             .children(rows)
             .when(count > shown, |talk| {
                 let label = text_with("keep.show_all", "count", &count.to_string());

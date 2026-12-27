@@ -6,10 +6,10 @@ use inupm_protocol::{
     Access, Answer, Batch, Capability, ChatLine, ClientFrame, Command, CommandId, Conversation,
     ConversationId, ConversationKind, Dates, Day, Delivery, Due, Epoch, ErrorBody, ErrorCode,
     GoodbyeReason, Hello, Member, MemberId, Membership, Message, MessageContent, MessageId,
-    MinuteOfDay, NewMessage, NewTask, Outcome, PROTOCOL, Position, Posting, Priority, Profile,
-    ProfileField, Project, ProjectId, Rank, ReadMark, Record, RecordKey, Refusal, RefusalReason,
-    Resume, Scope, ScopeContent, Seq, ServerFrame, SessionInfo, Snapshot, Stage, StageId,
-    StageKind, Task, TaskField, TaskId, Timestamp, Workspace, WorkspaceId,
+    MinuteOfDay, NewDetails, NewMessage, NewTask, Outcome, PROTOCOL, Position, Posting, Priority,
+    Profile, ProfileField, Project, ProjectId, Rank, ReadMark, Record, RecordKey, Refusal,
+    RefusalReason, Resume, Scope, ScopeContent, Seq, ServerFrame, SessionInfo, Snapshot, Stage,
+    StageId, StageKind, Task, TaskDetails, TaskField, TaskId, Timestamp, Workspace, WorkspaceId,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_string, to_value};
@@ -70,6 +70,7 @@ fn task() -> Record {
         rank: Rank(-Rank::GAP),
         created_by: id(4),
         created_at: AT,
+        details: TaskDetails::default(),
     })
 }
 
@@ -138,6 +139,7 @@ fn records() -> Vec<Record> {
                     color: Some(3),
                 },
             ],
+            fields: Vec::new(),
         }),
         task(),
         message(MessageContent::Text {
@@ -187,6 +189,7 @@ fn commands() -> Vec<Command> {
             owner: id(1),
             dates: dates(),
             after: Some(id(7)),
+            details: NewDetails::default(),
         }),
         Command::PlaceTask {
             task: id(2),
@@ -260,6 +263,7 @@ fn everything_returns_as_it_was() {
             seq: Seq(u64::MAX),
             outcome,
             replaced: Vec::new(),
+            replaced_tags: Vec::new(),
         });
     }
     let content = ScopeContent {

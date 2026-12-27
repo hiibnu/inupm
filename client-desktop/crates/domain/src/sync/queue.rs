@@ -1,16 +1,21 @@
 //! What this person did and the copy of the server does not hold yet, in one
 //! order for everything.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use inupm_protocol as wire;
 use serde::{Deserialize, Serialize};
 use wire::{
-    Batch, ChannelField, Command, CommandId, ConversationId, MessageId, RefusalReason, Seq,
-    TaskField, TaskId, Timestamp, limits,
+    Batch, ChannelField, Command, CommandId, CommentId, ConversationId, MessageId, RefusalReason,
+    Seq, StepField, TaskField, TaskId, Timestamp, limits,
 };
 
-use super::uploads::Upload;
+use super::{
+    dependents::Work,
+    diff::work_needs,
+    facts::Fact,
+    uploads::{Upload, files_of},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -30,6 +35,10 @@ pub(super) struct Entry {
     /// What its commands name and the server needs first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Upload>,
+    /// A delivery brought its message before the answer came. Then it counts
+    /// among the replies already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_there: bool,
     /// Its files were sent a second time, because the server did not know them
     /// any more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -58,6 +67,25 @@ impl Refused {
             Command::UnsaveMessage { .. } | Command::FollowThread { .. } => false,
             command => !is_mark(command),
         })
+    }
+}
+
+/// What a delivery brings that already has the command in it.
+pub(super) fn brings(command: &Command) -> Option<wire::RecordKey> {
+    Some(match command {
+        Command::SendMessage(message) => wire::RecordKey::Message { id: message.id },
+        Command::AddComment(comment) => wire::RecordKey::Comment { id: comment.id },
+        Command::RestoreComment { comment } => wire::RecordKey::Comment { id: *comment },
+        _ => return None,
+    })
+}
+
+/// The same for what a delivery takes away. Without the comments of a task
+/// nobody could tell that one of them does not count any more.
+pub(super) fn takes(command: &Command) -> Option<wire::RecordKey> {
+    match command {
+        Command::DeleteComment { comment } => Some(wire::RecordKey::Comment { id: *comment }),
+        _ => None,
     }
 }
 
@@ -110,6 +138,25 @@ pub enum UnsentPlace {
     Description {
         task: TaskId,
     },
+    /// Something to tick off in a task.
+    Step {
+        task: TaskId,
+    },
+    /// Another text for a step.
+    StepText {
+        step: wire::StepId,
+    },
+    Comment {
+        task: TaskId,
+    },
+    /// Another text for a comment.
+    CommentText {
+        comment: CommentId,
+    },
+    /// Files of a task itself.
+    TaskFiles {
+        task: TaskId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -156,8 +203,18 @@ impl Entry {
                 keep_all(place, &message.body, self.files.clone());
                 continue;
             }
+            if let Command::AddComment(comment) = command {
+                let place = UnsentPlace::Comment { task: comment.task };
+                keep_all(place, &comment.body, self.files.clone());
+                continue;
+            }
+            if let Command::AddTaskFiles { task, .. } = command {
+                let place = UnsentPlace::TaskFiles { task: *task };
+                keep_all(place, &String::new(), self.files.clone());
+                continue;
+            }
 
-            let mut keep = |place, text| keep_all(place, text, Vec::new());
+            let mut keep = |place, text: &String| keep_all(place, text, Vec::new());
             match command {
                 Command::CreateChannel(new) => {
                     let conversation = new.id;
@@ -174,14 +231,23 @@ impl Entry {
                 Command::EditMessage { message, body } => {
                     keep(UnsentPlace::Edit { message: *message }, body);
                 }
-                Command::CreateTask(task) => {
-                    let project = task.project;
-                    keep(UnsentPlace::NewTask { project }, &task.title);
-                    keep(
-                        UnsentPlace::Description { task: task.id },
-                        &task.description,
-                    );
+                Command::EditComment { comment, body } => {
+                    keep(UnsentPlace::CommentText { comment: *comment }, body);
                 }
+                Command::CreateTask(task) => keep_task(task, &mut keep),
+                Command::CreateTasks { tasks } => {
+                    for task in tasks {
+                        keep_task(task, &mut keep);
+                    }
+                }
+                Command::AddStep { task, step, .. } => {
+                    keep(UnsentPlace::Step { task: *task }, &step.text);
+                }
+                Command::ChangeStep {
+                    step,
+                    to: StepField::Text { value },
+                    ..
+                } => keep(UnsentPlace::StepText { step: *step }, value),
                 Command::ChangeTask { task, to, .. } => match to {
                     TaskField::Title { value } => keep(UnsentPlace::Title { task: *task }, value),
                     TaskField::Description { value } => {
@@ -193,6 +259,16 @@ impl Entry {
             }
         }
         texts
+    }
+}
+
+fn keep_task(task: &wire::NewTask, keep: &mut impl FnMut(UnsentPlace, &String)) {
+    let project = task.project;
+    keep(UnsentPlace::NewTask { project }, &task.title);
+    let id = task.id;
+    keep(UnsentPlace::Description { task: id }, &task.description);
+    for step in &task.details.steps {
+        keep(UnsentPlace::Step { task: id }, &step.text);
     }
 }
 
@@ -221,6 +297,10 @@ struct Held {
     messages: HashSet<MessageId>,
     emoji: HashSet<wire::EmojiId>,
     has_tasks: bool,
+    /// Somebody says something about these tasks, or puts files on them.
+    talked_about: HashSet<TaskId>,
+    comments: HashSet<CommentId>,
+    files: HashSet<wire::FileId>,
     /// The same kinds of everything else keep their order.
     others: Vec<std::mem::Discriminant<Command>>,
 }
@@ -239,6 +319,30 @@ fn emoji_of(command: &Command) -> Option<wire::EmojiId> {
     }
 }
 
+/// The task that a command says something about without changing the plan. Such
+/// a command can wait for its files while the work goes on.
+fn talk_of(command: &Command) -> Option<TaskId> {
+    match command {
+        Command::AddComment(new) => Some(new.task),
+        Command::AddTaskFiles { task, .. }
+        | Command::RemoveTaskFile { task, .. }
+        | Command::RestoreTaskFile { task, .. } => Some(*task),
+        _ => None,
+    }
+}
+
+/// The comments that a command is about.
+fn comments_of(command: &Command) -> [Option<CommentId>; 2] {
+    match command {
+        Command::AddComment(new) => [Some(new.id), new.answers],
+        Command::EditComment { comment, .. }
+        | Command::DeleteComment { comment }
+        | Command::RestoreComment { comment }
+        | Command::ReactToComment { comment, .. } => [Some(*comment), None],
+        _ => [None, None],
+    }
+}
+
 fn is_for_tasks(command: &Command) -> bool {
     matches!(
         command,
@@ -247,7 +351,11 @@ fn is_for_tasks(command: &Command) -> bool {
             | Command::PlaceTask { .. }
             | Command::DeleteTask { .. }
             | Command::RestoreTask { .. }
-    )
+    ) || work_needs(command).is_some()
+}
+
+fn shares_task(command: &Command) -> bool {
+    matches!(command, Command::SendMessage(message) if message.shares.is_some())
 }
 
 /// The conversation that a command is about or makes.
@@ -278,8 +386,22 @@ impl Held {
             self.made.contains(&it) || !is_mark(command) && self.chats.contains(&it)
         }) || messages.any(|it| self.messages.contains(&it))
             || emoji_of(command).is_some_and(|it| self.emoji.contains(&it))
-            || self.has_tasks && is_for_tasks(command)
+            || self.has_tasks && (is_for_tasks(command) || shares_task(command))
+            || self.stops_talk(command)
             || self.others.contains(&std::mem::discriminant(command))
+    }
+
+    /// What waits for files of a task holds up only what needs them, and what
+    /// takes the task away.
+    fn stops_talk(&self, command: &Command) -> bool {
+        let task = match command {
+            Command::DeleteTask { task } | Command::MoveTask { task, .. } => Some(*task),
+            command => talk_of(command),
+        };
+        let mut comments = comments_of(command).into_iter().flatten();
+        task.is_some_and(|it| self.talked_about.contains(&it))
+            || comments.any(|it| self.comments.contains(&it))
+            || !self.files.is_empty() && files_of(command).iter().any(|it| self.files.contains(it))
     }
 
     fn add(&mut self, command: &Command) {
@@ -287,7 +409,12 @@ impl Held {
         self.messages
             .extend(messages_of(command).into_iter().flatten());
         self.emoji.extend(emoji_of(command));
-        self.has_tasks |= is_for_tasks(command);
+        let comments = comments_of(command);
+        self.comments.extend(comments.into_iter().flatten());
+        self.talked_about.extend(talk_of(command));
+        self.files.extend(files_of(command));
+        let is_talk = talk_of(command).is_some() || comments != [None, None];
+        self.has_tasks |= is_for_tasks(command) && !is_talk;
         match command {
             Command::SendMessage(message) => {
                 self.messages.insert(message.id);
@@ -337,6 +464,7 @@ pub(super) fn messages_of(command: &Command) -> [Option<MessageId>; 2] {
         | Command::RemoveFile { message, .. }
         | Command::RestoreFile { message, .. }
         | Command::React { message, .. }
+        | Command::LinkMessage { message, .. }
         | Command::PinMessage { message }
         | Command::UnpinMessage { message }
         | Command::SaveMessage { message }
@@ -373,12 +501,70 @@ pub(super) fn rename(queue: &mut [Entry], from: ConversationId, to: Conversation
     }
 }
 
+/// Lets everything that waits mean another tag. The command that makes it keeps
+/// its own name for it.
+pub(super) fn rename_tag(
+    queue: &mut Vec<Entry>,
+    from: wire::TagId,
+    to: wire::TagId,
+    revision: u64,
+) {
+    for entry in queue.iter_mut() {
+        let mut is_changed = false;
+        let mut turn = |it: &mut wire::TagId| {
+            if *it == from {
+                *it = to;
+                is_changed = true;
+            }
+        };
+        entry.batch.commands.retain_mut(|command| {
+            match command {
+                Command::ChangeTag { tag, .. } | Command::DeleteTag { tag } => turn(tag),
+                Command::MergeTag { tag, into } => {
+                    turn(tag);
+                    turn(into);
+                    // Both have become one, which is what someone wanted.
+                    return tag != into;
+                }
+                Command::RestoreTag { tag, from } => {
+                    turn(tag);
+                    from.iter_mut().for_each(&mut turn);
+                }
+                Command::TagTask { tag, before, .. } => {
+                    turn(tag);
+                    before.iter_mut().for_each(&mut turn);
+                    before.take_if(|it| it == tag);
+                }
+                Command::CreateTask(task) => turn_tags(task, &mut turn),
+                Command::CreateTasks { tasks } => {
+                    for task in tasks {
+                        turn_tags(task, &mut turn);
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+        if is_changed {
+            entry.since = revision;
+        }
+    }
+    queue.retain(|entry| !entry.batch.commands.is_empty());
+}
+
+fn turn_tags(task: &mut wire::NewTask, turn: &mut impl FnMut(&mut wire::TagId)) {
+    let tags = &mut task.details.tags;
+    tags.iter_mut().for_each(&mut *turn);
+    let mut seen = HashSet::new();
+    tags.retain(|it| seen.insert(*it));
+}
+
 /// Takes a refused entry out together with every later one that is about
 /// something it made. None of those ever left this computer, so what only
 /// stands next to such a task gets the place above it instead. Returns the
 /// removed ones and marks the changed ones with `revision`.
 pub(super) fn take_out(queue: &mut Vec<Entry>, ix: usize, revision: u64) -> Vec<Entry> {
-    let mut tasks: HashMap<TaskId, Option<TaskId>> = HashMap::new();
+    let mut work = Work::default();
     let mut messages = HashSet::new();
     let mut chats = HashSet::new();
     let mut emoji = HashSet::new();
@@ -390,48 +576,22 @@ pub(super) fn take_out(queue: &mut Vec<Entry>, ix: usize, revision: u64) -> Vec<
             about.any(|message| messages.contains(&message))
                 || emoji_of(command).is_some_and(|it| emoji.contains(&it))
                 || chat_of(command).is_some_and(|chat| chats.contains(chat))
-                || match command {
-                    Command::ChangeTask { task, .. }
-                    | Command::PlaceTask { task, .. }
-                    | Command::DeleteTask { task }
-                    | Command::RestoreTask { task } => tasks.contains_key(task),
-                    _ => false,
-                }
+                || work.is_needed_by(command)
         };
         if removed.is_empty() || entry.batch.commands.iter_mut().any(is_about) {
             for command in &entry.batch.commands {
                 match command {
                     Command::SendMessage(message) => _ = messages.insert(message.id),
-                    Command::CreateTask(task) => _ = tasks.insert(task.id, task.after),
                     Command::CreateChannel(new) => _ = chats.insert(new.id),
                     Command::StartChat { id, .. } => _ = chats.insert(*id),
                     Command::AddEmoji { id, .. } => _ = emoji.insert(*id),
-                    _ => {}
+                    command => work.add(command),
                 }
             }
             removed.push(entry);
             continue;
         }
-        let mut is_changed = false;
-        let mut above = |after: &mut Option<TaskId>| {
-            // A task only ever follows one that was there before.
-            while let Some(place) = after.and_then(|id| tasks.get(&id)) {
-                *after = *place;
-                is_changed = true;
-            }
-        };
-        entry.batch.commands.retain_mut(|command| match command {
-            Command::CreateTask(task) => {
-                above(&mut task.after);
-                true
-            }
-            Command::PlaceTask { task, after } => {
-                above(after);
-                *after != Some(*task)
-            }
-            _ => true,
-        });
-        if is_changed {
+        if work.leave_out(&mut entry.batch.commands) {
             entry.since = revision;
         }
         if !entry.batch.commands.is_empty() {
@@ -450,9 +610,27 @@ pub(super) fn changes(queue: &[Entry]) -> impl Iterator<Item = (TaskId, &TaskFie
     })
 }
 
+/// Every change of something else that has one value, in order.
+pub(super) fn facts(queue: &[Entry]) -> impl Iterator<Item = Fact> {
+    let commands = queue.iter().flat_map(|entry| &entry.batch.commands);
+    commands.filter_map(|command| Fact::of(command).map(|(to, _)| to))
+}
+
+/// The places of those that the server may have seen without an answer: the
+/// first one, and the first that passed those with files.
+fn maybe_out(queue: &[Entry]) -> [Option<usize>; 2] {
+    let mut waiting = queue.iter();
+    let first = waiting.position(|it| it.progress == Progress::Waiting);
+    [first, first_ready(queue, |it| it.files.is_empty())]
+}
+
 /// Lets whatever goes back to `old` in the queue go back to `new`, and marks it
 /// with `revision`. Returns whether anything does. A batch that may have left
 /// already stays as it is.
+///
+/// Only a change on top of another one in the queue can mean `old` that way.
+/// The first one knew it from the server, so if it takes something back, the
+/// server has to see that someone else was faster.
 pub(super) fn rebase(
     queue: &mut [Entry],
     id: TaskId,
@@ -460,28 +638,21 @@ pub(super) fn rebase(
     new: &TaskField,
     revision: u64,
 ) -> bool {
-    // Besides the first one, the first that passed those with files.
-    let mut waiting = queue.iter();
-    let first = waiting.position(|it| it.progress == Progress::Waiting);
-    let passed = first_ready(queue, |it| it.files.is_empty());
-    let mut is_any = false;
+    let out = maybe_out(queue);
+    let (mut is_any, mut is_on_top) = (false, false);
     for (ix, entry) in queue.iter_mut().enumerate() {
-        let is_out = Some(ix) == first || Some(ix) == passed;
-        if is_out || entry.progress != Progress::Waiting {
-            continue;
-        }
+        let may_change = !out.contains(&Some(ix)) && entry.progress == Progress::Waiting;
         for command in &mut entry.batch.commands {
-            let Command::ChangeTask {
-                task,
-                to,
-                only_if: Some(only_if),
-            } = command
-            else {
+            let Command::ChangeTask { task, to, only_if } = command else {
                 continue;
             };
-            if *task != id {
+            if *task != id || !to.is_same_field(old) {
                 continue;
             }
+            let is_first = !std::mem::replace(&mut is_on_top, true);
+            let Some(only_if) = only_if.as_mut().filter(|_| may_change && !is_first) else {
+                continue;
+            };
             for value in [to, only_if] {
                 if value == old {
                     value.clone_from(new);
@@ -494,17 +665,50 @@ pub(super) fn rebase(
     is_any
 }
 
+/// The same as [`rebase`].
+pub(super) fn rebase_fact(queue: &mut [Entry], old: &Fact, new: &Fact, revision: u64) -> bool {
+    let out = maybe_out(queue);
+    let (mut is_any, mut is_on_top) = (false, false);
+    for (ix, entry) in queue.iter_mut().enumerate() {
+        let may_change = !out.contains(&Some(ix)) && entry.progress == Progress::Waiting;
+        for command in &mut entry.batch.commands {
+            let Some((to, only_if)) = Fact::of(command).filter(|it| it.0.is_same_thing(old)) else {
+                continue;
+            };
+            let is_first = !std::mem::replace(&mut is_on_top, true);
+            let Some(only_if) = only_if.filter(|_| may_change && !is_first) else {
+                continue;
+            };
+            if to != *old && only_if != *old {
+                continue;
+            }
+            let turned = |it: Fact| if it == *old { new.clone() } else { it };
+            *command = turned(to).into_command(Some(turned(only_if)));
+            entry.since = revision;
+            is_any = true;
+        }
+    }
+    is_any
+}
+
+/// Leaves room for the ID and the brackets.
+pub(super) const MOST_BYTES: usize = limits::BATCH_BYTES - 1024;
+
 /// Cuts commands into pieces that the server takes, in the same order.
 pub(super) fn pieces(commands: Vec<Command>) -> Vec<Vec<Command>> {
-    // Leaves room for the ID and the brackets.
-    const MOST_BYTES: usize = limits::BATCH_BYTES - 1024;
     let mut pieces: Vec<Vec<Command>> = Vec::new();
     let mut bytes = 0;
     for command in commands {
         // Nothing here can fail to become JSON, but then it goes alone.
         let size = serde_json::to_vec(&command).map_or(MOST_BYTES, |it| it.len() + 1);
+        // Many tasks at once go alone, so that nothing else is refused with
+        // them.
+        let is_many = |it: &Command| matches!(it, Command::CreateTasks { .. });
         let has_room = |piece: &&mut Vec<_>| {
-            piece.len() < limits::BATCH_COMMANDS && bytes + size <= MOST_BYTES
+            piece.len() < limits::BATCH_COMMANDS
+                && bytes + size <= MOST_BYTES
+                && !is_many(&command)
+                && !piece.iter().any(is_many)
         };
         if let Some(piece) = pieces.last_mut().filter(has_room) {
             bytes += size;

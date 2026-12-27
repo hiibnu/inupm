@@ -9,7 +9,7 @@ use sqlx::{FromRow, PgConnection};
 use super::{
     Change,
     change::{lock, moment},
-    founding::add_member,
+    founding::{add_member, add_private_project},
     word,
 };
 use crate::{
@@ -182,6 +182,8 @@ async fn enter(
         None => {
             let access = word::<Access>(&found.access)?;
             let member = add_member(&mut tx, workspace, account, name, access).await?;
+            // Without an event: only they see it, and they have no copy yet.
+            add_private_project(&mut tx, &app.mint, workspace, member).await?;
             auth::remember_name(&mut tx, account, name).await?;
             let reader = Reader { workspace, member };
             let mut change = Change::begin(&mut tx, reader, access, now, app);

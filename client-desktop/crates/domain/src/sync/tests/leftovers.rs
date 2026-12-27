@@ -12,7 +12,7 @@ use crate::{
     ReactionKind, clock::real_time, mock,
 };
 
-const PAGE: Finder = Finder::Page;
+const PAGE: Finder = Finder(1);
 
 fn sit_down() -> (Server, Client) {
     let (server, mut rani, _) = company();
@@ -116,6 +116,29 @@ impl Client {
 }
 
 #[test]
+fn a_file_taken_out_of_a_message_that_is_not_held_is_noticed() {
+    let (server, mut rani) = sit_down();
+    let mut old = message(990, "lihat");
+    old.files = vec![file(71), file(72)];
+    rani.finds(&old);
+    // Nobody looks at the results any more, but the cache has the files.
+    rani.root.stop_looking(PAGE);
+    let news = |message: &wire::Message| {
+        let mut news = server.deliver(RANI, rani.replica.cursor);
+        news.records.push(Record::Message(message.clone()));
+        news
+    };
+    assert!(!rani.replica.loses_files(&rani.root, &news(&old)));
+    old.files.pop();
+    assert!(rani.replica.loses_files(&rani.root, &news(&old)));
+    assert!(
+        !rani
+            .replica
+            .loses_files(&rani.root, &news(&message(991, "baru")))
+    );
+}
+
+#[test]
 fn a_refused_emoji_takes_along_what_names_it() {
     let (mut server, mut rani, _) = company();
     rani.say(GENERAL, "kopi?");
@@ -142,6 +165,7 @@ fn a_refused_emoji_takes_along_what_names_it() {
             reason: RefusalReason::Taken,
         }),
         replaced: Vec::new(),
+        replaced_tags: Vec::new(),
         seq: rani.replica.cursor,
     };
     let step = rani.replica.answer(&mut rani.root, &answer).expect("fits");

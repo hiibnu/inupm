@@ -1,74 +1,89 @@
-use std::collections::HashMap;
-
-use inupm_protocol::{Project, Record, Stage, WorkspaceId};
+use inupm_protocol::{ProjectId, Record, Scope, TaskId, WorkspaceId};
 use sqlx::PgConnection;
 
-use super::TaskRow;
-use crate::{Result, workspaces::word};
+use super::{TaskRow, details::of_tasks};
+use crate::{
+    Result,
+    workspaces::{Change, Step, Stop},
+};
 
-/// These projects, these tasks, and every task in `whole`.
+/// These tasks, and every task in these projects.
 pub async fn load(
     conn: &mut PgConnection,
     workspace: WorkspaceId,
-    projects: &[i64],
     tasks: &[i64],
-    whole: &[i64],
+    projects: &[i64],
 ) -> Result<Vec<Record>> {
-    let workspace = i64::from(workspace);
-    let mut records = Vec::new();
-    if !projects.is_empty() {
-        let mut stages = stages(conn, workspace, projects).await?;
-        let query = "
-            SELECT id, name, prefix, keeper_id IS NOT NULL, is_archived FROM projects
-            WHERE workspace_id = $1 AND id = ANY($2)
-        ";
-        let query = sqlx::query_as::<_, (i64, String, String, bool, bool)>(query);
-        let query = query.bind(workspace).bind(projects);
-        for (id, name, prefix, is_private, is_archived) in query.fetch_all(&mut *conn).await? {
-            records.push(Record::Project(Project {
-                id: id.try_into()?,
-                name,
-                prefix,
-                is_private,
-                is_archived,
-                stages: stages.remove(&id).unwrap_or_default(),
-            }));
-        }
+    if tasks.is_empty() && projects.is_empty() {
+        return Ok(Vec::new());
     }
-    if !tasks.is_empty() || !whole.is_empty() {
-        let query = "
-            SELECT * FROM tasks
-            WHERE workspace_id = $1 AND (id = ANY($2) OR project_id = ANY($3))
-                AND deleted_at IS NULL
-        ";
-        let query = sqlx::query_as::<_, TaskRow>(query).bind(workspace);
-        for row in query.bind(tasks).bind(whole).fetch_all(conn).await? {
-            records.push(Record::Task(row.record()?));
-        }
-    }
-    Ok(records)
+    let query = "
+        SELECT * FROM tasks
+        WHERE workspace_id = $1 AND (id = ANY($2) OR project_id = ANY($3)) AND deleted_at IS NULL
+    ";
+    let query = sqlx::query_as::<_, TaskRow>(query).bind(i64::from(workspace));
+    let query = query.bind(tasks).bind(projects);
+    let rows = query.fetch_all(&mut *conn).await?;
+    let ids: Vec<_> = rows.iter().map(|it| it.id).collect();
+    let mut details = of_tasks(conn, workspace, &ids).await?;
+    let records = rows.into_iter().map(|row| {
+        let details = details.remove(&row.id).unwrap_or_default();
+        Ok(Record::Task(row.record(details)?))
+    });
+    records.collect()
 }
 
-async fn stages(
+/// Those of these tasks that are there, each with its project.
+pub async fn living_projects(
     conn: &mut PgConnection,
-    workspace: i64,
-    projects: &[i64],
-) -> Result<HashMap<i64, Vec<Stage>>> {
-    let query = "
-        SELECT project_id, id, kind, name, color FROM stages
-        WHERE workspace_id = $1 AND project_id = ANY($2) AND deleted_at IS NULL
-        ORDER BY place
+    workspace: WorkspaceId,
+    tasks: &[TaskId],
+) -> Result<Vec<(TaskId, ProjectId)>> {
+    let living = "
+        SELECT id, project_id FROM tasks
+        WHERE workspace_id = $1 AND id = ANY($2) AND deleted_at IS NULL
+        ORDER BY id
     ";
-    let query = sqlx::query_as::<_, (i64, i64, String, Option<String>, Option<i64>)>(query);
-    let query = query.bind(workspace).bind(projects);
-    let mut stages = HashMap::<_, Vec<_>>::new();
-    for (project, id, kind, name, color) in query.fetch_all(conn).await? {
-        stages.entry(project).or_default().push(Stage {
-            id: id.try_into()?,
-            kind: word(&kind)?,
-            name,
-            color: color.map(u64::try_from).transpose()?,
-        });
-    }
-    Ok(stages)
+    let tasks: Vec<_> = tasks.iter().copied().map(i64::from).collect();
+    let query = sqlx::query_as::<_, (i64, i64)>(living).bind(i64::from(workspace));
+    let rows = query.bind(tasks).fetch_all(conn).await?.into_iter();
+    let living = rows.map(|(task, project)| Ok((task.try_into()?, project.try_into()?)));
+    living.collect()
+}
+
+/// A task as a message names it.
+pub struct Named {
+    pub id: i64,
+    pub key: String,
+    pub title: String,
+}
+
+/// What to call a task in a message that shows it. `None` if it is not there,
+/// private, or out of sight of whoever sends the message.
+pub async fn name_to_share(change: &mut Change<'_>, id: TaskId) -> Result<Option<Named>> {
+    let find = "
+        SELECT t.project_id, p.prefix || '-' || t.number, t.title FROM tasks t
+            JOIN projects p ON p.workspace_id = t.workspace_id AND p.id = t.project_id
+        WHERE t.workspace_id = $1 AND t.id = $2 AND t.deleted_at IS NULL AND p.keeper_id IS NULL
+    ";
+    let query = sqlx::query_as::<_, (i64, String, String)>(find).bind(change.workspace_id());
+    let query = query.bind(i64::from(id));
+    let Some((project, key, title)) = query.fetch_optional(&mut *change.conn).await? else {
+        return Ok(None);
+    };
+    let scope = Scope::Project {
+        id: project.try_into()?,
+    };
+    let id = id.into();
+    Ok(change
+        .sees(scope)
+        .await?
+        .then_some(Named { id, key, title }))
+}
+
+/// Whether whoever changes something may say that a message is about this task.
+pub async fn may_be_linked(change: &mut Change<'_>, id: TaskId) -> Step {
+    let (_, project) = TaskRow::living(change, id).await?;
+    let is_shared = project.keeper.is_none();
+    is_shared.then_some(()).ok_or(Stop::UNAVAILABLE)
 }

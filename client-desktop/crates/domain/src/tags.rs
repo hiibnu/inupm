@@ -16,6 +16,9 @@ pub struct Tag {
     /// Which of the pastels it has.
     pub color: u64,
     pub(crate) fate: Fate,
+    /// Only this computer has it so far. A server hears of it once it stands on
+    /// something.
+    pub(crate) is_unsent: bool,
 }
 
 /// What became of a tag. Tasks keep the tag that was put on them, and this
@@ -34,6 +37,7 @@ impl Tag {
             name,
             color: id.0,
             fate: Fate::Live,
+            is_unsent: false,
         }
     }
 }
@@ -92,7 +96,7 @@ impl Workspace {
     }
 
     /// What a tag that was put on a task means now.
-    fn living(&self, id: TagId) -> Option<TagId> {
+    pub(crate) fn living(&self, id: TagId) -> Option<TagId> {
         let mut id = id;
         // Tags only merge into living ones. A file could say otherwise, and a
         // circle ends after every tag was visited once.
@@ -145,15 +149,22 @@ impl Workspace {
         let name = check_tag_name(name)?;
         if let Some(id) = self.living_tag_named(&name) {
             // A forgotten one comes back the way it is written now.
-            if !self.is_tag_used(id) {
+            // On a server, someone may use it where this person cannot look.
+            if !self.is_on_server() && !self.is_tag_used(id) {
                 self.change_tag(id, |tag| tag.name = name.into());
             }
             return Ok(id);
         }
+        if self.is_on_server() {
+            self.check_set_up()?;
+        }
         // Tags are never removed, so the count is free.
         let next = self.tags.len() as u64 + 1;
         let id = TagId(self.mint_id().unwrap_or(next));
-        self.tags.push(Tag::new(id, name.into()));
+        self.tags.push(Tag {
+            is_unsent: self.is_on_server(),
+            ..Tag::new(id, name.into())
+        });
         Ok(id)
     }
 
@@ -226,7 +237,7 @@ impl Workspace {
             let place = living.and_then(|tag| new.iter().position(|other| *other == tag));
             place.unwrap_or(new.len())
         });
-        if let Some(task) = self.tasks.get_mut(&id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.tags = sorted.into_iter().map(|(_, tag)| tag).collect();
         }
         true
@@ -372,6 +383,29 @@ impl Workspace {
         }
     }
 
+    /// Someone else changed a tag. What can still be taken back learns of it.
+    pub(crate) fn follow_tag(&mut self, to: &Tag) -> bool {
+        let Some(tag) = self.tags.iter_mut().find(|tag| tag.id == to.id) else {
+            self.tags.push(to.clone());
+            return true;
+        };
+        if tag == to {
+            return false;
+        }
+        let from = std::mem::replace(tag, to.clone());
+        let log = &mut self.tag_log;
+        if from.name != to.name && log.names.knows(to.id) {
+            log.names.note(to.id, from.name, to.name.clone());
+        }
+        if from.color != to.color && log.colors.knows(to.id) {
+            log.colors.note(to.id, from.color, to.color);
+        }
+        if from.fate != to.fate && log.fates.knows(to.id) {
+            log.fates.note(to.id, from.fate, to.fate);
+        }
+        true
+    }
+
     fn change_tag(&mut self, id: TagId, change: impl FnOnce(&mut Tag)) {
         if let Some(tag) = self.tags.iter_mut().find(|tag| tag.id == id) {
             change(tag);
@@ -380,7 +414,7 @@ impl Workspace {
 }
 
 stored! {
-    struct Tag { id, name, color, fate }
+    struct Tag { id, name, color, fate, is_unsent = false }
     struct TagLog { names, colors, fates, outnamed }
 }
 

@@ -3,13 +3,15 @@
 
 use inupm_protocol as wire;
 use serde::{Deserialize, Serialize};
-use wire::{Capability, Epoch, IdMint, RECORDS, Record, RecordKey, Replaced, Seq, Stretch};
+use wire::{
+    Capability, Epoch, IdMint, RECORDS, Record, RecordKey, Replaced, ReplacedTag, Seq, Stretch,
+};
 
 use super::{
     Replica, Unsent,
     base::Base,
-    bin::Bin,
-    diff::{Own, OwnSetting},
+    bin::{Bin, Gone},
+    own::{Own, OwnFact, OwnSetting},
     queue::Entry,
 };
 
@@ -71,6 +73,10 @@ struct Lasting {
     #[serde(default)]
     aliases: Vec<Replaced>,
     #[serde(default)]
+    tag_aliases: Vec<ReplacedTag>,
+    #[serde(default)]
+    facts: Vec<OwnFact>,
+    #[serde(default)]
     pasted: Vec<u64>,
 }
 
@@ -83,6 +89,8 @@ struct Copied {
     tails: Vec<Stretch>,
     #[serde(default)]
     bin: Vec<Record>,
+    #[serde(default)]
+    parts: Vec<Gone>,
 }
 
 #[derive(Serialize)]
@@ -116,12 +124,15 @@ impl Replica {
                 mint: self.mint,
                 unsent: self.unsent.clone(),
                 aliases: self.aliases.clone(),
+                tag_aliases: self.tag_aliases.clone(),
+                facts: self.facts.clone(),
                 pasted: self.pasted.clone(),
             },
             copied: Copied {
                 base: self.base.records(),
                 tails: self.base.tails(),
                 bin: self.bin.records(),
+                parts: self.bin.parts.clone(),
             },
         })
     }
@@ -140,6 +151,7 @@ impl Replica {
                 base: Vec::new(),
                 tails: Vec::new(),
                 bin: Vec::new(),
+                parts: Vec::new(),
             }
         } else {
             serde_json::from_slice(bytes)?
@@ -149,12 +161,14 @@ impl Replica {
         replica.cursor = kept.cursor;
         replica.capabilities = kept.capabilities;
         replica.queue = kept.queue;
-        replica.bin = Bin::from_parts(kept.deleted, copied.bin);
+        replica.bin = Bin::from_parts(kept.deleted, copied.bin, copied.parts);
         replica.own = kept.own;
         replica.settings = kept.settings;
         replica.mint = kept.mint;
         replica.unsent = kept.unsent;
         replica.aliases = kept.aliases;
+        replica.tag_aliases = kept.tag_aliases;
+        replica.facts = kept.facts;
         replica.pasted = kept.pasted;
         replica.is_outdated = is_outdated;
         replica.base = Base::from_records(copied.base, &copied.tails);

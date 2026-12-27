@@ -76,8 +76,11 @@ impl Workspace {
         };
         let messages = chat.messages.iter();
         let messages = messages.flat_map(|it| std::iter::once(it).chain(&it.replies));
-        let spoken_of: std::collections::HashSet<_> =
+        let mut spoken_of: std::collections::HashSet<_> =
             messages.filter_map(|message| message.task).collect();
+        // A server knows of those that are not here.
+        let told = self.windows.sheets.tasks_in.get(&id);
+        spoken_of.extend(told.into_iter().flatten());
         let project = self.channel_project(id);
         let tasks = self.tasks().filter(|task| {
             (Some(task.project) == project || spoken_of.contains(&task.id))

@@ -41,6 +41,15 @@ impl<K: Copy + PartialEq, V: Clone + PartialEq> Ledger<K, V> {
         self.entries.iter().any(|entry| entry.of == of)
     }
 
+    /// Forgets what the changes of some things were about. Tickets of others
+    /// keep their meaning, so the entries stay as they are.
+    pub fn blur(&mut self, is_kept: impl Fn(K) -> bool, blank: &V) {
+        for entry in self.entries.iter_mut().filter(|it| !is_kept(it.of)) {
+            (entry.before, entry.after) = (blank.clone(), blank.clone());
+            entry.is_undone = true;
+        }
+    }
+
     /// What a change was about, and what it was before.
     pub fn origin(&self, ticket: usize) -> Option<(K, V)> {
         let entry = self.entries.get(ticket)?;

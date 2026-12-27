@@ -59,6 +59,8 @@ async fn find(conn: &mut PgConnection, reader: Reader, id: FileId) -> Result<Opt
                 SELECT 1 FROM files f
                 WHERE f.workspace_id = $1 AND f.id = $2 AND f.uploader_id = $3 AND NOT EXISTS (
                     SELECT 1 FROM message_files WHERE workspace_id = $1 AND file_id = $2
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM task_files WHERE workspace_id = $1 AND file_id = $2
                 )
             )
     ";
@@ -78,6 +80,17 @@ async fn find(conn: &mut PgConnection, reader: Reader, id: FileId) -> Result<Opt
     let mut scopes = std::collections::BTreeSet::new();
     for id in places {
         scopes.insert(Scope::Conversation { id: id.try_into()? });
+    }
+    let tasks = "
+        SELECT DISTINCT t.project_id FROM task_files h
+            JOIN tasks t ON t.workspace_id = h.workspace_id AND t.id = h.task_id
+            LEFT JOIN comments c ON c.workspace_id = h.workspace_id AND c.id = h.comment_id
+        WHERE h.workspace_id = $1 AND h.file_id = $2 AND h.removed_at IS NULL
+            AND t.deleted_at IS NULL AND c.deleted_at IS NULL
+    ";
+    let query = sqlx::query_scalar::<_, i64>(tasks).bind(i64::from(workspace));
+    for id in query.bind(i64::from(id)).fetch_all(&mut *conn).await? {
+        scopes.insert(Scope::Project { id: id.try_into()? });
     }
     let visible = visible(conn, workspace, &[member], Some(&scopes)).await?;
     let is_seen = scopes.iter().any(|it| visible.sees(member, *it));

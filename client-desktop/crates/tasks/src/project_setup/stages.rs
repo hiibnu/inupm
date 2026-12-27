@@ -69,7 +69,8 @@ impl ProjectSetup {
                 cx.notify();
                 data.add_stage(project, &name, kind)
             });
-            if added.is_ok() {
+            if let Ok(id) = added {
+                self.reveal(Item::Stage(id), cx);
                 self.adding
                     .name
                     .update(cx, |field, cx| field.set_value("", window, cx));
@@ -128,7 +129,7 @@ impl ProjectSetup {
                 v_flex()
                     .id("setup-rows")
                     .max_h(rems(20.))
-                    .map(scrolling)
+                    .map(|rows| scrolling(rows, &self.rows))
                     .gap_1()
                     .children(rows),
             )

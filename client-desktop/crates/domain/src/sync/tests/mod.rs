@@ -7,6 +7,7 @@ mod server;
 mod talk;
 mod walk;
 mod wishes;
+mod work;
 
 use std::sync::Arc;
 
@@ -771,7 +772,7 @@ fn derived_and_foreign_things_are_put_back_and_never_sent() {
     rani.settle(&mut server);
     let before = rani.picture();
     rani.act(|it| {
-        let shown = it.tasks.get_mut(&task).expect("it is there");
+        let shown = it.tasks.get_mut(task).expect("it is there");
         shown.number = 99;
         shown.key = "XX-99".into();
         shown.status = TaskStatus::Done;
@@ -790,7 +791,7 @@ fn derived_and_foreign_things_are_put_back_and_never_sent() {
     assert_eq!(rani.picture(), before);
     // What no server would pass on must not look as if others see it.
     rani.act(|it| {
-        let shown = it.tasks.get_mut(&task).expect("it is there");
+        let shown = it.tasks.get_mut(task).expect("it is there");
         shown.helpers.push(MemberId(DEWI));
         shown.repeat = Some(crate::Repeat::Daily);
     });

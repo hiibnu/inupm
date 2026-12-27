@@ -53,9 +53,14 @@ impl Data {
                 id,
                 conversation,
                 body,
+                shares,
                 ..
             }) => {
-                let body = text(body, limits::MESSAGE)?;
+                let link = shares.map(|it| self.share(by, it)).transpose()?;
+                let body = match link {
+                    Some(_) if body.is_empty() => String::new(),
+                    _ => text(body, limits::MESSAGE)?,
+                };
                 let chat = self.can_write(by, *conversation)?;
                 let may_post = chat.posting == Posting::Everyone || chat.managers.contains(&by);
                 if !may_post || self.messages.contains_key(id) {
@@ -66,6 +71,8 @@ impl Data {
                     is_edited: false,
                 };
                 self.say(by, *id, *conversation, content);
+                let message = &mut self.messages.get_mut(id).expect("it").it;
+                (message.shares_task, message.task) = (link.is_some(), link);
                 Ok(())
             }
             Command::EditMessage { message, body } => {
@@ -116,6 +123,7 @@ impl Data {
                 member,
             } => self.remove(by, *conversation, *member),
             // The server of step 1. Those after it are tested in backend/.
+            command if self.work.is_on => self.work(by, command),
             _ => Err(Unsupported),
         }
     }
@@ -212,6 +220,9 @@ impl Data {
             TaskField::Priority {
                 value: Priority::Unknown,
             }
+            | TaskField::Whole { .. }
+            | TaskField::Value { .. }
+            | TaskField::Repeat { .. }
             | TaskField::Unknown => return Err(Unsupported),
             TaskField::Dates { value } => {
                 let Dates { start, due } = value;
@@ -224,7 +235,7 @@ impl Data {
         })
     }
 
-    fn create(&mut self, by: MemberId, new: &NewTask) -> Outcomes {
+    pub(super) fn create(&mut self, by: MemberId, new: &NewTask) -> Outcomes {
         self.can_work(by, new.project)?;
         if self.tasks.contains_key(&new.id) {
             return Err(Unavailable);
@@ -266,6 +277,7 @@ impl Data {
             rank,
             created_by: by,
             created_at: real_time(),
+            details: wire::TaskDetails::default(),
         };
         for field in fields {
             set(&mut task, field);
@@ -280,11 +292,21 @@ impl Data {
         );
         let scope = Scope::Project { id: new.project };
         self.note(RecordKey::Task { id: new.id }, None, Some(scope));
-        Ok(())
+        if self.said.is_on {
+            let task = self.tasks[&new.id].it.clone();
+            self.begin_task(by, &task, new.details.origin);
+        }
+        if new.details.is_empty() {
+            Ok(())
+        } else if self.work.is_on {
+            self.fill(by, new)
+        } else {
+            Err(Unsupported)
+        }
     }
 
     /// The task, if someone may change it.
-    fn open_task(&self, by: MemberId, id: TaskId) -> Outcomes<&Kept<Task>> {
+    pub(super) fn open_task(&self, by: MemberId, id: TaskId) -> Outcomes<&Kept<Task>> {
         let kept = self.tasks.get(&id).ok_or(Unavailable)?;
         self.can_work(by, kept.it.project)?;
         Ok(kept)
@@ -300,6 +322,14 @@ impl Data {
         if only_if.is_some_and(|only_if| !only_if.is_same_field(to)) {
             return Err(Invalid);
         }
+        if self.work.is_on
+            && matches!(
+                to,
+                TaskField::Whole { .. } | TaskField::Value { .. } | TaskField::Repeat { .. }
+            )
+        {
+            return self.change_part(by, id, to, only_if);
+        }
         let kept = self.open_task(by, id)?;
         if kept.is_deleted {
             return Err(Unavailable);
@@ -314,14 +344,20 @@ impl Data {
                 return Ok(());
             }
         }
+        let is_moved = matches!(to, TaskField::Stage { .. });
         set(&mut task, to);
         if task != kept.it {
+            let old = kept.it.clone();
             self.put_task(task);
+            self.follow(by, &old);
+            if is_moved {
+                self.work.leavers.retain(|it| it.task != id);
+            }
         }
         Ok(())
     }
 
-    fn put_task(&mut self, task: Task) {
+    pub(super) fn put_task(&mut self, task: Task) {
         let id = task.id;
         let scope = Some(Scope::Project { id: task.project });
         self.tasks.get_mut(&id).expect("it").it = task;
@@ -343,6 +379,10 @@ impl Data {
             (None, scope)
         };
         self.note(RecordKey::Task { id }, before, after);
+        if self.work.is_on && !is_deleted {
+            self.part_circles(id);
+            self.is_back(id);
+        }
         Ok(())
     }
 
@@ -520,6 +560,9 @@ fn set(task: &mut Task, field: TaskField) {
         TaskField::Priority { value } => task.priority = value,
         TaskField::Owner { value } => task.owner = value,
         TaskField::Dates { value } => task.dates = value,
-        TaskField::Unknown => {}
+        TaskField::Whole { .. }
+        | TaskField::Value { .. }
+        | TaskField::Repeat { .. }
+        | TaskField::Unknown => {}
     }
 }

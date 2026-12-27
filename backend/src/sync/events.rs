@@ -119,6 +119,9 @@ impl Columns {
             Some(RecordKey::Pin { message }) => ("pin", Some(message.into())),
             Some(RecordKey::Saved { message }) => ("saved", Some(message.into())),
             Some(RecordKey::Emoji { id }) => ("emoji", Some(id.into())),
+            Some(RecordKey::Tag { id }) => ("tag", Some(id.into())),
+            Some(RecordKey::Comment { id }) => ("comment", Some(id.into())),
+            Some(RecordKey::Template { id }) => ("template", Some(id.into())),
             Some(RecordKey::Unknown) => return Err(Error::Bug("an event about nothing")),
         };
         self.kinds.push(kind);
@@ -221,6 +224,9 @@ fn event(row: &EventRow) -> Result<Event> {
         ("message", Some(id), None) => What::Record(RecordKey::Message { id: id.try_into()? }),
         ("project", Some(id), None) => What::Record(RecordKey::Project { id: id.try_into()? }),
         ("task", Some(id), None) => What::Record(RecordKey::Task { id: id.try_into()? }),
+        ("tag", Some(id), None) => What::Record(RecordKey::Tag { id: id.try_into()? }),
+        ("comment", Some(id), None) => What::Record(RecordKey::Comment { id: id.try_into()? }),
+        ("template", Some(id), None) => What::Record(RecordKey::Template { id: id.try_into()? }),
         _ => return Err(Error::Bug("an event of an unknown kind")),
     };
     Ok(Event {

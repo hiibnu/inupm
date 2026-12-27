@@ -64,7 +64,7 @@ async fn run(
                 .push(" AND m.author_id = ")
                 .push_bind(i64::from(author));
         }
-        push_days(query, search.from, search.until)?;
+        push_days(query, "m.sent_at", search.from, search.until)?;
         match search.has {
             Some(Has::File) => {
                 query.push(" AND m.file_names <> ''");

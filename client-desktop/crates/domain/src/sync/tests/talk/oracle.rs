@@ -12,7 +12,7 @@ use super::{
 };
 use crate::sync::{
     lanes::Held,
-    view::{Aliases, View},
+    view::{Aliases, TagAliases, View},
 };
 
 /// Compares a copy with the server as it was at its cursor.
@@ -124,7 +124,7 @@ fn marks(device: &Device, then: &Data, id: ConversationId) {
 /// it holds.
 fn counts(device: &Device, then: &Data) {
     let me = device.me.into();
-    let view = View::of(&device.replica.base, me, Aliases::new());
+    let view = View::of(&device.replica.base, me, Aliases::new(), TagAliases::new());
     for chat in view.chats.values() {
         let id = chat.about.id;
         let wanted = then.read_mark(device.me, id).and_then(|it| it.unread);

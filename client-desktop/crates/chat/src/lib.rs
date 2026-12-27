@@ -34,6 +34,7 @@ use gpui_kit::{App, KeyBinding, actions};
 pub use approval_slip::approval_slip;
 pub use attach::AttachForm;
 pub use composer::{Composer, ComposerEvent, format_button};
+pub use delivery::sending_line;
 pub use doc_slip::DocSlip;
 pub use emoji::{EmojiEvent, EmojiPanel};
 pub use event_line::{event_line, event_text};

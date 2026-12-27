@@ -53,7 +53,7 @@ pub struct Upload {
     pub sent: u64,
 }
 
-fn files_with(message: &wire::Message) -> impl Iterator<Item = FileId> {
+pub(crate) fn files_with(message: &wire::Message) -> impl Iterator<Item = FileId> {
     let quoted = message.quote.iter().flat_map(|quote| &quote.files);
     message.files.iter().chain(quoted).map(|it| it.id)
 }
@@ -76,7 +76,7 @@ impl From<Offered> for Upload {
 }
 
 impl Upload {
-    pub(super) fn of(file: &Attachment) -> Option<Self> {
+    pub(super) fn of(file: &Attachment, purpose: FilePurpose) -> Option<Self> {
         if matches!(file.source, FileSource::Server { .. }) {
             return None;
         }
@@ -84,7 +84,7 @@ impl Upload {
             id: file.id.on_wire()?,
             name: file.name.clone(),
             size: file.size,
-            purpose: FilePurpose::Message,
+            purpose,
             source: file.source.clone(),
         }))
     }
@@ -173,6 +173,13 @@ pub(super) fn files_of(command: &Command) -> Vec<FileId> {
         | Command::ChangeProfile {
             to: ProfileField::Photo { file: Some(file) },
         } => vec![*file],
+        Command::AddComment(comment) => comment.files.clone(),
+        Command::AddTaskFiles { files, .. } => files.clone(),
+        Command::CreateTask(task) => task.details.files.clone(),
+        Command::CreateTasks { tasks } => {
+            let files = tasks.iter().flat_map(|it| &it.details.files);
+            files.copied().collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -195,7 +202,7 @@ pub(super) fn apart(
     all
 }
 
-fn message_of(entry: &Entry) -> Option<&wire::NewMessage> {
+pub(super) fn message_of(entry: &Entry) -> Option<&wire::NewMessage> {
     entry.batch.commands.iter().find_map(|command| {
         let Command::SendMessage(message) = command else {
             return None;
@@ -350,6 +357,16 @@ impl Replica {
         }
         let needed = self.needed();
         self.base.drop_loose(&needed);
+        // One that went out of sight while this person deleted it, or before
+        // they wanted it back.
+        let commands = removed.iter().flat_map(|it| &it.batch.commands);
+        let lost = commands.filter_map(|it| match it {
+            Command::DeleteTask { task } | Command::RestoreTask { task } => Some(*task),
+            _ => None,
+        });
+        let lost = lost.filter(|id| !self.base.tasks.contains_key(id));
+        let lost: Vec<_> = lost.collect();
+        self.forget_tasks(&lost);
         self.rebuild();
         Refused {
             reason,
@@ -438,6 +455,105 @@ impl Replica {
             UploadChoice::Cancel => self.cancel(screen, ix, false),
             UploadChoice::ToDraft => self.cancel(screen, ix, true),
         }
+    }
+
+    /// A message whose files are still on their way never left this computer, so
+    /// deleting it leaves nothing to tell anybody. One that others in the queue
+    /// need stays. Returns whether something was taken out.
+    pub(super) fn withdraw(&mut self, commands: &mut Vec<Command>) -> bool {
+        let gone = commands.iter().filter_map(|command| match command {
+            Command::DeleteMessage { message } => Some(*message),
+            _ => None,
+        });
+        let mut is_any = false;
+        for id in gone.collect::<Vec<_>>() {
+            let is_it = |entry: &Entry| message_of(entry).is_some_and(|it| it.id == id);
+            let Some(ix) = self.queue.iter().position(is_it) else {
+                continue;
+            };
+            let entry = &self.queue[ix];
+            let is_on_its_way =
+                entry.progress == Progress::Waiting && entry.files.iter().any(|it| !it.is_whole);
+            let mut others = self.queue.iter().filter_map(message_of);
+            if !is_on_its_way || others.any(|it| [it.thread, it.forwards].contains(&Some(id))) {
+                continue;
+            }
+            let removed = queue::take_out(&mut self.queue, ix, self.revision);
+            let files = removed.iter().flat_map(|it| &it.files);
+            self.dropped.extend(files.map(|it| it.id));
+            commands.retain(|it| !queue::messages_of(it).contains(&Some(id)));
+            self.bin.forget(wire::RecordKey::Message { id });
+            is_any = true;
+        }
+        self.withdraw_from_tasks(commands) || is_any
+    }
+
+    /// The same for comments, and for files of tasks.
+    fn withdraw_from_tasks(&mut self, commands: &mut Vec<Command>) -> bool {
+        let count = commands.len();
+        commands.retain(|command| match command {
+            Command::DeleteComment { comment } => !self.withdraw_comment(*comment),
+            Command::RemoveTaskFile { task, file } => !self.withdraw_file(*task, *file),
+            _ => true,
+        });
+        commands.len() < count
+    }
+
+    fn is_on_its_way(&self, entry: &Entry) -> bool {
+        let is_free = entry.progress == Progress::Waiting && Some(entry.batch.id) != self.leaving;
+        is_free && entry.files.iter().any(|it| !it.is_whole)
+    }
+
+    fn withdraw_comment(&mut self, id: wire::CommentId) -> bool {
+        let is_it = |command: &Command| matches!(command, Command::AddComment(it) if it.id == id);
+        let mut entries = self.queue.iter();
+        let ix = entries.position(|it| it.batch.commands.iter().any(is_it));
+        let ix = ix.filter(|ix| self.is_on_its_way(&self.queue[*ix]));
+        let Some(ix) = ix else {
+            return false;
+        };
+        // An answer to it goes on without saying what it answers.
+        for entry in queue::take_out(&mut self.queue, ix, self.revision) {
+            for file in entry.files {
+                self.bin.forget_file(file.id);
+                self.dropped.push(file.id);
+            }
+        }
+        self.bin.forget(wire::RecordKey::Comment { id });
+        true
+    }
+
+    fn withdraw_file(&mut self, task: wire::TaskId, id: FileId) -> bool {
+        let names_it = |command: &Command| files_of(command).contains(&id);
+        let mut entries = self.queue.iter().enumerate();
+        let mut naming = entries
+            .by_ref()
+            .filter(|(_, it)| it.batch.commands.iter().any(names_it))
+            .map(|(ix, _)| ix);
+        // A copy of the task may have it too.
+        let (Some(ix), None) = (naming.next(), naming.next()) else {
+            return false;
+        };
+        let entry = &self.queue[ix];
+        let is_it =
+            |it: &Command| matches!(it, Command::AddTaskFiles { task: of, .. } if *of == task);
+        if !self.is_on_its_way(entry) || !entry.batch.commands.iter().all(is_it) {
+            return false;
+        }
+        let entry = &mut self.queue[ix];
+        entry.since = self.revision;
+        entry.files.retain(|it| it.id != id);
+        for command in &mut entry.batch.commands {
+            if let Command::AddTaskFiles { files, .. } = command {
+                files.retain(|it| *it != id);
+            }
+        }
+        if entry.files.is_empty() {
+            self.queue.remove(ix);
+        }
+        self.bin.forget_file(id);
+        self.dropped.push(id);
+        true
     }
 
     /// Takes a message back before it left. Words that depended on it stay with
@@ -556,18 +672,39 @@ impl Replica {
         })
     }
 
-    /// Whether something in `news` names fewer files than what is here.
-    pub fn loses_files(&self, news: &wire::Delivery) -> bool {
+    /// Whether something in `news` names fewer files than what was here in this
+    /// run, held by the copy or found on the server.
+    pub fn loses_files(&self, root: &Workspace, news: &wire::Delivery) -> bool {
+        let found = [root].into_iter().chain(&root.parked);
+        let found = found.filter(|it| self.is_shown_by(it)).map(|it| &it.finds);
+        let found: Vec<_> = found.collect();
         news.records.iter().any(|record| match record {
-            wire::Record::Message(new) => self.base.message(new.id).is_some_and(|old| {
+            wire::Record::Message(new) => {
                 let kept: Vec<_> = files_with(new).collect();
-                files_with(old).any(|id| !kept.contains(&id))
-            }),
+                let found = found.iter().flat_map(|it| it.files_of(new.id.into()));
+                let known = self.base.files_of(new.id).chain(found);
+                known.into_iter().any(|id| !kept.contains(&id))
+            }
             wire::Record::Member(new) => {
                 let mut all = self.view.members.iter();
                 let old = all.find(|it| it.id == new.id);
                 let photo = old.and_then(|it| it.profile.photo);
                 photo.is_some() && photo != new.profile.photo
+            }
+            wire::Record::Task(new) => {
+                let known = self.base.tasks.get(&new.id);
+                let mut known = known.into_iter().flat_map(|it| &it.details.files);
+                let is_kept = |id| new.details.files.iter().any(|it| it.file.id == id);
+                known.any(|it| !is_kept(it.file.id))
+            }
+            wire::Record::Comment(new) => {
+                let known = self.base.comments.find(new.id);
+                let known = known.into_iter().flat_map(|it| &it.files).map(|it| it.id);
+                let found = found
+                    .iter()
+                    .flat_map(|it| it.files_of_comment(new.id.into()));
+                let mut known = known.chain(found);
+                known.any(|id| new.files.iter().all(|kept| kept.id != id))
             }
             _ => false,
         })
@@ -587,6 +724,9 @@ impl Replica {
         {
             named.extend(files_with(message));
         }
+        let tasks = self.base.tasks.values().flat_map(|it| &it.details.files);
+        named.extend(tasks.map(|it| it.file.id));
+        named.extend(self.base.comments.files());
         named
     }
 
@@ -648,6 +788,11 @@ impl Workspace {
                 conversation,
                 thread,
             } => DraftPlace::Thread(conversation.into(), thread.into()),
+            UnsentPlace::Comment { task } => DraftPlace::Task(task.into()),
+            UnsentPlace::TaskFiles { task } => {
+                let files = words.files.iter().map(Upload::to_new_file).collect();
+                return self.attach_to_task(task.into(), files);
+            }
             _ => return false,
         };
         let known = self.draft(place).map(|it| it.text.to_string());

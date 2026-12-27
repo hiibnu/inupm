@@ -1,8 +1,9 @@
 //! What people said about a task, in its panel.
 
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, WeakEntity, Window,
+    AnyElement, App, ClipboardItem, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    WeakEntity, Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, IconName, Sizable, WindowExt,
@@ -15,12 +16,12 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_chat::{MessageText, Reactable, ReactionPicker, reaction_row};
+use inupm_chat::{MessageText, Reactable, ReactionPicker, reaction_row, sending_line};
 use inupm_domain::{Comment, CommentId, Member, Task, Workspace, markup::plain_text};
 use inupm_tasks::note_bounds;
 use inupm_ui::{
-    PersonToken, Reach, TokenSize, TypeScale, notice, person_link, text, text_with, text_with_all,
-    undo_button, when_label,
+    PersonToken, Reach, TokenSize, TypeScale, more_button, notice, person_link, rest_to_come_line,
+    text, text_with, text_with_all, undo_button, when_label,
 };
 
 use super::{
@@ -30,6 +31,9 @@ use super::{
 
 /// Identifies the notification about a deleted comment.
 struct CommentDeleted;
+
+/// Identifies the notification about a comment that is not there any more.
+struct CommentGone;
 
 impl TaskPanel {
     /// Changes the latest comment of the current member.
@@ -71,14 +75,66 @@ impl TaskPanel {
 
     /// Scrolls to a comment. The keyboard stays where it is.
     pub fn point_to_comment(&mut self, id: CommentId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_far(id, cx) {
+            self.coming = Some(id);
+            self.follow_coming(window, cx);
+            return;
+        }
+        self.coming = None;
         self.resting = Some(Entry::Comment(id));
         Self::reveal_entry(window, cx);
     }
 
     /// Goes to a comment and shows it.
     fn go_to_comment(&mut self, id: CommentId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_far(id, cx) {
+            self.point_to_comment(id, window, cx);
+            return;
+        }
         self.rest_on(Entry::Comment(id), window, cx);
         Self::reveal_entry(window, cx);
+    }
+
+    /// Whether a server has to send it first.
+    fn is_far(&self, id: CommentId, cx: &Context<Self>) -> bool {
+        let data = self.workspace.read(cx);
+        let task = data.task(self.task);
+        data.is_on_server() && task.is_none_or(|task| task.comment(id).is_none())
+    }
+
+    /// Loads comments until the one that somebody went to is here.
+    // shortcut: one page after the other, ask for the place of a comment once
+    // tasks with thousands of comments turn up.
+    pub(super) fn follow_coming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = self.workspace.read(cx);
+        let Some((id, task)) = self.coming.zip(data.task(self.task)) else {
+            return;
+        };
+        if task.comment(id).is_some() {
+            self.point_to_comment(id, window, cx);
+            return;
+        }
+        let is_missing = match task.comment_window() {
+            Some(window) if window.is_loading => false,
+            Some(window) => window.is_start,
+            None => !task.is_missing_comments(),
+        };
+        if is_missing {
+            self.coming = None;
+            let words = notice(|| text("task.comment_gone")).id::<CommentGone>();
+            window.push_notification(words.autohide(true), cx);
+        } else {
+            self.load_earlier(cx);
+        }
+    }
+
+    fn load_earlier(&self, cx: &mut Context<Self>) {
+        let task = self.task;
+        self.workspace.update(cx, |data, cx| {
+            if data.load_earlier_comments(task) {
+                cx.notify();
+            }
+        });
     }
 
     /// Above the field, what the comment being written answers.
@@ -137,7 +193,7 @@ impl TaskPanel {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let id = comment.answers?;
-        let answered = task.comment(id);
+        let answered = task.answered(id);
         let author = answered.and_then(|answered| data.member(answered.author));
         let (muted, ring) = (cx.theme().muted_foreground, cx.theme().ring);
         let line = h_flex()
@@ -153,7 +209,15 @@ impl TaskPanel {
             .text_color(muted)
             .child(Icon::new(AppIcon::Reply).xsmall());
         let Some((answered, author)) = answered.zip(author) else {
-            return Some(line.child(div().truncate().child(text("task.answered_gone"))));
+            // One that is not here may still come, so nobody calls it deleted.
+            let is_before = task.comment_window().is_some_and(|it| !it.is_start)
+                && task.comments.first().is_some_and(|first| id < first.id);
+            let words = if is_before {
+                "task.answered_earlier"
+            } else {
+                "task.answered_gone"
+            };
+            return Some(line.child(div().truncate().child(text(words))));
         };
         let words = one_line(&answered.text());
         let label = text_with_all(
@@ -219,10 +283,38 @@ impl TaskPanel {
                 Some(self.render_comment(comment, author, task, data, cx))
             })
             .collect();
+        let window = task.comment_window();
+        let earlier = window.filter(|window| !window.is_start).map(|window| {
+            let words = text("task.load_earlier");
+            more_button("earlier-comments", words, window.is_loading, data)
+                .border_color(cx.theme().border)
+                .on_click(cx.listener(|this, _, _, cx| this.load_earlier(cx)))
+        });
+        // Without all of them the list does not tell how many there are.
+        let is_part = earlier.is_some() || task.is_missing_comments();
+        let count = is_part.then(|| {
+            div()
+                .type_meta()
+                .tabular()
+                .text_color(cx.theme().muted_foreground)
+                .child(task.comment_count().to_string())
+        });
         v_flex()
+            .id("task-comments")
+            .test_support()
             .gap_4()
-            .child(heading(text("task.comments")))
-            .when(comments.is_empty(), |section| {
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(heading(text("task.comments")))
+                    .children(count),
+            )
+            .children(earlier.map(|earlier| h_flex().child(earlier)))
+            .children(
+                task.is_missing_comments()
+                    .then(|| rest_to_come_line(data, cx)),
+            )
+            .when(task.comment_count() == 0, |section| {
                 section.child(
                     div()
                         .type_row()
@@ -242,26 +334,14 @@ impl TaskPanel {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = comment.id;
-        let time = div()
-            .type_meta()
-            .tabular()
-            .text_color(cx.theme().muted_foreground)
-            .child(when_label(comment.at, data.now()));
-        let title = h_flex()
-            .relative()
-            .gap_2()
-            .child(person_link(
-                ("comment-by", id.0),
-                author,
-                Reach::Keyboard,
-                heading(author.first_name().to_owned().into()),
-                cx,
-            ))
-            .child(time);
+        let title = comment_title(comment, author, data, cx);
         let target = Reactable::Comment(task.id, id);
         let answered = Self::render_answered(comment, task, data, cx);
         let reactions = reaction_row(&self.workspace, target, &comment.reactions, cx)
             .map(|reactions| div().pt_1().child(reactions));
+        let waiting = comment
+            .is_waiting
+            .then(|| sending_line(("comment-waits", id.0), data, cx));
         let row = |title, body| {
             h_flex()
                 .id(("comment", id.0))
@@ -283,6 +363,7 @@ impl TaskPanel {
                         .child(title)
                         .children(answered)
                         .child(body)
+                        .children(waiting)
                         .children(reactions),
                 )
         };
@@ -415,6 +496,26 @@ impl TaskPanel {
                 ))
         }
     }
+}
+
+/// Who wrote it, and when.
+fn comment_title(comment: &Comment, author: &Member, data: &Workspace, cx: &App) -> Div {
+    let time = div()
+        .type_meta()
+        .tabular()
+        .text_color(cx.theme().muted_foreground)
+        .child(when_label(comment.at, data.now()));
+    h_flex()
+        .relative()
+        .gap_2()
+        .child(person_link(
+            ("comment-by", comment.id.0),
+            author,
+            Reach::Keyboard,
+            heading(author.first_name().to_owned().into()),
+            cx,
+        ))
+        .child(time)
 }
 
 /// The words of a comment without its lines and marks.

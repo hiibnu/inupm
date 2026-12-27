@@ -68,6 +68,7 @@ impl Message {
         let brought = match (&self.quote, &self.shared, &self.asked) {
             _ if !self.files.is_empty() => Cow::Owned(names(&self.files)),
             (Some(quote), ..) => quote.text(),
+            (None, Some(task), _) if task.is_unseen() => return Cow::Borrowed(&self.body),
             (None, Some(task), _) => Cow::Owned(format!("{} {}", task.key, task.title)),
             (None, None, Some(asked)) => Cow::Borrowed(&*asked.title),
             (None, None, None) => match &self.doc {

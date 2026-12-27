@@ -6,7 +6,7 @@ use std::{borrow::Cow, sync::Arc};
 
 use crate::{
     Attachment, CommentId, Cue, InboxReason, InboxSource, MemberId, Moment, Reaction, ReactionKind,
-    Task, TaskId, Workspace, files::words_or_names, messages::react,
+    Task, TaskId, Window, Workspace, files::words_or_names, messages::react,
 };
 
 /// The oldest first, which is also the order of their IDs.
@@ -21,6 +21,8 @@ pub struct Comment {
     /// The comment it replies to, which may be deleted by now.
     pub answers: Option<CommentId>,
     pub reactions: Vec<Reaction>,
+    /// The server does not have it yet.
+    pub is_waiting: bool,
 }
 
 impl Comment {
@@ -33,13 +35,39 @@ impl Comment {
 /// Everything needed to put a comment back.
 #[derive(Clone, Debug)]
 pub struct DeletedComment {
-    task: TaskId,
+    pub(crate) task: TaskId,
     comment: Comment,
 }
 
 impl Task {
     pub fn comment(&self, id: CommentId) -> Option<&Comment> {
         self.comments.iter().find(|comment| comment.id == id)
+    }
+
+    /// The same, and also finds one that is here only because of its answers.
+    pub fn answered(&self, id: CommentId) -> Option<&Comment> {
+        let told = self.told.iter().flat_map(|it| &it.answered);
+        self.comment(id)
+            .or_else(|| told.into_iter().find(|comment| comment.id == id))
+    }
+
+    /// How many comments there are, also those that nobody loaded yet.
+    pub fn comment_count(&self) -> usize {
+        let told = self.told.as_ref();
+        told.map_or(self.comments.len(), |it| it.comments)
+    }
+
+    /// Which part of the comments is here. Without a server, or before anything
+    /// came, there is nothing to say.
+    pub fn comment_window(&self) -> Option<Window> {
+        self.told.as_ref()?.window
+    }
+
+    /// Whether comments still have to come. Own ones that wait are here.
+    pub fn is_missing_comments(&self) -> bool {
+        self.told
+            .as_ref()
+            .is_some_and(|it| it.comments > self.comments.len() && it.window.is_none())
     }
 }
 
@@ -83,8 +111,9 @@ impl Workspace {
         if body.is_empty() && files.is_empty() || !self.can_change_task(task) {
             return None;
         }
-        let (id, at) = (CommentId(self.next_entry()), self.now());
-        let found = self.tasks.get_mut(&task)?;
+        let id = self.mint_id().unwrap_or_else(|| self.next_entry());
+        let (id, at) = (CommentId(id), self.now());
+        let found = self.tasks.get_mut(task)?;
         let answers = answers.filter(|id| found.comment(*id).is_some());
         found.comments.push(Comment {
             id,
@@ -95,6 +124,7 @@ impl Workspace {
             is_edited: false,
             answers,
             reactions: Vec::new(),
+            is_waiting: false,
         });
         self.note_comment(task, id);
         Some(id)
@@ -121,7 +151,7 @@ impl Workspace {
         if !self.can_change_task(task) {
             return false;
         }
-        let mut comments = self.tasks.get_mut(&task).into_iter();
+        let mut comments = self.tasks.get_mut(task).into_iter();
         let mut comments = comments.by_ref().flat_map(|task| &mut task.comments);
         let Some(comment) = comments.find(|comment| comment.id == id) else {
             return false;
@@ -144,7 +174,7 @@ impl Workspace {
         let (me, body) = (self.me, body.trim());
         let comment = self
             .tasks
-            .get_mut(&task)
+            .get_mut(task)
             .into_iter()
             .flat_map(|task| &mut task.comments)
             .find(|comment| comment.id == id && comment.author == me);
@@ -164,7 +194,7 @@ impl Workspace {
             return None;
         }
         let me = self.me;
-        let comments = &mut self.tasks.get_mut(&task)?.comments;
+        let comments = &mut self.tasks.get_mut(task)?.comments;
         let ix = comments
             .iter()
             .position(|comment| comment.id == id && comment.author == me)?;
@@ -175,22 +205,24 @@ impl Workspace {
     /// Puts a deleted comment back in its place. Fails if it is already back.
     /// If the task is deleted, the comment returns together with it.
     pub fn restore_comment(&mut self, deleted: &DeletedComment) -> bool {
-        let Some(task) = self.tasks.get_mut(&deleted.task) else {
+        let Some(task) = self.tasks.get_mut(deleted.task) else {
             self.late_comments.push(deleted.clone());
             return false;
         };
         let id = deleted.comment.id;
-        let ix = task.comments.partition_point(|other| other.id < id);
-        if task.comments.get(ix).is_some_and(|other| other.id == id) {
+        if task.comment(id).is_some() {
             return false;
         }
+        let ix = task.comments.partition_point(|other| other.id < id);
         task.comments.insert(ix, deleted.comment.clone());
         true
     }
 }
 
 stored! {
-    struct Comment { id, author, at, body, files, is_edited, answers, reactions }
+    struct Comment { id, author, at, body, files, is_edited, answers, reactions } except {
+        is_waiting = false
+    }
     struct DeletedComment { task, comment }
 }
 

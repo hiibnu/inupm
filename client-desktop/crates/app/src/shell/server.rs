@@ -12,7 +12,8 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_domain::{Connection, Workspace};
-use inupm_ui::{TypeScale, notice, text, text_count};
+use inupm_protocol::limits;
+use inupm_ui::{TypeScale, notice, text, text_count, text_with};
 
 use super::{
     Shell,
@@ -47,6 +48,11 @@ impl Shell {
                 }
                 RemoteEvent::Refused { refused, words } => {
                     tell_refused(refused, words, remote, window, cx);
+                }
+                RemoteEvent::TooMuch => {
+                    let most = limits::TASKS_AT_ONCE.to_string();
+                    let words = move || text_with("server.too_many_tasks", "count", &most);
+                    window.push_notification(notice(words).autohide(false), cx);
                 }
                 RemoteEvent::Stopped(stop) => this.tell_stopped(*stop, remote, window, cx),
                 _ => {}

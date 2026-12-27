@@ -1,10 +1,12 @@
 //! Conversations, who is in them, and their messages.
 
+mod about;
 mod attached;
 mod channels;
 mod chats;
 mod counts;
 mod keep;
+mod links;
 mod marks;
 mod members;
 mod messages;
@@ -22,19 +24,22 @@ use time::OffsetDateTime;
 
 use crate::{
     Result,
+    tasks::Named,
     workspaces::{Change, Step, Stop},
 };
 
+pub use about::{about, tasks_in};
 pub use attached::{remove_file, restore_file};
 pub use channels::{change_channel, create_channel, set_manager};
 pub use chats::start;
 pub use counts::{Threads, load_read_marks, load_thread_marks};
 pub use keep::{Of, load_pins, load_saved, pin, save, unpin, unsave};
+pub use links::link;
 pub use marks::{follow, mark_read, mark_thread_read, mark_unread};
 pub use members::{add, enter, leave_all, remove};
 pub use messages::{delete, edit, restore, send};
-pub use reactions::react;
-pub use records::{load, load_messages};
+pub use reactions::{check_custom as check_emoji, react, stored as stored_emoji};
+pub use records::{load, load_messages, reaction};
 pub use talks::{Talk, load_talk};
 pub use windows::{Rows, around, earlier, end_of, find_lane, followed, later, timelines};
 
@@ -117,6 +122,9 @@ struct Head {
     deleted_at: Option<OffsetDateTime>,
     emptied_at: Option<OffsetDateTime>,
     has_quote: bool,
+    /// It was sent to show a task, which may be gone.
+    shares_task: bool,
+    task_id: Option<i64>,
     /// Whether it says something besides its body.
     has_more: bool,
 }
@@ -126,7 +134,8 @@ impl Head {
         let message = "
             SELECT conversation_id, position, author_id, body, thread_id, reply_count, deleted_at,
                 emptied_at, quote_author_id IS NOT NULL AS has_quote,
-                quote_author_id IS NOT NULL OR file_names <> '' AS has_more
+                shares_task, task_id,
+                quote_author_id IS NOT NULL OR file_names <> '' OR shares_task AS has_more
             FROM messages WHERE workspace_id = $1 AND id = $2
         ";
         let query = sqlx::query_as(message).bind(i64::from(change.workspace));
@@ -160,7 +169,7 @@ impl Head {
     }
 
     fn says_more_than_files(&self) -> bool {
-        self.has_quote || self.body.as_ref().is_some_and(|it| !it.is_empty())
+        self.has_quote || self.shares_task || self.body.as_ref().is_some_and(|it| !it.is_empty())
     }
 
     /// Whether replies can go on under it.
@@ -184,6 +193,8 @@ struct New<'a> {
     quote: Option<&'a messages::Quoted>,
     /// Of everything that comes along, one in a line.
     file_names: &'a str,
+    /// The task that it shows, as it is called now.
+    shares: Option<&'a Named>,
 }
 
 /// Whether a message can have this ID, which is not the second name of a reply
@@ -209,9 +220,10 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
         INSERT INTO messages
             (workspace_id, id, conversation_id, position, author_id, sent_at, body, line,
              thread_id, echo_id, quote_author_id, quote_sent_at, quote_body,
-             source_conversation_id, source_message_id, source_thread_id, file_names)
+             source_conversation_id, source_message_id, source_thread_id, file_names,
+             shares_task, task_id, shared_key, shared_title)
         SELECT $1, $3, $2, last_position, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-            $16
+            $16, $17::bigint IS NOT NULL, $17, $18, $19
         FROM place
         RETURNING position
     ";
@@ -232,6 +244,9 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
     let query = query.bind(quote.map(|it| it.message_id));
     let query = query.bind(quote.and_then(|it| it.thread_id));
     let query = query.bind(new.file_names);
+    let query = query.bind(new.shares.map(|it| it.id));
+    let query = query.bind(new.shares.map(|it| it.key.as_str()));
+    let query = query.bind(new.shares.map(|it| it.title.as_str()));
     let position = query.fetch_one(&mut *change.conn).await?;
     let id = new.conversation;
     change.created(
@@ -261,6 +276,7 @@ async fn tell(
                 echo: None,
                 quote: None,
                 file_names: "",
+                shares: None,
             };
             return append(change, line).await;
         }

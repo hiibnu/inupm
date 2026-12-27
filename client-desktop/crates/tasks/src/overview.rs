@@ -16,17 +16,19 @@ use gpui_kit::{
     relative, rems,
 };
 use inupm_domain::{
-    Capability, Concern, Filter, Layout, Load, Scope, Stage, StageId, StatusFilter, TaskId,
-    ViewSetup, Week,
+    Capability, Concern, Filter, Layout, Load, MemberId, Moment, Scope, Stage, StageId,
+    StatusFilter, TaskId, ViewSetup, Week,
 };
 use inupm_ui::{
     Actor, IconTile, PersonToken, ProgressLine, StartRing, StatusGlyph, TokenSize, TypeScale,
     app_tokens, conversation_tile, days_label, goal_status_label, goal_status_mark, id_of_words,
-    short_month, stage_label, stage_tint, text, text_count, text_with_all, when_label,
+    rest_to_come_line, short_month, stage_label, stage_tint, text, text_count, text_with_all,
+    when_label,
 };
 
 use crate::{
-    TasksEvent, TasksView, change_sentence, first_name, menus::midday, parts, view::Width,
+    TasksEvent, TasksView, change_sentence, first_name, menus::midday, parts, past_sentence,
+    view::Width,
 };
 
 /// How many tasks of a concern are named before the rest is one click away.
@@ -620,31 +622,49 @@ impl TasksView {
     }
 
     fn render_latest(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let data = self.workspace.read(cx);
+        let section = section("overview.latest", cx);
+        let entries: Vec<_> = match self.scope {
+            Scope::Project(project) if data.is_on_server() => {
+                let Some(latest) = data.latest_past(project) else {
+                    return section.child(rest_to_come_line(data, cx));
+                };
+                let said = latest.iter();
+                said.map(|it| (it.task, it.by, it.at, past_sentence(it, data)))
+                    .collect()
+            }
+            _ => {
+                let latest = self.overview.latest.iter();
+                let latest = latest.filter_map(|(id, ix)| {
+                    let it = data.task(*id)?.history.get(*ix)?;
+                    Some((*id, it.by, it.at, change_sentence(it.by, &it.what, data)))
+                });
+                latest.collect()
+            }
+        };
         let rows: Vec<_> = (0_u64..)
-            .zip(&self.overview.latest)
-            .filter_map(|(ix, (task, change))| self.render_change(ix, *task, *change, cx))
+            .zip(entries)
+            .filter_map(|(ix, entry)| self.render_change(ix, entry, cx))
             .collect();
-        section("overview.latest", cx).child(v_flex().children(rows))
+        section.child(v_flex().children(rows))
     }
 
     fn render_change(
         &self,
         ix: u64,
-        id: TaskId,
-        change: usize,
+        (id, by, at, what): (TaskId, MemberId, Moment, SharedString),
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let data = self.workspace.read(cx);
         let task = data.task(id)?;
-        let change = task.history.get(change)?;
-        let member = Actor::of(change.by, data)?;
-        let who = if change.by == data.me() {
+        let member = Actor::of(by, data)?;
+        let who = if by == data.me() {
             text("history.you")
         } else {
-            first_name(change.by, data)
+            first_name(by, data)
         };
-        let sentence = format!("{who} {}", change_sentence(change, data));
-        let when = when_label(change.at, data.now());
+        let sentence = format!("{who} {what}");
+        let when = when_label(at, data.now());
         let muted = cx.theme().muted_foreground;
         let row = pressable(
             ("overview-change", ix),

@@ -13,7 +13,7 @@ use super::{Client, DEWI, GENERAL, MONEY, RANI, Server, chat, company};
 use crate::{
     Capability, Delivery, DraftPlace, FilePlace, FileSource, FindState, Finder, Findings, LooksAt,
     MessageFilter, MessagePath, NewFile, Picture, Query, Question, UploadChoice, UploadProblem,
-    sync::Replica,
+    Workspace, sync::Replica,
 };
 
 const PLACE: DraftPlace = DraftPlace::Chat(chat(GENERAL));
@@ -70,6 +70,7 @@ impl Client {
             epoch: self.replica.epoch.expect("known"),
             outcome,
             replaced: Vec::new(),
+            replaced_tags: Vec::new(),
             seq: self.replica.cursor,
         };
         let step = self.replica.answer(&mut self.root, &answer);
@@ -197,6 +198,60 @@ fn cancelling_takes_all_of_it_back() {
     let draft = rani.root.draft(PLACE).expect("back where it was written");
     assert_eq!((&*draft.text, draft.files.len()), ("lihat", 1));
     assert_eq!(draft.files[0].source, report(20).source);
+}
+
+#[test]
+fn deleting_a_message_ends_the_upload_of_its_files() {
+    let (_, mut rani) = owner();
+    let path = rani.send_files("lihat", vec![report(20)]);
+    rani.see(20);
+    let file = rani.replica.uploads()[0].id;
+    let deleted = rani.act(|it| it.delete_message(path)).expect("its own");
+    assert_eq!(rani.replica.take_dropped(), [file]);
+    assert_eq!(
+        (rani.replica.waiting(), rani.replica.unsent().len()),
+        (0, 0)
+    );
+
+    // Taking that back sends it, with a file that the server did not drop.
+    assert!(rani.act(|it| it.restore_message(&deleted)));
+    assert!(matches!(rani.waiting()[..], [Command::SendMessage(_)]));
+    rani.see(20);
+    let again = rani.replica.uploads();
+    assert_eq!(again.len(), 1);
+    assert_ne!(again[0].id, file);
+
+    // What others in the queue answer to goes the usual way.
+    let chat = path.chat;
+    rani.act(|it| it.reply(chat, path.id, "sudah"))
+        .expect("sent");
+    rani.act(|it| it.delete_message(path)).expect("its own");
+    assert!(matches!(
+        rani.waiting()[..],
+        [
+            Command::SendMessage(_),
+            Command::SendMessage(_),
+            Command::DeleteMessage { .. }
+        ]
+    ));
+}
+
+#[test]
+fn two_views_look_for_different_words_in_one_conversation() {
+    let (_, mut rani) = owner();
+    let filter = MessageFilter::default();
+    let (one, other) = (Finder(1), Finder(2));
+    let data = &mut rani.root;
+    assert!(data.look_for_messages(one, "stok", filter, true));
+    assert!(data.look_for_messages(other, "gaji", filter, true));
+    let asked = data.questions();
+    assert_eq!(asked.len(), 2);
+    let hits = Findings::Messages(found(901, GENERAL, "stok gudang"));
+    assert!(data.hear_findings(asked[0].0, Some(hits)));
+    let count = |data: &Workspace, who| data.found_messages(who).map(|it| it.messages().len());
+    assert_eq!((count(data, one), count(data, other)), (Some(1), Some(0)));
+    assert!(data.stop_looking(one));
+    assert_eq!((count(data, one), count(data, other)), (None, Some(0)));
 }
 
 #[test]
@@ -400,10 +455,10 @@ fn only_the_answer_to_the_last_question_counts() {
     let filter = MessageFilter::default();
     let data = &mut rani.root;
     assert_eq!(data.looks_at(), LooksAt::Server);
-    assert!(data.look_for_messages(Finder::Page, "sto", filter, false));
+    assert!(data.look_for_messages(Finder(1), "sto", filter, false));
     let (first, _) = data.questions()[0];
-    assert!(data.look_for_messages(Finder::Page, "stok", filter, false));
-    assert!(!data.look_for_messages(Finder::Page, "stok", filter, false));
+    assert!(data.look_for_messages(Finder(1), "stok", filter, false));
+    assert!(!data.look_for_messages(Finder(1), "stok", filter, false));
     let (second, question) = data.questions()[0].clone();
     let Question::Messages(asked) = question else {
         panic!("for messages");
@@ -413,7 +468,7 @@ fn only_the_answer_to_the_last_question_counts() {
     assert!(!data.hear_findings(first, Some(late)));
     let new = Findings::Messages(found(901, GENERAL, "stok baru"));
     assert!(data.hear_findings(second, Some(new)));
-    let shown = data.found_messages(Finder::Page).expect("asked");
+    let shown = data.found_messages(Finder(1)).expect("asked");
     assert_eq!((shown.state(), shown.count()), (FindState::Here, 1));
     let (path, message) = shown.messages().next().expect("one");
     assert_eq!(&*message.body, "stok baru");
@@ -422,8 +477,8 @@ fn only_the_answer_to_the_last_question_counts() {
     assert_eq!(data.find_messages(&query, filter).len(), 0);
 
     // Nothing more is asked without words.
-    assert!(data.look_for_messages(Finder::Page, "", filter, false));
-    assert!(data.found_messages(Finder::Page).is_none() && data.questions().is_empty());
+    assert!(data.look_for_messages(Finder(1), "", filter, false));
+    assert!(data.found_messages(Finder(1)).is_none() && data.questions().is_empty());
 }
 
 #[test]
@@ -431,12 +486,12 @@ fn results_go_with_the_place_they_are_from() {
     let (server, mut rani) = owner();
     let filter = MessageFilter::default();
     rani.root
-        .look_for_messages(Finder::Page, "gaji", filter, false);
+        .look_for_messages(Finder(1), "gaji", filter, false);
     let (number, _) = rani.root.questions()[0];
     let news = Findings::Messages(found(900, MONEY, "gaji"));
     assert!(rani.root.hear_findings(number, Some(news)));
     let count = |client: &Client| {
-        let found = client.root.found_messages(Finder::Page).expect("asked");
+        let found = client.root.found_messages(Finder(1)).expect("asked");
         found.messages().len()
     };
     assert_eq!(count(&rani), 1);
@@ -453,9 +508,95 @@ fn results_go_with_the_place_they_are_from() {
 
     // An answer from before that brings nothing back.
     rani.root
-        .look_for_messages(Finder::Page, "gaji lagi", filter, false);
+        .look_for_messages(Finder(1), "gaji lagi", filter, false);
     let (number, _) = rani.root.questions()[0];
     let late = Findings::Messages(found(901, MONEY, "gaji lagi"));
     rani.root.hear_findings(number, Some(late));
     assert_eq!(count(&rani), 0);
+}
+
+#[test]
+fn comments_are_looked_for_on_the_server_and_joined_with_those_here() {
+    use wire::search::{FoundCommentPlace, FoundComments, FoundTaskFile, FoundTaskFiles};
+
+    super::at(0);
+    let mut server = Server::with_talk();
+    server.capabilities.push(Capability::Search);
+    let mut rani = Client::new(RANI, &server);
+    let task = rani.plan("Hitung stok");
+    rani.settle(&mut server);
+    let filter = MessageFilter::default();
+    let data = &mut rani.root;
+    data.comment(task, "stok lama");
+    let mine = data.task(task).expect("it").comments[0].id;
+    assert!(data.look_for_comments(Finder(1), "stok", filter));
+    let (number, _) = data.questions()[0];
+    let comment = |id: u64, task: u64, body: &str| wire::Comment {
+        id: wire::CommentId::new(id).expect("an ID"),
+        task: wire::TaskId::new(task).expect("an ID"),
+        project: wire::ProjectId::new(1).expect("an ID"),
+        position: wire::Position(1),
+        author: wire::MemberId::new(DEWI).expect("an ID"),
+        at: crate::clock::real_time(),
+        body: body.into(),
+        is_edited: false,
+        answers: None,
+        files: Vec::new(),
+        reactions: Vec::new(),
+    };
+    let there = comment(900, task.0, "stok dari gudang");
+    let found = FoundComments {
+        // One is on a task that this computer does not see.
+        comments: vec![there.clone(), comment(901, 77, "stok rahasia")],
+        count: 5,
+        next: Some(FoundCommentPlace {
+            at: there.at,
+            comment: there.id,
+        }),
+    };
+    assert!(data.hear_findings(number, Some(Findings::Comments(found))));
+    let here = data.find_comments(&Query::new("stok"), filter);
+    let shown = data.with_found_comments(Finder(1), here);
+    let id = crate::CommentId(900);
+    assert!(shown.rows.contains(&(task, id)) && !shown.rows.iter().any(|it| it.0.0 == 77));
+    assert!(shown.has_more && data.find_more_comments(Finder(1)));
+    assert_eq!(
+        &*data.known_comment(task, id).expect("found").body,
+        "stok dari gudang"
+    );
+    assert!(data.task(task).expect("it").comment(id).is_none());
+    assert!(data.known_comment(task, mine).is_some());
+
+    // The files of comments stand among all files.
+    let everywhere = crate::FileScope::Everywhere;
+    assert!(data.look_for_files(Finder(2), "", everywhere, None, filter));
+    let questions = data.questions();
+    let of_files = |it: &&(u32, Question)| matches!(it.1, Question::CommentFiles(_));
+    let number = questions.iter().find(of_files).expect("asked").0;
+    let file = wire::files::File {
+        id: FileId::new(950).expect("an ID"),
+        name: "nota.pdf".into(),
+        size: 3,
+        picture: None,
+    };
+    let found = FoundTaskFiles {
+        files: vec![FoundTaskFile {
+            file,
+            task: there.task,
+            comment: there.id,
+            by: there.author,
+            at: there.at,
+        }],
+        count: 1,
+        next: None,
+    };
+    data.hear_findings(number, Some(Findings::CommentFiles(found)));
+    let place = FilePlace::Comment(task, id);
+    assert!(data.found_file(place, crate::FileId(950)).is_some());
+
+    // The task goes out of sight, and the results with it.
+    rani.act(|it| it.delete_task(task));
+    let left = rani.root.with_found_comments(Finder(1), Vec::new());
+    assert_eq!(left.rows, []);
+    assert!(rani.root.known_comment(task, id).is_none());
 }

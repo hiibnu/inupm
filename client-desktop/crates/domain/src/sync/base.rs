@@ -8,11 +8,14 @@ use std::{
 
 use inupm_protocol as wire;
 use wire::{
-    ConversationId, Delivery, EmojiId, Lane, MemberId, MessageId, Pin, Position, ProjectId, Record,
-    RecordKey, Saved, Scope, ScopeContent, Stretch, TaskField, TaskId, ThreadMark,
+    ConversationId, Delivery, EmojiId, FileId, Lane, MemberId, MessageId, Pin, Position, ProjectId,
+    Record, RecordKey, Saved, Scope, ScopeContent, Stretch, Tag, TagId, TaskField, TaskId,
+    Template, TemplateId, ThreadMark,
 };
 
 use super::{
+    comments::Comments,
+    files_with,
     lanes::{Held, KEPT_LINES, KEPT_MARKED, KEPT_THREADS, MOST_LINES},
     view::field_of,
 };
@@ -95,6 +98,13 @@ pub(super) struct InView {
     pub pins: HashSet<ConversationId>,
     /// The list of saved messages.
     pub saved: bool,
+    /// Tasks whose comments and messages are open.
+    pub tasks: HashSet<TaskId>,
+    /// Those whose history is.
+    pub histories: HashSet<TaskId>,
+    pub overviews: HashSet<ProjectId>,
+    /// The tasks that the messages of a conversation are about.
+    pub tasks_in: HashSet<ConversationId>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -105,9 +115,16 @@ pub(super) struct Base {
     pub emoji: BTreeMap<EmojiId, wire::CustomEmoji>,
     pub chats: BTreeMap<ConversationId, BaseChat>,
     places: HashMap<MessageId, (ConversationId, Position)>,
+    /// Those of every message that was here in this run. Some may be in the
+    /// cache although the message is not held any more.
+    files: HashMap<MessageId, Vec<FileId>>,
     pub saved: BTreeMap<MessageId, Saved>,
     pub projects: BTreeMap<ProjectId, Arc<wire::Project>>,
     pub tasks: BTreeMap<TaskId, Arc<wire::Task>>,
+    /// Also deleted and merged ones, because tasks still name them.
+    pub tags: BTreeMap<TagId, Arc<Tag>>,
+    pub templates: BTreeMap<TemplateId, Arc<Template>>,
+    pub comments: Comments,
     /// Counts what was looked at.
     uses: u64,
 }
@@ -120,6 +137,10 @@ impl Base {
         }
         base.drop_loose(needed);
         base
+    }
+
+    pub fn files_of(&self, id: MessageId) -> impl Iterator<Item = FileId> {
+        self.files.get(&id).into_iter().flatten().copied()
     }
 
     /// Nothing is dropped, because what needs a message is known only later.
@@ -162,10 +183,14 @@ impl Base {
             all.extend(chat.pins.values().copied().map(Record::Pin));
         }
         all.extend(self.saved.values().copied().map(Record::Saved));
+        let tags = self.tags.values();
+        all.extend(tags.map(|it| Record::Tag(Tag::clone(it))));
         let projects = self.projects.values();
         all.extend(projects.map(|it| Record::Project(wire::Project::clone(it))));
         let tasks = self.tasks.values();
         all.extend(tasks.map(|it| Record::Task(wire::Task::clone(it))));
+        let templates = self.templates.values();
+        all.extend(templates.map(|it| Record::Template(Template::clone(it))));
         all
     }
 
@@ -198,8 +223,10 @@ impl Base {
     pub fn apply(&mut self, delivery: Delivery, needed: &HashSet<MessageId>) {
         let mut lost = Vec::new();
         for scope in delivery.lost {
-            if let Scope::Conversation { id } = scope {
-                lost.push(id);
+            match scope {
+                Scope::Conversation { id } => lost.push(id),
+                Scope::Project { id } => self.forget_project(id),
+                Scope::Workspace | Scope::Unknown => {}
             }
             self.lose(scope);
         }
@@ -250,6 +277,25 @@ impl Base {
         }
     }
 
+    /// What a task was called in a project out of sight, and what it had to do
+    /// with tasks there, is nobody's business here any more. Neither is which of
+    /// them a message is about.
+    fn forget_project(&mut self, id: ProjectId) {
+        let messages = self.chats.values_mut();
+        for message in messages.flat_map(|it| it.messages.values_mut()) {
+            if message.task.as_ref().is_some_and(|it| it.project == id) {
+                Arc::make_mut(message).task = None;
+            }
+        }
+        for task in self.tasks.values_mut() {
+            let details = &task.details;
+            let has_former = details.former.iter().any(|it| it.project == id);
+            if has_former || details.relations.iter().any(|it| it.project == id) {
+                forget_project_in(&mut Arc::make_mut(task).details, id);
+            }
+        }
+    }
+
     fn start_thread(&mut self, id: MessageId) {
         let place = self.places.get(&id).map(|(chat, _)| *chat);
         if let Some(chat) = place.and_then(|chat| self.chats.get_mut(&chat)) {
@@ -261,14 +307,16 @@ impl Base {
     }
 
     /// Takes in what a page proves, and what it holds. `around` is the lane in
-    /// which somebody went to a message.
+    /// which somebody went to a message. Returns the comments, which follow
+    /// other rules.
     pub fn take_page(
         &mut self,
         stretches: &[Stretch],
         records: Vec<Record>,
         around: Option<Lane>,
         needed: &HashSet<MessageId>,
-    ) {
+    ) -> Vec<wire::Comment> {
+        let mut comments = Vec::new();
         for stretch in stretches {
             let Some(chat) = self.chats.get_mut(&stretch.lane.conversation) else {
                 continue;
@@ -285,11 +333,14 @@ impl Base {
                 Scope::Conversation { id } => self.chats.contains_key(&id),
                 _ => false,
             };
-            if is_known {
-                self.put(record);
+            match record {
+                Record::Comment(it) if self.tasks.contains_key(&it.task) => comments.push(it),
+                record if is_known => self.put(record),
+                _ => {}
             }
         }
         self.drop_loose(needed);
+        comments
     }
 
     /// Whether a message is in the part of a lane that is in view.
@@ -356,6 +407,7 @@ impl Base {
                 is_changed = true;
             }
         }
+        is_changed |= self.comments.trim(&view.tasks);
         is_changed |= self.drop_loose(needed);
         let has_list = view.saved || !view.pins.is_empty();
         is_changed | (!has_list && self.trim_marked(needed))
@@ -440,6 +492,7 @@ impl Base {
                 self.workspace = None;
                 self.members.clear();
                 self.emoji.clear();
+                self.tags.retain(|_, tag| tag.private_in.is_some());
             }
             Scope::Conversation { id } => {
                 let chat = self.chats.remove(&id).unwrap_or_default();
@@ -451,6 +504,10 @@ impl Base {
             Scope::Project { id } => {
                 self.projects.remove(&id);
                 self.tasks.retain(|_, task| task.project != id);
+                self.tags.retain(|_, tag| tag.private_in != Some(id));
+                self.templates.retain(|_, it| it.project != id);
+                let tasks = &self.tasks;
+                self.comments.keep_only(|id| tasks.contains_key(&id));
             }
             Scope::Unknown => {}
         }
@@ -468,8 +525,14 @@ impl Base {
                     chat.threads.remove(&id);
                 }
             }
-            RecordKey::Project { id } => self.lose(Scope::Project { id }),
-            RecordKey::Task { id } => _ = self.tasks.remove(&id),
+            RecordKey::Project { id } => {
+                self.forget_project(id);
+                self.lose(Scope::Project { id });
+            }
+            RecordKey::Task { id } => {
+                self.tasks.remove(&id);
+                self.comments.keep_only(|other| other != id);
+            }
             RecordKey::ReadMark { conversation } => {
                 if let Some(chat) = self.chats.get_mut(&conversation) {
                     chat.seen = None;
@@ -487,6 +550,9 @@ impl Base {
             }
             RecordKey::Saved { message } => _ = self.saved.remove(&message),
             RecordKey::Emoji { id } => _ = self.emoji.remove(&id),
+            RecordKey::Tag { id } => _ = self.tags.remove(&id),
+            RecordKey::Comment { id } => self.comments.remove(id),
+            RecordKey::Template { id } => _ = self.templates.remove(&id),
             RecordKey::Workspace | RecordKey::Unknown => {}
         }
     }
@@ -500,6 +566,12 @@ impl Base {
                 chat.about = Some(Arc::new(it));
             }
             Record::Message(it) => {
+                let files: Vec<_> = files_with(&it).collect();
+                if files.is_empty() {
+                    self.files.remove(&it.id);
+                } else {
+                    self.files.insert(it.id, files);
+                }
                 if let Some((chat, position)) =
                     self.places.insert(it.id, (it.conversation, it.position))
                     && let Some(chat) = self.chats.get_mut(&chat)
@@ -524,7 +596,16 @@ impl Base {
             }
             Record::Saved(it) => _ = self.saved.insert(it.message, it),
             Record::Emoji(it) => _ = self.emoji.insert(it.id, it),
+            Record::Tag(it) => _ = self.tags.insert(it.id, Arc::new(it)),
+            Record::Comment(it) => self.comments.put(it),
+            Record::Template(it) => _ = self.templates.insert(it.id, Arc::new(it)),
             Record::Unknown => {}
         }
     }
+}
+
+/// See [`Base::forget_project`].
+pub(super) fn forget_project_in(details: &mut wire::TaskDetails, id: ProjectId) {
+    details.former.retain(|it| it.project != id);
+    details.relations.retain(|it| it.project != id);
 }

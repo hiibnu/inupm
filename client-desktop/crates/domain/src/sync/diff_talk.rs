@@ -3,16 +3,19 @@
 use std::collections::{HashMap, HashSet};
 
 use inupm_protocol as wire;
-use wire::{ChannelField, Command, RecordKey, limits};
+use wire::{ChannelField, Command, RecordKey, files::FilePurpose, limits};
 
 use super::{
     convert,
-    diff::{Diff, MOST_OWN, OwnSetting},
+    diff::Diff,
+    facts::Fact,
+    own::{self, OwnSetting},
     talk::{self, Line},
     uploads::Upload,
 };
 use crate::{
-    Conversation, Message, MessageId, ProjectId, ReactionKind, Workspace, threads::ThreadMark,
+    Conversation, MemberId, Message, MessageId, ProjectId, Reaction, ReactionKind, TaskId,
+    Workspace, threads::ThreadMark,
 };
 
 /// A message of the screen in the one place that counts, and the thread it is
@@ -46,6 +49,9 @@ struct Found {
     files: Vec<Command>,
     /// The files that those commands name.
     known_files: Vec<wire::File>,
+    links: Vec<Fact>,
+    /// The tasks that are not on the screen any more.
+    gone_tasks: HashSet<TaskId>,
 }
 
 impl Diff<'_> {
@@ -56,8 +62,11 @@ impl Diff<'_> {
         for chat in &screen.conversations {
             self.settings(chat);
         }
+        let gone = self.view.tasks.keys();
+        let gone = gone.filter(|id| !screen.tasks.contains_key(id));
+        let gone: HashSet<_> = gone.copied().collect();
         for chat in &screen.conversations {
-            self.messages(chat);
+            self.messages(chat, &gone);
         }
         for chat in &screen.conversations {
             self.pins(chat);
@@ -145,17 +154,14 @@ impl Diff<'_> {
         let Some(before) = chat.and_then(|chat| talk::channel_field(&chat.about, &to)) else {
             return;
         };
-        let mut own = self.settings.iter();
-        let own = own.position(|own| own.conversation == id && own.after.is_same_field(&to));
-        let own = own.map(|ix| self.settings.remove(ix));
-        let goes_back = own.is_some_and(|own| own.before == to && own.after == before);
-        self.settings.push(OwnSetting {
+        let change = OwnSetting {
             conversation: id,
             before: before.clone(),
-            after: to.clone(),
-        });
-        let extra = self.settings.len().saturating_sub(MOST_OWN);
-        self.settings.drain(..extra);
+            after: to,
+        };
+        let Some((to, goes_back)) = own::note(self.settings, change) else {
+            return;
+        };
         self.push(Command::ChangeChannel {
             conversation: id,
             to,
@@ -163,7 +169,7 @@ impl Diff<'_> {
         });
     }
 
-    fn messages(&mut self, screen: &Conversation) {
+    fn messages(&mut self, screen: &Conversation, gone_tasks: &HashSet<TaskId>) {
         let Some(chat) = self.view.chats.get(&screen.id) else {
             return;
         };
@@ -171,7 +177,10 @@ impl Diff<'_> {
         let mut known = layout.in_order().into_iter().peekable();
         let there = said(screen);
         let mut there = there.into_iter().peekable();
-        let mut found = Found::default();
+        let mut found = Found {
+            gone_tasks: gone_tasks.clone(),
+            ..Found::default()
+        };
         // Nearly always both are the same, except for something at the end.
         while let (Some(line), Some((message, _))) = (known.peek(), there.peek()) {
             if line.id != message.id {
@@ -208,6 +217,23 @@ impl Diff<'_> {
         for file in found.known_files {
             self.bin.put_file(file);
         }
+        // A new message says its own by itself, once it is there.
+        let mut links = found.links;
+        let sent = commands.iter().filter_map(|command| match command {
+            Command::SendMessage(new) if new.shares.is_none() => Some(new.id),
+            _ => None,
+        });
+        let sent: Vec<_> = sent.collect();
+        if !sent.is_empty() {
+            links.extend(said(screen).into_iter().filter_map(|(message, _)| {
+                let id = message.id.on_wire().filter(|id| sent.contains(id))?;
+                let task = message.task.and_then(TaskId::on_wire)?;
+                Some(Fact::Link {
+                    message: id,
+                    task: Some(task),
+                })
+            }));
+        }
         let found = [
             found.returned,
             found.files,
@@ -217,6 +243,9 @@ impl Diff<'_> {
         ];
         for command in commands.into_iter().chain(found.into_iter().flatten()) {
             self.push(command);
+        }
+        for link in links {
+            self.set_fact(link);
         }
     }
 
@@ -240,9 +269,13 @@ impl Diff<'_> {
             from.id.on_wire()
         });
         // What else a message brings along has no server yet.
-        let is_bare = message.shared.is_none() && message.doc.is_none() && message.asked.is_none();
-        let says_nothing =
-            message.body.is_empty() && message.files.is_empty() && forwards.is_none();
+        let is_bare = message.doc.is_none() && message.asked.is_none();
+        let shares = message.task.filter(|_| message.shared.is_some());
+        let shares = shares.and_then(TaskId::on_wire);
+        let says_nothing = message.body.is_empty()
+            && message.files.is_empty()
+            && forwards.is_none()
+            && shares.is_none();
         if !is_bare || says_nothing {
             return None;
         }
@@ -262,7 +295,7 @@ impl Diff<'_> {
             let id = file.id.on_wire()?;
             files.push(id);
             self.bin.put_file(convert::wire_file(file, id));
-            if let Some(upload) = Upload::of(file) {
+            if let Some(upload) = Upload::of(file, FilePurpose::Message) {
                 self.files.insert(id, upload);
             }
         }
@@ -271,6 +304,7 @@ impl Diff<'_> {
             thread,
             echo,
             forwards,
+            shares,
             ..wire::NewMessage::text(id, conversation, &*message.body)
         }))
     }
@@ -305,33 +339,31 @@ impl Diff<'_> {
             let body = message.body.to_string();
             found.edits.push(Command::EditMessage { message: id, body });
         }
-        if message.reactions.is_empty() && line.record.reactions.is_empty() {
-            return;
-        }
-        let shown = message.reactions.iter();
-        let shown = shown.filter(|it| it.by.contains(&me));
-        let shown: Vec<&ReactionKind> = shown.map(|it| &it.kind).collect();
-        let known = line.record.reactions.iter();
-        let known = known.filter(|it| it.by.iter().any(|by| by.get() == me.0));
-        let known: Vec<_> = known
-            .filter_map(|it| Some((convert::reaction(&it.emoji)?, &it.emoji)))
-            .collect();
-        for kind in &shown {
-            if known.iter().all(|(it, _)| it != *kind)
-                && let Some(emoji) = convert::wire_reaction(kind)
-            {
-                found.reactions.push(Command::React {
-                    message: id,
-                    emoji,
-                    is_on: true,
-                });
-            }
-        }
-        for (_, emoji) in known.iter().filter(|(it, _)| !shown.contains(&it)) {
+        self.compare_link(line, message, found);
+        for (emoji, is_on) in changed_reactions(&message.reactions, &line.record.reactions, me) {
             found.reactions.push(Command::React {
                 message: id,
-                emoji: (*emoji).clone(),
-                is_on: false,
+                emoji,
+                is_on,
+            });
+        }
+    }
+
+    /// Which task it is about. One that is about to be deleted lets go by
+    /// itself, and so does one that the message only shows.
+    fn compare_link(&self, line: &Line, message: &Message, found: &mut Found) {
+        if line.record.shares_task || message.shared.is_some() {
+            return;
+        }
+        let is_there = |id: wire::TaskId| self.view.tasks.contains_key(&id.into());
+        let shown = message.task.and_then(TaskId::on_wire);
+        let shown = shown.filter(|id| is_there(*id));
+        let known = self.view.task_of(&line.record);
+        let known = known.filter(|id| !found.gone_tasks.contains(&(*id).into()));
+        if shown != known {
+            found.links.push(Fact::Link {
+                message: line.record.id,
+                task: shown,
             });
         }
     }
@@ -525,4 +557,30 @@ fn differences(
         only.filter_map(|it| it.on_wire()).collect()
     };
     (only(&shown, &known), only(&known, &shown))
+}
+
+/// What one person has to say about the reactions to something.
+pub(super) fn changed_reactions(
+    shown: &[Reaction],
+    known: &[wire::Reaction],
+    me: MemberId,
+) -> Vec<(wire::Emoji, bool)> {
+    if shown.is_empty() && known.is_empty() {
+        return Vec::new();
+    }
+    let shown = shown.iter().filter(|it| it.by.contains(&me));
+    let shown: Vec<&ReactionKind> = shown.map(|it| &it.kind).collect();
+    let known = known
+        .iter()
+        .filter(|it| it.by.iter().any(|by| by.get() == me.0));
+    let known: Vec<_> = known
+        .filter_map(|it| Some((convert::reaction(&it.emoji)?, &it.emoji)))
+        .collect();
+    let new = shown
+        .iter()
+        .filter(|kind| known.iter().all(|(it, _)| it != **kind));
+    let new = new.filter_map(|kind| Some((convert::wire_reaction(kind)?, true)));
+    let gone = known.iter().filter(|(it, _)| !shown.contains(&it));
+    new.chain(gone.map(|(_, emoji)| ((*emoji).clone(), false)))
+        .collect()
 }

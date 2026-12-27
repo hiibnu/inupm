@@ -11,11 +11,13 @@ use crate::{Result, api::App, cleaning, files};
 const EVERY: Duration = Duration::from_hours(1);
 
 pub fn start(app: &Arc<App>) {
-    let pool = app.pool.clone();
-    let depot = app.depot.clone();
+    let keeper = Arc::clone(app);
     let mut is_stopping = app.is_stopping.clone();
     app.running.spawn(async move {
-        if let Err(error) = files::count_strangers(&pool, &depot).await {
+        let App {
+            pool, depot, hub, ..
+        } = &*keeper;
+        if let Err(error) = files::count_strangers(pool, depot).await {
             tracing::error!(%error, "the folder of files could not be read");
         }
         let mut hour = interval(EVERY);
@@ -24,17 +26,17 @@ pub fn start(app: &Arc<App>) {
                 _ = is_stopping.wait_for(|it| *it) => return,
                 _ = hour.tick() => {}
             }
-            if let Err(error) = forget(&pool).await {
+            if let Err(error) = forget(pool).await {
                 tracing::error!(%error, "old events could not be deleted");
             }
-            if let Err(error) = clean_up(&pool).await {
+            if let Err(error) = clean_up(pool).await {
                 tracing::error!(%error, "what is over could not be deleted");
             }
-            if let Err(error) = cleaning::clean(&pool).await {
+            if let Err(error) = cleaning::clean(pool, |it| hub.wake(it)).await {
                 tracing::error!(%error, "what was deleted could not be removed");
             }
             // After the messages, which let go of their files.
-            if let Err(error) = files::clean(&pool, &depot).await {
+            if let Err(error) = files::clean(pool, depot).await {
                 tracing::error!(%error, "files without use could not be removed");
             }
         }

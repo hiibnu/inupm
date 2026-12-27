@@ -10,6 +10,7 @@ pub mod google;
 pub mod live;
 pub mod logs;
 pub mod mailbox;
+pub mod work;
 
 use std::{
     net::SocketAddr,
@@ -596,6 +597,7 @@ pub fn new_task(project: ProjectId, title: &str, owner: MemberId) -> NewTask {
         owner,
         dates: Dates::default(),
         after: None,
+        details: inupm_protocol::NewDetails::default(),
     }
 }
 

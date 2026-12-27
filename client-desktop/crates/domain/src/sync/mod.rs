@@ -8,34 +8,49 @@
 mod asks;
 mod base;
 mod bin;
+mod comments;
 pub(crate) mod convert;
+mod convert_tasks;
+mod dependents;
 mod diff;
+mod diff_comments;
+mod diff_projects;
 mod diff_talk;
+mod diff_tasks;
+mod facts;
 mod file;
 mod lanes;
 mod link;
 mod moves;
-mod order;
+pub(crate) mod order;
+mod own;
+mod pages;
 mod queue;
+mod rebase;
 mod talk;
 #[cfg(test)]
 mod tests;
 mod uploads;
 mod view;
+mod view_comments;
+mod view_tags;
+mod view_tasks;
 pub(crate) mod wish;
 mod write;
+mod write_comments;
+mod write_projects;
 mod write_talk;
+mod write_tasks;
 
 use std::{
-    collections::{HashMap, hash_map},
-    mem::{Discriminant, discriminant},
+    collections::{HashMap, HashSet},
     sync::Arc,
 };
 
 use inupm_protocol as wire;
 use wire::{
     Answer, Batch, Capability, ClientFrame, CommandId, Delivery, Epoch, Hello, IdMint, Outcome,
-    PROTOCOL, RefusalReason, Replaced, Resume, Scope, Seq, Snapshot, TaskField,
+    PROTOCOL, RefusalReason, Replaced, ReplacedTag, Resume, Scope, Seq, Snapshot,
 };
 
 use crate::{
@@ -44,21 +59,21 @@ use crate::{
 use asks::Asks;
 use base::Base;
 use bin::Bin;
-use diff::{Diff, Own, OwnSetting};
+use diff::Diff;
+use own::{Own, OwnFact, OwnSetting};
 use queue::{Entry, Names, Progress};
-use view::{Aliases, View};
+use view::{Aliases, TagAliases, View};
 
 pub use file::{CopyDamage, pasted_for};
 pub(crate) use link::Link;
 pub use queue::{Refused, Unsent, UnsentPlace};
 pub use uploads::Upload;
+pub(crate) use uploads::files_with;
 pub(crate) use wish::Wishes;
+pub(crate) use write_comments::said;
 
 /// The account of someone who never signed in on this computer.
 const SERVER: &str = "server";
-
-/// See [`Replica::below_queue`].
-type Below = HashMap<(wire::TaskId, Discriminant<TaskField>), (TaskField, usize)>;
 
 /// What a step did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,6 +88,9 @@ pub struct Step {
     pub moved: Vec<(ConversationId, ConversationId)>,
     /// Somebody wanted to see this message, and it is not there any more.
     pub missed: Option<MessagePath>,
+    /// Someone wanted more new tasks at once than a server takes, so none of
+    /// them was made.
+    pub is_too_much: bool,
 }
 
 /// Why something from the server does not fit what is here.
@@ -109,10 +127,12 @@ pub struct Replica {
     bin: Bin,
     own: Vec<Own>,
     settings: Vec<OwnSetting>,
+    facts: Vec<OwnFact>,
     mint: IdMint,
     unsent: Vec<Unsent>,
     /// The oldest first.
     aliases: Vec<Replaced>,
+    tag_aliases: Vec<ReplacedTag>,
     /// The sums of what was pasted for this workspace. The files themselves
     /// have to go with the account, also long after they were sent.
     pasted: Vec<u64>,
@@ -123,6 +143,8 @@ pub struct Replica {
     /// The mark of the screen, and how many steps it went through.
     mark: Option<u128>,
     turn: u64,
+    /// Whether tasks went out of sight whose words the screen may still hold.
+    has_lost: bool,
     names: Names,
     /// The batch that went out last, as long as it has no answer. Files that
     /// arrive meanwhile must not put another one in its place.
@@ -132,6 +154,11 @@ pub struct Replica {
     /// Photos and emoji, as far as they are here.
     pictures: Arc<HashMap<wire::FileId, Picture>>,
     asks: Asks,
+    /// What this person finished and may come back: the status it had, and the
+    /// task that already stood in for it.
+    finishing: HashMap<wire::TaskId, (wire::StageId, Option<wire::TaskId>)>,
+    /// See [`Step::is_too_much`].
+    is_too_much: bool,
     /// Conversations that the screen still has under another name.
     moves: Vec<Replaced>,
     /// Counts the changes of what belongs into the file.
@@ -156,18 +183,28 @@ impl Replica {
             bin: Bin::default(),
             own: Vec::new(),
             settings: Vec::new(),
+            facts: Vec::new(),
             mint: IdMint::default(),
             unsent: Vec::new(),
             aliases: Vec::new(),
+            tag_aliases: Vec::new(),
             pasted: Vec::new(),
-            view: View::of(&Base::default(), me.into(), Aliases::new()),
+            view: View::of(
+                &Base::default(),
+                me.into(),
+                Aliases::new(),
+                TagAliases::new(),
+            ),
             mark: None,
             turn: 0,
+            has_lost: false,
             names: Names::default(),
             leaving: None,
             dropped: Vec::new(),
             pictures: Arc::default(),
             asks: Asks::default(),
+            finishing: HashMap::new(),
+            is_too_much: false,
             moves: Vec::new(),
             revision: 0,
             saved: 0,
@@ -256,6 +293,7 @@ impl Replica {
         self.names = Names(random);
         self.mark = Some(random);
         self.turn = 0;
+        self.has_lost = true;
         screen.me = self.me();
         screen.link = Some(Link {
             mark: random,
@@ -314,9 +352,21 @@ impl Replica {
         };
         is_changed |= write::write(screen, &self.view, &here);
         is_changed |= self.show_uploads(screen);
-        let chats = &self.view.chats;
-        is_changed |= screen.finds.keep_only(|chat| chats.contains_key(&chat));
-        is_changed | self.asks.show(screen)
+        self.tell_next(screen);
+        let is_deleted = |id: crate::TaskId| {
+            let id = id.on_wire();
+            id.is_some_and(|id| self.bin.task(id).is_some())
+        };
+        // An old undo can bring words back at any time.
+        screen.forget_tasks(is_deleted);
+        // Costs a look at every task, so not with every change.
+        if std::mem::take(&mut self.has_lost) {
+            screen.forget_step_logs(is_deleted);
+        }
+        let (chats, tasks) = (&self.view.chats, &self.view.tasks);
+        let finds = &mut screen.finds;
+        is_changed |= finds.keep_only(|it| chats.contains_key(&it), |it| tasks.contains_key(&it));
+        is_changed | self.asks.show(screen, &self.view)
     }
 
     // Steps
@@ -344,6 +394,7 @@ impl Replica {
             refused,
             moved,
             missed: None,
+            is_too_much: std::mem::take(&mut self.is_too_much),
         }
     }
 
@@ -362,17 +413,24 @@ impl Replica {
             bin: &mut self.bin,
             own: &mut self.own,
             settings: &mut self.settings,
+            facts: &mut self.facts,
             offers: &self.capabilities,
             made,
             commands: Vec::new(),
             files: HashMap::new(),
+            is_too_much: false,
+            settled: HashSet::new(),
+            stages_back: HashSet::new(),
+            gone_steps: Vec::new(),
         };
         diff.find(screen);
         let Diff {
             commands,
             files: mut offered,
+            is_too_much,
             ..
         } = diff;
+        self.is_too_much |= is_too_much;
         if let Some(link) = &screen.link {
             self.mint = link.mint;
         }
@@ -385,6 +443,9 @@ impl Replica {
         for wish in &wishes {
             self.view.apply(wish, made, &self.bin);
         }
+        self.note_finishing(&commands);
+        let mut commands = commands;
+        let is_withdrawn = self.withdraw(&mut commands);
         let lanes: Vec<_> = commands.iter().filter_map(queue::lane_of).collect();
         self.revision += 1;
         // Apart, so that a wish that is refused takes nothing else with it.
@@ -400,6 +461,7 @@ impl Replica {
             self.note_pasted(&files);
             self.queue.push(Entry {
                 files,
+                is_there: false,
                 is_second: false,
                 batch: Batch {
                     id: self.names.next(),
@@ -412,16 +474,27 @@ impl Replica {
         }
         // Whoever writes while they read an older part goes to the end.
         let left = lanes.into_iter().map(|lane| self.leave_island(lane));
-        if left.fold(false, |any, it| any | it) {
+        if left.fold(is_withdrawn, |any, it| any | it) {
             self.rebuild();
         }
+    }
+
+    /// What the server has, without the queue.
+    fn bare_view(&self) -> View {
+        let aliases = self.aliases.iter().map(|it| (it.from, it.to));
+        let tags = self.tag_aliases.iter().map(|it| (it.from, it.to));
+        View::of(
+            &self.base,
+            self.me.into(),
+            aliases.collect(),
+            tags.collect(),
+        )
     }
 
     /// Computes the view again. Needed whenever the base changes or the queue
     /// loses something.
     fn rebuild(&mut self) {
-        let aliases = self.aliases.iter().map(|it| (it.from, it.to));
-        self.view = View::of(&self.base, self.me.into(), aliases.collect());
+        self.view = self.bare_view();
         let twins = self.twins(&self.view);
         if !twins.is_empty() {
             // Someone else started the same conversation meanwhile.
@@ -436,6 +509,10 @@ impl Replica {
                 self.bin.put_file(file.record());
             }
             for command in &entry.batch.commands {
+                let is_counted = queue::brings(command).or(queue::takes(command));
+                if entry.is_there && is_counted.is_some() {
+                    continue;
+                }
                 self.view.apply(command, entry.made, &self.bin);
             }
         }
@@ -443,6 +520,8 @@ impl Replica {
         let view = &self.view;
         self.own
             .retain(|own| view.field(own.task.into(), &own.after).as_ref() == Some(&own.after));
+        self.facts
+            .retain(|own| own.after.now(view).as_ref() == Some(&own.after));
         self.settings.retain(|own| {
             let chat = view.chats.get(&own.conversation.into());
             let now = chat.and_then(|chat| talk::channel_field(&chat.about, &own.after));
@@ -463,48 +542,6 @@ impl Replica {
         }
     }
 
-    /// What the server has where the queue changes a task, and how many
-    /// changes there are.
-    fn below_queue(&self) -> Below {
-        let mut below = Below::new();
-        for (id, to) in queue::changes(&self.queue) {
-            match below.entry((id, discriminant(to))) {
-                hash_map::Entry::Occupied(mut known) => known.get_mut().1 += 1,
-                hash_map::Entry::Vacant(new) => {
-                    if let Some(value) = self.base.field(id, to) {
-                        new.insert((value, 1));
-                    }
-                }
-            }
-        }
-        below
-    }
-
-    /// Someone else changed something below a change that waits. Whoever takes
-    /// that change back means this new value, not the one they knew.
-    fn rebase(&mut self, below: Below) {
-        for ((id, _), (old, count)) in below {
-            let Some(new) = self.base.field(id, &old).filter(|new| *new != old) else {
-                continue;
-            };
-            let waiting = queue::changes(&self.queue).filter(|(other, _)| *other == id);
-            let waiting: Vec<_> = waiting.filter(|(_, to)| to.is_same_field(&old)).collect();
-            // Then it is one of these, or later than one of them.
-            if waiting.len() < count || waiting.iter().any(|(_, to)| **to == new) {
-                continue;
-            }
-            let is_turned = queue::rebase(&mut self.queue, id, &old, &new, self.revision);
-            let own = self.own.iter_mut();
-            for own in own.filter(|own| own.task == id && own.after.is_same_field(&old)) {
-                if is_turned && own.after == old {
-                    own.after = new.clone();
-                } else if own.before == old {
-                    own.instead = Some(new.clone());
-                }
-            }
-        }
-    }
-
     /// Takes in what changed on the server. After an error nothing changed.
     pub fn deliver(&mut self, root: &mut Workspace, news: Delivery) -> Result<Step, Mismatch> {
         if self.needs_snapshot() {
@@ -518,14 +555,21 @@ impl Replica {
             wire::RecordKey::Message { id } => Some((*id).into()),
             _ => None,
         });
-        let removed: std::collections::HashSet<crate::MessageId> = removed.collect();
+        let removed: HashSet<crate::MessageId> = removed.collect();
+        let unsaid = news.removed.iter().filter_map(|key| match key {
+            wire::RecordKey::Comment { id } => Some((*id).into()),
+            _ => None,
+        });
+        let unsaid: HashSet<crate::CommentId> = unsaid.collect();
         let is_found = self.screen(root).is_some_and(|screen| {
             let offset = screen.utc_offset;
-            let mut is_changed = screen.finds.forget(&removed);
+            let mut is_changed = screen.finds.forget(&removed, &unsaid);
             for record in &news.records {
-                if let wire::Record::Message(message) = record {
-                    is_changed |= screen.finds.learn(message, offset);
-                }
+                is_changed |= match record {
+                    wire::Record::Message(message) => screen.finds.learn(message, offset),
+                    wire::Record::Comment(comment) => screen.finds.learn_comment(comment, offset),
+                    _ => false,
+                };
             }
             is_changed
         });
@@ -535,16 +579,26 @@ impl Replica {
             let lost = news.lost.clone();
             this.bin.keep_only(|scope| !lost.contains(&scope));
             let below = this.below_queue();
+            let facts = this.facts_below_queue();
             let readers = this.readers();
             if !news.gained.is_empty() {
                 this.asks.begin_again();
             }
+            this.note_there(&news);
+            this.look_again(&news);
+            let removed = news.removed.iter().filter_map(|key| match key {
+                wire::RecordKey::Task { id } => Some(*id),
+                _ => None,
+            });
+            this.lose_tasks(removed);
             let needed = this.needed();
             this.base.apply(news, &needed);
             this.base.trim(&this.asks.in_view, &needed);
+            this.asks.pages.trim(&this.asks.in_view, &this.base);
             this.return_to(readers);
             this.settle();
             this.rebase(below);
+            this.rebase_facts(facts);
             this.rebuild();
             Vec::new()
         });
@@ -555,10 +609,41 @@ impl Replica {
         Ok(step)
     }
 
+    /// Which entries of the queue came with a delivery. The server takes all of
+    /// one or nothing.
+    fn note_there(&mut self, news: &Delivery) {
+        let came: HashSet<_> = news.records.iter().map(wire::Record::key).collect();
+        for entry in self.queue.iter_mut().filter(|it| !it.is_there) {
+            let mut commands = entry.batch.commands.iter();
+            entry.is_there = commands.any(|it| {
+                queue::brings(it).is_some_and(|key| came.contains(&key))
+                    || queue::takes(it).is_some_and(|key| news.removed.contains(&key))
+            });
+        }
+    }
+
+    /// Forgets the words of tasks that somebody else took out of sight. What
+    /// this person deleted here can still be shown again.
+    fn lose_tasks(&mut self, gone: impl Iterator<Item = wire::TaskId>) {
+        let commands = || self.queue.iter().flat_map(|it| &it.batch.commands);
+        let is_own = |id: wire::TaskId| {
+            commands().any(|it| matches!(it, wire::Command::DeleteTask { task } if *task == id))
+        };
+        let lost: Vec<_> = gone.filter(|id| !is_own(*id)).collect();
+        self.forget_tasks(&lost);
+    }
+
+    /// Forgets the words of tasks here, and on the screen with the next step.
+    fn forget_tasks(&mut self, lost: &[wire::TaskId]) {
+        self.has_lost |= !lost.is_empty();
+        self.bin.forget_tasks(lost);
+    }
+
     /// Forgets the names of deleted tasks, which may be out of sight by now.
     fn forget(&self, root: &mut Workspace) {
         if let Some(screen) = self.screen(root) {
             screen.last_names.clear();
+            screen.forget_setup();
         }
     }
 
@@ -576,6 +661,9 @@ impl Replica {
                     this.revision += 1;
                     for replaced in &answer.replaced {
                         this.replace(*replaced);
+                    }
+                    for replaced in &answer.replaced_tags {
+                        this.replace_tag(*replaced);
                     }
                     this.settle();
                     this.rebuild();
@@ -624,7 +712,7 @@ impl Replica {
             // backup and forgot to say so. It may not hold what was accepted.
             let is_other = this.epoch != Some(all.epoch) || all.seq < this.cursor;
             for entry in this.queue.iter_mut().filter(|_| is_other) {
-                entry.progress = Progress::Waiting;
+                (entry.progress, entry.is_there) = (Progress::Waiting, false);
             }
             this.revision += 1;
             this.epoch = Some(all.epoch);
@@ -634,12 +722,19 @@ impl Replica {
             let in_sight: Vec<_> = all.scopes.iter().map(|it| it.scope).collect();
             this.bin.keep_only(|scope| in_sight.contains(&scope));
             let below = this.below_queue();
+            let facts = this.facts_below_queue();
             let readers = this.readers();
             this.asks.begin_again();
-            this.base = Base::of(all.scopes, &this.needed());
+            this.asks.pages = pages::Pages::default();
+            let new = Base::of(all.scopes, &this.needed());
+            let known: Vec<_> = this.base.tasks.keys().copied().collect();
+            let gone = known.into_iter();
+            this.lose_tasks(gone.filter(|id| !new.tasks.contains_key(id)));
+            this.base = new;
             this.return_to(readers);
             this.settle();
             this.rebase(below);
+            this.rebase_facts(facts);
             this.rebuild();
             Vec::new()
         });

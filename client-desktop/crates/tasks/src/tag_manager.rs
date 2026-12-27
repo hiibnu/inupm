@@ -539,6 +539,7 @@ impl Render for TagManager {
             .when(is_empty, |list| {
                 list.child(
                     div()
+                        .px_3()
                         .type_row()
                         .text_color(cx.theme().muted_foreground)
                         .child(text("tag.none_yet")),

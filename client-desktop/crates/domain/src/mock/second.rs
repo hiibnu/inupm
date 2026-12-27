@@ -70,7 +70,7 @@ pub(super) fn workspace(clock: WorkClock) -> Workspace {
             ..TaskDraft::blank(RENT, owner)
         };
         if let Some(id) = data.create_task(&draft)
-            && let Some(task) = data.tasks.get_mut(&id)
+            && let Some(task) = data.tasks.get_mut(id)
         {
             for change in &mut task.history {
                 (change.by, change.at) = (RATNA, Moment::new(TODAY - 4, 10, 0));

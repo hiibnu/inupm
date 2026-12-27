@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ConversationId, Emoji, EmojiId, File, MemberId, MessageId, Position, Posting, ProjectId,
-    Timestamp,
+    TaskId, Timestamp,
 };
 
 /// A deleted message is no record: it is removed, and comes back whole. Only
@@ -33,6 +33,13 @@ pub struct Message {
     /// The message this one passes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<Quote>,
+    /// The task it is about. Left out if the reader does not see the project of
+    /// that one. It can be deleted, and then counts as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskLink>,
+    /// It was sent to show a task, whether the reader sees that one or not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_task: bool,
     /// In the order in which someone first gave each of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
@@ -59,6 +66,8 @@ impl Message {
             replies: None,
             files: Vec::new(),
             quote: None,
+            task: None,
+            shares_task: false,
             reactions: Vec::new(),
         }
     }
@@ -179,6 +188,24 @@ pub struct MessagePlace {
     pub message: MessageId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<MessageId>,
+}
+
+/// A task, as a message names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskLink {
+    pub task: TaskId,
+    /// Where it is.
+    pub project: ProjectId,
+    /// Only in a message that shares it: what it was called then, for when it
+    /// is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<TaskName>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskName {
+    pub key: String,
+    pub title: String,
 }
 
 /// One kind of reaction to one message.

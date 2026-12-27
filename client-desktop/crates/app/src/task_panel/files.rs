@@ -1,8 +1,8 @@
 //! The files that stand on a task, and those that go with its comments.
 
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    TestSupportExt, Window,
+    Context, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement,
+    Styled, TestSupportExt, Window,
     component::{
         ActiveTheme, IconName, Sizable,
         button::{Button, ButtonVariants},
@@ -118,6 +118,7 @@ impl TaskPanel {
                     div()
                         .id("task-file-problems")
                         .test_support()
+                        .role(Role::Status)
                         .aria_label(problems.clone())
                         .type_meta()
                         .text_color(muted)

@@ -41,6 +41,7 @@ fn accept(heard: &Heard, replaced: Vec<Replaced>, seq: u64, cx: &mut TestAppCont
         epoch: epoch(),
         outcome: Outcome::Accepted,
         replaced,
+        replaced_tags: Vec::new(),
         seq: inupm_protocol::Seq(seq),
     };
     heard.hear(News::Answer(id, Ok(answer)), cx);

@@ -491,6 +491,9 @@ impl NewTask {
     /// Only where the project has a template for one task.
     fn template_field(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let data = self.workspace.read(cx);
+        if !data.offers(Capability::Templates) {
+            return None;
+        }
         let templates = data.templates(self.draft.project);
         let singles = templates.filter(|template| template.is_single());
         let singles = singles.map(|it| (Some(it.id), SharedString::from(&it.name)));

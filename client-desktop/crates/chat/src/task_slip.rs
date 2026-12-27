@@ -10,7 +10,8 @@ use gpui_kit::{
 };
 use inupm_domain::{Member, MessageId, SharedTask, Stage, Task, TaskId, TaskStatus, Workspace};
 use inupm_ui::{
-    Elevation, PersonToken, StatusGlyph, TokenSize, TypeScale, stage_label, stage_tint, text_with,
+    Elevation, PersonToken, StatusGlyph, TokenSize, TypeScale, stage_label, stage_tint, text,
+    text_with,
 };
 
 type OpenHandler = Rc<dyn Fn(TaskId, &mut Window, &mut App)>;
@@ -143,7 +144,7 @@ pub(crate) fn frame(is_target: bool, cx: &App) -> Div {
         .raised(cx)
 }
 
-/// What is left of a shared task that was deleted.
+/// What is left of a shared task that was deleted, or that is out of sight.
 pub fn gone_slip(
     message: MessageId,
     shared: &SharedTask,
@@ -151,6 +152,13 @@ pub fn gone_slip(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
+    let is_unseen = shared.is_unseen();
+    let title = if is_unseen {
+        text("share.unseen")
+    } else {
+        SharedString::from(&shared.title)
+    };
+    let below = (!is_unseen).then(|| text_with("share.gone", "key", &shared.key));
     frame(is_target, cx)
         .id(("task-gone", message.0))
         .test_support()
@@ -158,17 +166,7 @@ pub fn gone_slip(
             div()
                 .min_w_0()
                 .text_color(muted)
-                .child(
-                    div()
-                        .type_row()
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .child(SharedString::from(&shared.title)),
-                )
-                .child(div().pt_1().type_meta().tabular().child(text_with(
-                    "share.gone",
-                    "key",
-                    &shared.key,
-                ))),
+                .child(div().type_row().line_clamp(2).text_ellipsis().child(title))
+                .children(below.map(|below| div().pt_1().type_meta().tabular().child(below))),
         )
 }

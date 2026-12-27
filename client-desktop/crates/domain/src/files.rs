@@ -234,7 +234,7 @@ impl Workspace {
         let (by, at) = (self.me, self.now());
         let files = self.name_files(files);
         let files = files.into_iter().map(|file| TaskFile { file, by, at });
-        if let Some(task) = self.tasks.get_mut(&task) {
+        if let Some(task) = self.tasks.get_mut(task) {
             task.files.extend(files);
         }
         true
@@ -300,7 +300,7 @@ impl Workspace {
                 plain(file, self)
             }
             FilePlace::Task(task) => {
-                let files = &mut self.tasks.get_mut(&task)?.files;
+                let files = &mut self.tasks.get_mut(task)?.files;
                 let ix = files.iter().position(|it| it.file.id == id)?;
                 files.remove(ix)
             }
@@ -325,7 +325,7 @@ impl Workspace {
                 .is_some_and(|files| insert(files, file)),
             FilePlace::Draft(draft) => self.put_in_draft(draft, vec![file.clone()]),
             FilePlace::Task(task) => {
-                let Some(task) = self.tasks.get_mut(&task) else {
+                let Some(task) = self.tasks.get_mut(task) else {
                     return false;
                 };
                 let ix = task.files.partition_point(|it| it.file.id < file.id);
@@ -339,7 +339,7 @@ impl Workspace {
     }
 
     fn comment_files(&mut self, task: TaskId, id: CommentId) -> Option<&mut Vec<Attachment>> {
-        let comments = &mut self.tasks.get_mut(&task)?.comments;
+        let comments = &mut self.tasks.get_mut(task)?.comments;
         let comment = comments.iter_mut().find(|comment| comment.id == id)?;
         Some(&mut comment.files)
     }
@@ -355,12 +355,15 @@ impl Workspace {
                 }
                 match self.message_at(path) {
                     Some(message) => message.all_files().collect(),
-                    None => self.kept_files(path).iter().map(|it| it.file).collect(),
+                    None => self.kept_files(place).iter().map(|it| it.file).collect(),
                 }
             }
             FilePlace::Comment(task, comment) => {
                 let comment = self.task(task).and_then(|task| task.comment(comment));
-                comment.map_or_default(|comment| comment.files.iter().collect())
+                match comment {
+                    Some(comment) => comment.files.iter().collect(),
+                    None => self.kept_files(place).iter().map(|it| it.file).collect(),
+                }
             }
             FilePlace::Task(task) => {
                 let files = self.task(task).map(|task| task.files.iter());
@@ -382,13 +385,16 @@ impl Workspace {
         let (by, at) = match place {
             FilePlace::Message(path) => {
                 let Some(message) = self.message_at(path) else {
-                    let mut kept = self.kept_files(path).into_iter();
+                    let mut kept = self.kept_files(place).into_iter();
                     return kept.find(|it| it.file.id == id && self.is_visible(path.chat));
                 };
                 (message.author, message.at)
             }
             FilePlace::Comment(task, comment) => {
-                let comment = self.task(task)?.comment(comment)?;
+                let Some(comment) = self.task(task)?.comment(comment) else {
+                    let mut kept = self.kept_files(place).into_iter();
+                    return kept.find(|it| it.file.id == id);
+                };
                 (comment.author, comment.at)
             }
             FilePlace::Task(task) => {
@@ -635,7 +641,7 @@ mod tests {
     fn removed_files_return_to_their_places_in_any_order() {
         for order in [[0, 1], [1, 0]] {
             let mut data = mock::workspace();
-            data.tasks.get_mut(&TASK).expect("a task").files.clear();
+            data.tasks.get_mut(TASK).expect("a task").files.clear();
             let new = ["a.png", "b.png", "c.png"].map(new).to_vec();
             assert!(data.attach_to_task(TASK, new));
             let place = FilePlace::Task(TASK);

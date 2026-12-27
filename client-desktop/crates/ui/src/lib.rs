@@ -21,6 +21,7 @@ mod found;
 mod goal;
 mod google;
 mod i18n;
+mod message_words;
 mod moving;
 mod person;
 mod photo;
@@ -79,6 +80,7 @@ pub use i18n::{
     priority_label, short_month, status_label, text, text_count, text_with, text_with_all,
     until_label, when_label,
 };
+pub use message_words::message_words;
 pub use person::{
     AvatarStack, Figure, PersonToken, PresenceDot, TokenSize, paint_presence, paint_quiet,
 };
@@ -100,7 +102,7 @@ pub use system::{ask_for_new_path, ask_for_paths, copied_words, copy_words};
 pub use talk::Talk;
 pub use theme::{follow_system, init};
 pub use tile::IconTile;
-pub use to_come::{to_come, to_come_line};
+pub use to_come::{more_button, rest_to_come_line, to_come, to_come_line};
 pub use tokens::{AppTokens, Tint, app_tokens};
 pub use tools::Tools;
 pub use typography::TypeScale;

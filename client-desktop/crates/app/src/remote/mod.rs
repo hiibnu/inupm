@@ -68,6 +68,8 @@ pub enum RemoteEvent {
         refused: Refused,
         words: Vec<Unsent>,
     },
+    /// So many tasks were made at once that no server takes them, so none was.
+    TooMuch,
     /// A conversation that was started here was there already, so it goes on
     /// under the ID of that one. Comes before anything else hears of it.
     Moved {
@@ -151,6 +153,8 @@ pub struct Remote {
     saving: Option<Task<()>>,
     /// Waits until nobody writes any more. Only there while somebody does.
     typing: Option<Task<()>>,
+    /// Waits until something may be asked again. Only there while it is old.
+    looking: Option<Task<()>>,
     /// When the server last heard that this person writes.
     said: talk::Said,
     /// The words that waited from before were shown.
@@ -326,6 +330,7 @@ impl Remote {
             behind: None,
             saving: None,
             typing: None,
+            looking: None,
             said: None,
             has_told_unsent: Vec::new(),
             uploads: uploads::Uploads::default(),

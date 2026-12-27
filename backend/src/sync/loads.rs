@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use inupm_protocol::{
-    Lane, Load, MemberId, Page, Position, Record, Scope, Seq, ThreadPlace, WorkspaceId, limits,
+    Lane, Load, MemberId, MessageId, Page, Position, Record, Scope, Seq, TaskId, ThreadPlace,
+    WorkspaceId, limits,
 };
 use sqlx::PgConnection;
 
@@ -11,7 +12,8 @@ use super::news::{for_reader, named_in};
 use crate::{
     Result,
     chat::{self, Rows, Threads},
-    workspaces::visible,
+    tasks,
+    workspaces::{Visible, visible},
 };
 
 /// What was found for a load: stretches, whatever is in them, and where the
@@ -23,6 +25,10 @@ struct Found {
     /// Threads of which the reader hears what they have to do with them.
     threads: Vec<i64>,
     next: Option<ThreadPlace>,
+    /// The messages about a task, in their order, and for the first page how
+    /// many there are.
+    talk: Vec<MessageId>,
+    count: Option<u32>,
 }
 
 /// `conn` must show the workspace as it was at `at`, up to where the reader has
@@ -35,6 +41,13 @@ pub async fn answer(
     request: u32,
     load: &Load,
 ) -> Result<Page> {
+    if let Some(page) = tasks_page(conn, workspace, reader, load).await? {
+        return Ok(Page {
+            request,
+            at,
+            ..page
+        });
+    }
     let found = find(conn, workspace, reader, load).await?;
     let mut ids: Vec<_> = found.parts.iter().flat_map(|it| &it.ids).copied().collect();
     ids.extend(&found.pieces);
@@ -67,7 +80,101 @@ pub async fn answer(
         stretches: found.parts.iter().map(|it| it.stretch).collect(),
         records,
         next: found.next,
+        messages: found.talk,
+        count: found.count,
+        ..Page::default()
     })
+}
+
+/// The loads about tasks, whose answers are no messages.
+async fn tasks_page(
+    conn: &mut PgConnection,
+    workspace: WorkspaceId,
+    reader: MemberId,
+    load: &Load,
+) -> Result<Option<Page>> {
+    let mut page = Page::default();
+    match load {
+        Load::Comments { task, before } => {
+            if is_seen(conn, workspace, reader, *task).await? {
+                let (ids, stretch) = tasks::comment_page(conn, workspace, *task, *before).await?;
+                let comments = tasks::load_comments(conn, workspace, &ids).await?;
+                page.records = comments.into_iter().map(Record::Comment).collect();
+                page.comments = Some(stretch);
+            }
+        }
+        Load::CommentPieces { comments } => {
+            if comments.len() <= limits::PIECES {
+                let ids: Vec<_> = comments.iter().map(|it| i64::from(*it)).collect();
+                let comments = tasks::load_comments(conn, workspace, &ids).await?;
+                let comments: Vec<_> = comments.into_iter().map(Record::Comment).collect();
+                let scopes = comments.iter().map(Record::scope).collect();
+                let visible = visible(conn, workspace, &[reader], Some(&scopes)).await?;
+                let seen = comments.into_iter();
+                let seen = seen.filter(|it| visible.sees(reader, it.scope()));
+                page.records = seen.collect();
+            }
+        }
+        Load::History { task, before } => {
+            if is_seen(conn, workspace, reader, *task).await? {
+                let visible = visible(conn, workspace, &[reader], None).await?;
+                let projects = projects_in(&visible);
+                let history =
+                    tasks::history_page(conn, workspace, reader, &projects, *task, *before);
+                (page.changes, page.count) = history.await?;
+            }
+        }
+        Load::LatestChanges { project } => {
+            let visible = visible(conn, workspace, &[reader], None).await?;
+            if visible.sees(reader, Scope::Project { id: *project }) {
+                let projects = projects_in(&visible);
+                let latest = tasks::latest(conn, workspace, reader, &projects, *project);
+                page.changes = latest.await?;
+            }
+        }
+        Load::TasksIn { conversation } => {
+            let place = Scope::Conversation { id: *conversation };
+            let visible = visible(conn, workspace, &[reader], None).await?;
+            if visible.sees(reader, place) {
+                let projects = projects_in(&visible);
+                page.tasks = chat::tasks_in(conn, workspace, *conversation, &projects).await?;
+            }
+        }
+        _ => return Ok(None),
+    }
+    Ok(Some(page))
+}
+
+/// Whether a task is there and in sight.
+async fn is_seen(
+    conn: &mut PgConnection,
+    workspace: WorkspaceId,
+    reader: MemberId,
+    task: TaskId,
+) -> Result<bool> {
+    let living = tasks::living_projects(conn, workspace, &[task]).await?;
+    let Some((_, id)) = living.first() else {
+        return Ok(false);
+    };
+    let scope = Scope::Project { id: *id };
+    let visible = visible(conn, workspace, &[reader], Some(&[scope].into())).await?;
+    Ok(visible.sees(reader, scope))
+}
+
+fn projects_in(visible: &Visible) -> Vec<i64> {
+    let projects = visible.all().into_iter().filter_map(|scope| match scope {
+        Scope::Project { id } => Some(id.into()),
+        _ => None,
+    });
+    projects.collect()
+}
+
+fn conversations_in(visible: &Visible) -> Vec<i64> {
+    let places = visible.all().into_iter().filter_map(|scope| match scope {
+        Scope::Conversation { id } => Some(id.into()),
+        _ => None,
+    });
+    places.collect()
 }
 
 async fn find(
@@ -98,7 +205,22 @@ async fn find(
             found.next = next;
             return Ok(found);
         }
-        Load::Unknown => return Ok(found),
+        Load::Talk { task, before } => {
+            if is_seen(conn, workspace, reader, *task).await? {
+                let visible = visible(conn, workspace, &[reader], None).await?;
+                let places = conversations_in(&visible);
+                let talk = chat::about(conn, workspace, *task, &places, *before);
+                (found.talk, found.count) = talk.await?;
+                found.pieces = found.talk.iter().map(|it| i64::from(*it)).collect();
+            }
+            return Ok(found);
+        }
+        Load::Comments { .. }
+        | Load::CommentPieces { .. }
+        | Load::History { .. }
+        | Load::LatestChanges { .. }
+        | Load::TasksIn { .. }
+        | Load::Unknown => return Ok(found),
     };
     let Some(last) = last_in(conn, workspace, reader, lane).await? else {
         return Ok(found);

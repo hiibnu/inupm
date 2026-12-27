@@ -5,22 +5,23 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ConversationId, CustomEmoji, Dates, EmojiId, Member, MemberId, Message, MessageId, Pin,
-    Position, ProjectId, Rank, ReadMark, Saved, StageId, TaskId, ThreadMark, Timestamp,
-    WorkspaceId,
+    Comment, CommentId, ConversationId, CustomEmoji, EmojiId, Member, MemberId, Message, MessageId,
+    Pin, Position, Project, ProjectId, ReadMark, Saved, Tag, TagId, Task, TaskId, Template,
+    TemplateId, ThreadMark, WorkspaceId,
 };
 
 /// A part of the workspace that someone sees as a whole or not at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum Scope {
-    /// The workspace itself, its members, and its emoji. Everyone in it sees
-    /// this.
+    /// The workspace itself, its members, its emoji, and the tags that are not
+    /// private. Everyone in it sees this.
     Workspace,
     /// A conversation, its messages and pins, and what the reader keeps about
     /// it: how far they read, threads, saved messages.
     Conversation { id: ConversationId },
-    /// A project with its stages, and its tasks.
+    /// A project with everything that is set up in it, its templates, and its
+    /// tasks. For a private one also the tags that only its keeper has.
     Project { id: ProjectId },
     #[serde(other)]
     Unknown,
@@ -57,6 +58,11 @@ pub enum Record {
     /// Personal.
     Saved(Saved),
     Emoji(CustomEmoji),
+    Tag(Tag),
+    /// Never part of a snapshot or of a gained scope: the reader asks for the
+    /// comments of a task, and hears of every later one.
+    Comment(Comment),
+    Template(Template),
     #[serde(other)]
     Unknown,
 }
@@ -96,6 +102,15 @@ pub enum RecordKey {
     Emoji {
         id: EmojiId,
     },
+    Tag {
+        id: TagId,
+    },
+    Comment {
+        id: CommentId,
+    },
+    Template {
+        id: TemplateId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -120,6 +135,9 @@ impl Record {
                 message: it.message,
             },
             Self::Emoji(it) => RecordKey::Emoji { id: it.id },
+            Self::Tag(it) => RecordKey::Tag { id: it.id },
+            Self::Comment(it) => RecordKey::Comment { id: it.id },
+            Self::Template(it) => RecordKey::Template { id: it.id },
             Self::Unknown => RecordKey::Unknown,
         }
     }
@@ -127,6 +145,7 @@ impl Record {
     /// The scope whose loss takes this record away.
     pub fn scope(&self) -> Scope {
         let conversation = |id| Scope::Conversation { id };
+        let project = |id| Scope::Project { id };
         match self {
             Self::Workspace(_) | Self::Member(_) | Self::Emoji(_) => Scope::Workspace,
             Self::Conversation(it) => conversation(it.id),
@@ -135,8 +154,11 @@ impl Record {
             Self::ThreadMark(it) => conversation(it.conversation),
             Self::Pin(it) => conversation(it.conversation),
             Self::Saved(it) => conversation(it.conversation),
-            Self::Project(it) => Scope::Project { id: it.id },
-            Self::Task(it) => Scope::Project { id: it.project },
+            Self::Project(it) => project(it.id),
+            Self::Task(it) => project(it.project),
+            Self::Tag(it) => it.private_in.map_or(Scope::Workspace, project),
+            Self::Comment(it) => project(it.project),
+            Self::Template(it) => project(it.project),
             Self::Unknown => Scope::Unknown,
         }
     }
@@ -191,76 +213,4 @@ pub struct Conversation {
     /// Always true unless it is a channel.
     pub is_private: bool,
     pub is_archived: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Project {
-    pub id: ProjectId,
-    pub name: String,
-    /// Starts the key of every task, as in "PG-12".
-    pub prefix: String,
-    /// Only the reader sees it.
-    pub is_private: bool,
-    pub is_archived: bool,
-    /// The living ones, in the order people gave them.
-    pub stages: Vec<Stage>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StageKind {
-    NotStarted,
-    InProgress,
-    InReview,
-    Blocked,
-    Done,
-    /// Counts as in progress.
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Stage {
-    pub id: StageId,
-    pub kind: StageKind,
-    /// Without one it is called what its kind is called in every language.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Priority {
-    #[default]
-    Normal,
-    High,
-    Urgent,
-    /// Counts as normal.
-    #[serde(other)]
-    Unknown,
-}
-
-/// A deleted task is no record. It is removed, and comes back whole.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Task {
-    pub id: TaskId,
-    pub project: ProjectId,
-    /// Given by the server, and never used twice in a project. The key is
-    /// derived: the prefix of the project, a dash, and this.
-    pub number: u32,
-    pub title: String,
-    /// May be empty.
-    pub description: String,
-    /// The status is derived: the kind of this stage.
-    pub stage: StageId,
-    pub priority: Priority,
-    pub owner: MemberId,
-    pub dates: Dates,
-    /// Given by the server.
-    pub rank: Rank,
-    /// Taken from the session.
-    pub created_by: MemberId,
-    pub created_at: Timestamp,
 }

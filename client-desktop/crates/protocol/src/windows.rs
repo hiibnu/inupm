@@ -3,7 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConversationId, MessageId, Position, Record, Seq, Timestamp};
+use crate::{
+    CommentId, CommentStretch, ConversationId, MessageId, Position, ProjectId, Record, Seq,
+    TaskChange, TaskId, Timestamp,
+};
 
 /// One row of messages: the timeline of a conversation, or the replies in a
 /// thread. A reply that also stands in the conversation is in both.
@@ -53,6 +56,33 @@ pub enum Load {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<ThreadPlace>,
     },
+    /// The end of the comments on a task, or what is right before a position.
+    Comments {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<Position>,
+    },
+    /// Single comments, at most [`limits::PIECES`](crate::limits::PIECES).
+    CommentPieces { comments: Vec<CommentId> },
+    /// The history of a task, the newest entry first.
+    History {
+        task: TaskId,
+        /// The [`TaskChange::number`] of the last entry of the page before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u32>,
+    },
+    /// The latest changes of the tasks in a project, the newest first, at most
+    /// [`limits::LATEST_CHANGES`](crate::limits::LATEST_CHANGES).
+    LatestChanges { project: ProjectId },
+    /// The messages about a task that the reader sees, the newest first.
+    Talk {
+        task: TaskId,
+        /// The last message of the page before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<MessageId>,
+    },
+    /// Which tasks the messages of a conversation are about.
+    TasksIn { conversation: ConversationId },
     #[serde(other)]
     Unknown,
 }
@@ -76,4 +106,23 @@ pub struct Page {
     /// For [`Load::Threads`]: where the next page begins, if there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<ThreadPlace>,
+    /// What `records` prove about the comments of a task, for
+    /// [`Load::Comments`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<CommentStretch>,
+    /// For [`Load::History`] and [`Load::LatestChanges`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<TaskChange>,
+    /// For [`Load::TasksIn`]: every living one that the reader sees.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<TaskId>,
+    /// For [`Load::Talk`]: the messages of this page, in their order. They are
+    /// among `records`, which also hold the heads of their threads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<MessageId>,
+    /// For the first page of [`Load::History`] and [`Load::Talk`]: how many
+    /// there are for this reader. [`limits::COUNTED`](crate::limits::COUNTED)
+    /// means that many or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
 }

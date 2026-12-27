@@ -89,7 +89,10 @@ impl Client {
         let (mut root, mut replica) = (self.root.clone(), self.replica.clone());
         let queue = replica.queue.clone();
         let step = replica.notice(&mut root);
-        assert_eq!(replica.queue, queue, "a step left something to find");
+        let found = replica.queue.iter().skip(queue.len()).map(|it| &it.batch);
+        let found: Vec<_> = found.collect();
+        assert!(found.is_empty(), "a step left something to find: {found:?}");
+        assert_eq!(replica.queue, queue, "a step changed the queue");
         assert!(!step.is_changed, "a step left something to show");
         self.save_whole();
     }
@@ -220,6 +223,9 @@ impl Client {
             return false;
         }
         let batch = self.replica.next_batch().cloned();
+        if let Some(batch) = &batch {
+            self.replica.leaves(batch.id);
+        }
         self.request = batch.map(Request::Sent);
         self.request.is_some()
     }
@@ -235,13 +241,60 @@ impl Client {
         let Some(Request::Answered(answer)) = self.request.take_if(is_answered) else {
             return;
         };
+        let mut queue = self.replica.queue.iter();
+        let entry = queue.find(|it| it.batch.id == answer.id);
+        let has_files = entry.is_some_and(|it| !it.files.is_empty());
         match self.replica.answer(&mut self.root, &answer) {
             Ok(step) => {
                 let is_refused = matches!(answer.outcome, Outcome::Refused(_));
-                assert_eq!(step.refused.is_empty(), !is_refused);
+                // The first time its files may just be gone, and are sent again.
+                let is_silent = step.refused.is_empty();
+                assert!(is_silent != is_refused || is_silent && has_files);
                 self.done(step);
             }
             Err(mismatch) => assert_eq!(mismatch, Mismatch::OtherHistory),
+        }
+    }
+
+    /// Answers what is asked for, if the server has nothing newer. Later pages
+    /// are dropped, which `talk` tests.
+    pub fn ask(&mut self, server: &Server) -> bool {
+        if self.wire.is_none() || self.replica.cursor != server.seq() {
+            return false;
+        }
+        let mut is_any = false;
+        while let Some((request, load)) = self.replica.next_load() {
+            let page = server.page(self.me, request, &load);
+            let step = self.replica.page(&mut self.root, page);
+            self.done(step.expect("no gap"));
+            is_any = true;
+        }
+        is_any
+    }
+
+    /// Sends the files that wait.
+    pub fn upload(&mut self, server: &mut Server) {
+        for file in self.replica.unseen_files() {
+            let step = self
+                .replica
+                .note_stamp(&mut self.root, file.id, 7, file.size);
+            self.done(step);
+        }
+        self.save_copy();
+        for file in self.replica.uploads() {
+            let sent = wire::files::File {
+                id: file.id,
+                name: file.name.clone(),
+                size: file.size,
+                picture: None,
+            };
+            server.has_upload(self.me, sent);
+            let state = wire::files::FileState {
+                id: file.id,
+                missing: Vec::new(),
+            };
+            let step = self.replica.note_state(&mut self.root, &state);
+            self.done(step);
         }
     }
 
@@ -252,12 +305,14 @@ impl Client {
         }
         for _ in 0..10_000 {
             self.save();
+            self.upload(server);
             let is_sent = self.send();
             self.reach(server);
             self.hear();
             self.stream(server);
             let is_news = self.receive();
-            if !is_sent && !is_news {
+            let is_page = self.ask(server);
+            if !is_sent && !is_news && !is_page {
                 assert_eq!(self.replica.waiting(), 0);
                 self.save();
                 return;

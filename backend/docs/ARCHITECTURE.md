@@ -2,7 +2,7 @@
 
 The contract between `backend/` and `client-desktop/`. The types are in `client-desktop/crates/protocol`, the tables in `migrations/`. If the code and this document disagree, one of them has a bug: fix it in the same change.
 
-"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what.
+"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what. Sections 31 to 45 are the whole tasks of step 4, with 46 and 47 as 29 and 30.
 
 ## 1. The model
 
@@ -25,10 +25,12 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 
 | Scope | R sees it if |
 | --- | --- |
-| workspace | always. Holds the workspace and all members, also those who left |
+| workspace | always. Holds the workspace, all members, also those who left, and all tags that are not private |
 | conversation | R is in it, or it is not private and R is no guest. Direct conversations and groups are always private |
 | project with a keeper | R is the keeper |
 | project without a keeper | R is no guest, or R is in any conversation linked to it |
+
+A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43).
 
 No role gives access to a private channel or a private project, not even owner. `may_see_open = access is not guest`, as `Permission::SeeOpenPlaces` in the domain.
 
@@ -36,9 +38,9 @@ No role gives access to a private channel or a private project, not even owner. 
 
 `protocol::ids` has the limits and the mint. Three rules besides:
 
-- The application makes the ID of a message, a task, a conversation, a file, and an emoji before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
+- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, and a template before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
 - The database key is always `(workspace_id, id)`. An ID that is used in another workspace is free here.
-- The server uses its own `IdMint` for lines in a conversation. On a collision (`INSERT ... ON CONFLICT DO NOTHING` adds no row) it takes the next one.
+- The server uses its own `IdMint` for lines in a conversation, for private projects, and for the next task of a series with its steps. On a collision (`INSERT ... ON CONFLICT DO NOTHING` adds no row) it takes the next one.
 
 Two devices that make an ID in the same millisecond collide once in 16,384 times. The later one is refused as `unavailable`, and its text is kept (section 8). Nothing is ever overwritten.
 
@@ -57,6 +59,7 @@ All bodies are JSON. Paths and types are in `protocol::http`.
 | `GET /v1/workspaces/{id}/live` | WebSocket, section 4 |
 | `POST`, `GET`, `PUT`, `DELETE` under `/v1/workspaces/{id}/files` | files, section 24. Paths in `protocol::files` |
 | `POST /v1/workspaces/{id}/search/messages`, `.../search/files` | section 26. Paths in `protocol::search` |
+| `.../search/comments`, `.../search/comment-files` | section 44 |
 | signing in and out | sections 13 to 15 |
 | making a workspace, invitations | sections 16 and 17 |
 
@@ -71,7 +74,7 @@ All bodies are JSON. Paths and types are in `protocol::http`.
 | 507 | `over_quota`, `no_room` | the workspace has no room for more files, or the disk of the server has not | says which, keeps the message and its files unsent, tries again only when asked |
 | 500, 503 | `failed` | anything else | tries again. For a request of sections 13 to 17: says so, and the person tries again |
 
-**Protocol 2** begins with step 3. An application of step 2 would show a reply as a message and take the last 50 messages for all of them, so it is told to be outdated and keeps its queue. `RECORDS` is 2 as well: the new application loads its copy again, and keeps the queue, the texts, and the mint (section 6).
+**Protocol 2** begins with step 3. An application of step 2 would show a reply as a message and take the last 50 messages for all of them, so it is told to be outdated and keeps its queue. `RECORDS` is 2 as well: the new application loads its copy again, and keeps the queue, the texts, and the mint (section 6). Step 4 stays at protocol 2, because an application of step 3 can skip what is new (section 46). Its `RECORDS` is 3.
 
 Checked in the order 426, 401, 404, 400, 429, 409, 507. A path that does not exist is 404 as well, and a method that a path does not have is 405 with `malformed`.
 
@@ -92,6 +95,7 @@ One transaction at `READ COMMITTED`:
 3. Read `commands` by workspace, member, and command ID. If there is a row, answer with it and end. The rest of the batch is not even looked at.
 4. `SAVEPOINT`. Run the commands in order. Each one checks its values, reads its rows, checks the rights, writes, and notes its events. A later command sees what an earlier one wrote.
 5. At the first refusal: `ROLLBACK TO SAVEPOINT`, insert the refusal into `commands` with the current `seq`, commit, answer.
+   Nobody else in the workspace can do anything meanwhile, so a batch that is not done 10 s after step 1 ends like a refusal: `full`, for the command that was running or next. It is looked at before each command, and before each task that goes on or back in its series. What the application sends takes milliseconds.
 6. Without events the `seq` stays. With events: add 1 to the counter, once per batch, and insert the events with that `seq` and `ordinal` from 0.
 7. Insert the answer into `commands`, commit, wake the sender (section 4), answer.
 
@@ -129,6 +133,9 @@ An event says that a record changed, and who could see it. It never holds conten
 - `thread_mark` and `saved`: `record_id` is the message, `member_id` the owner. Only the owner ever hears of it.
 - `pin` names the message, `emoji` the emoji. The scope of an emoji is the workspace.
 - Deleting a message also notes `pin` if it is pinned and `saved` for each person who saved it, all with `after` none, and restoring it notes them with `before` none. The rows stay.
+- `tag`, `comment`, and `template` name what they say. A tag is in the workspace, or in the private project of its keeper; one that becomes shared moves from there to the workspace.
+- A comment that is added, deleted, or restored notes its task as changed, because the count in it did. Moving or deleting a task notes none of its comments (section 36).
+- What a task says about others changes with them: section 38 lists what a move notes, 37 what a relation does.
 - A reply that is sent, deleted, or restored notes its root as changed, because `replies` in it did.
 - `access`: `member_id` may see the scope in `after` differently than before. For every member whom a command can affect, compute `V` before the first such change of the batch and after its last command, and note one `access` event per scope that differs. Those are the members that `AddToChannel`, `RemoveFromChannel`, `CreateChannel`, and `StartChat` name; every active member for `ChangeChannel` with `Privacy` or `Project`, with this channel and the projects before and after; with the scopes of the command; and the one that `SetAccess`, `DeactivateMember` and `RestoreMember` name, with every scope of the workspace, `Scope::Workspace` included. Someone who is not active sees nothing. A guest who enters a linked channel also gains its project.
 
@@ -177,11 +184,21 @@ An event says that a record changed, and who could see it. It never holds conten
 | `AddEmoji` | `may(ManageEmoji)`, a good name that no other emoji has, else `taken`, a ready file of R for an emoji that none uses, at most `EMOJI` not deleted, else `full` | the row | emoji |
 | `DeleteEmoji` | `may(ManageEmoji)` | `deleted_at`. The name is free. Deleted: nothing | emoji |
 | `RestoreEmoji` | the same, deleted at most 30 days ago, the name is still free, else `taken` | clears it. Not deleted: nothing | emoji |
+| projects | section 31 | | project |
+| statuses, fields | sections 32 and 33 | | project, task |
+| tags | section 34 | | tag, task |
+| helpers, steps, comments, files of tasks | section 36 | | task, comment |
+| `Relate`, `ChangeTask` with `Whole` | section 37 | | task |
+| `MoveTask` | section 38 | | task, message, tag |
+| `ChangeTask` with `Repeat`, and finishing a task that has one | section 39 | | task |
+| `CreateTasks`, templates | section 41 | | task, template |
+| `LinkMessage`, `SendMessage` with `shares` | section 42 | | message |
 
 - **manage C**: C is a channel, R is in it and a manager of it, and it is not archived. No role replaces that, also not owner.
 - `taken` and `full` come last, after every other check, and only where the table says so. The first could tell about something hidden; section 21 says why it does not.
 - **stage fits**: it is a stage of the same project, and not deleted.
 - **owner fits**: an active member, and the keeper if the project is private.
+- `RestoreTask`: the task has a living stage, because deleting one moves deleted tasks too (section 32). Section 37 says what happens to its relations, 39 to its series. In a private project it always still fits.
 - **after fits**: a task that exists in a project in `V(R)`, also if deleted or archived. The task itself is `invalid`.
 - `only_if` for another field than `to` is `invalid`. It compares after cleaning, and before looking whether the new value fits: an undo that comes too late does nothing, whatever it would have set.
 - The rights of R are those after the commands before in the same batch. After R left with `DeactivateMember`, every further command is `unavailable`, so the batch is refused.
@@ -241,7 +258,7 @@ One transaction, `REPEATABLE READ, READ ONLY`. Its first statement reads the cou
 3. **Counts.** For each conversation with a `message` event in `E` in which R is a member: the `ReadMark` of R, also without a `read_mark` event. For each message with one, if R has a row for the thread below it: the `ThreadMark` of R, or its key in `removed` if the message is gone. Every reply gives its root an event. After R came into a conversation (a `read_mark` event of R without `before`): the `ThreadMark`s of R there, chosen as in section 5. So no event is written for a hundred people because one of them wrote. Section 22.
 4. Send `Delivery { from: A, to: B, .. }`, **also if it is empty**.
 
-`Conversation.project`, `ChatLine::Project.project`, and `Quote.source` are only filled in if what they name is in `V`.
+`Conversation.project`, `ChatLine::Project.project`, `Quote.source`, `Message.task`, and each entry of `TaskDetails.former` and `TaskDetails.relations` are only filled in if what they name is in `V`. A `comment` whose task is not there is not there either.
 
 ### Why
 
@@ -287,6 +304,8 @@ What "all" of a conversation is, in a snapshot and in `gained`:
 | Always | If R is in it and it is not archived | Otherwise |
 | --- | --- | --- |
 | the conversation; its pins; what R saved there; if R is in it, the `ReadMark` of R and the `ThreadMark`s of R there: the 50 with the newest replies, and those that are followed and unread, together at most 200 | the last `PAGE` messages of its timeline, with `from`; the root of each reply among them | no message. `from` = `last_position` + 1, so the application knows that it holds the end and nothing before it |
+
+What "all" of a project is: the project with its living stages and fields, its living templates, and its living tasks with all their details. No comments and no history (section 43). All of the workspace has the shared tags too, also deleted and merged ones, because tasks keep their IDs.
 
 Pins and saved messages are marks. Their messages come only if they are among the others; the application asks for them when it shows them.
 
@@ -341,6 +360,15 @@ unsent                    texts of refused batches, until the person lets go of 
 | `PinMessage`, `SaveMessage` and back | the mark |
 | `MarkUnread`, `MarkThreadRead`, `FollowThread` | the mark, and the counts from section 22 |
 | `CreateChannel`, `StartChat` | a conversation with these people. A chat that the view has already is left alone |
+| `CreateProject`, `ChangeProject`, `AddStage` .. `RestoreOption`, `SaveTemplate` .. `RestoreTemplate` | the record. A new project has the five standard stages. Deleting a status gives its tasks the other one, restoring it gives them back as far as the queue did it |
+| `CreateTag` | the tag, unless the view has a living one with that name: then its ID stands for that one, as with `StartChat`. `ChangeTag`, `MergeTag`, `DeleteTag`, `RestoreTag`: the field, the fate |
+| `TagTask`, `SetHelper`, `AddStep` .. `RestoreStep`, `AddTaskFiles` .. `RestoreTaskFile`, `ChangeTask` with `Whole`, `Value`, `Repeat` | the one entry of the task |
+| `Relate` | on both tasks. A circle that the view sees: nothing |
+| `MoveTask` | project, a guessed or former number, and the stage by the rule of section 38, for the task and its parts. Only if it is in `from` |
+| `CreateTasks` | as `CreateTask`, one after the other |
+| finishing a task that repeats | only the stage. The next task comes from the server (section 39) |
+| `AddComment`, `EditComment`, `DeleteComment`, `RestoreComment`, `ReactToComment` | the comment, and the count of its task. A new one stands at the end without a position |
+| `LinkMessage`, `SendMessage` with `shares` | `Message.task`, with the key and title on the screen |
 | `SetAccess`, `DeactivateMember`, `RestoreMember` | nothing. The row says that it waits (section 18), because nobody may believe that someone is out before the server says so |
 
 Order of messages: by `position`, then those without one in the order of the queue, in the timeline and in every thread. Order of tasks: by `rank`, then the moves of the queue. A command whose record or `after` is not in the view does nothing, except that a new task then stands first. A message or a task that the base has already is not added again: the delivery can come before the answer.
@@ -435,13 +463,35 @@ From step 3 on:
 
 Order in a batch: conversations first, then what is in them, members and managers last.
 
+From step 4 on, with the details of each line in section 46:
+
+| In the application | In the view | Diff |
+| --- | --- | --- |
+| new project; its name, whether it is archived | none; the field | `CreateProject`; `ChangeProject` |
+| new, changed, moved, deleted, or restored status, field, option | the other way | `AddStage` and the like. For a deleted status `into` is its `fate`. The order: `Place..` for the fewest that explain it |
+| new tag | none | `CreateTag`, right before what needs it |
+| name, colour, fate of a tag | the other way | `ChangeTag`, `MergeTag`, `DeleteTag`, `RestoreTag` with `from` = the fate in the view |
+| `Task.tags`, `helpers` | the list | one `TagTask`, one `SetHelper` for each that came or went. Never the list |
+| steps of a task | the list | `AddStep`, `ChangeStep` for each field, `PlaceStep`, `DeleteStep`, `RestoreStep` |
+| `Task.parent`, `fields`, `repeat` | `whole`, `values`, `repeat` | `ChangeTask`, one for each |
+| `Task.project` | `project` | `MoveTask` of the whole, or of a part that moved alone. No `ChangeTask` for the stage that the view gives it there |
+| a bond | `relations` | `Relate` |
+| several new tasks from one action | none | `CreateTasks` in a batch of its own |
+| comments within the window | the comments | `AddComment`, `EditComment`, `DeleteComment`, `RestoreComment`, `ReactToComment` for oneself |
+| files of a task | `files` | `AddTaskFiles` once they are whole, `RemoveTaskFile`, `RestoreTaskFile` |
+| `Message.task` | `task` | `LinkMessage`, with `only_if` = what the view has |
+| new message with `shared` | none | `SendMessage` with `shares` |
+| new template, its name, `is_gone` | the record | `SaveTemplate`, `RenameTemplate`, `DeleteTemplate`, `RestoreTemplate` |
+
+Order in a batch: projects, statuses, fields, tags (merges before names), then tasks from the top down with wholes before parts, moves, what is on tasks, relations, templates, messages, links, and last what is deleted: steps, tasks, then statuses, fields, and tags.
+
 What is not here is not compared. A message outside of the parts that the application holds (section 20) is in neither the view nor the screen, so it can never look deleted.
 
 **Not compared but asked for** (section 18, wishes): the name of the workspace, one's own name, job, look, photo, contact, availability, and status, access, deactivating and bringing back, adding an emoji.
 
-**Read only, put back if changed:** the name of the workspace; members; projects and stages; author, time, and lines of messages.
+**Read only, put back if changed:** the name of the workspace; members; the prefix of a project; the kind of a status and of a field; author, time, and lines of messages; author and time of comments. Projects, statuses, and everything else of step 4 too, as long as the server does not announce what sends it.
 
-**Derived, never sent, never compared:** `number`, `key`, `status`, `is_edited`, `delivery`, `history`, lines about the conversation (`Message.event`), `Message.task`, `shared`, the inbox, the audit, all ledgers, all counters. Lines that the domain wrote for itself are removed by the write that follows the diff; the server sends the real ones.
+**Derived, never sent, never compared:** `number`, `key`, `former`, `subtasks`, `status`, `is_edited`, `delivery`, `history`, `follow_up`, `finished_at`, lines about the conversation (`Message.event`), key and title of `shared`, the inbox, the audit, all ledgers, all counters. Lines that the domain wrote for itself are removed by the write that follows the diff; the server sends the real ones.
 
 **Of this device, left alone:** drafts, sections, stars, tabs, muting, kept-unread marks, recent searches, recent emoji.
 
@@ -460,7 +510,11 @@ What is not here is not compared. A message outside of the parts that the applic
 | `Member.presence` | the `availability` of the record while the person is there (section 23), else `Offline`. For oneself always the availability |
 | `Message.replies` | those of the thread that are held. Their number and authors come from `Message.replies` of the record |
 | members with `is_active: false` | `former_members` |
-| history of a task | one entry `Created`, by and at from the record |
+| history of a task | what was loaded for it (section 43). Without `TaskHistory`: one entry `Created`, by and at from the record |
+| `Task.comments` | those from `held` on, and pieces; the number from the record |
+| `former` | `former`, with the prefix of each project. One whose project is not here is not in the record |
+| `Tag.fate` | `Deleted`, `MergedInto`, or living |
+| `Message.shared` | key and title of the task in the copy, else `was`. `shares_task` without `task`: a card without a name |
 | `Unknown` values | as said at each enum in `protocol::records`. Compared after this step, so they are never sent back |
 
 The clock of a server workspace is the real time in the zone of the workspace.
@@ -472,10 +526,11 @@ Only records that differ between the old and the new view are written, so everyt
 ## 8. Refused
 
 1. Remove the entry.
-2. **Take along what depends on it:** every later batch that names a message, a task, a conversation, or an emoji which a removed batch created, and so on from there. A task that only stands `after` a refused one stays, with the `after` of that `CreateTask` instead. Those batches never left this computer, so they may change.
+2. **Take along what depends on it:** every later batch that names a message, a task, a conversation, an emoji, a project, a status, a field, an option, a tag, a step, a comment, or a template which a removed batch created, and so on from there. A task that only stands `after` a refused one stays, with the `after` of that `CreateTask` instead. Those batches never left this computer, so they may change.
 3. Everything else stays. Whether it still makes sense is for the server to say.
 4. Compute the view and write it. The screen is back at the version of the server.
-5. Texts of removed `SendMessage`, `EditMessage`, `CreateTask`, and `ChangeTask` (title, description) go into `unsent`, in the same save that removes the entry.
+5. Texts of removed `SendMessage`, `EditMessage`, `CreateTask`, and `ChangeTask` (title, description) go into `unsent`, in the same save that removes the entry. From step 4 on also those of `CreateTasks`, `AddComment`, `EditComment`, `AddStep`, and `ChangeStep`, with the files of a comment.
+   A `CreateTag` that is refused does not take a task along that only has the tag: the tag is left out of that batch, which has never left the device. The same for a value, an option, and a step that something stands `after`. A `CreateProject` takes along everything in the project, and is told once.
    So do the own files of a removed `SendMessage`: `unsent` keeps their paths, and pasted bytes are kept in the data folder until the person lets go. A removed `CreateChannel` or `StartChat` takes the messages in it along, and they are told together, once.
 6. Tell the person once per refusal: what it was, and a way to get the text back. A refused `MarkRead` alone is dropped silently.
 
@@ -513,6 +568,29 @@ Rani, before 6 reached her:  Urgent -> High, only if Urgent: still Normal, no ne
 | a photo that was taken away | `ChangeProfile` with the same file | a file that nobody uses stays for a day, then `unavailable`, and the application uploads the picture again if it still has it |
 | passing a message on | `DeleteMessage` of the new one | |
 
+**Undo from step 4 on.** Every one of these is a command that names what it takes back, so an old undo finds a newer change and does nothing.
+
+| Undone | Command | If it came too late |
+| --- | --- | --- |
+| a field of a task, with `Whole`, `Value`, `Repeat` | `ChangeTask` with `only_if` = what was set | someone set something else: nothing |
+| a tag, a helper on a task | the opposite `TagTask`, `SetHelper`, a tag with `before` | already so: nothing |
+| a step | `DeleteStep`, `RestoreStep`, `ChangeStep` with `only_if` | nothing, or after 30 days `unavailable` |
+| the order of steps, fields, statuses | `Place..` of what was moved, behind its old neighbour | it goes behind that one, wherever that is by now |
+| a relation | `Relate` with `only_if` | it would close a circle by now: `unavailable`, and the person is told |
+| moving a task | `MoveTask` with `from` = where it was put, and `Whole` | it is somewhere else: nothing. Others have to do with it, and it was private: `unavailable` |
+| finishing a task that repeats | `ChangeTask` of the stage with `only_if` | the next one stays if someone worked on it |
+| deleting a status | `RestoreStage` | tasks that moved on stay where they are |
+| deleting a field, an option, a template | `Restore..` | the name is taken: "name 2" |
+| deleting or merging a tag | `RestoreTag` with `from` | merged elsewhere or restored since: nothing. The name is taken: merged into that one |
+| making a tag | `DeleteTag`, only if it was new (it is not in `replaced_tags`) and no other task has it | |
+| a name or colour in the setup of a project | the same command with `only_if` | nothing |
+| making several tasks | `DeleteTask` for each | |
+| making a project | `ChangeProject` to archived. Nothing deletes a project | it is the last open one: `unavailable` |
+| linking a message | `LinkMessage` back, with `only_if` | nothing |
+| a comment, a file | `DeleteComment`, `RestoreComment`, `RemoveTaskFile`, `RestoreTaskFile` | after 30 days `unavailable` |
+
+The rule of `own` (section 6) holds for every value above that has an `only_if`: a delivery that brings another value takes the undo away. `can_change_task` and the checks of `undo_place`, `undo_stage`, and `undo_relation` stay on the screen, but the server asks again, so an undo in an archived project is refused.
+
 ## 10. Order of work when connecting
 
 1. Read the state, compute the view, write it, start comparing. The person can work now, also without a network.
@@ -528,8 +606,8 @@ Server: `INUPM_SERVER`, such as `http://127.0.0.1:8787`, only read in debug buil
 
 | Company | People | Channels | Projects |
 | --- | --- | --- | --- |
-| Rakit | Rani (owner), Dewi (member), Budi (member) | `umum`, open, all three, managed by Rani; `keuangan`, private, Rani and Dewi, managed by Rani | `Gudang` (`GD`), shared; `Pribadi` (`PR`), kept by Rani |
-| Lain | Sari (owner) | `umum`, open, Sari | `Lain` (`LN`), shared |
+| Rakit | Rani (owner), Dewi (member), Budi (member) | `umum`, open, all three, managed by Rani; `keuangan`, private, Rani and Dewi, managed by Rani | `Gudang` (`GD`), shared; `Pribadi` (`PR`) of Rani, of Dewi, and of Budi |
+| Lain | Sari (owner) | `umum`, open, Sari | `Lain` (`LN`), shared; `Pribadi` (`PR`) of Sari |
 
 Every project has the five standard stages with the IDs `project * 10 + kind` (0 not started, 1 in progress, 2 in review, 3 blocked, 4 done) in the order not started, in progress, in review, blocked, done. It prints one line per person: name, workspace ID, member ID, token, separated by one space.
 
@@ -542,10 +620,18 @@ The address of a person is their name in small letters at `{workspace ID}.test`,
 - A snapshot and a gained scope come in one piece, with at most `PAGE_BYTES` of texts for each conversation that the reader is in. Someone in some hundred conversations full of very long messages has a slow start.
 - A batch with more than 5,000 events, such as opening a project to a very large company, makes everyone load a snapshot instead of a delivery.
 - The source of a quote is filled in when the message is read. If the reader gains that conversation later, a message that they hold stays without a source until it changes or is loaded again. If they lose it, the application takes the source out of every message it holds, because the server does not send those again.
+- The names of tags that are not private are for everyone in the workspace, also for a guest who sees none of the tasks with them.
+- A relation can be refused because of a circle through tasks that a guest does not see. They learn that there is one, not where.
+- When a reader gains the project of a task, messages about it that they hold stay without the link until they change or are loaded again, as with the source of a quote. So do the old keys in that project, and the relations to its tasks, of the tasks that they saw before. If they lose it, the application takes both out of every task it holds, because the server does not send those again.
+- Taking a task out of Pribadi shows its comments, files, and steps to others. Its history from that time stays hidden.
+- Deleting a status with very many tasks, or moving a task that very many messages are about, is one event for each of them. Above 5,000 everyone loads a snapshot.
 - A deleted message stays readable to the server for 30 days, so that it can come back, and in backups as long as those are kept.
 - Several workspaces that are stuck at the same time can still use up the connections to the database, because each may take a third.
 - The number of requests at once has no limit, nor has the number of snapshots that wait to be read by a slow network. The proxy in front must limit both, for each address. The server itself only ends a connection that takes nothing from it for 75 s: one that never asks, sends a request letter by letter, or does not read its answer. The first byte after an answer gets the 75 s anew, so a request (50 s at most) on an old connection is not cut. A proxy should keep unused connections to the server for less than that. While a part of a file comes in (section 24) this does not count, because that has its own limits.
 - Whoever sends something with an ID learns whether that ID is free, also if it is used where they cannot look. They learn nothing else about it.
+- The entries of a history have numbers, and pages need them. Whoever sees a gap, or a first entry with a high number, learns about how many entries there may have been that they do not see, for instance from the time in Pribadi. Joined entries leave gaps as well, so it is no exact count.
+- The number of tasks has no limit, nor do all their texts together, nor all templates of a workspace. One member who wants to can send enough long descriptions in some minutes to make everyone's snapshot larger than the 256 MiB that the application takes. What a workspace may hold is still to be decided.
+- Whoever deletes a status with about a thousand tasks that repeat into one for finished work, or restores one like that, can hear `full` (section 3): each one makes a whole new task.
 - Answers are the same for hidden and missing things. The time they take is not equalised.
 - A batch that passed the door just before its session was revoked is still accepted. It counts as sent before.
 - Whoever asks for many codes for an address from three places can keep its owner from getting one until midnight UTC. Google still works, and so does every open session.
@@ -1130,7 +1216,7 @@ Whoever only reads an open channel without being in it is told nothing. Nobody h
 
 ## 24. Files
 
-Types in `protocol::files`. A file has an ID that the application makes, a purpose (`message`, `photo`, `emoji`), and is **whole or not there**: only `ready_for`, which the database derives from `finished_at`, lets anything use it.
+Types in `protocol::files`. A file has an ID that the application makes, a purpose (`message`, `task`, `photo`, `emoji`), and is **whole or not there**: only `ready_for`, which the database derives from `finished_at`, lets anything use it.
 
 The bytes are kept as the parts in which they came, each one an object with a random name in the folder of the configuration, through `object_store`. **Parts are never joined**: a range is `offset / 8 MiB`, and there is no moment at which a file is half joined. Names, IDs, and kinds never appear in the folder.
 
@@ -1155,7 +1241,7 @@ If 2 has no room, or 3 refuses or finds another one, the object and the row go a
 
 The disk is nearly full if less than `INUPM_FILES_KEEP_FREE_GB` would be left. The free space is asked with `df -Pk` in `spawn_blocking`, at most every 30 s. If `df` is not there or says something else, only a write that fails for lack of space counts, which is `no_room` as well.
 
-**Who may read a file.** R sees a conversation with a living message that holds it, as its own file that was not removed, or in its quote; or it is the photo of a member now; or it belongs to an emoji, also a deleted one; or R uploaded it and it is not whole or in no message yet. One query, read again for every request. An address of a file is worth nothing without a session that may read it.
+**Who may read a file.** R sees a conversation with a living message that holds it, as its own file that was not removed, or in its quote; or it is the photo of a member now; or it belongs to an emoji, also a deleted one; or R uploaded it and it is not whole or in no message and on no task yet; or a task has it (section 36). One query, read again for every request. An address of a file is worth nothing without a session that may read it.
 
 **How it is sent.** `Range` with one range gives 206; several, or a unit other than bytes, give all of it with 200; outside of the file 416. `ETag` is the ID in quotes, because the bytes behind an ID never change; `If-None-Match` gives 304, `If-Range` is honoured. The parts are read one after the other as the reader takes them, with 75 s without progress as in section 12, at most 8 downloads at a time for a member.
 
@@ -1169,8 +1255,8 @@ Every answer has `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `
 
 Every hour and at the start, in one owned task, in small steps, for each workspace under its lock:
 
-1. **Unused files.** Not in `message_files`, no photo, no emoji: `unused_at` = now if it was empty. Used again: empty. `unused_at` older than 24 hours: delete the row. So an unfinished upload, a file that never made it into a message, and an old photo all go between 24 and 26 hours after nobody needed them. `POST files` for an existing ID clears `unused_at`, which gives another day.
-2. **What was deleted 30 days ago.** Messages: a reply, or a message without replies: the row is deleted, and with it files, reactions, pins, marks. A message that still has any row replying to it: body and quote emptied, its rows in `message_files`, `reactions`, `pins`, and `saved_messages` deleted, `emptied_at` set. Replies come first in each run. Rows in `message_files` with `removed_at` older than 30 days. Emoji that no reaction shows. The files that nothing holds any more go with 1. No events: it cannot be restored by then, and nothing shows a deleted emoji that a copy still has. A workspace that fails does not hold up the others.
+1. **Unused files.** Not in `message_files` or `task_files`, no photo, no emoji: `unused_at` = now if it was empty. Used again: empty. `unused_at` older than 24 hours: delete the row. So an unfinished upload, a file that never made it into a message, and an old photo all go between 24 and 26 hours after nobody needed them. `POST files` for an existing ID clears `unused_at`, which gives another day.
+2. **What was deleted 30 days ago.** Messages: a reply, or a message without replies: the row is deleted, and with it files, reactions, pins, marks. A message that still has any row replying to it: body and quote emptied, its rows in `message_files`, `reactions`, `pins`, and `saved_messages` deleted, `emptied_at` set. Replies come first in each run. Rows in `message_files` and `task_files` with `removed_at` older than 30 days. Emoji that no reaction shows, on a message or a comment. The files that nothing holds any more go with 1. No events but for tasks and comments (section 45): it cannot be restored by then, and nothing shows a deleted emoji that a copy still has. A workspace that fails does not hold up the others.
 3. **Orphans.** For blobs older than an hour: lock the row with `SKIP LOCKED`, and **then, in a second statement**, look whether a part has it. One statement would look with a picture from before it had the lock. Without a part: set `condemned_at`, commit, delete the object, delete the row. A missing object is as good as a deleted one. One that cannot be deleted stays condemned for the next run, and does not hold up the others.
 4. **Objects without a row** cannot come to be. Once at the start the folder is listed, and objects without a row that are older than a day are counted in a warning and left alone: they are not ours.
 
@@ -1273,6 +1359,7 @@ All in memory, for one process, and gone when it restarts. A bucket holds `burst
 | What | Most | Above it |
 | --- | --- | --- |
 | commands | burst 600, refill 10 a second. Counted before a batch runs, a repeated one too | 429 with `wait`. The queue waits and tries again by itself |
+| the time that a batch had the lock (section 3) | each 10 ms count as one command. What is above the number of commands in the batch is taken from the same bucket afterwards, also after a refusal, as a debt if need be | the next batches of this member wait |
 | `CreateChannel` and `StartChat` | burst 20, refill 20 an hour. Counted only if the batch was accepted and really made something | the same |
 | `POST files` for a new ID | burst 100, refill 10 a minute | 429 with `wait` |
 | parts at a time | 4 for an account, and 16 for the server | waits 10 s, then 429 with `wait` 5 |
@@ -1292,8 +1379,19 @@ All in memory, for one process, and gone when it restarts. A bucket holds `burst
 | emoji that are not deleted, and with the deleted ones | 500, 1,000 |
 | unfinished uploads of a member | 20 |
 | files of a workspace | `INUPM_FILES_QUOTA_GB` |
+| shared projects, also archived | 500 |
+| living statuses, fields, templates of a project, options of a field | 50, 50, 100, 100 |
+| statuses of a project, options of a field, with the deleted ones | 1,000, 1,000. Only the server knows these |
+| tags that are not private, or those of one person: living, and with the others | 1,000, 5,000 |
+| a name of a status, field, option, tag; of a project or template, in characters | 24; 40 |
+| a step, a text in a field, a comment, in characters | 500, 500, 20,000 |
+| tags, helpers, steps, parts, relations, files, comments of a task | 50, 50, 200, 200, 100, 50, 5,000 |
+| tasks in one `CreateTasks`, plans in a template | 500 |
+| all texts of a template, in characters | 500,000 |
 
-What the application holds is bounded too: 500 messages for a timeline that nobody looks at, 20 closed threads, 200 pieces of pins and saved messages, 100 aliases, 500 MiB of pictures. A timeline that someone scrolls through grows until they leave it.
+`CreateTasks` counts as one command for each of its tasks. The two searches of section 44 share the bucket of the others, and the new loads count as `Load`.
+
+What the application holds is bounded too: 500 messages for a timeline that nobody looks at, 20 closed threads, 200 pieces of pins and saved messages, 100 aliases, 100 of tags, comments of 20 closed tasks, 500 MiB of pictures. A timeline that someone scrolls through grows until they leave it.
 
 ## 28. Configuration of step 3
 
@@ -1332,13 +1430,13 @@ What each side of a feature is called in `crates/domain`, and what changes there
 | profile | `set_my_look`, `set_my_contact`, `set_my_photo`, `remove_my_photo` | `ChangeProfile` | wishes. `Member.photo` is a `Picture` with bytes: from the cache, by file ID |
 | files | `Attachment { id, name, size, source }`, `FileSource`, `remove_file`, `restore_file`, `find_files` | `File`, `RemoveFile`, `RestoreFile`, `FileSearch` | `FileSource::Server`, and an optional path in the cache. `ui/files/access.rs` opens through `Remote` |
 | emoji | `CustomEmoji`, `add_emoji`, `delete_emoji`, `restore_emoji` | `CustomEmoji`, `AddEmoji`, `DeleteEmoji`, `RestoreEmoji` | `Permission::ManageTeams` and `Permission::ManageEmoji` have the same access and a capability each |
-| search | `Query`, `MessageFilter`, `find_messages`, `find_shared_files`, `Conversation::find` | `MessageSearch`, `FileSearch` | days become times in the zone of the workspace. Comments, documents, and goals are looked for only in a local workspace |
+| search | `Query`, `MessageFilter`, `find_messages`, `find_shared_files`, `Conversation::find` | `MessageSearch`, `FileSearch` | days become times in the zone of the workspace. Documents and goals are looked for only in a local workspace, comments as section 44 says |
 
 **IDs.** `ConversationId`, `FileId`, and `EmojiId` in a server workspace come from the mint, like messages. The counters stay for local ones.
 
 **Shared rules**, called by both sides and changed only together: `Access::may`, `channel_name`, `prefix_of`, `emoji_name`, `FileKind::of`, `called`, `Query::words`, and everything in `protocol::limits` and `protocol::files`.
 
-**Hidden**, because no server has them: teams, tasks from messages and in them, scheduled messages, the inbox and its badge, documents, calls, meetings, goals, approvals, automation, apps, the office. Muting and quiet hours stay on the device.
+**Hidden** in step 3 (section 46 says what still is), because no server had them: teams, tasks from messages and in them, scheduled messages, the inbox and its badge, documents, calls, meetings, goals, approvals, automation, apps, the office. Muting and quiet hours stay on the device.
 
 ## 30. Who builds what
 
@@ -1392,3 +1490,530 @@ Until A and B are done, whatever is not built answers `unsupported`: the last ar
 | `locales/` | `server.why_taken`, `server.why_full` are there. Better ones say which name | texts for 507, for a changed or missing file, for searching without a connection |
 
 Tests that both sides owe each other: the model server in `domain/src/sync/tests/server/` answers `Load` as section 20 says, and the small application in `backend/tests/common/` applies pages as it says. Both are written from this document alone, and `scripts/two_apps.py` shows whether both read it the same way.
+
+## 31. Projects, and the private one
+
+Types in `protocol::{projects, tasks, work}`, tables in `0004_tasks.sql`. Sections 31 to 47 are step 4. For every command in them, section 3 holds as it is: cleaned values, `unsupported` and `invalid` first, then `unavailable`, then `taken` and `full`. What is missing, deleted, someone else's, and forbidden is `unavailable`, with nothing to tell them apart.
+
+- **set up in P**: work in P (section 3), and R is no guest. For statuses, fields, and templates. Everyone sets up their own private project.
+- **manage P**: P has no keeper, and R is no guest. Also if P is archived.
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `CreateProject` | `invalid`: name blank or above `PROJECT_NAME`, prefix not 2 to 5 of `A` to `Z`. R is no guest, the ID is free. `taken`: a shared project has the name (whatever its capitals) or the prefix, archived or not, or it is `private_prefix`. `full`: `PROJECTS` | the project with the five standard stages, IDs `project * 10 + kind` | project |
+| `ChangeProject` `Name` | manage P, not archived. `taken` as above | the name | project |
+| `ChangeProject` `Archived` | manage P. Closing the last shared one that is open: `unavailable` | the field. Tasks, links, and channels stay as they are | project |
+
+`only_if` as in `ChangeTask`, here and in every command that has one: another field is `invalid`, another value than the one there means that nothing happens. The same value: nothing.
+
+**Order.** Shared projects stand in the order of their IDs, so in the order they were made, and the private one stands last. That is what the application shows without a server. Nobody can move one, and none has a colour, because the application has neither.
+
+**A prefix never changes.** Old keys in messages would mean nothing.
+
+**Pribadi.**
+- Everyone has exactly one: `keeper` in `projects`, one for each person. `found` and joining make it in the transaction that makes the member (`Company::project(.., Some(member))`). The migration made it for everyone who was there, also for those who left. Bringing someone back finds the old one.
+- It is called `Pribadi` in the table. The application shows its own word for it wherever `is_private` is set.
+- Making it has no event: only the one who comes may see it, and they load a snapshot.
+- It is never renamed or archived, no command makes one, and no channel is linked to one.
+- All of them have the same prefix, `workspaces.private_prefix`, and no shared project ever gets that one (`prefixes_stay_apart`). A private project with a prefix of its own would make `taken` tell others about it. `PR` for most; `PB` if the first project of a new workspace took `PR`.
+- `dev-seed` must go on working on a database of step 2, because `tests/keeping.rs` does that: `Company::member` and `Company::project` must not name a column of `0004`.
+
+| Race | Why it is right |
+| --- | --- |
+| two make a project with the same prefix or name | the lock. The second one hears `taken`, and keeps its text. An index says it again |
+| two archive the last two projects | the second one sees one open project and hears `unavailable`. `keep_one_project_open` says it again |
+| a project is archived while someone works offline in it | their batch is refused, the texts are kept (section 8) |
+
+## 32. Statuses
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `AddStage` | set up in P, the ID is free, a kind that is known, name not blank and at most `LABEL_NAME`, `after` is a living stage of P. `taken`: a living one of P has the name. `full`: `STAGES`, and 1,000 with the deleted ones | the stage behind `after`, or first | project |
+| `ChangeStage` | set up in its P, not deleted. `Name` as above; without a name it is called what its kind is called | the field | project |
+| `PlaceStage` | the same, `after` fits and is another one | its place | project |
+| `DeleteStage` | the same. `into` is another living one of P, itself: `invalid`. The last living one for new work or for finished work: `unavailable` | below | project, every task that moved and is not deleted |
+| `RestoreStage` | set up in its P, deleted at most 30 days ago. `full` | below | the same |
+
+`place` is a dense order of all stages of a project, also deleted ones. One `UPDATE` sets them all, because the uniqueness is checked at the end of a statement.
+
+**`DeleteStage`**, in this order:
+1. `deleted_at`, `replaced_by = into`.
+2. Every task with this stage, **also deleted ones**, gets `into`, and a row in `stage_leavers (stage, task, into)`. So every task always has a living stage (`a_task_has_a_living_stage`), and a task that comes back needs no other rule.
+3. Each living one of them gets an entry in its history, and goes on or back in its series if the kind changed to or from done (section 39).
+
+**`RestoreStage`**:
+1. Clears both columns. If its name is taken by now it becomes "name 2", as `numbered_name` in the domain does it.
+2. Every task in its rows of `stage_leavers` that still has `into` goes back, with steps 2 and 3 above the other way round. The others moved on, and stay.
+3. Deletes the rows.
+
+Whenever a command gives a task another stage (`ChangeTask`, `MoveTask`), its rows in `stage_leavers` go: from then on the choice is somebody's. The two commands above do not do that, so "deleted into B, then B deleted into C" is taken back in the order B, then the first one. In the other order the tasks stay in C until B is back, and then they are in B.
+
+**Twice.** Deleting what is deleted and restoring what is there is accepted and changes nothing, here and for fields, options, tags, steps, and tasks. Two people meant the same.
+
+| Race | Why it is right |
+| --- | --- |
+| Rani deletes a status, Dewi puts a task into it | Dewi first: her task moves with the others. Rani first: Dewi is refused with `unavailable`, and the screen shows the stage that the server gave |
+| two delete the last two statuses for new work, each into the other | the second one finds `into` deleted: `unavailable`. `keep_stages` says it again |
+| a status is restored while someone moved one of its tasks | their choice deleted the row of `stage_leavers`, so the task stays |
+| `finished_at` when the tasks of a done status are moved to one that is not, and back | the time begins anew. A trigger sets it, and it follows the kind of the stage only |
+
+## 33. Fields
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `AddField` | set up in P, the ID and those of the options are free, a kind that is known, options only for a choice (else `invalid`), names as in section 32. `taken`: a living field of P, or two options, have the same name. `full`: `FIELDS`, `OPTIONS` | the field behind the others | project |
+| `ChangeField`, `PlaceField` | set up in its P, not deleted | the name or `is_shown`; the place | project |
+| `DeleteField` | the same | `deleted_at`. The values stay in the table, and in no record | project, every living task with a value in it |
+| `RestoreField` | set up in its P, deleted at most 30 days ago. `full`. A name that is taken becomes "name 2" | clears it | the same |
+| `AddOption`, `ChangeOption`, `DeleteOption`, `RestoreOption` | set up in the P of the field, the field is not deleted, the same rules for names. `AddOption`, `full`: `OPTIONS`, and 1,000 with the deleted ones | the option. Tasks keep the ID of a deleted one, and the application shows nothing for an ID that is in no field | project |
+| `ChangeTask` with `Value` | work in P, the field is a living one of the P of the task, `kind()` of the value is its kind (else `invalid`), text cleaned with `clean_title`, not blank, at most `FIELD_TEXT`. An option is a living one of the field. A person is active | the value. `None` deletes the row. A checkbox without a tick is no row | task |
+
+`after` of a field, and of a step, may be a deleted one. It still has its place, and an application that was offline may not know that it is gone.
+
+Each field is one thing for "the last one wins": `TaskField::is_same_field` compares the ID of the field too. The kind never changes, so no value has to be turned into another one. The database checks the kind, and that the option belongs to the field.
+
+A value in a field of another project, where the task was before, counts as none for `to` and `only_if`. Otherwise whoever sees the task now could try values until the answer is another one, and so read what it says in Pribadi. Taking off such a value changes nothing, whether there is one or not.
+
+| Race | Why it is right |
+| --- | --- |
+| a field is deleted while someone fills it in | filled in first: the value is there if the field comes back. Deleted first: `unavailable` |
+| two fill in different fields of a task | two rows, two commands. Both stay |
+
+## 34. Tags, and one that two people make
+
+A tag belongs to the workspace, or to one person as long as only private tasks ever had it. A task keeps the ID that was put on it, and the tag says what that means: itself, nothing (`Deleted`), or another one (`MergedInto`). So deleting, merging, and taking either back is **one event**, however many tasks have the tag. **Meant by T**: follow `MergedInto` until a tag that has no fate, or nothing.
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `CreateTag` | R is no guest, the ID is free, name not blank, at most `LABEL_NAME`. `private_in` is missing or the private project of R. `full`: `TAGS`, `TAGS_EVER` | below | tag |
+| `ChangeTag` | R is no guest, and sees the tag, which lives. `Name` `taken`: another living one that R sees has it | the field, then **settle** | tag |
+| `MergeTag` | R is no guest and sees both, both live, the same twice is `invalid`. A shared one into a private one: `unavailable` | `merged_into`. Merged into this one already: nothing. Then settle | tag |
+| `DeleteTag` | R is no guest and sees it. A merged one: `unavailable` | `deleted_at`. Deleted: nothing. Then settle | tag |
+| `RestoreTag` | R is no guest, sees it, deleted at most 30 days ago. `from` says what is taken back: that it was merged into this one, or without it that it was deleted. If that is not how it is: nothing | clears it. If its name is taken by now, it is merged into the one that has it, because two people meant the same word. Then settle | tag |
+| `TagTask` | work in P, the task is there, R sees the tag. Putting on: it means a living one. `full`: `TASK_TAGS` | the row, or no row. `before` says the place, also of one that is there. Already so: nothing | task, and the tag if it became shared |
+
+**`CreateTag`**, step by step:
+1. A living shared tag has the name (`folded`): that is the tag. `replaced_tags` gets `{ from: id, to: its ID }`.
+2. Otherwise a living private one of R has it: that is the tag. Without `private_in` it becomes shared (`keeper_id` = none), and others hear of it for the first time.
+3. Otherwise a new row.
+4. From here on every tag in the batch goes through the map, as conversations do (section 21). The map is stored in `commands.replaced_tags`, so a repeated batch gets the same answer. The colour of the one that was there stays.
+
+**Private tags.** Their record is in the scope of the private project, so nobody else gets it, and no refusal depends on it: `taken` looks only at what R sees.
+- Put on a shared task (`TagTask`, `CreateTask`), a private tag of R becomes shared. The application has asked its person nothing special: putting it there is what says it.
+- When a task leaves Pribadi, each of its tags is replaced by the one it means; what means nothing goes; what is still private becomes shared. So the old name of something merged is not told.
+- What is shared stays shared. Others have seen it.
+- **Settle a name**: if a living shared tag has the name N, every living private tag with N, of anyone, is merged into it. If none has it, every private tag that is called N and merged into a shared one that no longer lives under N lives again. Run it for each name that a command gave to or took from a shared tag. So nobody ever sees two living tags with one name, and a private tag comes back when the shared one of that name goes. Only the keeper gets the event. Of several private ones of a person with that name, one lives again, and the others are merged into it.
+- A private tag that becomes shared needs room among the shared ones: `full` (`TAGS`, `TAGS_EVER`) also for `TagTask`, `CreateTask`, and `MoveTask` out of Pribadi. `RestoreTag` is never refused for room, because `TAGS_EVER` bounds it.
+- On a shared task a private tag that is merged stands as the one it means, so that its own ID is not told. On a private task the ID stays that was put on it.
+- `TagTask` with `before` = `tag` is `invalid`. The history gets an entry only if what the tags of the task mean changes: a second tag that means the same adds none.
+
+The application does the same as with `replaced` (section 21, "What the application does"): it renames the ID in the queue, in the base, in tasks, templates, drafts, and filters, and keeps the pair in `tag_aliases`, the last 100. A tag that no task on the screen has can lose its name to another one in the application ("outnamed"). On the wire that is `MergeTag` of the unused one, before the command that needs the name.
+
+| Race | Why it is right |
+| --- | --- |
+| two make "rak" and "Rak" at once | the lock. The second one gets the ID of the first, and its tasks have that one. The index says it again |
+| offline, a tag is made and put on ten tasks | one batch or several: `aliases` go on after the first answer, and each batch after it is renamed in the queue before it is sent |
+| Rani merges A into B, Dewi puts A on a task | Dewi first: her task shows B. Rani first: A means a living one, so it is put on and shows B |
+| Rani merges A into B, Dewi B into A | the second one finds one of them no longer living: `unavailable`. `tags_end_somewhere` says it again |
+| Rani deletes a tag, Dewi puts it on a task | Dewi first: it means nothing there, until it is restored. Rani first: `unavailable` |
+| undo of deleting after someone made the same name anew | the old one is merged into the new one. All tasks of both have it |
+| two add different tags to one task | two rows. Neither sends a list |
+
+A guest sees the names of all shared tags, also of those on tasks that they do not see (section 12).
+
+## 35. Numbers, old keys, and the order of tasks
+
+`CreateTask` and `CreateTasks` take everything of `NewDetails` with the checks that the single commands have (work in P, tags, values, helpers, steps, files, whole). A step has an owner who fits, `STEPS`, `STEP`. Somebody or a tag twice counts once; a field twice is `invalid`. `repeat` on a task that is created as done counts as none. `origin` never refuses anything: if R does not see it, the task was simply created.
+
+**Numbers.** `projects.last_number` + 1, for a new task and for one that comes into the project for the first time, whole first, then its parts in the order of their ranks. It never goes down. Every pair (project, number) that a task ever had is a row in `task_keys`, written by a trigger. The key of the table is the pair, so it can never mean another task, and one task has one number in a project for good: coming back gives the old one.
+
+**Old keys.** `TaskDetails.former` has every pair but the present one, by `left_at`, of projects in `V(R)`. Looking for a task by a key, and opening one from a text, look at both, as `score_tasks` does. The application needs no request for that: a task that R sees is in the copy, and an old key of a task that R does not see finds nothing.
+
+**The guess.** Until the answer, a new or moved task has the highest number that the application knows in the project, plus 1. The delivery corrects it. Nothing else may use a guessed key: `Link` and `Share` send IDs.
+
+**Order.** `rank` of section 3 stays: one order for all tasks of the workspace, `PlaceTask` for one. Parts have no order of their own: they stand among each other as their ranks do. Steps and fields have the same kind of `rank` inside their task and project, with `Rank::between` and a new numbering if there is no room. Deleted ones keep theirs, so they come back to their place. Statuses have a `place`, because there are few.
+
+| Race | Why it is right |
+| --- | --- |
+| two create a task in one project | the lock: two numbers |
+| Rani moves A behind B, Dewi moves B to the top | both happen, one after the other. A stands where B was when Rani's command ran |
+| both reorder the steps of a task offline | each `PlaceStep` moves one step and names its neighbour, never a whole list. A neighbour that was deleted meanwhile still has its place |
+| `after` was refused or never arrived | a step or field that names an unknown one is `unavailable`. The queue takes it out with what it depends on (section 8) and gives it the `after` of that one |
+
+## 36. Helpers, steps, comments, and files
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `SetHelper` | work in P, the task is there. Adding: the member is active, and the keeper if P is private. `full`: `HELPERS` | the row. The owner can be one, and counts as none while they own it. Already so: nothing | task |
+| `AddStep` | work in P, the task is there, the ID is free, text as a title and at most `STEP`, the owner fits, `after` is a step of the task, also a deleted one. `full`: `STEPS` | the step | task |
+| `ChangeStep`, `PlaceStep` | work in the P of its task, both are there, the value fits | the field, the place | task |
+| `DeleteStep`, `RestoreStep` | the same; to restore, at most 30 days ago. In a private project a step whose owner is someone else comes back without one | `deleted_at` | task |
+| `AddComment` | work in P, the task is there, the ID is free, body or files, at most `COMMENT` characters and `FILES` files, `answers` is a living comment of the task. `full`: `COMMENTS` | `position` = `last_comment` + 1 | comment, task |
+| `EditComment` | work in P, R wrote it, both are there, body not blank unless it has files | body, `is_edited` | comment |
+| `DeleteComment`, `RestoreComment` | work in P, the task is there, R wrote it; to restore, at most 30 days ago, and `full`: `COMMENTS` | `deleted_at`. Position, files, reactions, and the answers to it stay | comment, task |
+| `ReactToComment` | work in P, both are there, the rest as `React` | the row | comment |
+| `AddTaskFiles` | at least one file, none twice (else `invalid`). Work in P, the task is there. Each file: for a task (`FilePurpose::Task`), ready, uploaded by R, on no task yet. `full`: `TASK_FILES` | rows without a comment | task |
+| `RemoveTaskFile` | of the task: work in P, whoever added it, as `can_remove_file` in the domain and section 6.5 of the PRD. Of a comment: R wrote it, it is there, and words or another file stay | `removed_at`, and `file_names` of the comment | task, or comment |
+| `RestoreTaskFile` | the same, removed at most 30 days ago. Of the task, `full`: `TASK_FILES` | clears it | the same |
+
+`RestoreStep` is `full` too. A step that lost its owner that way is written down as added.
+
+"Make a task of this step" is `CreateTask` with the text, the owner, and the day of the step, and `DeleteStep`, in one batch. As a subtask with `whole`. Undo is `DeleteTask` and `RestoreStep`.
+
+A comment follows its task. Its record says in which project the task is, and nothing else decides who sees it. When a task is deleted or moves, **no event** is written for its comments: the application drops them with the task, or takes the project from it. Because of that a comment is never left out of a delivery for being in a project that was just gained, and its removal is told to everyone who sees one of its projects: a task can come there from a place where they held its comments. A mention in a comment is only its text; telling the person about it is step 5.
+
+**Files.** Uploads, quota, and the cache are those of section 24, with `FilePurpose::Task` (up to `FILE_BYTES`). R may download a file if a living task in `V(R)` has it, itself or in a living comment, and it is not removed there, besides the reasons of section 24. `IS_USED` in `files/cleaning.rs` must look at `task_files` too, also at deleted tasks. A duplicate has the same file with `is_copy`: no second upload and no more room, and the bytes stay until the last task lets go.
+
+| Race | Why it is right |
+| --- | --- |
+| a comment on a task that is being deleted | first: it goes and comes back with the task. After: `unavailable`, and the words are kept in `unsent` |
+| an answer to a comment that is being deleted | after: `unavailable`. First: the answer stays, and says that the other one is gone |
+| two tick the same step | the second one changes nothing: no entry in the history |
+| Rani makes someone a helper, Dewi takes another one off | two rows |
+
+## 37. Parts and relations
+
+**Parts.** `ChangeTask` with `Whole`: work in P, both tasks are there and in one project, not itself (`invalid`), the task has no living parts, the whole is no part of a living task. `full`: `PARTS`. `CreateTask` with `whole` the same.
+
+A whole that is deleted counts as none: `whole` is still in the record, and the application shows the part by itself. If that whole comes back, so do its parts. **What stands in the way and is deleted lets go**: before a task gets a part, its own `whole_id` is cleared if that whole is deleted; before a task becomes a part, its deleted parts lose their `whole_id`. So `a_whole_is_no_part` (one level, one project) always holds in the table and never refuses what a person can see to be possible.
+
+The history of the part gets `Whole`, that of each whole `PartAdded` or `PartRemoved`. A task that is made as a part has `Created` only, and its whole gets `PartAdded`. `RestoreTask` of a part whose whole is there and `full`: `full`. `only_if` with `Whole` compares what the record names, so also a whole that is deleted. Both sides are events, so both records are sent.
+
+**Relations.** One row for a pair, the lower ID first. `Relate`: work in the P of both, both are there, not itself (`invalid`), **both private or both shared**. `full`: `RELATIONS` for either one, counting only those to tasks that are there. A circle: `unavailable`. Events: both tasks.
+
+**No circle.** A task waits for another one if a row says so and both are there. Before `Relate` writes, one recursive query goes from the new blocker along everything it waits for, leaving out the row of this very pair. If it reaches the waiting one: `unavailable`. `related` never makes a circle. A done task counts, as in the domain.
+When a task comes back (`RestoreTask`), rows that were decided meanwhile are newer: each blocking row of the task that would close a circle is deleted, in the order of the other IDs, looking again after each one. `nothing_waits_for_itself` looks at the end of the transaction, whatever the way.
+
+A relation is there for the application if either side says so and both tasks are in the copy. The server fills in `relations` of a task with the pairs whose other project is in `V(R)`, also if that task is deleted, so deleting a task changes no other record.
+
+| Race | Why it is right |
+| --- | --- |
+| Rani: A waits for B. Dewi: B waits for A | the lock. The second one runs into the first: `unavailable`. The same for a circle of many |
+| A becomes a part of B, B a part of C | the second one is refused: B has a part, or is one |
+| A joins B while B is deleted | B is not there: `unavailable`. The other way round: A stands alone and rejoins if B comes back |
+| join as a part, and get a part, at once | the same check from both sides, one after the other |
+
+A refusal because of a circle can come from tasks that a guest does not see (section 12).
+
+## 38. Moving to another project
+
+`MoveTask { task, to, from }`: work in both projects, the task is there. `to` = `from`: `invalid`. The task is not in `from`: nothing, so an old undo never moves it away from where somebody put it since. Into a private project: below.
+
+1. A part that is moved by itself leaves its whole, with the entries of section 37. A whole takes its living parts along, in one `UPDATE`. Its deleted parts lose their `whole_id` and stay.
+2. The number: the one from `task_keys` if the task was there before, else the next one.
+3. The stage. Let `left` and `landed` be `left_stage_id` and `landed_stage_id` of the row of `to`, if there is one. If the task still has `landed`, or the one that replaced it (`replaced_by`, as far as it goes), or if `left` has the kind of its present stage: `left`, or the one that replaced that. A move never finishes a task or opens it again: if `left` is done and the present stage is not, or the other way round, it does not count. Otherwise the first living stage of the same kind, or if there is none the one `stage_for` in the domain takes. Both columns of the row of the old project are set, with `left_at` = now.
+4. Values stay in the table. They are in the record only while their field is one of the present project, so they are there again after coming back.
+5. Relations stay, unless only one of the two is private now: then the row is deleted.
+6. Tags as in section 34 when it leaves Pribadi. Rows in `stage_leavers` go.
+7. One entry `Project` for each task that moved. Nothing about its status, nor about a relation that was dropped, because nobody chose those.
+
+Events: each moved task with its old and new scope; the whole that it left; every living task that is related to one of them, because `Relation.project` changed; every living message with a link to one of them, because `TaskLink.project` did.
+
+**Into Pribadi.** Only by the keeper, and only what nobody else had to do with, as `can_be_private` in the domain. For the task and each of its living parts: R owns it, no one else is a helper, owns a living step, added a file that is there, wrote a living comment, or is `changed_by` in its history; it has no relation to a living task; no living message is about it. Otherwise `unavailable`. Afterwards deleted messages lose their link to it, relations to deleted tasks are deleted, and deleted steps keep their owner until they are restored (section 36). Three triggers look at the end of the transaction that nothing private is named elsewhere.
+
+**Out of Pribadi.** Everyone who sees the new project now sees the task with its description, steps, comments, files, and tags. They do not see what its history says about the time before (section 40), nor its private key.
+
+What hangs on the task needs no step of its own: comments, history, and files ask the project of the task each time. Readers who lose sight of it get its key in `removed`, and the application drops the task, its comments, its history, and the files that nothing else names.
+
+**Undo** is `MoveTask` back, with `from` = where it was put. Number and stage come back by the rules above, and a part gets `Whole` in the same batch. A move out of Pribadi can only be taken back as long as the rules for going into it hold. A relation that was dropped because of the move is no loss on the screen of whoever took it back: the application keeps it aside while the two may not meet (`may_meet`), so after the undo it finds it missing in the view and sends `Relate`.
+
+| Race | Why it is right |
+| --- | --- |
+| Rani moves, Dewi renames | both happen. A command names the task, not the project |
+| Rani moves, Dewi sets a status of the old project | Rani first: that stage is none of the new project: `unavailable`. Dewi first: it moves with that status |
+| Rani takes a task into Pribadi, Dewi comments on it | Dewi first: the move is refused, somebody else has to do with it. Rani first: the comment is `unavailable`, as for a task that was never there |
+| two move it to different projects | the second one names a `from` that is no longer right: nothing. The screen shows where it is |
+| the move of a whole against a new part | first the part: it goes along. First the move: the `CreateTask` names the old project, and its whole is not there: `unavailable`, title kept |
+
+## 39. Repeating, exactly once
+
+Only the server makes the next task. The application never guesses it: it shows the task as finished, and the next one comes with the delivery. `make_next` and `take_next_back` in the domain stay off for a server workspace.
+
+`Repeat` on the wire is `Repeat` in the domain, and `next_after` there is the one rule for days. The server calls it, so both count alike. "Today" is the day of `now` with `utc_offset_minutes` of the workspace. `ChangeTask` with `Repeat`: work in P, `is_possible` (else `invalid`); on a done task only `None`, else `unavailable`.
+
+**A living task gets a stage of the kind done** that had another kind, by `ChangeTask`, `DeleteStage`, or `RestoreStage`, and `repeat` is set:
+1. Take `repeat` off it.
+2. `old` = the day it is due, or today. `day` = `next_after(old)`, again while it is before today. `later` = `day` - `old`.
+3. Make a duplicate (section 41) with all living parts, also finished ones. IDs of tasks and steps from the mint of the server. Creator: R. Origin: `Repeated { after }`. Stage: the first one for new work. It stands behind the finished one. All days, also of steps, move by `later`; without a due day it is due on `day`.
+4. The next one gets the `repeat`.
+5. A row in `follow_ups (finished, next, parts, repeat)`.
+6. Events: all new tasks, and the finished one, whose `next` is new.
+
+A finished task gets nothing in its history for the `repeat` that it hands on. A day beyond `Day::LAST` becomes that one. Whoever is not active any more gives way: R is the owner, and helpers and owners of steps are left out. So are tags, fields, and options that mean nothing. As a part of a whole the next one is one too, even above `PARTS`, because nobody could finish the task otherwise. If the status for new work is the one that `DeleteStage` is about to delete, the next living one counts.
+
+**It gets a stage of another kind** and has a row in `follow_ups` that is not over: if nobody worked on the next one or its parts, they are deleted (as `DeleteTask` does it), `is_over` is set, and the finished one gets `repeat` back. Otherwise everything stays, and the series goes on with the next one. Nobody worked on it: for each of the tasks that are still there, one entry in the history, no living comment, no relation, no living message about it, and no file but the untouched copies that came with it. The next one is in the same project.
+
+**A deleted next one is restored** (row with `is_over`): if the finished one has another row that is not over, the restored one loses its `repeat`; else, if the finished one has a `repeat`, that is taken off and the row counts again. So a series goes on in one place.
+
+`next` in the record is only there while that task is there and in the same project. If it moved into Pribadi, its ID would tell of it.
+
+| Race | Why it is right |
+| --- | --- |
+| two finish it at once | the lock. The second one finds it done: the same kind, nothing follows. One row for a finished task that is not over (`one_follow_up_for_a_task`) says it again |
+| the batch arrives twice | the row in `commands` (section 3) |
+| finished offline, and a server had finished it before | `ChangeTask` to the same stage changes nothing; to another done stage only the stage |
+| finished and opened again in one batch | the next one is made and deleted, and makes no event |
+| Rani opens it again while Dewi writes a comment on the next one | Dewi first: it stays. Rani first: Dewi hears `unavailable`, and her words are kept |
+
+## 40. History
+
+Rows in `task_changes`, written only by the server, in the savepoint of the command that changes the task. It is **no record and has no events**: whatever writes an entry also changes the task, and that event tells the application to look again.
+
+**What is written**: one entry `Created`, `Copied`, `Repeated`, or `FromTemplate` for each new task, and one for each change that has a kind in `Happened`. Nothing for the order, for deleting and restoring a task, for comments, and for files, as in the domain. Several entries of one command are written in the order: whole, project, stage, the rest.
+
+**Names as they were.** A status, a tag, a field, an option, a step, and a template are written with their name of that moment, because they can be renamed or go. Another task is a pair (project, number); in the table also its ID, under `task`, which is never sent. A person is an ID. The description is only said to have changed. To see that somebody took it back within the five minutes, the entry has a digest of the text before under `was`, which is never sent.
+
+**Five minutes.** Before writing, look at the last entry of the task. If it is by the same person, not older than `HISTORY_MERGE` minutes counted from its own time, and has the same `keeper_id`, do what `ChangeKind::then` in `history.rs` does: join them, or if everything is as before delete it. A joined entry has the number and the time of the new one, as in the domain. `last_change` only goes up, so a number is never used twice. `Whole` compares the tasks and not whether somebody sees them. `Tagged` and `Untagged` compare what the tags mean.
+
+**For a reader** who sees the task:
+1. Entries with a `keeper_id` other than R are left out. It is whose private project the task was in when it was written. The entry of moving out has none, so others see that it came from somewhere, not from where.
+2. A `KeyIn` is left out if its project is not in `V(R)`.
+3. A `Relation` is left out as a whole if the other task is in no project in `V(R)` **now**, or its key was in one that is not.
+4. The count is counted after 1 and 3.
+
+So the history of one task can be longer for one reader than for another, and nobody is told that something is missing. `finished_at` and `handoff` are in the record, because lists and charts need them for tasks that nobody opened. `handoff` is the last change of the owner, after joining: taking it back at once takes it off again.
+
+**The overview** asks `Load::LatestChanges` when it is opened, and again at most every 5 s while deliveries bring tasks of that project: the 6 latest of all living tasks in it, by time, with the same rules. Everything else in it is counted from the tasks in the copy.
+
+| Race | Why it is right |
+| --- | --- |
+| a page was read just before a change | the task comes with a delivery after it, and that asks again. A page with a lower `at` than the one shown is dropped |
+| the last entry is joined between two pages | pages go on from a number downwards. The joined one has a higher number, and is on the first page, which is asked again |
+| a task moves into Pribadi while its history is on the screen | `removed` takes the task and with it everything that was loaded for it. A page that arrives later is for a task that is not there, and is dropped |
+
+## 41. Templates, copies, and several at once
+
+**All or nothing.** `CreateTasks` has 1 to `TASKS_AT_ONCE` tasks, else `invalid`. Each one is checked and written as `CreateTask`, in order, so a later one can name an earlier one as `after` or `whole`. One refusal refuses the batch. The application puts it into a batch of its own with what belongs to it. It is never cut into several: if it is larger than `BATCH_BYTES`, the application says that this is too much at once and makes nothing.
+
+**A duplicate** is made by the application, from what it has: title, description, priority, owner, dates, living tags and what they mean, values, files, steps without their ticks, helpers and step owners who are still active; the first stage for new work; `origin` = `Task`. No comments, relations, history, or repeat. It stands behind the original, and is a part of the same whole. With parts: the same for each. The files are taken over by ID: each one must be on a living task in `V(R)`, itself, and not removed there, and becomes a row with `is_copy`, added by R. A file that was removed meanwhile refuses the batch.
+
+**Templates**
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `SaveTemplate` | set up in P, the ID is free, name not blank and at most `TEMPLATE_NAME`, 1 to `TASKS_AT_ONCE` plans, each text within its own limit and all of them within `TEMPLATE_TEXTS`, `whole` names an earlier plan that has none. `taken`, `full`: `TEMPLATES` | the row. In a shared project, private tags are left out of it | template |
+| `RenameTemplate` | set up in P, not deleted. `taken` | the name | template |
+| `DeleteTemplate`, `RestoreTemplate` | set up in P; at most 30 days. A name that is taken becomes "name 2" | `deleted_at` | template |
+
+A template never changes otherwise. The people, fields, and options in it are not looked up: they are IDs that mean nothing where they do not belong. Its texts are cleaned as those of tasks, days are at most `Day::LAST`, and a start is not after the day it is due.
+
+**`origin`.** `Copied` names the other task if it is there and in `V(R)`. `FromTemplate` has the name of a living template **of the project the task is made in**; one of another project is `Created`, because its name could tell of a project that others do not see. What it names can be gone when it is used: the application leaves out people who are not active, tags that mean nothing, and values of fields or options that are not there; the owner is then R. Using it is `CreateTasks`, all wholes one after the other and then the parts behind their wholes, with `origin` = `Template`. The server does not compare the tasks with the plans.
+
+| Race | Why it is right |
+| --- | --- |
+| a field is deleted while a template is used | the batch is refused as a whole. Trying again leaves the field out |
+| the template is deleted before the batch arrives | the tasks are made, as `Created` |
+| undo of several tasks | one batch of `DeleteTask`, above `BATCH_COMMANDS` several. Each one is deleted only once, so repeating is harmless |
+
+## 42. Links between chat and tasks
+
+A message is about at most one task: `messages.task_id`. In the domain several claims stand behind each other and the newest living one counts. A server keeps only the last one.
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `LinkMessage` with a task | write in C, the message is there, no line, and shares no task. The task is there and shared, work in its P | the link | message |
+| `LinkMessage` without | write in C, the message is there and shares no task | no link | message |
+| `SendMessage` with `shares` | what it needs without; the task is there, shared, and in `V(R)`, also in an archived project | the message with the link, `shares_task`, and the key and title of now | as before |
+
+- `only_if` of `LinkMessage` compares with the task that is there now: a deleted one counts as none, and its own ID fits as well, because the record still has it. A task that R does not see is not none, so it is not overwritten.
+- "Make a task of this message" is `CreateTask` and `LinkMessage` with `only_if` = none. If somebody was faster, the second task is made and the message stays with the first. Without `only_if` the batch would take the message away from it.
+- `DeleteMessage` and `DeleteTask` leave the link in the table, so both can come back. Passing on a message that shares a task shares it again, if whoever passes it on sees the task; otherwise only its words and files go on, and without any it is `unavailable`. `shares` in the same command wins over that. A link that was made by hand is not passed on.
+- A private task is never linked, shared, or passed on: `unavailable`, and a trigger looks again.
+
+**What a reader gets** (`named_in`, `for_reader`): `Message.task` only if its project is in `V(R)`. Without it, nothing of the ID, the project, the key, or the title is in the message. `shares_task` stays, because the message may have no words, and the application says "a task that you cannot see". With it, the card shows the task of the copy, and if that is deleted, `was`. A plain link to a deleted task shows nothing.
+
+A task that comes into sight later, because R gained its project: a message that is held stays without the link until it changes or is loaded again (section 12), as with quotes. If R loses the project, the application takes the link and `was` out of every message it holds, in the same step.
+
+**Messages about a task** (`Load::Talk`): living messages with this task in conversations in `V(R)`, by (`sent_at`, `id`) downwards, `TALK_PAGE` for a page, with the count. Their records come along and stay as pieces while the panel is open (section 20). The panel asks when it is opened, and again when a delivery brings a message with a link to this task, or takes one away.
+**Tasks of a channel** (`Load::TasksIn`): the different living tasks in `V(R)` that living messages in it are about. For the tab "Tasks" of a channel, the same way. Everything else about them is in the copy.
+
+Words in a card are not looked through by the search for messages: the text would find what the reader may not see. The task itself is found among the tasks.
+
+| Race | Why it is right |
+| --- | --- |
+| two make a task from one message | `only_if`: two tasks, one link, nothing lost |
+| the task goes into Pribadi while someone links a message to it | linked first: the move is refused. Moved first: `unavailable` |
+| undo of a link after somebody made another one | `only_if` = the one that was set: nothing |
+
+## 43. What is loaded later
+
+Measured in PostgreSQL 18 on a laptop with 5,000 tasks, each with 3 steps, 2 tags, a helper, a value, 6 comments, and 12 entries of history, as the JSON of the records:
+
+| Part | Size | Reading it |
+| --- | --- | --- |
+| tasks as in step 3 | 2.3 MB | 7 ms |
+| their details | 1.5 MB | 21 ms in five queries |
+| 30,000 comments | 7.1 MB | 29 ms |
+| 60,000 entries of history | 10.7 MB | not measured as a whole |
+| one task: comments, or history | up to 50 of each | below 1 ms |
+
+Through the whole server, a debug build, once with 5,000 tasks as in step 3 and once with 3 steps, 2 tags, a helper, 6 comments, and 12 entries of history on each (`tests/task_load.rs`):
+
+| | Step 3 | Step 4 |
+| --- | --- | --- |
+| a snapshot | 1.8 MB, 78 ms | 2.6 MB, 219 ms, for the details |
+| memory of the server and the test after it | 38 MB | 46 MB |
+| one change of a task, sent and heard | 13 ms | 19 ms |
+| one comment, sent and heard | | 20 ms |
+| a task that repeats is finished | | 28 ms |
+| a page of comments, of history, or the latest changes | | 6 to 8 ms |
+| looking through 30,000 comments | | 7 to 11 ms |
+
+So **details come with the task**, and with them everything that lists, boards, filters, and charts look at. **Comments and history come when a task is opened.** They would make a snapshot more than five times as large, for texts that hardly anyone opens again. The number of comments is in the record.
+
+**Comments in the application.** `held: Option<Position>` for each task that is open, and the comments from there to the end. Rules, all tested:
+1. Without `held` the base has no comment of the task, except pieces that something on the screen asked for.
+2. With `held = p`, the base has **every** living comment with a position from `p` on, as of the cursor. `p` = 1: all.
+3. `Load::Comments` without `before` gives the last `PAGE` living ones and a stretch from the first of them, or from 1 if there are no more. With `before` the `PAGE` before it, and a stretch that ends right before it: `from` is only moved down if `before` is the present `held`. Otherwise the page is dropped.
+4. A page belongs to its `at`. It is only used if that is the cursor, exactly as in section 20: the server answers after the delivery of the same pass.
+5. A comment in a delivery is kept if its position is at least `held`, else dropped. `removed` takes it out. A comment that comes back below `held` is dropped too, and is there when the page before is loaded.
+6. The task goes, or its project is lost: `held` and all its comments go. The task moves within sight: the comments stay.
+7. When nobody looks at the task, they go too, but for the last 20 tasks. A snapshot clears all of it, and what is open asks again.
+8. The count that is shown is `details.comments` of the view: the base, plus and minus what is in the queue. Never the length of the list.
+
+Own comments that wait stand at the end without a position, like messages. `file.rs` keeps none of the loaded comments, only those in the queue.
+
+**History in the application** is never in the base. A page belongs to the open panel, and is asked again as section 40 says. Without a connection it says that it cannot be loaded now. The number in its title is `count` of the first page.
+
+`Page` for each request:
+
+| `Load` | `records` | besides |
+| --- | --- | --- |
+| `Comments` | comments, by position | `comments` = the stretch |
+| `CommentPieces` | those that are there and in sight. Asking for more than `PIECES` gives none | |
+| `History` | | `changes`, at most `HISTORY_PAGE`, `count` on the first page |
+| `LatestChanges` | | `changes` |
+| `Talk` | the messages and the heads of their threads | `messages`, `count` on the first page |
+| `TasksIn` | | `tasks`, at most `TASKS_IN` |
+
+A page with fewer than its most is the last one. What is out of sight, deleted, or not there is an empty page: for `Comments` without a stretch. They count as loads in section 27.
+
+| Race | Why it is right |
+| --- | --- |
+| a comment arrives while its page is on the way | the page is at the cursor, so it has the comment, or the next delivery brings it |
+| a comment is deleted between two pages | pages go on from a position. The page after it has one fewer, and none twice |
+| sight of the project is lost while a page is on the way | the `lost` comes first, and then an empty page |
+
+## 44. Looking for comments and their files
+
+`POST .../search/comments` with `CommentSearch`, `.../search/comment-files` with `CommentFileSearch`. New paths instead of new fields, so that an application of step 3 never gets an answer that it cannot read. Everything of section 26 holds: rights first, folding, words, limits, `statement_timeout`, plans, no logs, counting up to 1,000, results never in the base.
+
+- Comments that are not deleted, on living tasks in `V(R)`, also in archived projects. `comments.searched` has the words and the names of the files. The order is `sent_at`, then `id`.
+- Files that are not removed, in such comments. A word is in the name of the file or of whoever added it.
+- Tasks, their old keys, and the files of tasks themselves are looked for in the copy, which is whole. The application joins its own hits with those of the server by time. The page "Files" adds both sources to those of section 26.
+
+## 45. Removed for good
+
+`src/tasks/forget.rs` is the step for tasks and comments, `Events::store` writes its events, and the readers are woken once the workspace is done. The files are in `files/cleaning.rs`.
+
+30 days after it was deleted, a thing can no longer be restored, whether it is gone yet or not. `src/cleaning.rs` removes it once an hour, in steps of 500 under the lock, as in section 24. A step that takes something out of a record that people hold is a change like any other: a `seq`, and events for those records.
+
+| Thing | What goes | Records that change |
+| --- | --- | --- |
+| task | first `whole_id` of its parts, and in messages the link, `shared_key`, `shared_title`; then the row with everything that hangs on it | living parts, living related tasks, living messages. Not the finished one before it: its `next` went when the task was deleted |
+| step, file of a task or comment | the row | none |
+| comment | the row with its files and reactions. Its answers no longer name it | living answers |
+| field | the row, its options, and all values | none: neither is in a record |
+| template | the row | none |
+
+Names stay for good: statuses, options, tags, and the numbers of a removed task (`last_number` only goes up). They are small, and tasks or other names point to them. A file whose last use went is cleaned a day later as in section 24.
+
+| Race | Why it is right |
+| --- | --- |
+| restored in the moment it is removed | the lock. Restored first: `deleted_at` is empty and the step passes it over. After: `unavailable`, as after 30 days in any case |
+
+## 46. From the domain to the wire: tasks
+
+As section 29. Everything that a workspace without a server does stays as it is.
+
+| Feature | Domain now | On the wire | What has to change |
+| --- | --- | --- | --- |
+| projects | `create_project`, `rename_project`, `set_project_archived`, `is_last_project`, `check_project_name`, `check_prefix`, `suggest_prefix`; `Project { keeper }` | `CreateProject`, `ChangeProject`; `is_private` | `suggest_prefix` leaves out the prefix of the private project, as it does today. `keeper` = me if `is_private` |
+| statuses | `add_stage`, `rename_stage`, `recolor_stage`, `move_stage`, `delete_stage`, `undo_stage`; `Stage { fate }`, `stage_ends` | `AddStage`, `ChangeStage`, `PlaceStage`, `DeleteStage`, `RestoreStage`; only living ones, in `Project.stages` | a deleted one stays in `setup.stages` with its `fate`, so that undo and history find its name. The tasks of the deleted one change in the view too: the diff compares after `DeleteStage` was applied, and sends no `ChangeTask` for them |
+| fields | `add_field`, `rename_field`, `show_field`, `delete_field`, `add_option`, `rename_option`, `delete_option`, `undo_field`; `set_task_field`, `field_value`; `Task.fields` | `AddField` .. `RestoreOption`; `TaskField::Value`; `TaskDetails.values` | a value of a field that is not living is not compared |
+| tags | `tag`, `set_tagged`, `set_first_tag`, `set_tags`, `rename_tag`, `recolor_tag`, `delete_tag`, `merge_tags`, `undo_tag_change`; `Tag { color, fate }`, `Task.tags` | `CreateTag` .. `RestoreTag`, `TagTask`; `Tag`, `TaskDetails.tags` | `Task.tags` keeps the IDs as they are in the record. The diff compares lists of IDs: one `TagTask` for each that came or went, and with `before` for the fewest that explain another order. `private_in` if the tag is only on private tasks of the screen |
+| helpers | `set_helper` and its undo; `Task.helpers` | `SetHelper`; `TaskDetails.helpers` | compared as a set |
+| steps | `add_step`, `rename_step`, `toggle_step`, `set_step_owner`, `set_step_due`, `delete_step`, `restore_step`, `move_step`, `nudge_step`, `arrange_steps` | `AddStep`, `ChangeStep`, `PlaceStep`, `DeleteStep`, `RestoreStep`; `TaskDetails.steps` | IDs from the mint instead of `next_entry`. Order as for tasks: all but a longest increasing run |
+| comments | `answer_comment_with`, `edit_comment`, `delete_comment`, `restore_comment`, `react_comment_by`; `Task.comments` | `AddComment` .. `ReactToComment`; `Comment`, `CommentStretch` | `Task.comment_window: Option<{ from, count, is_loading }>` which no local workspace has. Whatever counts with `comments.len()` takes the count. IDs from the mint, order by position |
+| files | `attach_to_task`, `remove_file`, `restore_file`, `FilePlace::{Task, Comment}`; `Task.files` | `AddTaskFiles`, `RemoveTaskFile`, `RestoreTaskFile`; `TaskDetails.files` | `Upload` for a task. `files(scope)` reads tasks from the copy |
+| parts | `create_subtask`, `set_parent`, `undo_stand_alone`, `subtasks`; `Task.parent` and `Task.subtasks` | `NewDetails.whole`, `TaskField::Whole`; `TaskDetails.whole` | `subtasks` is derived: tasks with this whole, by rank. `parent_log` and `stand_alone` are the server's work (section 37) |
+| relations | `set_relation`, `undo_relation`, `bonds` | `Relate`; `TaskDetails.relations` | a bond is there if either side names the other. One that `may_meet` hides is not compared |
+| repeating | `set_task_repeat`, `next_of`, `repeats`, `undo_repeat`; `follow_up` | `TaskField::Repeat`; `TaskDetails.{repeat, next}` | `write` sets `follow_up` from `next`. When `next` appears on a task that I finished, add a `NextTask` to `repeats`, so the person is told once. Undo of that is `ChangeTask` of the stage |
+| moving | `move_to_project`, `undo_place`; `former: Vec<FormerKey>` | `MoveTask`; `TaskDetails.former` | the diff finds another `project`. One command for a whole: parts that went along are in the view after it was applied |
+| duplicates, several | `duplicate_task`, `use_template`, `create_tasks` in the new form | `CreateTasks` | more than one new task from one action. A set `Task.made_with: Option<BatchKey>`, never stored, tells the diff what belongs together |
+| templates | `save_task_as_template`, `save_project_as_template`, `rename_template`, `delete_template`, `undo_template`; `is_gone` | `SaveTemplate` .. `RestoreTemplate`; `Template` | |
+| history | `Task.history`, `Change`, `ChangeKind`, `handoffs()` | `TaskChange`, `Happened`, `Load::History`; `handoff`, `finished_at` | on a server `Task.history` is what was loaded. `ChangeKind` needs names beside its IDs, keys that can be missing, a description without words, and "something changed". `task_panel/handoff.rs` and `views.rs` (`finished_day`) take the two fields of the record |
+| overview | `overview`, 6 latest changes in `tasks/src/overview.rs` | `Load::LatestChanges` | the list comes from the page |
+| links | `link_task`, `unlink_task`, `relink_task`, `undo_link`, `share_task`, `messages_about`, `tasks_of_channel`; `task_claims`, `Message.{task, shared}` | `LinkMessage`, `NewMessage.shares`; `Message.{task, shares_task}`, `Load::Talk`, `Load::TasksIn` | on a server a message has one claim at most. `messages_about` and the tab show the pages |
+| search | `find_comments`, `find_shared_files` | `CommentSearch`, `CommentFileSearch` | section 44 |
+
+**IDs.** All kinds of `protocol::ids` with "the application, with `IdMint`" come from the mint in a server workspace, also stages, and projects with `next_project`. The five standard stages follow from the project.
+
+**Shared rules**, besides those of section 29, called by both sides: `Repeat::next_after`, `prefix_of`, `numbered_name`, `RelationKind::opposite`, `Repeat::is_possible`. A day of `next_after` is one of the application: `Day - Day::FIRST_IN_APP`, never below 0.
+
+**Capabilities.** Their names on the wire are new: `project_setup`, `task_parts`, `task_changes`, `task_talk`, `comments`, `task_files`, `repeating`, `templates`. The application of step 3 has views behind `projects`, `task_details`, `task_history`, and `task_links`, but cannot send what someone does in them. It must never see those words, and must go on hiding the views.
+The views look at `TaskDetails` for everything today. They have to ask for `Comments`, `TaskFiles`, `Repeating`, and `Templates` one by one, among them `search/src/view.rs`, `tasks/src/menus.rs`, and `app/src/task_panel/`. With files of a task, `Files` is needed as well.
+
+**An older application on this server** works as before. It skips the new kinds and fields, and sees a message that only shares a task as an empty one. **This application on an older server** gets no new capability and shows nothing new. The new epoch in `0004` makes every copy load again once, and `RECORDS` 3 does the same for the new application. The queue stays in both, and what was accepted before is sent again and recognised by its ID.
+
+**Still hidden:** the inbox and its badge, reasons for notices, reminders, scheduled messages, teams, documents, calls, meetings, goals, approvals, automation, apps, the office. Saved views, stars, drafts, and muting stay on the device.
+
+## 47. Who builds what in step 4
+
+As section 30: two parts on each side, the second after the first, and the two sides at the same time. The types, the migration, and this document are finished, and so are both parts of the server.
+
+| Part | Builds | Announces |
+| --- | --- | --- |
+| server A | sections 31 to 35, 37, 38; helpers and steps of 36; `CreateTasks`; writing the history (40) for everything it changes; `NewDetails` but `files`, `repeat`, and `origin` | `Projects`, `TaskDetails` |
+| server B | comments and files of 36; 39; reading the history of 40; 41 with `files`, `repeat`, and `origin` in `NewDetails`; 42 to 45 | `Comments`, `TaskFiles`, `Repeating`, `Templates`, `TaskHistory`, `TaskLinks`, which makes it `STEP_4` |
+| app A | the diff, view, and write of section 7 for the same as server A, with their views, undo, and `tag_aliases`; the capabilities one by one; the four faults below | |
+| app B | the same as server B: comment windows, pages of history, cards, templates, search, uploads for tasks | |
+
+### Server: seams
+
+| File | A | B |
+| --- | --- | --- |
+| `src/workspaces/change.rs` | `run` passes everything about tasks on to `tasks::run(change, &Command)` and `projects::run`, or it grows above the limit of lines. `replaced_tags`, `meant_tag`. After the last command `SET CONSTRAINTS ALL IMMEDIATE`, so that a trigger that was needed shows up as a bug and not at the commit | adds arms in `tasks::run`, before `other => projects::run`, and for templates in `projects::run`, whose `_` is `unsupported` |
+| `src/projects/{mod,stages,fields,tags,records}.rs` | new | `templates.rs`, and `records.rs` for them |
+| `src/tasks/details.rs` | new: `of_tasks(conn, workspace, &[i64]) -> HashMap<i64, TaskDetails>`, one query for each table, never one for each task. `former`, `relations` are whole there, and cut in `for_reader` | `files`, `next`. `comments`, `finished_at`, `repeat`, and `handoff` are columns of `TaskRow`, which A reads |
+| `src/tasks/{steps,helpers,parts,relations,moving,tags,values}.rs` | new. `lists.rs`: the one order of fields, steps, and the tags of a task | |
+| `src/tasks/create.rs` | `create(change, &NewTask)`, used by `CreateTask`, `CreateTasks`. Refuses `files` and `repeat` as `unsupported` in `clean`, and takes `origin` as none: the entry is always `Created` | removes that, also `TaskField::Repeat` in `commands.rs`. Adds the files and the origin. The next task of a series is written by `repeating.rs` in a few statements for all of its parts, not by `create` |
+| `src/tasks/stage.rs` | `set_stage(change, &[TaskRow], StageId, leaving)` is the **only** place that changes a stage inside a project: `ChangeTask`, `DeleteStage`, `RestoreStage`. The rows hold the stage before. It writes the history. `MoveTask` never changes whether a task is done, so it does not call it | calls `repeating::follow` at its end, `repeating::settle` in `commands::restore`, and `note_finished` wherever a next task goes, comes back, or moves |
+| `src/tasks/history.rs` | `note(change, task, Happened)`, and `note_all` with at most one entry for each task. `KeyIn` of the server, the five minutes, `keeper_id`. A row has `task` and `was` beside what `Happened` has | `src/tasks/changes.rs`: reading for a reader, the count, the latest ones |
+| `src/tasks/moving.rs` | `can_be_private` with all its conditions. The tables for comments, files, and messages are there, and empty | |
+| `src/tasks/{comments,files,repeating}.rs`, `src/chat/{links,about}.rs` | | new |
+| `src/chat/{messages,records}.rs`, `src/files/{cleaning,downloads,uploads}.rs` | | `shares`, links, the right to download, `IS_USED`, `FilePurpose::Task` in `uploads.rs` |
+| `src/sync/news.rs` | `Tag` in the workspace scope and in the private project; `named_in` and `for_reader` for `Record::Task` (`former`, `relations`) | `Template` in the project scope; `Comment` by itself only, never with a scope; `Message.task` in both functions |
+| `src/sync/events.rs` | done | |
+| `src/sync/mod.rs` | `CAPABILITIES` is the front of `Capability::STEP_4` | made it all of it |
+| `src/sync/loads.rs` | | the six new loads |
+| `src/search/`, `src/cleaning.rs`, `src/tasks/forget.rs` | | sections 44 and 45. A step with events uses `Events::store` |
+| `src/workspaces/{founding,joining}.rs`, `src/dev_seed.rs` | the private project of everyone. A database of step 2 in `tests/keeping.rs` | |
+| `migrations/` | `0004` is there for both, and may be corrected as long as it ran nowhere but in tests. Afterwards `0005` | |
+
+`tests/task_schema.rs` holds what the database refuses. Each trigger there is a net below a check in the code, never the check itself: what it stops is a 500, and the application would try again for ever.
+
+### Application: seams
+
+| File | A | B |
+| --- | --- | --- |
+| `domain/src/sync/base.rs` | `tags`, `put`, `remove`, `lose` (a private project takes its tags along) | `templates`, `comments` with `held`. Its rules in a new `comments.rs` |
+| `domain/src/sync/view.rs` | becomes `view.rs` and `view_tasks.rs`: every command of A | the commands of B |
+| `domain/src/sync/{diff,write}.rs` | `diff_tasks.rs`, `diff_projects.rs`, `write_tasks.rs` | `diff_comments.rs`, the fields for files, `repeat`, `next`, and links |
+| `domain/src/sync/convert.rs` | a new `convert_tasks.rs`, with the new IDs in `from_wire!` and `on_wire!` | `Happened`, comments, templates |
+| `domain/src/sync/{queue,asks}.rs` | what depends on a refused batch: projects, stages, fields, options, tags, steps, wholes. `renamed` for tags | comments, templates, and uploads for tasks |
+| `domain/src/sync/bin.rs` | tasks with all details, steps, stages, fields, tags | comments, files, templates |
+| `domain/src/sync/file.rs` | `tag_aliases`, with `#[serde(default)]` | |
+| `domain/src/sync/tests/server/` | the model server for the commands of A, from this document alone | for those of B, with the loads |
+| `domain` | `Project.keeper`; `Task.former`, `Task.subtasks` as section 46 says | `Task.comment_window`, `ChangeKind`, `Message` |
+| `app/src/remote/` | | `find.rs` for section 44, `talk.rs` for the loads, `uploads.rs` for `FilePurpose::Task` |
+| views | `tasks/`, `app/src/task_panel/` but those of B, `chat/src/host.rs` as far as capabilities go | `task_panel/{comments,files,history,talk,handoff,repeat}.rs`, `tasks/src/overview.rs`, the tab "Tasks", cards in messages, templates in `tasks/src/project_setup/`, `search/src/view.rs` |
+| `locales/` | texts for a refusal of each new thing, in both languages | the same, and "a task that you cannot see" |
+
+**For app A, left from step 3:**
+1. A reply that is delivered before the answer to its own command, in a thread that is not held, counts twice in `reply_count` until the answer. The view must not add a queued reply whose ID the root or the base knows, or that the delivery of its `seq` has passed.
+2. Two windows with the same conversation and different words in the find bar or the list of files share one `Finder`, and show each other's results. The key of a `Finder` needs the window.
+3. Deleting a message whose files still go up lets the upload end first. The entry has never left the device, so both go: the batch, and the upload.
+4. A file that was taken out of a message which the window does not hold stays in the cache until the next `prune`.
+
+Tests that both sides owe each other, as in section 30: the model server, the small application in `backend/tests/common/`, and a script with real applications after `scripts/two_apps.py`. The tables of races above are the list of tests: one for each line.

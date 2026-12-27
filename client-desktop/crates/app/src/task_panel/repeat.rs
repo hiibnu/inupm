@@ -107,7 +107,7 @@ impl TaskPanel {
             return;
         };
         if self.refuse_archived(window, cx)
-            || !self.workspace.read(cx).offers(Capability::TaskDetails)
+            || !self.workspace.read(cx).offers(Capability::Repeating)
         {
             return;
         }

@@ -5,8 +5,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ConversationId, File, FileId, FileKind, MemberId, Message, MessageId, MessagePlace, ProjectId,
-    Timestamp, WorkspaceId,
+    Comment, CommentId, ConversationId, File, FileId, FileKind, MemberId, Message, MessageId,
+    MessagePlace, ProjectId, TaskId, Timestamp, WorkspaceId,
 };
 
 /// `POST` with a [`MessageSearch`], answered with [`FoundMessages`].
@@ -17,6 +17,17 @@ pub fn search_messages(workspace: WorkspaceId) -> String {
 /// `POST` with a [`FileSearch`], answered with [`FoundFiles`].
 pub fn search_files(workspace: WorkspaceId) -> String {
     format!("/v1/workspaces/{workspace}/search/files")
+}
+
+/// `POST` with a [`CommentSearch`], answered with [`FoundComments`].
+pub fn search_comments(workspace: WorkspaceId) -> String {
+    format!("/v1/workspaces/{workspace}/search/comments")
+}
+
+/// `POST` with a [`CommentFileSearch`], answered with [`FoundTaskFiles`]. Holds files of comments only: those of tasks are in the
+/// tasks, which the application has.
+pub fn search_comment_files(workspace: WorkspaceId) -> String {
+    format!("/v1/workspaces/{workspace}/search/comment-files")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -122,4 +133,87 @@ pub struct FoundFiles {
     pub count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<FoundFilePlace>,
+}
+
+/// Everything given must fit. Words or at least one other field are needed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentSearch {
+    #[serde(default)]
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<MemberId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Timestamp>,
+    /// Not included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has: Option<Has>,
+    /// Where the page before ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<FoundCommentPlace>,
+}
+
+/// The newest first, then the higher ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundCommentPlace {
+    pub at: Timestamp,
+    pub comment: CommentId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundComments {
+    /// Never put into a copy, as [`FoundMessages::messages`].
+    pub comments: Vec<Comment>,
+    /// As [`FoundMessages::count`].
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<FoundCommentPlace>,
+}
+
+/// Everything given must fit. Nothing at all lists every file of a comment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentFileSearch {
+    /// Each one in the name of the file or of whoever added it.
+    #[serde(default)]
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<FileKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<MemberId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Timestamp>,
+    /// Not included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<FoundTaskFilePlace>,
+}
+
+/// The newest first, then the higher comment, then the higher file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundTaskFilePlace {
+    pub at: Timestamp,
+    pub comment: CommentId,
+    pub file: FileId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundTaskFile {
+    pub file: File,
+    pub task: TaskId,
+    pub comment: CommentId,
+    pub by: MemberId,
+    pub at: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundTaskFiles {
+    pub files: Vec<FoundTaskFile>,
+    /// As [`FoundMessages::count`].
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<FoundTaskFilePlace>,
 }

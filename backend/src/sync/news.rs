@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use inupm_protocol::{
     ChatLine, ConversationId, Delivery, MemberId, Message, MessageContent, MessageId, Position,
-    Record, RecordKey, Scope, ScopeContent, Seq, WorkspaceId,
+    ProjectId, Record, RecordKey, Scope, ScopeContent, Seq, WorkspaceId,
 };
 use sqlx::PgConnection;
 
@@ -12,7 +12,7 @@ use super::events::{self, Event, What};
 use crate::{
     Result,
     chat::{self, Of, Threads},
-    tasks,
+    projects, tasks,
     workspaces::{self, Visible, visible},
 };
 
@@ -68,7 +68,9 @@ impl Records {
     ) -> Result<Self> {
         let Wanted { keys, scopes, .. } = wanted;
         let [mut people, mut conversations, mut messages] = [const { Vec::new() }; 3];
-        let [mut projects, mut single_tasks, mut pins, mut emoji] = [const { Vec::new() }; 4];
+        let [mut project_ids, mut single_tasks, mut tags] = [const { Vec::new() }; 3];
+        let [mut pins, mut emoji] = [const { Vec::new() }; 2];
+        let [mut comments, mut templates] = [const { Vec::new() }; 2];
         let mut with_workspace = false;
         for key in keys {
             match *key {
@@ -76,10 +78,13 @@ impl Records {
                 RecordKey::Member { id } => people.push(id.into()),
                 RecordKey::Conversation { id } => conversations.push(id.into()),
                 RecordKey::Message { id } => messages.push(id.into()),
-                RecordKey::Project { id } => projects.push(id.into()),
+                RecordKey::Project { id } => project_ids.push(id.into()),
+                RecordKey::Tag { id } => tags.push(id.into()),
                 RecordKey::Task { id } => single_tasks.push(id.into()),
                 RecordKey::Pin { message } => pins.push(message.into()),
                 RecordKey::Emoji { id } => emoji.push(id.into()),
+                RecordKey::Comment { id } => comments.push(id.into()),
+                RecordKey::Template { id } => templates.push(id.into()),
                 // Personal ones are asked for in another way.
                 RecordKey::ReadMark { .. }
                 | RecordKey::ThreadMark { .. }
@@ -97,7 +102,7 @@ impl Records {
             }
         }
         conversations.extend(&whole_conversations);
-        projects.extend(&whole_projects);
+        project_ids.extend(&whole_projects);
         let is_single = !scopes.contains(&Scope::Workspace);
         let people = is_single.then_some(people);
         let emoji = is_single.then_some(emoji);
@@ -106,7 +111,10 @@ impl Records {
             workspaces::load(conn, workspace, with_workspace, people.as_deref()).await?;
         found.extend(workspaces::load_emoji(conn, workspace, emoji.as_deref()).await?);
         let whole = &whole_projects;
-        found.extend(tasks::load(conn, workspace, &projects, &single_tasks, whole).await?);
+        found.extend(projects::load(conn, workspace, &project_ids).await?);
+        found.extend(projects::load_tags(conn, workspace, &tags, !is_single, whole).await?);
+        found.extend(projects::load_templates(conn, workspace, &templates, whole).await?);
+        found.extend(tasks::load(conn, workspace, &single_tasks, whole).await?);
         let single = chat::load_messages(conn, workspace, &messages).await?;
         for pins in [Of::Messages(&pins), Of::Conversations(&whole_conversations)] {
             let pins = chat::load_pins(conn, workspace, pins).await?;
@@ -117,6 +125,10 @@ impl Records {
         let mut records = Self::default();
         let single = single.into_iter().map(Record::Message);
         records.single.extend(single.map(|it| (it.key(), it)));
+        // Never part of a whole project: a reader asks for those of a task.
+        let comments = tasks::load_comments(conn, workspace, &comments).await?;
+        let comments = comments.into_iter().map(Record::Comment);
+        records.single.extend(comments.map(|it| (it.key(), it)));
         records
             .load_timelines(conn, workspace, readers, scopes, &conversations)
             .await?;
@@ -271,7 +283,6 @@ impl Records {
 
 /// The scopes that a record names besides its own.
 pub fn named_in(record: &Record) -> Vec<Scope> {
-    let project = |id| Scope::Project { id };
     match record {
         Record::Conversation(it) => it.project.map(project).into_iter().collect(),
         Record::Message(it) => {
@@ -281,10 +292,21 @@ pub fn named_in(record: &Record) -> Vec<Scope> {
                 } => it.map(project),
                 _ => None,
             };
-            project.into_iter().chain(source(it)).collect()
+            let about = it.task.as_ref().map(|it| self::project(it.project));
+            let named = project.into_iter().chain(source(it));
+            named.chain(about).collect()
+        }
+        Record::Task(it) => {
+            let former = it.details.former.iter().map(|it| it.project);
+            let related = it.details.relations.iter().map(|it| it.project);
+            former.chain(related).map(project).collect()
         }
         _ => Vec::new(),
     }
+}
+
+fn project(id: ProjectId) -> Scope {
+    Scope::Project { id }
 }
 
 fn source(message: &Message) -> Option<Scope> {
@@ -310,11 +332,16 @@ pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Recor
             {
                 project.take_if(|id| hidden(*id));
             }
+            it.task.take_if(|it| hidden(it.project));
             if source(it).is_some_and(|scope| !visible.sees(reader, scope))
                 && let Some(quote) = &mut it.quote
             {
                 quote.source = None;
             }
+        }
+        Record::Task(it) => {
+            it.details.former.retain(|it| !hidden(it.project));
+            it.details.relations.retain(|it| !hidden(it.project));
         }
         _ => {}
     }
@@ -432,9 +459,13 @@ impl News {
         for (key, seen) in changed {
             let record = self.find(reader, key);
             let record = record.filter(|it| self.visible.sees(reader, it.scope()));
+            // No content of a scope has them, and a reader can hold those of a
+            // task that came into what they gained from a place they saw.
+            let is_comment = matches!(key, RecordKey::Comment { .. });
             match record {
-                Some(it) if gained.contains(&it.scope()) => {}
+                Some(it) if gained.contains(&it.scope()) && !is_comment => {}
                 Some(it) => records.push(it),
+                None if is_comment && !seen.is_empty() => removed.push(key),
                 // What was gained replaces all that they had of it, and that
                 // something was deleted before they came is not for them.
                 None if !seen.is_subset(&gained) => removed.push(key),

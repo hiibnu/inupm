@@ -14,12 +14,16 @@ use super::{
     bin::Bin,
     convert,
     talk::{Chat, Line},
+    view_comments::Talk,
 };
 use crate::{ConversationId, MemberId, MessageId, ProjectId, TaskId};
 
 /// Conversations that have another name on the server than the one that this
 /// person made them with.
 pub(super) type Aliases = HashMap<wire::ConversationId, wire::ConversationId>;
+
+/// The same for tags whose name somebody else gave to one first.
+pub(super) type TagAliases = HashMap<wire::TagId, wire::TagId>;
 
 #[derive(Clone, Debug)]
 pub(super) struct View {
@@ -34,19 +38,26 @@ pub(super) struct View {
     pub tasks: HashMap<TaskId, Arc<wire::Task>>,
     /// Every task once.
     pub order: Vec<TaskId>,
+    pub tags: BTreeMap<wire::TagId, Arc<wire::Tag>>,
+    pub templates: BTreeMap<wire::TemplateId, Arc<wire::Template>>,
+    /// Of tasks that somebody looked at or commented on.
+    pub comments: HashMap<TaskId, Talk>,
     pub aliases: Aliases,
+    pub tag_aliases: TagAliases,
     /// Tasks whose rank does not say where they stand, because the queue put
     /// them there.
     moved: HashSet<TaskId>,
     /// What the queue deleted.
     pub(super) gone_lines: HashMap<MessageId, Line>,
-    gone_tasks: HashMap<TaskId, Arc<wire::Task>>,
-    /// How many messages the queue sent.
+    pub(super) gone_tasks: HashMap<TaskId, Arc<wire::Task>>,
+    pub(super) gone_comments: HashMap<wire::CommentId, Arc<wire::Comment>>,
+    pub(super) gone_templates: HashMap<wire::TemplateId, Arc<wire::Template>>,
+    /// How many messages and comments the queue sent.
     pub(super) sent: u64,
 }
 
 impl View {
-    pub fn of(base: &Base, me: MemberId, aliases: Aliases) -> Self {
+    pub fn of(base: &Base, me: MemberId, aliases: Aliases, tag_aliases: TagAliases) -> Self {
         let chats = base.chats.iter();
         let chats = chats.filter_map(|(id, chat)| Some(((*id).into(), Chat::of(chat)?)));
         let is_known = |task: &&Arc<wire::Task>| base.projects.contains_key(&task.project);
@@ -70,10 +81,21 @@ impl View {
                 .map(|it| (it.id.into(), Arc::clone(it)))
                 .collect(),
             order: order.iter().map(|task| task.id.into()).collect(),
+            tags: base.tags.clone(),
+            templates: base.templates.clone(),
+            comments: base
+                .comments
+                .tasks
+                .iter()
+                .map(|(id, held)| ((*id).into(), Talk::of(held)))
+                .collect(),
             aliases,
+            tag_aliases,
             moved: HashSet::new(),
             gone_lines: HashMap::new(),
             gone_tasks: HashMap::new(),
+            gone_comments: HashMap::new(),
+            gone_templates: HashMap::new(),
             sent: 0,
         }
     }
@@ -91,14 +113,22 @@ impl View {
     /// about something that is not here does nothing.
     pub fn apply(&mut self, command: &Command, made: Timestamp, bin: &Bin) {
         match command {
-            Command::CreateTask(task) => self.create(task, made),
+            Command::CreateTask(task) => self.create(task, made, bin),
             Command::ChangeTask { task, to, only_if } => {
                 let id = (*task).into();
                 let is_meant = only_if
                     .as_ref()
                     .is_none_or(|it| self.field(id, it).as_ref() == Some(it));
-                if let Some(task) = self.tasks.get_mut(&id).filter(|_| is_meant) {
-                    change(Arc::make_mut(task), to);
+                if !is_meant {
+                    return;
+                }
+                if let TaskField::Whole { value } = to {
+                    self.set_whole(id, *value);
+                } else if let Some(task) = self.tasks.get_mut(&id) {
+                    change(Arc::make_mut(task), to, made);
+                    if matches!(to, TaskField::Stage { .. }) {
+                        self.settle_end(id, made);
+                    }
                 }
             }
             Command::PlaceTask { task, after } => {
@@ -125,7 +155,22 @@ impl View {
             Command::SetAccess { .. }
             | Command::DeactivateMember { .. }
             | Command::RestoreMember { .. } => {}
+            _ if self.apply_work(command, made, bin) => {}
+            _ if self.apply_comments(command, made, bin) => {}
             _ => self.apply_talk(command, made, bin),
+        }
+    }
+
+    /// Notes since when a task is done.
+    fn settle_end(&mut self, id: TaskId, made: Timestamp) {
+        let Some(task) = self.tasks.get(&id) else {
+            return;
+        };
+        let is_done = self.status(task) == crate::TaskStatus::Done;
+        if is_done != task.details.finished_at.is_some()
+            && let Some(task) = self.task_mut(id)
+        {
+            task.details.finished_at = is_done.then_some(made);
         }
     }
 
@@ -166,7 +211,7 @@ impl View {
         }
     }
 
-    fn create(&mut self, new: &wire::NewTask, made: Timestamp) {
+    pub(super) fn create(&mut self, new: &wire::NewTask, made: Timestamp, bin: &Bin) {
         let id: TaskId = new.id.into();
         let is_known = self.tasks.contains_key(&id) || self.gone_tasks.contains_key(&id);
         if is_known || !self.projects.contains_key(&new.project.into()) {
@@ -175,13 +220,10 @@ impl View {
         let Some(created_by) = self.me.on_wire() else {
             return;
         };
-        let others = self.tasks.values().chain(self.gone_tasks.values());
-        let others = others.filter(|task| task.project == new.project);
-        let last = others.map(|task| task.number).max().unwrap_or(0);
         let task = wire::Task {
             id: new.id,
             project: new.project,
-            number: last.saturating_add(1),
+            number: self.next_number(new.project),
             title: new.title.clone(),
             description: new.description.clone(),
             stage: new.stage,
@@ -191,8 +233,13 @@ impl View {
             rank: wire::Rank(0),
             created_by,
             created_at: made,
+            details: self.details_of(new, made, bin),
         };
         self.tasks.insert(id, Arc::new(task));
+        self.settle_end(id, made);
+        if new.details.whole.is_some() {
+            self.set_whole(id, new.details.whole);
+        }
         self.moved.insert(id);
         let after = new.after.and_then(|after| self.place_of(after.into()));
         self.order.insert(after.map_or(0, |ix| ix + 1), id);
@@ -236,6 +283,7 @@ impl View {
         let ix = self.order.iter().position(is_later);
         self.order.insert(ix.unwrap_or(self.order.len()), id);
         self.tasks.insert(id, task);
+        self.settle_details(id);
     }
 
     /// The living status of a project, or what stands in for one that is not
@@ -258,6 +306,14 @@ impl View {
                 let task = self.tasks.get(&id.into())?;
                 Some(wire::Record::Task(wire::Task::clone(task)))
             }
+            RecordKey::Comment { id } => {
+                let comment = self.comment(id)?;
+                Some(wire::Record::Comment(wire::Comment::clone(comment)))
+            }
+            RecordKey::Template { id } => {
+                let template = self.templates.get(&id)?;
+                Some(wire::Record::Template(wire::Template::clone(template)))
+            }
             _ => None,
         }
     }
@@ -278,18 +334,52 @@ pub(super) fn field_of(task: &wire::Task, like: &TaskField) -> Option<TaskField>
         },
         TaskField::Owner { .. } => TaskField::Owner { value: task.owner },
         TaskField::Dates { .. } => TaskField::Dates { value: task.dates },
+        TaskField::Whole { .. } => TaskField::Whole {
+            value: task.details.whole,
+        },
+        TaskField::Value { field, .. } => {
+            let mut values = task.details.values.iter();
+            TaskField::Value {
+                field: *field,
+                value: values
+                    .find(|it| it.field == *field)
+                    .map(|it| it.value.clone()),
+            }
+        }
+        TaskField::Repeat { .. } => TaskField::Repeat {
+            value: task.details.repeat,
+        },
         TaskField::Unknown => return None,
     })
 }
 
-fn change(task: &mut wire::Task, to: &TaskField) {
+fn change(task: &mut wire::Task, to: &TaskField, made: Timestamp) {
     match to {
         TaskField::Title { value } => task.title.clone_from(value),
         TaskField::Description { value } => task.description.clone_from(value),
         TaskField::Stage { value } => task.stage = *value,
         TaskField::Priority { value } => task.priority = *value,
-        TaskField::Owner { value } => task.owner = *value,
+        TaskField::Owner { value } => {
+            let from = std::mem::replace(&mut task.owner, *value);
+            if from != *value {
+                task.details.handoff = Some(wire::Handoff {
+                    from,
+                    to: *value,
+                    at: made,
+                });
+            }
+        }
         TaskField::Dates { value } => task.dates = *value,
+        TaskField::Whole { value } => task.details.whole = *value,
+        TaskField::Value { field, value } => {
+            let values = &mut task.details.values;
+            values.retain(|it| it.field != *field);
+            values.extend(value.clone().map(|value| wire::ValueIn {
+                field: *field,
+                value,
+            }));
+        }
+        TaskField::Repeat { value } => task.details.repeat = *value,
         TaskField::Unknown => {}
     }
 }

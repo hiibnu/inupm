@@ -53,7 +53,7 @@ impl Workspace {
         let part = self.create_task(&draft)?;
         let key = self.task(part)?.key.clone();
         let stood = self.stand_alone(id);
-        self.tasks.get_mut(&part)?.parent = Some(id);
+        self.tasks.get_mut(part)?.parent = Some(id);
         self.place_after_siblings(id, part);
         self.change_task(id, |whole| {
             whole.subtasks.push(part);
@@ -151,12 +151,12 @@ impl Workspace {
         let before = self
             .parent_of(id)
             .map(|whole| (whole.id, whole.key.clone()));
-        let Some(task) = self.tasks.get_mut(&id) else {
+        let Some(task) = self.tasks.get_mut(id) else {
             return;
         };
         task.parent = to;
         let key = task.key.clone();
-        if let Some(whole) = to.and_then(|to| self.tasks.get_mut(&to))
+        if let Some(whole) = to.and_then(|to| self.tasks.get_mut(to))
             && !whole.subtasks.contains(&id)
         {
             whole.subtasks.push(id);

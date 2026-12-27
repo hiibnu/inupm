@@ -18,7 +18,8 @@ use gpui_kit::{
 use inupm_domain::{Conversation, Message, MessagePath, Saved, Workspace, markup::one_line};
 use inupm_ui::{
     Actor, IconTile, Returns, Sight, StartRing, TokenSize, TypeScale, app_tokens, exact_list,
-    list_sight, notice, recount_list, return_list, text, text_count, text_with, to_come_line,
+    list_sight, message_words, notice, recount_list, return_list, text, text_count, text_with,
+    to_come_line,
 };
 
 use crate::{
@@ -383,7 +384,7 @@ fn describe(
         Some(_) => text_with("search.in_thread", "place", &place),
         None => place.into(),
     };
-    (place, one_line(&message.text()).into())
+    (place, one_line(&message_words(message)).into())
 }
 
 fn tile(size: f32, cx: &App) -> IconTile {

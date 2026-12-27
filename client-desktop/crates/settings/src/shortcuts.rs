@@ -2,6 +2,7 @@ use gpui_kit::{
     App, IntoElement, Keystroke, ParentElement, Styled,
     component::{h_flex, kbd::Kbd, v_flex},
 };
+use inupm_domain::{Capability, Workspace};
 use inupm_ui::text;
 
 use crate::controls::{block, row, rows};
@@ -14,10 +15,33 @@ pub struct ShortcutGroup {
     pub items: &'static [(&'static str, &'static [&'static str])],
 }
 
-pub fn render(groups: &'static [ShortcutGroup], cx: &App) -> impl IntoElement {
-    v_flex().gap_10().children(groups.iter().map(|group| {
+/// What a group or a shortcut is about, by its locale key, where a server may
+/// lack it.
+fn needed(key: &str) -> Option<Capability> {
+    Some(match key {
+        "shortcuts.toggle_office" | "shortcuts.office" => Capability::Office,
+        "shortcuts.latest_news" | "shortcuts.inbox" => Capability::Inbox,
+        "shortcuts.ask_approval" | "shortcuts.approvals" => Capability::Approvals,
+        "shortcuts.send_now" | "shortcuts.move_waiting" => Capability::ScheduledMessages,
+        "shortcuts.call" => Capability::Calls,
+        "tabs.docs" => Capability::Documents,
+        "shortcuts.goals" => Capability::Goals,
+        "rule.page" => Capability::Automation,
+        _ => return None,
+    })
+}
+
+pub fn render(
+    groups: &'static [ShortcutGroup],
+    data: &Workspace,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let is_there = |key: &str| needed(key).is_none_or(|it| data.offers(it));
+    let groups = groups.iter().filter(|group| is_there(group.title));
+    v_flex().gap_10().children(groups.map(|group| {
+        let items = group.items.iter().filter(|(label, _)| is_there(label));
         block(group.title, None, cx).child(rows(
-            group.items.iter().map(|(label, keys)| {
+            items.map(|(label, keys)| {
                 let keys = keys
                     .iter()
                     .filter_map(|keys| Keystroke::parse(keys).ok())

@@ -585,7 +585,10 @@ impl Shell {
         let known = self.task_page.as_ref();
         if known.is_none_or(|page| page.read(cx).task() != task) {
             let (workspace, shell) = (self.workspace.clone(), cx.weak_entity());
-            self.task_page = Some(cx.new(|cx| TaskPanel::new(task, workspace, shell, window, cx)));
+            let page = cx.new(|cx| TaskPanel::new(task, workspace, shell, window, cx));
+            let looks = cx.observe(&page, |this, _, cx| this.tell_looks(cx));
+            self.subscriptions.push(looks);
+            self.task_page = Some(page);
         }
         if !self.returning.is_behind {
             self.mark(cx, |workspace| workspace.read_task(task));

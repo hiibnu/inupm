@@ -9,8 +9,9 @@ use std::{fmt::Debug, sync::Arc};
 use crate::{
     Approval, Field, Goal, NameProblem, NextTask, Project, ProjectId, SavedView, Stage, TaskId,
     TaskStatus, Template, Workspace,
+    fields::FieldTrait,
     ledger::Ledger,
-    stages::{StageEnd, standard_stages},
+    stages::{Fate, StageEnd, StageTrait, standard_stages},
 };
 
 /// Something that people set up.
@@ -67,6 +68,23 @@ impl<T: Entry> Register<T> {
             return None;
         }
         Some(self.log.note((id, T::aspect(&to)), from, to))
+    }
+
+    /// Someone else changed it. Only what can still be taken back here has to
+    /// know that, so that an old change does not overwrite a newer one.
+    pub fn follow(&mut self, id: T::Id, to: T::Trait) -> bool {
+        if self.log.knows((id, T::aspect(&to))) {
+            return self.change(id, to).is_some();
+        }
+        let from = self.get_mut(id).and_then(|it| it.swap(to.clone()));
+        from.is_some_and(|from| from != to)
+    }
+
+    /// Forgets what was changed about entries that are out of sight by now.
+    fn forget_absent(&mut self, blank: &T::Trait) {
+        let items = &self.items;
+        let is_here = |(id, _): (T::Id, u64)| items.iter().any(|it| it.id() == id);
+        self.log.blur(is_here, blank);
     }
 
     /// The entry that a change was about.
@@ -136,6 +154,15 @@ pub enum SetupChange {
 }
 
 impl Workspace {
+    /// The names of statuses and fields that a server does not show any more.
+    pub(crate) fn forget_setup(&mut self) {
+        let setup = &mut self.setup;
+        setup.stages.forget_absent(&StageTrait::Fate(Fate::Live));
+        setup.fields.forget_absent(&FieldTrait::IsGone(false));
+        let blank = crate::templates::TemplateTrait::IsGone(false);
+        setup.templates.forget_absent(&blank);
+    }
+
     /// Takes a change back, once and in any order. What finds its name taken
     /// when it returns gets a number after it. Nothing changes in an archived
     /// project.
@@ -209,8 +236,9 @@ pub(crate) fn check_free_name<'a>(
     Ok(name)
 }
 
-/// Another name for something that returns while others have its name.
-pub(crate) fn numbered_name(name: &str, longest: usize, others: &[String]) -> Option<Arc<str>> {
+/// Another name for something that returns while others have its name. `None` if
+/// it can keep its own. The server names things the same way.
+pub fn numbered_name(name: &str, longest: usize, others: &[String]) -> Option<Arc<str>> {
     let others: Vec<_> = others.iter().map(|other| other.to_lowercase()).collect();
     let is_taken = |name: &str| others.contains(&name.to_lowercase());
     if !is_taken(name) {

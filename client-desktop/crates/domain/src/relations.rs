@@ -28,13 +28,32 @@ impl Relation {
 pub(crate) struct Pair(TaskId, TaskId);
 
 /// What the second task of a pair is to the first.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Bond {
     pair: Pair,
     relation: Relation,
 }
 
 impl Bond {
+    /// `relation` is what `other` is to `task`.
+    pub(crate) fn between(task: TaskId, other: TaskId, relation: Relation) -> Self {
+        let is_ordered = task < other;
+        Self {
+            pair: pair(task, other, None).0,
+            relation: if is_ordered {
+                relation
+            } else {
+                relation.opposite()
+            },
+        }
+    }
+
+    /// The one with the lower ID, the other, and what the other is to it.
+    pub(crate) fn parts(self) -> (TaskId, TaskId, Relation) {
+        let Pair(first, second) = self.pair;
+        (first, second, self.relation)
+    }
+
     /// The other task and what it is, seen from one of the two.
     fn seen_from(self, id: TaskId) -> Option<(Relation, TaskId)> {
         let Pair(first, second) = self.pair;
@@ -234,6 +253,29 @@ impl Workspace {
                 ix += 1;
             }
         }
+    }
+
+    /// Takes over what a server says about all pairs. What can still be taken
+    /// back learns of it.
+    pub(crate) fn follow_bonds(&mut self, bonds: Vec<Bond>) -> bool {
+        if self.bonds == bonds {
+            return false;
+        }
+        let of = |all: &[Bond], pair: Pair| {
+            let found = all.iter().find(|bond| bond.pair == pair);
+            found.map(|bond| bond.relation)
+        };
+        let pairs = self.bonds.iter().chain(&bonds).map(|bond| bond.pair);
+        let mut pairs: Vec<_> = pairs.filter(|it| self.bond_log.knows(*it)).collect();
+        pairs.dedup();
+        for pair in pairs {
+            let (from, to) = (of(&self.bonds, pair), of(&bonds, pair));
+            if from != to {
+                self.bond_log.note(pair, from, to);
+            }
+        }
+        self.bonds = bonds;
+        true
     }
 
     /// Relates two sample tasks without a trace in their history.

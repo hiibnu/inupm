@@ -55,7 +55,7 @@ impl SearchKind {
             Self::Messages => true,
             Self::Files => data.offers(Capability::Files),
             Self::Docs => data.offers(Capability::Documents),
-            Self::Comments => data.offers(Capability::TaskDetails),
+            Self::Comments => data.offers(Capability::Comments),
             Self::Goals => data.offers(Capability::Goals),
         }
     }
@@ -132,6 +132,7 @@ pub enum Edge {
 /// day.
 pub struct SearchView {
     pub(crate) workspace: Entity<Workspace>,
+    finder: Finder,
     pub(crate) field: Entity<InputState>,
     pub(crate) query: Query,
     pub(crate) filter: MessageFilter,
@@ -151,7 +152,7 @@ pub struct SearchView {
     /// The keyboard moved the selection since the search began.
     has_stepped: bool,
     scroll: UniformListScrollHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<SearchEvent> for SearchView {}
@@ -181,8 +182,6 @@ impl Returns for SearchView {
 
 impl SearchView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // What an earlier page found may be old by now.
-        workspace.update(cx, |data, _| data.stop_looking(Finder::Page));
         let field =
             cx.new(|cx| InputState::new(window, cx).placeholder(text("search.placeholder")));
         let subscriptions = [
@@ -195,8 +194,13 @@ impl SearchView {
                     this.start_over(cx);
                 }
             }),
+            cx.on_release(|this, cx| {
+                this.workspace
+                    .update(cx, |data, _| data.stop_looking(this.finder));
+            }),
         ];
         Self {
+            finder: Finder(cx.entity_id().as_u64()),
             workspace,
             field,
             query: Query::default(),
@@ -302,14 +306,17 @@ impl SearchView {
     /// Asks a server, if the workspace is on one that can answer.
     fn ask(&mut self, cx: &mut Context<Self>) {
         let words = self.field.read(cx).value();
-        let (filter, is_idle) = (self.filter, self.is_idle());
+        let (finder, filter, is_idle) = (self.finder, self.filter, self.is_idle());
         self.looked_at = self.workspace.update(cx, |data, cx| {
             let everywhere = FileScope::Everywhere;
-            let mut is_new = data.look_for_messages(Finder::Page, &words, filter, false);
+            let mut is_new = data.look_for_messages(finder, &words, filter, false);
             if is_idle {
-                is_new |= data.stop_looking(Finder::Page);
-            } else if data.offers(Capability::Files) {
-                is_new |= data.look_for_files(Finder::Page, &words, everywhere, None, filter);
+                is_new |= data.stop_looking(finder);
+            } else {
+                is_new |= data.look_for_comments(finder, &words, filter);
+            }
+            if !is_idle && data.offers(Capability::Files) {
+                is_new |= data.look_for_files(finder, &words, everywhere, None, filter);
             }
             if is_new {
                 cx.notify();
@@ -394,12 +401,12 @@ impl SearchView {
         match kind {
             SearchKind::Messages => {
                 let here = data.find_messages(query, filter);
-                let found = data.with_found_messages(Finder::Page, here);
+                let found = data.with_found_messages(self.finder, here);
                 found.map(FoundRow::Message)
             }
             SearchKind::Files => {
                 let here = data.find_shared_files(query, filter);
-                let found = data.with_found_files(Finder::Page, here);
+                let found = data.with_found_files(self.finder, here);
                 found.map(|it| FoundRow::File(it.place, it.file.id))
             }
             SearchKind::Docs => {
@@ -410,11 +417,9 @@ impl SearchView {
                     .into()
             }
             SearchKind::Comments => {
-                let found = data.find_comments(query, filter).into_iter();
-                found
-                    .map(|(task, id)| FoundRow::Comment(task, id))
-                    .collect::<Vec<_>>()
-                    .into()
+                let here = data.find_comments(query, filter);
+                let found = data.with_found_comments(self.finder, here);
+                found.map(|(task, id)| FoundRow::Comment(task, id))
             }
             SearchKind::Goals => {
                 let found = data.find_goals(query, filter).into_iter();
@@ -598,11 +603,7 @@ impl SearchView {
 
     /// The next page of what a server found.
     fn render_more(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let for_files = match self.kind {
-            SearchKind::Messages => false,
-            SearchKind::Files => true,
-            _ => return None,
-        };
+        let kind = self.kind;
         self.results.has_more.then(|| {
             h_flex().flex_none().py_2().justify_center().child(
                 Button::new("more-results")
@@ -610,8 +611,13 @@ impl SearchView {
                     .label(text("search.more"))
                     .loading(self.results.is_loading)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        let finder = this.finder;
                         this.workspace.update(cx, |data, cx| {
-                            if data.find_more(Finder::Page, for_files) {
+                            let is_new = match kind {
+                                SearchKind::Comments => data.find_more_comments(finder),
+                                _ => data.find_more(finder, kind == SearchKind::Files),
+                            };
+                            if is_new {
                                 cx.notify();
                             }
                         });

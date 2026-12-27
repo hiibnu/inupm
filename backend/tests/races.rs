@@ -3,40 +3,15 @@
 
 mod common;
 
-use common::*;
+use common::{
+    work::{accepted, at_once},
+    *,
+};
 use inupm_protocol::{
-    Answer, ChannelField, Command, MessageContent, NewMessage, Outcome, RecordKey, RefusalReason,
+    ChannelField, Command, MessageContent, NewMessage, Outcome, RecordKey, RefusalReason,
 };
 use inupm_server::MIGRATOR;
 use sqlx::PgPool;
-
-/// Both wait for the same lock, so that neither knows of the other. The first
-/// one waits longer, so it mostly runs first.
-async fn at_once(
-    world: &World,
-    first: (&Person, Command),
-    second: (&Person, Command),
-) -> [Answer; 2] {
-    let held = world.hold().await;
-    let mut waiting = Vec::new();
-    for (person, command) in [first, second] {
-        let person = person.clone();
-        let sent = batch(vec![command]);
-        waiting.push(tokio::spawn(async move { person.send(&sent).await }));
-        let count = i64::try_from(waiting.len()).unwrap();
-        world.wait_for_blocked(count).await;
-    }
-    held.commit().await.unwrap();
-    let [first, second] = waiting.try_into().ok().unwrap();
-    [first.await.unwrap(), second.await.unwrap()]
-}
-
-fn accepted(answers: &[Answer]) -> usize {
-    let accepted = answers.iter();
-    accepted
-        .filter(|it| it.outcome == Outcome::Accepted)
-        .count()
-}
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn two_begin_the_same_conversation(pool: PgPool) {

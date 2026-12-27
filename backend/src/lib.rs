@@ -13,6 +13,7 @@ mod files;
 mod limits;
 mod mail;
 mod patience;
+mod projects;
 mod running;
 mod search;
 mod shares;

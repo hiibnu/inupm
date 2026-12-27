@@ -78,7 +78,7 @@ async fn run(
         if let Some(by) = search.by {
             query.push(" AND m.author_id = ").push_bind(i64::from(by));
         }
-        push_days(query, search.from, search.until)?;
+        push_days(query, "m.sent_at", search.from, search.until)?;
         Ok::<_, Error>(())
     };
 
@@ -128,7 +128,7 @@ fn found(row: Row) -> Result<FoundFile> {
     })
 }
 
-fn word_of(kind: FileKind) -> &'static str {
+pub fn word_of(kind: FileKind) -> &'static str {
     match kind {
         FileKind::Picture => "picture",
         FileKind::Document => "document",

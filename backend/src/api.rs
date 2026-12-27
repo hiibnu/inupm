@@ -25,8 +25,8 @@ use axum::{
     routing::{get, post},
 };
 use inupm_protocol::{
-    Answer, Batch, ErrorBody, ErrorCode, MemberId, PROTOCOL, Secret, SessionInfo, Snapshot,
-    WorkspaceId,
+    Answer, Batch, Command, ErrorBody, ErrorCode, MemberId, PROTOCOL, Secret, SessionInfo,
+    Snapshot, WorkspaceId,
     http::{PROTOCOL_HEADER, SESSION},
     limits,
 };
@@ -394,7 +394,11 @@ async fn commands(
     if batch.commands.is_empty() || batch.commands.len() > limits::BATCH_COMMANDS {
         return Err(Refused::MALFORMED);
     }
-    let count = u32::try_from(batch.commands.len())?;
+    let sizes = batch.commands.iter().map(|it| match it {
+        Command::CreateTasks { tasks } => tasks.len().max(1),
+        _ => 1,
+    });
+    let count = u32::try_from(sizes.sum::<usize>())?;
     let is_within = app.limits.commands.take(reader, count);
     is_within.map_err(|wait| Refused::TooMany(Some(wait)))?;
     // To its end, because a batch that was stored must still wake the sender.

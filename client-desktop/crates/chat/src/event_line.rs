@@ -149,6 +149,9 @@ pub fn event_text(by: MemberId, event: &ChatLine, data: &Workspace) -> SharedStr
             let task = data.task(*id);
             let key = task.map_or(&shared.key, |task| &task.key);
             let title = task.map_or(&shared.title, |task| &task.title);
+            if key.is_empty() {
+                return say("line.task_made_unseen", &[]);
+            }
             say("line.task_made", &[("key", key), ("title", title)])
         }
         ChatLine::Meeting(id) => {

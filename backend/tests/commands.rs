@@ -625,7 +625,13 @@ async fn every_command_checks_the_rights(pool: PgPool) {
     .await;
     assert_eq!(budi.try_to(add(vec![dewi.id])).await, refused(UNAVAILABLE));
 
-    // Archived.
+    // Archived. One shared project always stays open.
+    world
+        .run(
+            "INSERT INTO projects (workspace_id, id, name, prefix)
+            SELECT workspace_id, 1, 'Toko', 'TK' FROM projects WHERE name = 'Gudang'",
+        )
+        .await;
     world
         .sql(
             "UPDATE conversations SET is_archived = true, posting = 'everyone'

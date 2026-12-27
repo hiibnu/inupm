@@ -26,7 +26,7 @@ impl Remote {
 
     /// Asks for whatever the screen misses. What does not fit now goes with one
     /// of the next answers.
-    pub(super) fn ask_for_more(&mut self) {
+    pub(super) fn ask_for_more(&mut self, cx: &Context<Self>) {
         let (Some(number), Some(network)) = (self.live(), &self.network) else {
             return;
         };
@@ -38,6 +38,18 @@ impl Remote {
                 // The connection is over, and the next one asks for all again.
                 return;
             }
+        }
+        if self.looking.is_none()
+            && let Some(wait) = replica.next_look()
+        {
+            self.looking = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                // An error means that the application ends.
+                _ = this.update(cx, |this, cx| {
+                    this.looking = None;
+                    this.notice(cx);
+                });
+            }));
         }
     }
 
@@ -62,6 +74,7 @@ impl Remote {
             self.phase = Phase::Idle;
         }
         self.typing = None;
+        self.looking = None;
         self.said = None;
         // An error is not possible, because nothing comes from the server.
         _ = self.step(cx, |replica, data| Ok(replica.disconnected(data)));

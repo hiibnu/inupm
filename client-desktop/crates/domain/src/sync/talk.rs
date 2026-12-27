@@ -16,7 +16,7 @@ use super::{base::BaseChat, bin::Bin, lanes::Held, view::View};
 use crate::{ConversationId, MemberId, MessageId};
 
 /// Messages without a position stand behind all others.
-const WAITING: u64 = 1 << 63;
+pub(super) const WAITING: u64 = 1 << 63;
 
 #[derive(Clone, Debug)]
 pub(super) struct Line {
@@ -68,6 +68,8 @@ impl Line {
         let record = Arc::make_mut(&mut self.record);
         record.content = MessageContent::Deleted;
         record.quote = None;
+        record.task = None;
+        record.shares_task = false;
         record.files.clear();
         record.reactions.clear();
     }
@@ -119,6 +121,8 @@ pub(super) struct Chat {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Loading {
     pub lanes: HashSet<wire::Lane>,
+    /// The tasks whose comments are on their way.
+    pub comments: HashSet<wire::TaskId>,
 }
 
 /// Where each line stands on the screen. All of them are in here once, apart
@@ -615,6 +619,12 @@ impl View {
     fn send(&mut self, new: &wire::NewMessage, made: Timestamp, files: &Bin) {
         let (id, me) = (MessageId::from(new.id), self.me);
         let quote = new.forwards.and_then(|id| self.quote(id));
+        // A message that shares a task shares it again when it is passed on.
+        let passed = new.forwards.and_then(|id| self.line(id.into()));
+        let passed = passed.filter(|it| it.record.shares_task);
+        let passed = passed.and_then(|it| it.record.task.as_ref());
+        let shared = new.shares.or(passed.map(|it| it.task));
+        let shared = shared.and_then(|id| self.link_to(id, true));
         let Some(author) = me.on_wire() else {
             return;
         };
@@ -633,6 +643,8 @@ impl View {
         let mut record =
             wire::Message::new(new.id, new.conversation, nowhere, author, made, content);
         record.quote = quote;
+        record.shares_task = shared.is_some();
+        record.task = shared;
         let files = new.files.iter().filter_map(|id| files.file(*id));
         record.files = files.cloned().collect();
         record.reply = new.thread.map(|thread| ReplyPlace {
@@ -655,6 +667,37 @@ impl View {
             place: WAITING + self.sent,
             record: Arc::new(record),
         });
+    }
+
+    /// Points at a task that is here, with what it is called now for a message
+    /// that shares it.
+    fn link_to(&self, id: wire::TaskId, is_shared: bool) -> Option<wire::TaskLink> {
+        let task = self.tasks.get(&id.into())?;
+        let prefix = &self.projects.get(&task.project.into())?.prefix;
+        Some(wire::TaskLink {
+            task: id,
+            project: task.project,
+            was: is_shared.then(|| wire::TaskName {
+                key: format!("{prefix}-{}", task.number),
+                title: task.title.clone(),
+            }),
+        })
+    }
+
+    pub(super) fn link(&mut self, message: wire::MessageId, task: Option<wire::TaskId>) {
+        let link = task.and_then(|task| self.link_to(task, false));
+        if let Some(line) = self.line_mut(message)
+            && !line.record.shares_task
+            && link.is_some() == task.is_some()
+        {
+            Arc::make_mut(&mut line.record).task = link;
+        }
+    }
+
+    /// The task that a message is about. One that is deleted counts as none.
+    pub(super) fn task_of(&self, record: &wire::Message) -> Option<wire::TaskId> {
+        let task = record.task.as_ref()?.task;
+        self.tasks.contains_key(&task.into()).then_some(task)
     }
 
     /// What the server will copy, as far as it is here.
@@ -688,17 +731,7 @@ impl View {
             return;
         };
         let reactions = &mut Arc::make_mut(&mut line.record).reactions;
-        let known = reactions.iter_mut().find(|it| it.emoji == *emoji);
-        match (known, is_on) {
-            (Some(known), true) if !known.by.contains(&me) => known.by.push(me),
-            (Some(known), false) => known.by.retain(|it| *it != me),
-            (None, true) => reactions.push(wire::Reaction {
-                emoji: emoji.clone(),
-                by: vec![me],
-            }),
-            _ => {}
-        }
-        reactions.retain(|it| !it.by.is_empty());
+        self::react(reactions, me, emoji, is_on);
     }
 
     fn delete_line(&mut self, id: wire::MessageId) {
@@ -777,6 +810,25 @@ impl View {
             chat.count_reply(thread, 1, None);
         }
     }
+}
+
+pub(super) fn react(
+    reactions: &mut Vec<wire::Reaction>,
+    me: wire::MemberId,
+    emoji: &wire::Emoji,
+    is_on: bool,
+) {
+    let known = reactions.iter_mut().find(|it| it.emoji == *emoji);
+    match (known, is_on) {
+        (Some(known), true) if !known.by.contains(&me) => known.by.push(me),
+        (Some(known), false) => known.by.retain(|it| *it != me),
+        (None, true) => reactions.push(wire::Reaction {
+            emoji: emoji.clone(),
+            by: vec![me],
+        }),
+        _ => {}
+    }
+    reactions.retain(|it| !it.by.is_empty());
 }
 
 impl Chat {

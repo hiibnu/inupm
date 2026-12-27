@@ -129,7 +129,12 @@ impl Workspace {
     }
 
     fn settle_spot(&mut self, id: TaskId) {
-        if let Some(spot) = self.spot_log.outcome(id) {
+        // A server corrects numbers, which is no move.
+        let is_there = |spot: &Spot| {
+            self.is_on_server() && self.task(id).is_some_and(|it| it.project == spot.project)
+        };
+        let spot = self.spot_log.outcome(id).filter(|it| !is_there(it));
+        if let Some(spot) = spot {
             self.put_at(id, spot);
         }
     }

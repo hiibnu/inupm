@@ -55,13 +55,14 @@ async fn find(conn: &mut PgConnection, reader: Reader, id: FileId) -> Result<Opt
 /// Keeps room for a file, or says how far it is.
 pub async fn begin(app: &App, reader: Reader, new: &NewFile) -> Result<FileState, Refused> {
     let most = match new.purpose {
-        FilePurpose::Message => limits::FILE_BYTES,
+        FilePurpose::Message | FilePurpose::Task => limits::FILE_BYTES,
         _ => limits::PICTURE_BYTES,
     };
     let purpose = match new.purpose {
         FilePurpose::Message => "message",
         FilePurpose::Photo => "photo",
         FilePurpose::Emoji => "emoji",
+        FilePurpose::Task => "task",
         FilePurpose::Unknown => return Err(Refused::MALFORMED),
     };
     let is_name = !new.name.is_empty()
@@ -193,6 +194,7 @@ pub async fn cancel(app: &App, reader: Reader, id: FileId) -> Result<(), Refused
             AND NOT EXISTS (
                 SELECT 1 FROM message_files WHERE workspace_id = $1 AND file_id = f.id
             )
+            AND NOT EXISTS (SELECT 1 FROM task_files WHERE workspace_id = $1 AND file_id = f.id)
             AND NOT EXISTS (SELECT 1 FROM members WHERE workspace_id = $1 AND photo_id = f.id)
             AND NOT EXISTS (SELECT 1 FROM emoji WHERE workspace_id = $1 AND file_id = f.id)
         FOR UPDATE
@@ -491,7 +493,8 @@ async fn finish(
         picture::look(&app.depot.read(&blob, 0..enough).await?)
     };
     let is_small = |it: picture::Picture| it.width.max(it.height) <= limits::PICTURE_SIDE;
-    if row.purpose != "message" && !picture.is_some_and(is_small) {
+    let is_free = matches!(row.purpose.as_str(), "message" | "task");
+    if !is_free && !picture.is_some_and(is_small) {
         return Err(Refused::MALFORMED);
     }
     let update = "

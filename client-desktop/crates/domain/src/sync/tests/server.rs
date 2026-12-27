@@ -3,6 +3,10 @@
 //! copy under test.
 
 mod commands;
+mod parts;
+mod said;
+mod tags;
+mod work;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -88,11 +92,15 @@ struct Data {
     tasks: BTreeMap<TaskId, Kept<Task>>,
     events: Vec<Event>,
     answers: HashMap<CommandId, (u64, Outcome)>,
+    /// What the server of step 4 knows besides.
+    work: work::Work,
+    said: said::Said,
 }
 
 #[derive(Clone, Debug)]
 pub struct Server {
     pub epoch: Epoch,
+    pub capabilities: Vec<Capability>,
     data: Data,
 }
 
@@ -123,8 +131,19 @@ impl Server {
         data.add_project(OWN, "Pribadi", "PR", Some(RANI));
         Self {
             epoch: Epoch::from_bytes([1; 16]),
+            capabilities: Capability::STEP_1.to_vec(),
             data,
         }
+    }
+
+    /// One that knows everything that this part of step 4 sends.
+    pub fn with_work() -> Self {
+        let mut server = Self::new();
+        server
+            .capabilities
+            .extend([Capability::Projects, Capability::TaskDetails]);
+        server.data.begin_work();
+        server
     }
 
     pub fn seq(&self) -> Seq {
@@ -137,6 +156,7 @@ impl Server {
         let known = self.data.answers.get(&batch.id).copied();
         let (seq, outcome) = known.unwrap_or_else(|| {
             let mut data = self.data.clone();
+            data.work.begin(batch.id);
             let outcome = match data.run(by, &batch.commands) {
                 Ok(()) => {
                     self.data = data;
@@ -154,6 +174,7 @@ impl Server {
             seq: Seq(seq),
             outcome,
             replaced: Vec::new(),
+            replaced_tags: self.data.work.replaced_in(batch.id),
         }
     }
 
@@ -164,7 +185,7 @@ impl Server {
             epoch: self.epoch,
             seq: self.seq(),
             me: member(me),
-            capabilities: Capability::STEP_1.to_vec(),
+            capabilities: self.capabilities.clone(),
             resume: if fits {
                 Resume::Continue
             } else {
@@ -214,7 +235,9 @@ impl Server {
             let record = data.load(me, key);
             match record.filter(|it| data.sees(me, it.scope())) {
                 Some(record) => {
-                    if !gained.contains(&record.scope()) {
+                    // No content of a project holds its comments.
+                    let is_comment = matches!(record, Record::Comment(_));
+                    if is_comment || !gained.contains(&record.scope()) {
                         delivery.records.push(record);
                     }
                 }
@@ -236,7 +259,7 @@ impl Server {
             epoch: self.epoch,
             seq: self.seq(),
             me,
-            capabilities: Capability::STEP_1.to_vec(),
+            capabilities: self.capabilities.clone(),
             scopes: scopes.map(|scope| data.content(me, scope)).collect(),
         }
     }
@@ -290,6 +313,7 @@ impl Server {
         match key {
             RecordKey::Message { id } => self.data.messages.contains_key(&id),
             RecordKey::Task { id } => self.data.tasks.contains_key(&id),
+            RecordKey::Comment { id } => self.data.has_comment(id),
             _ => false,
         }
     }
@@ -374,6 +398,7 @@ impl Data {
             is_private: keeper.is_some(),
             is_archived: false,
             stages: stages.collect(),
+            fields: Vec::new(),
         };
         self.projects
             .insert(project.id, (project, keeper.map(member)));
@@ -440,18 +465,23 @@ impl Data {
             }
             RecordKey::Message { id } => {
                 let kept = self.messages.get(&id).filter(|kept| !kept.is_deleted)?;
-                Record::Message(kept.it.clone())
+                Record::Message(self.message_for(me, kept.it.clone()))
             }
             RecordKey::Project { id } => Record::Project(self.projects.get(&id)?.0.clone()),
             RecordKey::Task { id } => {
                 let kept = self.tasks.get(&id).filter(|kept| !kept.is_deleted)?;
-                Record::Task(kept.it.clone())
+                let mut task = kept.it.clone();
+                task.details = self.details(me, &task);
+                Record::Task(task)
             }
             RecordKey::ReadMark { conversation } => Record::ReadMark(ReadMark {
                 conversation,
                 seen: Position(*self.seen.get(&(conversation, me))?),
                 unread: None,
             }),
+            RecordKey::Tag { id } => Record::Tag(self.tag_record(id)?),
+            RecordKey::Comment { id } => Record::Comment(self.comment_record(id)?),
+            RecordKey::Template { id } => Record::Template(self.template_record(id)?),
             _ => return None,
         })
     }
@@ -462,6 +492,7 @@ impl Data {
             Scope::Workspace => {
                 keys.push(RecordKey::Workspace);
                 keys.extend(self.members.keys().map(|id| RecordKey::Member { id: *id }));
+                keys.extend(self.tag_keys(scope));
             }
             Scope::Conversation { id } => {
                 // The order means nothing, so this one is the least handy.
@@ -476,6 +507,8 @@ impl Data {
                 let tasks = tasks.filter(|kept| kept.it.project == id);
                 keys.extend(tasks.map(|kept| RecordKey::Task { id: kept.it.id }));
                 keys.push(RecordKey::Project { id });
+                keys.extend(self.tag_keys(scope));
+                keys.extend(self.template_keys(id));
             }
             Scope::Unknown => {}
         }

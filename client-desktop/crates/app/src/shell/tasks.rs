@@ -113,6 +113,9 @@ impl Shell {
                 }
             }),
         );
+        // The overview can be open or not.
+        let looks = cx.observe(&tasks, |this, _, cx| this.tell_looks(cx));
+        self.subscriptions.push(looks);
         self.tasks.insert(scope, tasks);
         self.resume_tasks(scope, window, cx);
     }

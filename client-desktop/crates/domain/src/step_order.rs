@@ -3,7 +3,7 @@
 use crate::codec::stored;
 use std::mem;
 
-use crate::{StepId, TaskId, Workspace};
+use crate::{StepId, TaskId, Workspace, sync::order};
 
 /// Someone put a step in front of another one, or at the end.
 #[derive(Clone, Copy, Debug)]
@@ -145,9 +145,36 @@ impl Workspace {
         }
     }
 
+    /// Takes over the order of a server. Earlier moves can still be taken back,
+    /// as far as nobody moved the same step since.
+    pub(crate) fn follow_steps(&mut self, task: TaskId, ids: &[StepId]) {
+        let Some(log) = self.step_log.get_mut(&task) else {
+            return;
+        };
+        let now = log.order();
+        let now: Vec<_> = now.into_iter().filter(|id| ids.contains(id)).collect();
+        if now == ids {
+            return;
+        }
+        let known: Vec<_> = ids.iter().copied().filter(|id| now.contains(id)).collect();
+        let moved: Vec<_> = order::moves(&now, &known, |_| false)
+            .into_iter()
+            .map(|ix| known[ix])
+            .collect();
+        for (ix, step) in ids.iter().enumerate().rev() {
+            if moved.contains(step) || !known.contains(step) {
+                log.moves.push(Placing {
+                    step: *step,
+                    before: ids.get(ix + 1).copied(),
+                    is_undone: false,
+                });
+            }
+        }
+    }
+
     /// Puts the steps of a task where they belong.
     pub(crate) fn arrange_steps(&mut self, task: TaskId) {
-        if let (Some(log), Some(task)) = (self.step_log.get(&task), self.tasks.get_mut(&task)) {
+        if let (Some(log), Some(task)) = (self.step_log.get(&task), self.tasks.get_mut(task)) {
             let order = log.order();
             task.steps
                 .sort_by_key(|step| order.iter().position(|id| *id == step.id));

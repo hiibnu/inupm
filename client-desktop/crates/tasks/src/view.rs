@@ -244,6 +244,16 @@ impl TasksView {
         cx.notify();
     }
 
+    /// The project whose overview is on screen.
+    pub fn shown_overview(&self) -> Option<ProjectId> {
+        match self.scope {
+            Scope::Project(id) if self.page.is_none() && self.layout() == Layout::Overview => {
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
     pub fn layout(&self) -> Layout {
         self.setup.layout
     }

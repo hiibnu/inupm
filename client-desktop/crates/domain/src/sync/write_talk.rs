@@ -1,6 +1,10 @@
 //! The part of a write that is about conversations and what is in them.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use inupm_protocol as wire;
 use wire::MessageContent;
@@ -14,7 +18,8 @@ use super::{
 };
 use crate::{
     ChatLine, Conversation, ConversationId, ConversationKind, Delivery, Member, MemberId, Message,
-    MessageId, MessagePath, Moment, Pin, Reaction, Saved, TalkPlace, Thread, Window, Workspace,
+    MessageId, MessagePath, Moment, Pin, Reaction, Saved, SharedTask, TalkPlace, Thread, Window,
+    Workspace,
     chat_changes::{ChatLog, Fact, Value},
     threads::{ThreadMark, Told},
 };
@@ -28,6 +33,7 @@ pub(super) fn write_chats(screen: &mut Workspace, view: &View, here: &Here<'_>) 
         screen.arrangement.remove(id);
     }
     let mut new = None;
+    let mut taken = HashSet::new();
     for (id, chat) in &view.chats {
         let kind = convert::kind(&chat.about, view.me);
         if screen.conversation(*id).is_none() {
@@ -46,12 +52,15 @@ pub(super) fn write_chats(screen: &mut Workspace, view: &View, here: &Here<'_>) 
         let write = Write {
             chat,
             layout: chat.layout(),
+            view,
+            taken: RefCell::default(),
             me: view.me,
             utc_offset: screen.utc_offset,
             loading: here.loading,
             files: here.files,
         };
         is_changed |= write.messages(shown);
+        taken.extend(write.taken.into_inner());
         is_changed |= write_unread(shown, chat, view.me);
         is_changed |= write_pins(shown, chat);
         if was_unread.is_none() && shown.first_unread.is_some() {
@@ -62,6 +71,7 @@ pub(super) fn write_chats(screen: &mut Workspace, view: &View, here: &Here<'_>) 
         // Whoever looks at the conversation has read it, see `see_fresh`.
         screen.company.fresh = Some((TalkPlace::Chat(chat), Some(message)));
     }
+    screen.forget_claims(&taken);
     is_changed |= write_saved(screen, view);
     is_changed | write_thread_marks(screen, view)
 }
@@ -242,6 +252,9 @@ enum Place {
 
 struct Write<'a> {
     chat: &'a Chat,
+    view: &'a View,
+    /// Messages that others made about another task, or about none.
+    taken: RefCell<HashSet<MessageId>>,
     layout: Layout<'a>,
     me: MemberId,
     utc_offset: i64,
@@ -364,7 +377,42 @@ impl Write<'_> {
             is_changed |= put(&mut shown.files, files);
         }
         is_changed |= write_reactions(&mut shown.reactions, &record.reactions);
+        is_changed |= self.write_task(shown, record);
         is_changed | self.write_thread(shown, chat, (line, place)) | strip(shown)
+    }
+
+    /// The task that it is about. A card of one that is gone or out of sight
+    /// stays, because the message may have no words.
+    fn write_task(&self, shown: &mut Message, record: &wire::Message) -> bool {
+        let task = self.view.task_of(record).map(Into::into);
+        let is_other = shown.task != task;
+        if is_other {
+            shown.task = task;
+            self.taken.borrow_mut().insert(shown.id);
+        }
+        if !record.shares_task {
+            return shown.shared.take().is_some() || is_other;
+        }
+        let link = record.task.as_ref();
+        let known = link.and_then(|it| self.view.tasks.get(&it.task.into()));
+        let prefix = known.and_then(|it| self.view.projects.get(&it.project.into()));
+        let was = link.and_then(|it| it.was.as_ref());
+        let wanted = match (known.zip(prefix), was) {
+            (Some((task, project)), _) => SharedTask {
+                key: format!("{}-{}", project.prefix, task.number).into(),
+                title: task.title.as_str().into(),
+            },
+            (None, Some(was)) => SharedTask {
+                key: was.key.as_str().into(),
+                title: was.title.as_str().into(),
+            },
+            (None, None) => SharedTask::unseen(),
+        };
+        if shown.shared.as_deref() == Some(&wanted) {
+            return is_other;
+        }
+        shown.shared = Some(Arc::new(wanted));
+        true
     }
 
     fn write_quote(&self, shown: &mut Message, wanted: Option<&wire::Quote>) -> bool {
@@ -416,7 +464,7 @@ fn write_event(shown: &mut Message, wanted: Option<ChatLine>) -> bool {
     true
 }
 
-fn write_reactions(shown: &mut Vec<Reaction>, wanted: &[wire::Reaction]) -> bool {
+pub(super) fn write_reactions(shown: &mut Vec<Reaction>, wanted: &[wire::Reaction]) -> bool {
     if shown.is_empty() && wanted.is_empty() {
         return false;
     }
@@ -432,9 +480,9 @@ fn write_reactions(shown: &mut Vec<Reaction>, wanted: &[wire::Reaction]) -> bool
 /// Takes away what no server would tell the others, so nobody believes that
 /// they see it.
 fn strip(shown: &mut Message) -> bool {
-    let is_plain = shown.shared.is_none() && shown.doc.is_none() && shown.asked.is_none();
+    let is_plain = shown.doc.is_none() && shown.asked.is_none();
     if !is_plain {
-        (shown.shared, shown.doc, shown.asked) = (None, None, None);
+        (shown.doc, shown.asked) = (None, None);
     }
     !is_plain
 }

@@ -196,6 +196,7 @@ impl Server {
             seq: self.seq(),
             outcome,
             replaced,
+            replaced_tags: Vec::new(),
         };
         self.answers.insert(batch.id, answer.clone());
         answer
@@ -307,7 +308,13 @@ impl Server {
                 page.next =
                     self.threads(me, *before, &mut page.stretches, &mut messages, &mut marks);
             }
-            Load::Unknown => {}
+            Load::Comments { .. }
+            | Load::CommentPieces { .. }
+            | Load::History { .. }
+            | Load::LatestChanges { .. }
+            | Load::Talk { .. }
+            | Load::TasksIn { .. }
+            | Load::Unknown => {}
             Load::Latest { lane }
             | Load::Earlier { lane, .. }
             | Load::Later { lane, .. }
@@ -416,7 +423,7 @@ fn part_of(
             let end = (to < rows.len()).then(|| rows[to - 1].position.0);
             (from, to, end)
         }
-        Load::Messages { .. } | Load::Threads { .. } | Load::Unknown => return None,
+        _ => return None,
     };
     let first = if from == 0 { 1 } else { rows[from].position.0 };
     let stretch = Stretch {

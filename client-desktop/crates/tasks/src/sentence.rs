@@ -2,8 +2,7 @@
 
 use gpui_kit::SharedString;
 use inupm_domain::{
-    Change, ChangeKind, Dates, FieldId, FieldKind, FieldValue, KeyIn, MemberId, Moment, Relation,
-    Workspace,
+    ChangeKind, Dates, FieldId, FieldKind, FieldValue, KeyIn, MemberId, Moment, Relation, Workspace,
 };
 use inupm_ui::{
     actor_name, date_label, due_date_label, priority_label, stage_label, text, text_with,
@@ -30,10 +29,10 @@ fn object(id: MemberId, data: &Workspace) -> SharedString {
 }
 
 /// What was done, without who did it.
-pub fn change_sentence(change: &Change, data: &Workspace) -> SharedString {
+pub fn change_sentence(by: MemberId, what: &ChangeKind, data: &Workspace) -> SharedString {
     let named = |key: &str, name: &str| text_with(key, "name", name);
     let tag = |id| data.tag(id).map_or("", |tag| &tag.name);
-    match &change.what {
+    match what {
         ChangeKind::Created => text("history.created"),
         ChangeKind::Title { from, .. } => text_with("history.renamed", "from", from),
         ChangeKind::Description { .. } => text("history.described"),
@@ -45,10 +44,10 @@ pub fn change_sentence(change: &Change, data: &Workspace) -> SharedString {
             let (from, to) = (priority_label(*from), priority_label(*to));
             from_to("history.priority", &from, &to)
         }
-        ChangeKind::Owner { from, to } if *from == change.by => {
+        ChangeKind::Owner { from, to } if *from == by => {
             text_with("history.gave", "to", &object(*to, data))
         }
-        ChangeKind::Owner { from, to } if *to == change.by => {
+        ChangeKind::Owner { from, to } if *to == by => {
             text_with("history.took", "from", &object(*from, data))
         }
         ChangeKind::Owner { from, to } => {
@@ -86,7 +85,7 @@ pub fn change_sentence(change: &Change, data: &Workspace) -> SharedString {
         ChangeKind::Whole { .. }
         | ChangeKind::Project { .. }
         | ChangeKind::Helpers { .. }
-        | ChangeKind::Relation { .. } => sentence_among_tasks(&change.what, data),
+        | ChangeKind::Relation { .. } => sentence_among_tasks(what, data),
         ChangeKind::Field { id, from, to } => sentence_on_field(*id, [from, to], data),
         ChangeKind::Repeat { to: Some(to), .. } => {
             let rhythm = repeat_label(*to).to_lowercase();
@@ -171,10 +170,7 @@ fn sentence_on_dates(from: Dates, to: Dates, now: Moment) -> SharedString {
 
 /// The same for what a task has to do with others.
 fn sentence_among_tasks(what: &ChangeKind, data: &Workspace) -> SharedString {
-    let place = |it: &KeyIn| {
-        let name = data.project(it.project).map_or("", |project| &project.name);
-        format!("{name} ({})", it.key)
-    };
+    let place = |it: &KeyIn| key_in(it, data);
     let people = |ids: &[MemberId]| {
         let names = ids.iter().map(|id| object(*id, data));
         names.collect::<Vec<_>>().join(", ")
@@ -205,7 +201,13 @@ fn sentence_among_tasks(what: &ChangeKind, data: &Workspace) -> SharedString {
     }
 }
 
-fn from_to(key: &str, from: &str, to: &str) -> SharedString {
+/// A project with the key that a task has there.
+pub(crate) fn key_in(it: &KeyIn, data: &Workspace) -> String {
+    let name = data.project(it.project).map_or("", |project| &project.name);
+    format!("{name} ({})", it.key)
+}
+
+pub(crate) fn from_to(key: &str, from: &str, to: &str) -> SharedString {
     text_with(key, "from", from).replace("%{to}", to).into()
 }
 
@@ -221,8 +223,7 @@ mod tests {
         let (me, rani, dewi) = (data.me(), MemberId(2), MemberId(3));
         let say = |by, from, to| {
             let what = ChangeKind::Owner { from, to };
-            let at = data.now();
-            change_sentence(&Change { by, at, what }, &data).to_string()
+            change_sentence(by, &what, &data).to_string()
         };
         assert_eq!(say(rani, rani, me), "handed the task to you");
         assert_eq!(say(rani, dewi, rani), "took the task over from Dewi");
@@ -298,7 +299,7 @@ mod tests {
         let ids = [TaskId(214), TaskId(1046), task, whole, copy, next, made];
         let tasks = ids.map(|id| data.task(id).expect("it exists"));
         for change in tasks.iter().flat_map(|task| &task.history) {
-            let words = change_sentence(change, &data);
+            let words = change_sentence(change.by, &change.what, &data);
             assert!(!words.is_empty());
             assert!(!words.contains("%{"), "{words}");
         }

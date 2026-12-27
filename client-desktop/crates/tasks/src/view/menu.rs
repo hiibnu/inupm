@@ -204,6 +204,7 @@ impl TasksView {
             };
             let menu = menu.item(item("task.open", Self::open));
             let has_details = data.offers(Capability::TaskDetails);
+            let has_templates = data.offers(Capability::Templates);
             let all = |menu, acts: Vec<_>| {
                 let acts = acts.into_iter();
                 acts.fold(menu, |menu: PopupMenu, it| menu.item(act(it)))
@@ -236,11 +237,13 @@ impl TasksView {
             if has_details && has_projects {
                 menu = submenu(menu, (Property::Project, "task.move_to"), window, cx);
             }
+            let has_copies = !copies.is_empty();
             menu = all(menu, copies);
-            if has_details {
-                menu = menu
-                    .item(act((TaskAction::SaveAsTemplate, "template.save_task")))
-                    .separator();
+            if has_templates {
+                menu = menu.item(act((TaskAction::SaveAsTemplate, "template.save_task")));
+            }
+            if has_details || has_copies {
+                menu = menu.separator();
             }
             all(menu, telling).item(act((TaskAction::Delete, "task.delete")))
         });
@@ -287,7 +290,7 @@ impl TasksView {
         let Some(task) = self.workspace.read(cx).task(id).cloned() else {
             return;
         };
-        let is_offered = self.workspace.read(cx).offers(Capability::TaskDetails);
+        let is_offered = self.workspace.read(cx).offers(Capability::Repeating);
         if task.status == TaskStatus::Done || !is_offered {
             return;
         }

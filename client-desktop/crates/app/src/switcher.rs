@@ -30,7 +30,7 @@ use inupm_ui::{
     Actor, Appearance, IconTile, Locale, PersonToken, Setting, StatusGlyph, TokenSize, TypeScale,
     app_tokens, conversation_tile, doc_home_label, doc_title,
     files::{FileThumb, file_place_label},
-    found_text, member_count, presence_label, task_status_label, text, text_with,
+    found_text, member_count, message_words, presence_label, task_status_label, text, text_with,
 };
 
 use crate::{
@@ -268,6 +268,7 @@ struct Group {
 /// Lives as long as it is open.
 pub struct Switcher {
     workspace: Entity<Workspace>,
+    finder: Finder,
     palette: Entity<CommandState>,
     /// Where the user was before, newest first.
     recent: Vec<Choice>,
@@ -305,6 +306,7 @@ impl Switcher {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
+            finder: Finder(cx.entity_id().as_u64()),
             palette: cx.new(|cx| CommandState::new(window, cx)),
             _subscriptions: [
                 cx.observe(&workspace, |this, _, cx| {
@@ -320,7 +322,7 @@ impl Switcher {
                 }),
                 cx.on_release(|this, cx| {
                     this.workspace
-                        .update(cx, |data, _| data.stop_looking(Finder::Palette));
+                        .update(cx, |data, _| data.stop_looking(this.finder));
                 }),
             ],
             workspace,
@@ -397,16 +399,16 @@ impl Switcher {
 
     /// Asks a server, if the workspace is on one that can answer.
     fn ask(&mut self, cx: &mut Context<Self>) {
-        let words = self.words(cx);
+        let (words, finder) = (self.words(cx), self.finder);
         self.looked_at = self.workspace.update(cx, |data, cx| {
             let all = MessageFilter::default();
             let is_new = if words.trim().is_empty() {
-                data.stop_looking(Finder::Palette)
+                data.stop_looking(finder)
             } else {
-                let is_new = data.look_for_messages(Finder::Palette, &words, all, false);
+                let is_new = data.look_for_messages(finder, &words, all, false);
                 let place = FileScope::Everywhere;
                 data.offers(Capability::Files)
-                    && data.look_for_files(Finder::Palette, &words, place, None, all)
+                    && data.look_for_files(finder, &words, place, None, all)
                     || is_new
             };
             if is_new {
@@ -507,10 +509,10 @@ impl Switcher {
         let data = self.workspace.read(cx);
         let everywhere = MessageFilter::default();
         let (here, here_count) = data.newest_messages(&self.query, everywhere, MESSAGES);
-        let found = data.with_found_messages(Finder::Palette, here);
+        let found = data.with_found_messages(self.finder, here);
         self.reach = found.reach;
         // Until a server answers only those on this computer are counted.
-        let count = match (found.reach, data.found_messages(Finder::Palette)) {
+        let count = match (found.reach, data.found_messages(self.finder)) {
             (Reach::Whole, Some(_)) => found.count,
             _ => here_count,
         };
@@ -531,8 +533,9 @@ impl Switcher {
     /// above them moves when they come.
     fn more_files(&self, groups: &[Group], cx: &App) -> Option<Group> {
         let data = self.workspace.read(cx);
-        let found = data.found_files(Finder::Palette)?.files();
+        let found = data.with_found_files(self.finder, Vec::new());
         let known: Vec<_> = groups.iter().flat_map(|it| &it.choices).collect();
+        let found = found.rows.iter();
         let found = found.map(|it| Choice::Go(Hit::File(it.place, it.file.id)));
         let choices: Vec<_> = found
             .filter(|it| !known.contains(&it))
@@ -619,7 +622,7 @@ impl Switcher {
                     data.conversation(path.chat)?.name
                 );
                 (
-                    self.query.excerpt(&message.text()).into(),
+                    self.query.excerpt(&message_words(message)).into(),
                     Some(detail.into()),
                 )
             }

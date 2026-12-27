@@ -1,10 +1,7 @@
 //! Puts a view on the screen. Whatever is right already is not touched, so a
 //! second time changes nothing, and what only this device knows stays.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use inupm_protocol as wire;
 
@@ -12,12 +9,12 @@ use super::{
     convert::{self, Sources},
     talk::Loading,
     view::View,
+    write_comments::write_comments,
+    write_projects::{write_projects, write_tags},
     write_talk::write_chats,
+    write_tasks::{write_order, write_tasks},
 };
-use crate::{
-    Access, Change, ChangeKind, Contact, CustomEmoji, Member, MemberId, Moment, Picture, Presence,
-    Project, ProjectId, Task, TaskId, Workspace,
-};
+use crate::{Access, Contact, CustomEmoji, Member, MemberId, Picture, Presence, Workspace};
 
 /// Sets a value and tells whether it was another one.
 pub(super) fn put<T: PartialEq>(slot: &mut T, value: T) -> bool {
@@ -51,7 +48,9 @@ pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> boo
     is_changed |= write_members(screen, view, here.pictures);
     is_changed |= write_emoji(screen, view, here.pictures);
     is_changed |= write_projects(screen, view);
-    is_changed |= write_tasks(screen, view);
+    is_changed |= write_tags(screen, view);
+    is_changed |= write_tasks(screen, view, here.files);
+    is_changed |= write_comments(screen, view, here);
     is_changed |= write_order(screen, view);
     is_changed | write_chats(screen, view, here)
 }
@@ -180,194 +179,4 @@ fn stranger(id: MemberId) -> Member {
         photo: None,
         contact: Contact::default(),
     }
-}
-
-// Projects
-
-fn write_projects(screen: &mut Workspace, view: &View) -> bool {
-    let shown = screen.projects.iter().map(|it| it.id);
-    let mut is_changed = !shown.eq(view.projects.keys().copied());
-    if is_changed {
-        let known = screen.projects.drain(..);
-        let mut known: HashMap<_, _> = known.map(|it| (it.id, it)).collect();
-        for id in view.projects.keys() {
-            let project = known.remove(id);
-            let project = project.unwrap_or_else(|| Project::new(*id, "", ""));
-            screen.projects.push(project);
-        }
-        let stages = &mut screen.setup.stages.items;
-        stages.retain(|stage| view.projects.contains_key(&stage.project));
-    }
-    for (shown, project) in screen.projects.iter_mut().zip(view.projects.values()) {
-        is_changed |= put_text(&mut shown.name, &project.name);
-        is_changed |= put_text(&mut shown.prefix, &project.prefix);
-        is_changed |= put(&mut shown.keeper, project.is_private.then_some(view.me));
-        is_changed |= put(&mut shown.is_archived, project.is_archived);
-    }
-    for (id, project) in &view.projects {
-        is_changed |= write_stages(screen, *id, project);
-    }
-    is_changed
-}
-
-fn write_stages(screen: &mut Workspace, id: ProjectId, project: &wire::Project) -> bool {
-    let stages = &mut screen.setup.stages.items;
-    let shown = stages.iter().filter(|stage| stage.project == id);
-    let wanted = project.stages.iter().map(|it| convert::stage(it, id));
-    let wanted: Vec<_> = wanted.collect();
-    if shown.eq(&wanted) {
-        return false;
-    }
-    stages.retain(|stage| stage.project != id);
-    stages.extend(wanted);
-    true
-}
-
-// Tasks
-
-fn write_tasks(screen: &mut Workspace, view: &View) -> bool {
-    let gone = screen
-        .tasks
-        .keys()
-        .filter(|id| !view.tasks.contains_key(id));
-    let gone: HashSet<_> = gone.copied().collect();
-    let mut is_changed = !gone.is_empty();
-    if is_changed {
-        let is_gone = |id: Option<TaskId>| id.is_some_and(|id| gone.contains(&id));
-        screen.tasks.retain(|id, _| !gone.contains(id));
-        screen.task_order.retain(|id| !gone.contains(id));
-        screen.inbox.retain(|item| !is_gone(item.source.task()));
-        for chat in &mut screen.conversations {
-            let messages = chat.messages.iter_mut();
-            for message in messages.filter(|it| is_gone(it.task)) {
-                message.task = None;
-            }
-        }
-    }
-    for (id, task) in &view.tasks {
-        let Some(prefix) = view.projects.get(&task.project.into()) else {
-            continue;
-        };
-        let shown = screen.tasks.entry(*id).or_insert_with(|| {
-            is_changed = true;
-            blank_task(*id, task)
-        });
-        let spot = shown.spot();
-        is_changed |= put_text(&mut shown.title, &task.title);
-        is_changed |= put_text(&mut shown.description, &task.description);
-        is_changed |= put(&mut shown.project, task.project.into());
-        is_changed |= put(&mut shown.number, task.number);
-        if !has_key(&shown.key, &prefix.prefix, task.number) {
-            shown.key = format!("{}-{}", prefix.prefix, task.number).into();
-            is_changed = true;
-        }
-        is_changed |= put(&mut shown.stage, task.stage.into());
-        is_changed |= put(&mut shown.status, view.status(task));
-        is_changed |= put(&mut shown.priority, convert::priority(task.priority));
-        is_changed |= put(&mut shown.owner, task.owner.into());
-        let dates = convert::dates(task.dates);
-        is_changed |= put(&mut shown.start, dates.start);
-        is_changed |= put(&mut shown.due, dates.due);
-        // Nobody else would see what this device alone wrote down.
-        let created = created(task, screen.utc_offset);
-        if shown.history.len() != 1 || shown.history.first() != Some(&created) {
-            shown.history = vec![created];
-            is_changed = true;
-        }
-        is_changed |= strip_task(shown);
-        let now = shown.spot();
-        if spot != now && screen.spot_log.knows(*id) {
-            screen.spot_log.note(*id, spot, now);
-        }
-    }
-    is_changed
-}
-
-/// Takes away what no server would tell the others, so nobody believes that
-/// they see it.
-fn strip_task(shown: &mut Task) -> bool {
-    let is_plain = shown.helpers.is_empty()
-        && shown.tags.is_empty()
-        && shown.steps.is_empty()
-        && shown.comments.is_empty()
-        && shown.files.is_empty()
-        && shown.parent.is_none()
-        && shown.subtasks.is_empty()
-        && shown.fields.is_empty()
-        && shown.repeat.is_none()
-        && shown.follow_up.is_none();
-    if is_plain {
-        return false;
-    }
-    shown.helpers.clear();
-    shown.tags.clear();
-    shown.steps.clear();
-    shown.comments.clear();
-    shown.files.clear();
-    shown.parent = None;
-    shown.subtasks.clear();
-    shown.fields.clear();
-    shown.repeat = None;
-    shown.follow_up = None;
-    true
-}
-
-fn has_key(key: &str, prefix: &str, number: u32) -> bool {
-    let rest = key.strip_prefix(prefix).and_then(|it| it.strip_prefix('-'));
-    rest.is_some_and(|rest| !rest.starts_with('0') && rest.parse() == Ok(number))
-}
-
-fn created(task: &wire::Task, utc_offset: i64) -> Change {
-    Change {
-        by: task.created_by.into(),
-        at: Moment::of(task.created_at, utc_offset),
-        what: ChangeKind::Created,
-    }
-}
-
-fn blank_task(id: TaskId, task: &wire::Task) -> Task {
-    Task {
-        id,
-        number: task.number,
-        key: "".into(),
-        former: Vec::new(),
-        title: "".into(),
-        description: "".into(),
-        project: task.project.into(),
-        status: crate::TaskStatus::NotStarted,
-        stage: task.stage.into(),
-        priority: crate::Priority::Normal,
-        owner: task.owner.into(),
-        helpers: Vec::new(),
-        start: None,
-        due: None,
-        tags: Vec::new(),
-        history: Vec::new(),
-        steps: Vec::new(),
-        comments: Vec::new(),
-        files: Vec::new(),
-        parent: None,
-        subtasks: Vec::new(),
-        fields: Vec::new(),
-        repeat: None,
-        follow_up: None,
-    }
-}
-
-fn write_order(screen: &mut Workspace, view: &View) -> bool {
-    if screen.task_order == view.order {
-        return false;
-    }
-    let tasks = &screen.tasks;
-    let shown = screen.task_order.iter().filter(|id| tasks.contains_key(id));
-    if shown.eq(&view.order) {
-        return false;
-    }
-    let known: HashSet<_> = view.order.iter().copied().collect();
-    let deleted = screen.task_order.iter().copied();
-    let deleted: Vec<_> = deleted.filter(|id| !known.contains(id)).collect();
-    screen.task_order.clone_from(&view.order);
-    // They only need some place, because the server knows the right one.
-    screen.task_order.extend(deleted);
-    true
 }

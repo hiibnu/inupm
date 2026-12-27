@@ -15,7 +15,9 @@ use gpui_kit::{
 };
 use inupm_chat::pinned_by;
 use inupm_domain::{ConversationId, Message, Pin, Workspace, markup::one_line};
-use inupm_ui::{Actor, TokenSize, TypeScale, date_label, text, text_with, to_come_line};
+use inupm_ui::{
+    Actor, TokenSize, TypeScale, date_label, message_words, text, text_with, to_come_line,
+};
 
 use crate::{Shell, conversation_panel::follow, shell::DetailsAction};
 
@@ -101,7 +103,7 @@ fn row(
     let theme = cx.theme();
     let (hover, ring) = (theme.list_hover, theme.ring);
     let path = pin.path;
-    let words = SharedString::from(one_line(&message.text()));
+    let words = SharedString::from(one_line(&message_words(message)));
     let day = date_label(message.at, data.now());
     let (visit, unpin) = (shell.clone(), shell.clone());
     let remove = can_change.then(|| {

@@ -153,7 +153,7 @@ pub(crate) fn beyond_days(data: &Workspace) -> &'static [More] {
         More::Day(DateField::Start),
         More::Repeat,
     ];
-    let count = ALL.len() - usize::from(!data.offers(Capability::TaskDetails));
+    let count = ALL.len() - usize::from(!data.offers(Capability::Repeating));
     &ALL[..count]
 }
 
@@ -223,8 +223,8 @@ pub fn property(
                 More::Repeat,
             ];
             // Finished work does not come back.
-            let can_repeat = workspace.read(cx).offers(Capability::TaskDetails)
-                && task.status != TaskStatus::Done;
+            let can_repeat =
+                workspace.read(cx).offers(Capability::Repeating) && task.status != TaskStatus::Done;
             let count = more.len() - usize::from(!can_repeat);
             choose_due(
                 menu,

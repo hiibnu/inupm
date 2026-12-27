@@ -76,14 +76,29 @@ impl<K: Eq + Hash> Buckets<K> {
         let mut levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
         let level = self.level(levels.left.get(&key), now);
         self.check(level, count)?;
+        self.set(&mut levels, key, level - f64::from(count), now);
+        Ok(())
+    }
+
+    /// Takes `count` for what happened already, also with a debt.
+    pub fn owe(&self, key: K, count: u32) {
+        self.owe_at(key, count, Instant::now());
+    }
+
+    fn owe_at(&self, key: K, count: u32, now: Instant) {
+        let mut levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
+        let level = self.level(levels.left.get(&key), now);
+        self.set(&mut levels, key, level - f64::from(count), now);
+    }
+
+    fn set(&self, levels: &mut Levels<K>, key: K, left: f64, now: Instant) {
         if levels.left.len() >= levels.many {
             levels
                 .left
                 .retain(|_, it| self.level(Some(it), now) < self.burst);
             levels.many = FEW.max(levels.left.len() * 2);
         }
-        levels.left.insert(key, (level - f64::from(count), now));
-        Ok(())
+        levels.left.insert(key, (left, now));
     }
 
     fn level(&self, known: Option<&(f64, Instant)>, now: Instant) -> f64 {
@@ -126,6 +141,9 @@ mod tests {
         assert_eq!(buckets.take_at('a', 5, at(20)), Err(21));
         assert_eq!(buckets.take_at('a', 5, at(40)), Ok(()));
         assert_eq!(buckets.take_at('a', 1, at(50)), Err(21));
+        // What was done already is counted whatever is left.
+        buckets.owe_at('b', 4, at(100));
+        assert_eq!(buckets.take_at('b', 1, at(100)), Err(21));
     }
 
     #[test]

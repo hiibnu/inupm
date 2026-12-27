@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use inupm_protocol::{
     ChatLine, Conversation, Drawn, Emoji, File, MemberId, Message, MessageContent, MessagePlace,
-    Position, ProjectId, Quote, Reaction, Replies, ReplyPlace, WorkspaceId, limits,
+    Position, ProjectId, Quote, Reaction, Replies, ReplyPlace, TaskLink, TaskName, WorkspaceId,
+    limits,
 };
 use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
@@ -105,6 +106,12 @@ struct MessageRow {
     source_conversation_id: Option<i64>,
     source_message_id: Option<i64>,
     source_thread_id: Option<i64>,
+    task_id: Option<i64>,
+    /// Where that one is.
+    task_project_id: Option<i64>,
+    shares_task: bool,
+    shared_key: Option<String>,
+    shared_title: Option<String>,
 }
 
 /// Those of these messages that are there, or whose place is left because of
@@ -118,12 +125,16 @@ pub async fn load_messages(
         return Ok(Vec::new());
     }
     let query = "
-        SELECT id, conversation_id, position, author_id, sent_at, body, line, is_edited, deleted_at,
-            thread_id, echo_id, reply_count, last_reply_position, last_reply_at, quote_author_id,
-            quote_sent_at, quote_body, source_conversation_id, source_message_id, source_thread_id
-        FROM messages
-        WHERE workspace_id = $1 AND id = ANY($2) AND (deleted_at IS NULL OR reply_count > 0)
-        ORDER BY conversation_id, position
+        SELECT m.id, m.conversation_id, m.position, m.author_id, m.sent_at, m.body, m.line,
+            m.is_edited, m.deleted_at, m.thread_id, m.echo_id, m.reply_count,
+            m.last_reply_position, m.last_reply_at, m.quote_author_id, m.quote_sent_at,
+            m.quote_body, m.source_conversation_id, m.source_message_id, m.source_thread_id,
+            m.task_id, t.project_id AS task_project_id, m.shares_task, m.shared_key,
+            m.shared_title
+        FROM messages m LEFT JOIN tasks t ON t.workspace_id = m.workspace_id AND t.id = m.task_id
+        WHERE m.workspace_id = $1 AND m.id = ANY($2)
+            AND (m.deleted_at IS NULL OR m.reply_count > 0)
+        ORDER BY m.conversation_id, m.position
     ";
     let query = sqlx::query_as::<_, MessageRow>(query).bind(i64::from(workspace));
     let rows = query.bind(ids).fetch_all(&mut *conn).await?;
@@ -149,6 +160,8 @@ fn message(
 ) -> Result<Message> {
     let is_deleted = row.deleted_at.is_some();
     let quote = quote(&row, quoted)?;
+    let task = task(&row)?;
+    let shares_task = row.shares_task;
     let content = match (row.body, row.line) {
         _ if is_deleted => MessageContent::Deleted,
         (Some(body), None) => MessageContent::Text {
@@ -183,9 +196,24 @@ fn message(
     if !is_deleted {
         message.files = own;
         message.quote = quote;
+        message.task = task;
+        message.shares_task = shares_task;
         message.reactions = reactions;
     }
     Ok(message)
+}
+
+/// Also a deleted one, because no event tells when it goes or comes back.
+fn task(row: &MessageRow) -> Result<Option<TaskLink>> {
+    let (Some(task), Some(project)) = (row.task_id, row.task_project_id) else {
+        return Ok(None);
+    };
+    let was = row.shared_key.clone().zip(row.shared_title.clone());
+    Ok(Some(TaskLink {
+        task: task.try_into()?,
+        project: project.try_into()?,
+        was: was.map(|(key, title)| TaskName { key, title }),
+    }))
 }
 
 fn quote(row: &MessageRow, files: Vec<File>) -> Result<Option<Quote>> {
@@ -254,21 +282,24 @@ async fn load_reactions(
     let query = query.bind(i64::from(workspace)).bind(ids);
     let mut reactions = HashMap::<_, Vec<_>>::new();
     for (message, stored, custom, by) in query.fetch_all(conn).await? {
-        let emoji = match (stored.split_once(':'), custom) {
-            (Some(("drawn", name)), None) => Emoji::Drawn {
-                name: word::<Drawn>(name)?,
-            },
-            (Some(("plain", text)), None) => Emoji::Plain {
-                text: text.to_owned(),
-            },
-            (Some(("custom", _)), Some(id)) => Emoji::Custom { id: id.try_into()? },
-            _ => return Err(Error::Bug("a reaction of no kind")),
-        };
-        let by = people(by)?;
-        reactions
-            .entry(message)
-            .or_default()
-            .push(Reaction { emoji, by });
+        let of = reactions.entry(message).or_default();
+        of.push(reaction(&stored, custom, by)?);
     }
     Ok(reactions)
+}
+
+/// One kind of reaction from the columns of the database.
+pub fn reaction(stored: &str, custom: Option<i64>, by: Vec<i64>) -> Result<Reaction> {
+    let emoji = match (stored.split_once(':'), custom) {
+        (Some(("drawn", name)), None) => Emoji::Drawn {
+            name: word::<Drawn>(name)?,
+        },
+        (Some(("plain", text)), None) => Emoji::Plain {
+            text: text.to_owned(),
+        },
+        (Some(("custom", _)), Some(id)) => Emoji::Custom { id: id.try_into()? },
+        _ => return Err(Error::Bug("a reaction of no kind")),
+    };
+    let by = people(by)?;
+    Ok(Reaction { emoji, by })
 }

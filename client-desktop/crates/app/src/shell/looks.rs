@@ -2,7 +2,7 @@
 //! was said, and what follows when the server puts something in its place.
 
 use gpui_kit::{App, Context, Subscription, Window, component::WindowExt};
-use inupm_domain::{ConversationId, MessagePath, OnScreen};
+use inupm_domain::{ChatTab, ConversationId, MessagePath, OnScreen};
 use inupm_ui::{notice, text};
 
 use super::{Mode, Place, Shell, Subject, windows};
@@ -41,12 +41,36 @@ impl Shell {
             looks.push(OnScreen::Thread(chat, message));
         }
         looks.extend(self.shown_details().map(OnScreen::Pins));
+        let task = match &self.panel {
+            Some(Panel::Task(panel)) if self.is_panel_open => Some(panel),
+            _ => None,
+        };
+        let page = matches!(self.place, Place::Task(_)).then_some(self.task_page.as_ref());
+        for panel in task.into_iter().chain(page.flatten()) {
+            let panel = panel.read(cx);
+            looks.push(OnScreen::Task(panel.task()));
+            if panel.shows_history() {
+                looks.push(OnScreen::History(panel.task()));
+            }
+        }
+        if self.mode == Mode::Work {
+            for id in self.on_screen() {
+                if self.side_of(id, cx) == ChatTab::Tasks {
+                    looks.push(OnScreen::TasksIn(id));
+                }
+            }
+            if let Place::Tasks(scope) = self.place {
+                let page = self.tasks.get(&scope);
+                let project = page.and_then(|page| page.read(cx).shown_overview());
+                looks.extend(project.map(OnScreen::Overview));
+            }
+        }
         looks
     }
 
     /// Tells the workspace what all windows show together, so it keeps that and
     /// loads what is missing.
-    fn tell_looks(&self, cx: &mut Context<Self>) {
+    pub(super) fn tell_looks(&self, cx: &mut Context<Self>) {
         if !self.workspace.read(cx).is_on_server() {
             return;
         }

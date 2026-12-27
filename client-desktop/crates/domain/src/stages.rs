@@ -95,7 +95,7 @@ impl Stage {
         }
     }
 
-    fn is_live(&self) -> bool {
+    pub(crate) fn is_live(&self) -> bool {
         self.fate == Fate::Live
     }
 
@@ -416,6 +416,42 @@ impl Workspace {
         self.setup.stages.change(id, to)
     }
 
+    /// Takes over the statuses that a server says a project has. A deleted one
+    /// stays, because a history may mention it and its end can be taken back.
+    pub(crate) fn follow_stages(&mut self, project: ProjectId, wanted: &[Stage]) -> bool {
+        let shown = self.stages(project);
+        if shown.eq(wanted) {
+            return false;
+        }
+        let gone: Vec<_> = self
+            .stages(project)
+            .filter(|it| wanted.iter().all(|other| other.id != it.id))
+            .map(|it| (it.id, it.kind))
+            .collect();
+        for stage in wanted {
+            let stages = &mut self.setup.stages;
+            if stages.get(stage.id).is_none() {
+                stages.items.push(stage.clone());
+                continue;
+            }
+            stages.follow(stage.id, StageTrait::Name(stage.name.clone()));
+            stages.follow(stage.id, StageTrait::Color(stage.color));
+            stages.follow(stage.id, StageTrait::Fate(Fate::Live));
+        }
+        for (id, kind) in gone {
+            let near = wanted.iter().find(|it| it.kind == kind);
+            // Where its tasks went, they say themselves.
+            if let Some(into) = near.or(wanted.first()) {
+                let fate = StageTrait::Fate(Fate::MovedTo(into.id));
+                self.setup.stages.follow(id, fate);
+            }
+        }
+        let place = |id| wanted.iter().position(|it| it.id == id);
+        let items = &mut self.setup.stages.items;
+        items.sort_by_key(|it| (it.project != project, place(it.id).unwrap_or(usize::MAX)));
+        true
+    }
+
     /// The statuses that stood in for a deleted one, one after the other.
     fn path_of(&self, id: StageId) -> Vec<StageId> {
         let mut path = Vec::new();
@@ -437,7 +473,7 @@ impl Workspace {
         let Some(project) = self.stage(stage).map(|stage| stage.project) else {
             return;
         };
-        let Some(task) = self.tasks.get_mut(&id).filter(|it| it.project != project) else {
+        let Some(task) = self.tasks.get_mut(id).filter(|it| it.project != project) else {
             return;
         };
         let mut former = task.former.iter_mut().rev();

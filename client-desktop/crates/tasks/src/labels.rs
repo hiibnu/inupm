@@ -166,11 +166,19 @@ pub fn field_icon(kind: FieldKind) -> AppIcon {
 /// What a task says in a field, in words.
 pub fn field_value_label(field: &Field, value: &FieldValue, data: &Workspace) -> SharedString {
     match value {
-        FieldValue::Text(words) => words.into(),
-        FieldValue::Number(amount) => amount.label(decimal_mark()).into(),
         FieldValue::Choice(id) => field
             .option(*id)
             .map_or_default(|option| (&option.name).into()),
+        _ => value_label(value, data),
+    }
+}
+
+/// The same without the field, which only a choice needs.
+pub(crate) fn value_label(value: &FieldValue, data: &Workspace) -> SharedString {
+    match value {
+        FieldValue::Text(words) => words.into(),
+        FieldValue::Number(amount) => amount.label(decimal_mark()).into(),
+        FieldValue::Choice(_) => SharedString::default(),
         FieldValue::Date(day) => date_label(midday(*day), data.now()),
         FieldValue::Person(id) => data
             .member(*id)

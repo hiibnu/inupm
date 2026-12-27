@@ -6,13 +6,15 @@ use std::collections::HashSet;
 
 use inupm_protocol as wire;
 use wire::{
-    ConversationId, Lane, Load, MemberId, MessageId, Page, Position, ThreadPlace, Timestamp, limits,
+    Capability, CommentId, ConversationId, Lane, Load, MemberId, MessageId, Page, Position,
+    ProjectId, TaskId, ThreadPlace, Timestamp, limits,
 };
 
 use super::{
     Mismatch, Replica, Step,
     base::{Base, InView},
     lanes::Held,
+    pages::{self, Pages},
     queue,
     talk::Loading,
     view::View,
@@ -30,13 +32,21 @@ const OVERTAKEN: i64 = 1_000;
 
 /// The parts of different lanes never wait for each other.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Need {
+pub(super) enum Need {
     Earlier(Lane),
     Later(Lane),
     Latest(Lane),
     Around(Lane, MessageId),
     Messages(Vec<MessageId>),
     Threads,
+    /// Before a position, or the last ones.
+    Comments(TaskId, Option<Position>),
+    CommentPieces(Vec<CommentId>),
+    /// Before a number, or the latest.
+    History(TaskId, Option<u32>),
+    LatestChanges(ProjectId),
+    Talk(TaskId, Option<MessageId>),
+    TasksIn(ConversationId),
 }
 
 impl Need {
@@ -46,7 +56,38 @@ impl Need {
             | Self::Later(lane)
             | Self::Latest(lane)
             | Self::Around(lane, _) => Some(*lane),
-            Self::Messages(_) | Self::Threads => None,
+            _ => None,
+        }
+    }
+
+    fn is_about_tasks(&self) -> bool {
+        matches!(
+            self,
+            Self::Comments(..)
+                | Self::CommentPieces(_)
+                | Self::History(..)
+                | Self::LatestChanges(_)
+                | Self::Talk(..)
+                | Self::TasksIn(_)
+        )
+    }
+
+    fn task(&self) -> Option<TaskId> {
+        match self {
+            Self::Comments(task, _) | Self::History(task, _) | Self::Talk(task, _) => Some(*task),
+            _ => None,
+        }
+    }
+
+    /// Whether anybody still looks at what it is for.
+    fn is_wanted(&self, view: &InView) -> bool {
+        match self {
+            Self::Comments(task, _) | Self::Talk(task, _) => view.tasks.contains(task),
+            Self::CommentPieces(_) => !view.tasks.is_empty(),
+            Self::History(task, _) => view.histories.contains(task),
+            Self::LatestChanges(project) => view.overviews.contains(project),
+            Self::TasksIn(chat) => view.tasks_in.contains(chat),
+            _ => true,
         }
     }
 
@@ -94,6 +135,7 @@ impl Need {
                 (!messages.is_empty()).then_some(Load::Messages { messages })?
             }
             Self::Threads => Load::Threads { before },
+            other => return pages::load(other, base),
         })
     }
 }
@@ -120,6 +162,9 @@ pub(super) struct Asks {
     tried: HashSet<MessageId>,
     /// The same for the end of a lane, while the same things are on screen.
     tried_lanes: HashSet<Lane>,
+    /// The same for the questions about tasks.
+    tried_needs: Vec<Need>,
+    pub pages: Pages,
     /// Whether the first threads are here, and where the next ones begin.
     has_threads: bool,
     next_threads: Option<ThreadPlace>,
@@ -144,6 +189,13 @@ impl Asks {
         }
     }
 
+    fn need_once(&mut self, need: Need) {
+        if !self.tried_needs.contains(&need) {
+            self.tried_needs.push(need.clone());
+            self.add(need);
+        }
+    }
+
     fn drop(&mut self, is_over: impl Fn(&Need) -> bool) {
         self.all.retain_mut(|ask| {
             ask.is_void |= is_over(&ask.need);
@@ -153,9 +205,14 @@ impl Asks {
 
     pub fn loading(&self) -> Loading {
         let waiting = self.all.iter().filter(|ask| !ask.is_void);
-        let lanes = waiting.filter_map(|ask| ask.need.lane());
+        let lanes = waiting.clone().filter_map(|ask| ask.need.lane());
+        let comments = waiting.clone().filter_map(|ask| match ask.need {
+            Need::Comments(task, _) => Some(task),
+            _ => None,
+        });
         Loading {
             lanes: lanes.collect(),
+            comments: comments.collect(),
         }
     }
 
@@ -163,11 +220,12 @@ impl Asks {
     pub fn begin_again(&mut self) {
         self.tried.clear();
         self.tried_lanes.clear();
-        self.drop(|need| *need == Need::Threads);
+        self.tried_needs.clear();
+        self.drop(|need| *need == Need::Threads || need.is_about_tasks());
         (self.has_threads, self.next_threads) = (false, None);
     }
 
-    pub fn show(&self, screen: &mut Workspace) -> bool {
+    pub fn show(&self, screen: &mut Workspace, view: &View) -> bool {
         let wanted = Window {
             is_start: true,
             is_end: self.has_threads && self.next_threads.is_none(),
@@ -182,7 +240,16 @@ impl Asks {
         let known = &mut screen.company.online;
         let is_other = *known != online;
         *known = online;
-        is_changed | is_other | screen.forget_typing(None)
+        let is_loading = |need: &Need| {
+            let mut all = self.all.iter();
+            all.any(|ask| !ask.is_void && ask.need == *need)
+        };
+        let mut sheets = self.pages.show(view, screen.utc_offset, is_loading);
+        sheets.is_online = self.online.is_some();
+        let known = &mut screen.windows.sheets;
+        let is_newer = *known != sheets;
+        *known = sheets;
+        is_changed | is_other | is_newer | screen.forget_typing(None)
     }
 }
 
@@ -214,6 +281,7 @@ impl Replica {
         let commands = self.queue.iter().flat_map(|entry| &entry.batch.commands);
         let mut needed: HashSet<_> = commands.flat_map(queue::messages_of).flatten().collect();
         needed.extend(&self.asks.named);
+        needed.extend(self.asks.pages.messages());
         let threads = self.asks.in_view.lanes.iter();
         needed.extend(threads.filter_map(|lane| lane.thread));
         needed
@@ -238,11 +306,18 @@ impl Replica {
                 OnScreen::Threads => in_view.threads = true,
                 OnScreen::Pins(id) => in_view.pins.extend(id.on_wire()),
                 OnScreen::Saved => in_view.saved = true,
+                OnScreen::Task(id) => in_view.tasks.extend(id.on_wire()),
+                OnScreen::History(id) => in_view.histories.extend(id.on_wire()),
+                OnScreen::Overview(id) => in_view.overviews.extend(id.on_wire()),
+                OnScreen::TasksIn(id) => in_view.tasks_in.extend(id.on_wire()),
             }
         }
         let is_other = self.asks.in_view != in_view;
         if is_other {
             self.asks.tried_lanes.clear();
+            self.asks.tried_needs.clear();
+            self.asks.drop(|need| !need.is_wanted(&in_view));
+            self.asks.pages.trim(&in_view, &self.base);
         }
         self.asks.in_view = in_view;
         let mut is_changed = false;
@@ -282,6 +357,27 @@ impl Replica {
                 }
             }
             Want::MoreThreads => self.asks.add(Need::Threads),
+            Want::EarlierComments(task) => {
+                let task = task.on_wire();
+                let from = task.and_then(|it| Some((it, self.base.comments.from(it)?)));
+                if let Some((task, from)) = from.filter(|(_, from)| from.0 > 1) {
+                    self.asks.add(Need::Comments(task, Some(from)));
+                }
+            }
+            Want::MoreHistory(task) => {
+                let task = task.on_wire();
+                let end = task.and_then(|it| Some((it, self.asks.pages.history_end(it)?)));
+                if let Some((task, end)) = end {
+                    self.asks.add(Need::History(task, Some(end)));
+                }
+            }
+            Want::MoreTalk(task) => {
+                let task = task.on_wire();
+                let end = task.and_then(|it| Some((it, self.asks.pages.talk_end(it)?)));
+                if let Some((task, end)) = end {
+                    self.asks.add(Need::Talk(task, Some(end)));
+                }
+            }
         }
         false
     }
@@ -336,6 +432,74 @@ impl Replica {
         for messages in single.chunks(limits::PIECES) {
             self.asks.add(Need::Messages(messages.to_vec()));
         }
+        self.ask_about_tasks(&in_view);
+    }
+
+    fn ask_about_tasks(&mut self, in_view: &InView) {
+        let has = |it| self.capabilities.contains(&it);
+        let (has_comments, has_talk, has_history) = (
+            has(Capability::Comments),
+            has(Capability::TaskLinks),
+            has(Capability::TaskHistory),
+        );
+        // The server hears of a new task from the queue first.
+        let is_there = |id: &&TaskId| self.base.tasks.contains_key(id);
+        // One that comes back is asked about again.
+        let base = &self.base;
+        let is_gone = |need: &Need| need.task().is_some_and(|it| !base.tasks.contains_key(&it));
+        self.asks.tried_needs.retain(|need| !is_gone(need));
+        let mut needs = Vec::new();
+        for task in in_view.tasks.iter().filter(is_there) {
+            if has_comments {
+                match self.base.comments.tasks.get(task) {
+                    Some(held) if held.from.is_some() => {
+                        let unknown: Vec<_> = held.unknown_answers().collect();
+                        let pieces = unknown.chunks(limits::PIECES);
+                        needs.extend(pieces.map(|it| Need::CommentPieces(it.to_vec())));
+                    }
+                    _ => needs.push(Need::Comments(*task, None)),
+                }
+            }
+            if has_talk {
+                needs.push(Need::Talk(*task, None));
+            }
+        }
+        if has_history {
+            let histories = in_view.histories.iter().filter(is_there);
+            needs.extend(histories.map(|it| Need::History(*it, None)));
+        }
+        if has_talk {
+            let chats = in_view.tasks_in.iter();
+            let chats = chats.filter(|id| self.base.chats.contains_key(id));
+            needs.extend(chats.map(|it| Need::TasksIn(*it)));
+        }
+        for need in needs {
+            self.asks.need_once(need);
+        }
+        if has_history {
+            for need in self.asks.pages.due(in_view) {
+                self.asks.add(need);
+            }
+        }
+    }
+
+    /// Asks again for what a delivery makes old.
+    pub(super) fn look_again(&mut self, news: &wire::Delivery) {
+        let in_view = &self.asks.in_view;
+        let old = self.asks.pages.touched(news, in_view, &self.base);
+        for need in old {
+            // Before the first answer came, or without the capability, there is
+            // nothing old.
+            if self.asks.tried_needs.contains(&need) {
+                self.asks.add(need);
+            }
+        }
+    }
+
+    /// When to call [`Self::notice`] although nothing happens, because
+    /// something is asked for only so often.
+    pub fn next_look(&self) -> Option<std::time::Duration> {
+        self.asks.pages.next_due()
     }
 
     fn ask_for_threads(&mut self, single: &mut Vec<MessageId>) {
@@ -424,9 +588,19 @@ impl Replica {
                 Need::Around(lane, _) => Some(lane),
                 _ => None,
             };
+            this.asks.pages.take(&need, &page);
             let needed = this.needed();
-            this.base
+            let comments = this
+                .base
                 .take_page(&page.stretches, page.records, around, &needed);
+            match (&need, page.comments) {
+                (Need::Comments(task, before), Some(stretch)) if stretch.task == *task => {
+                    this.base.comments.take(stretch, *before, comments);
+                }
+                (Need::CommentPieces(_), _) => this.base.comments.take_pieces(comments),
+                _ => {}
+            }
+            this.asks.pages.trim(&this.asks.in_view, &this.base);
             if let Need::Around(lane, message) = need {
                 let is_here = this.base.is_in_lane(lane, message);
                 missed = (!is_here).then(|| path_in(lane, message));

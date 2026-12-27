@@ -13,7 +13,7 @@ use super::heading;
 
 pub(super) fn render(task: &Task, workspace: &Workspace, cx: &App) -> impl IntoElement + use<> {
     let section = v_flex().gap_2().child(heading(text("task.handoff")));
-    let latest = task.handoffs().last().and_then(|handoff| {
+    let latest = task.latest_handoff().and_then(|handoff| {
         let from = workspace.member(handoff.from)?;
         let to = workspace.member(handoff.to)?;
         Some((from, to, handoff.at))

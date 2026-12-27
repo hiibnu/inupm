@@ -60,7 +60,7 @@ pub(super) fn set_files(data: &mut Workspace) {
         sample!("catatan-serah-terima.txt"),
     ]
     .map(|file| data.name_files(vec![file]));
-    if let Some(task) = data.tasks.get_mut(&SHELVES) {
+    if let Some(task) = data.tasks.get_mut(SHELVES) {
         task.files = plan
             .into_iter()
             .map(|file| TaskFile {

@@ -40,6 +40,7 @@ pub enum FindEvent {
 /// back. Lives as long as it is open.
 pub struct FindBar {
     workspace: Entity<Workspace>,
+    finder: Finder,
     conversation: ConversationId,
     field: Entity<InputState>,
     query: Rc<Query>,
@@ -83,7 +84,7 @@ impl FindBar {
             }),
             cx.on_release(|this, cx| {
                 this.workspace.update(cx, |data, _| {
-                    data.stop_looking(Finder::Chat(this.conversation));
+                    data.stop_looking(this.finder);
                 });
             }),
             cx.subscribe(&field, |this, field, event, cx| {
@@ -100,6 +101,7 @@ impl FindBar {
             }),
         ];
         Self {
+            finder: Finder(cx.entity_id().as_u64()),
             workspace,
             conversation,
             field,
@@ -152,7 +154,7 @@ impl FindBar {
     /// Asks a server, if the workspace is on one that can answer.
     fn ask(&mut self, cx: &mut Context<Self>) {
         let words = self.words(cx);
-        let finder = Finder::Chat(self.conversation);
+        let finder = self.finder;
         let filter = MessageFilter {
             place: Some(self.conversation),
             ..MessageFilter::default()
@@ -179,7 +181,7 @@ impl FindBar {
         let here = data.conversation(id);
         let here = here.map_or_default(|chat| chat.find(&self.query));
         let here = here.into_iter().map(|it| MessagePath::in_chat(id, it));
-        let found = data.with_found_messages(Finder::Chat(id), here.collect());
+        let found = data.with_found_messages(self.finder, here.collect());
         (self.found, self.results) = found.map(|path| path.id).split();
         self.current = current
             .and_then(|current| self.found.iter().position(|id| *id == current))
@@ -201,7 +203,7 @@ impl FindBar {
         }
         // The next page is on its way before the last match of this one.
         if older && self.results.has_more && self.current + 5 >= count {
-            let finder = Finder::Chat(self.conversation);
+            let finder = self.finder;
             self.workspace.update(cx, |data, cx| {
                 if data.find_more(finder, false) {
                     cx.notify();

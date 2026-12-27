@@ -168,6 +168,33 @@ fn the_number_of_new_ones_is_right_whatever_is_here() {
 }
 
 #[test]
+fn a_reply_that_comes_before_its_answer_counts_once() {
+    let (mut server, mut rani, mut dewi, id) = two(5);
+    let root = dewi.act(|it| it.post(id, "Kapan buka?").expect("a message"));
+    dewi.act(|it| it.reply(id, root, "Hari ini?"))
+        .expect("a reply");
+    dewi.settle(&mut server);
+    rani.settle(&mut server);
+    // The thread is not held here, only what its message says about it.
+    let mut late = Device::new(RANI, 9, &server);
+    let count = |device: &Device| device.message(MessagePath::in_chat(id, root)).reply_count();
+    late.connect(&server);
+    late.act(|it| it.reply(id, root, "Jam 8")).expect("a reply");
+    assert_eq!(count(&late), 2);
+    late.save();
+    assert!(late.send());
+    late.reach(&mut server);
+    late.stream(&server);
+    while late.receive() {}
+    assert_eq!(count(&late), 2);
+    late.save();
+    late.restart();
+    assert_eq!(count(&late), 2);
+    late.settle(&mut server);
+    assert_eq!(count(&late), 2);
+}
+
+#[test]
 fn a_thread_counts_for_itself() {
     let (mut server, mut rani, mut dewi, id) = two(5);
     let root = dewi.act(|it| it.post(id, "Kapan buka?").expect("a message"));
@@ -522,4 +549,30 @@ fn a_copy_of_step_2_is_loaded_again_and_loses_nothing_unsent() {
     assert_eq!(rani.texts(id.into()), texts);
     assert_eq!(dewi.texts(id.into()), texts);
     oracle::check(&dewi, &server);
+}
+
+#[test]
+fn taking_back_two_names_of_a_channel_overwrites_nothing_that_someone_else_chose() {
+    let (mut server, mut rani, mut dewi, chat) = two(50);
+    let rename = |device: &mut Device, name: &str| {
+        let mut settings = device.root.channel_settings(chat).expect("a channel");
+        settings.name = name.into();
+        let change = device.act(|it| it.edit_channel(chat, &settings));
+        change.expect("ok").expect("changed")
+    };
+    rani.act(|it| it.set_manager(chat, crate::MemberId(DEWI), true))
+        .expect("hers");
+    let changes = ["satu", "dua"].map(|name| rename(&mut rani, name));
+    rani.settle(&mut server);
+    dewi.settle(&mut server);
+    rename(&mut dewi, "tiga");
+    dewi.settle(&mut server);
+    // Rani does not know that yet.
+    for change in changes.iter().rev() {
+        assert!(rani.act(|it| it.undo_chat_change(change)));
+    }
+    rani.settle(&mut server);
+    dewi.settle(&mut server);
+    assert_eq!(&*dewi.chat(chat).name, "tiga");
+    assert_eq!(&*rani.chat(chat).name, "tiga");
 }

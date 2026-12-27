@@ -60,7 +60,7 @@ impl Workspace {
         if !self.can_change_task(task) {
             return false;
         }
-        let id = StepId(self.next_entry());
+        let id = self.next_step_id();
         let is_added = self.change_task(task, |task| {
             task.steps.push(Step::new(id, text.clone()));
             Some(ChangeKind::StepAdded { id, text })

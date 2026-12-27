@@ -66,6 +66,60 @@ pub const EMOJI_NAME: usize = 24;
 /// Emoji of a workspace that are not deleted.
 pub const EMOJI: usize = 500;
 
+/// Tasks in one `CreateTasks`, and plans in one template.
+pub const TASKS_AT_ONCE: usize = 500;
+/// Of a template, in all its texts together, in characters.
+pub const TEMPLATE_TEXTS: usize = 500_000;
+/// Living ones in one project.
+pub const TEMPLATES: usize = 100;
+/// In characters.
+pub const TEMPLATE_NAME: usize = 40;
+/// Shared projects of a workspace, with the archived ones.
+pub const PROJECTS: usize = 500;
+/// Living ones in one project.
+pub const STAGES: usize = 50;
+/// Living ones in one project.
+pub const FIELDS: usize = 50;
+/// Living ones in one field.
+pub const OPTIONS: usize = 100;
+/// Of a status, a field, an option, and a tag, in characters.
+pub const LABEL_NAME: usize = 24;
+/// What a task says in a field for a text, in characters.
+pub const FIELD_TEXT: usize = 500;
+/// Living tags that are not private, and private ones of one person.
+pub const TAGS: usize = 1_000;
+/// The same with those that were deleted or merged, which are kept.
+pub const TAGS_EVER: usize = 5_000;
+/// Tags on one task.
+pub const TASK_TAGS: usize = 50;
+/// Helpers of one task.
+pub const HELPERS: usize = 50;
+/// Living steps of one task.
+pub const STEPS: usize = 200;
+/// In characters.
+pub const STEP: usize = 500;
+/// Living parts of one task.
+pub const PARTS: usize = 200;
+/// Relations of one task.
+pub const RELATIONS: usize = 100;
+/// Files of one task, without those of its comments. A comment has at most
+/// [`FILES`].
+pub const TASK_FILES: usize = 50;
+/// In characters.
+pub const COMMENT: usize = 20_000;
+/// Living comments on one task.
+pub const COMMENTS: usize = 5_000;
+/// Entries in one page of a history.
+pub const HISTORY_PAGE: usize = 50;
+/// Changes that the overview of a project names.
+pub const LATEST_CHANGES: usize = 6;
+/// Messages in one page of those about a task.
+pub const TALK_PAGE: usize = 20;
+/// Tasks in one answer to [`Load::TasksIn`](crate::Load::TasksIn).
+pub const TASKS_IN: usize = 5_000;
+/// Minutes in which changes of the same thing by one person count as one.
+pub const HISTORY_MERGE: i64 = 5;
+
 /// Of what someone looks for, in characters.
 pub const SEARCH: usize = 200;
 /// What one page of a search holds.

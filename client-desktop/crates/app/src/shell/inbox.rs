@@ -199,7 +199,7 @@ impl Shell {
     }
 
     /// The same for what a notice was about.
-    pub(super) fn visit_source(
+    pub(crate) fn visit_source(
         &mut self,
         source: InboxSource,
         window: &mut Window,

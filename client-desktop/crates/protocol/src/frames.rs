@@ -50,7 +50,7 @@ pub enum ClientFrame {
         epoch: Epoch,
         cursor: Seq,
     },
-    /// Asks for messages that the copy does not hold.
+    /// Asks for something that the copy does not hold.
     Load {
         /// Any number that tells the answers of one connection apart.
         request: u32,
@@ -151,13 +151,20 @@ pub enum Capability {
     /// Passing a message on to another place.
     Forwarding,
     ScheduledMessages,
-    /// Making projects, and changing them and their stages.
+    // An application of step 3 knows these four under the names of their
+    // variants. It would show the views and could send nothing of what someone
+    // does in them, so they have other names on the wire.
+    /// Making projects, and changing them, their stages, and their fields.
+    #[serde(rename = "project_setup")]
     Projects,
-    /// Steps, comments, tags, helpers, subtasks, relations, fields, templates,
-    /// repeating, and moving between projects.
+    /// Steps, tags, helpers, subtasks, relations, values of fields, and moving
+    /// between projects. The other parts are named one by one further below.
+    #[serde(rename = "task_parts")]
     TaskDetails,
+    #[serde(rename = "task_changes")]
     TaskHistory,
     /// Tasks made from messages, and shared in them.
+    #[serde(rename = "task_talk")]
     TaskLinks,
     /// Invitations, roles, and one's own profile and presence: all of it. The
     /// parts of it that a server has are named one by one further below.
@@ -196,6 +203,14 @@ pub enum Capability {
     Emoji,
     /// Looking for messages and files on the server.
     Search,
+    // Parts of what tasks can do, from step 4 on.
+    /// With their reactions, their files, and looking for them.
+    Comments,
+    /// Files of a task itself.
+    TaskFiles,
+    Repeating,
+    /// Templates, and duplicates of tasks.
+    Templates,
     #[serde(other)]
     Unknown,
 }
@@ -236,5 +251,37 @@ impl Capability {
         Self::Photo,
         Self::Emoji,
         Self::Search,
+    ];
+    /// What the server of step 4 announces.
+    pub const STEP_4: [Self; 29] = [
+        Self::Messages,
+        Self::ChannelMembers,
+        Self::Tasks,
+        Self::Members,
+        Self::Invitations,
+        Self::Profile,
+        Self::WorkspaceName,
+        Self::Channels,
+        Self::DirectMessages,
+        Self::Threads,
+        Self::Reactions,
+        Self::Pins,
+        Self::Forwarding,
+        Self::Typing,
+        Self::Presence,
+        Self::Contact,
+        Self::Files,
+        Self::Look,
+        Self::Photo,
+        Self::Emoji,
+        Self::Search,
+        Self::Projects,
+        Self::TaskDetails,
+        Self::Comments,
+        Self::TaskFiles,
+        Self::Repeating,
+        Self::Templates,
+        Self::TaskHistory,
+        Self::TaskLinks,
     ];
 }

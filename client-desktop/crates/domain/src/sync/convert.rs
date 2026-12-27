@@ -347,12 +347,12 @@ pub(super) fn stage(of: &wire::Stage, project: ProjectId) -> Stage {
 }
 
 /// The first day here is not the first one of the server.
-fn day(of: wire::Day) -> u32 {
+pub(super) fn day(of: wire::Day) -> u32 {
     let passed = of.get() - wire::Day::FIRST_IN_APP.get();
     u32::try_from(passed).unwrap_or(0)
 }
 
-fn wire_day(of: u32) -> Option<wire::Day> {
+pub(super) fn wire_day(of: u32) -> Option<wire::Day> {
     let day = i32::try_from(of).ok()?;
     wire::Day::new(day.checked_add(wire::Day::FIRST_IN_APP.get())?)
 }

@@ -1,12 +1,13 @@
 //! What an application holds, built only from what it was sent. Written from
-//! sections 4 and 20 of `docs/ARCHITECTURE.md` alone.
+//! sections 4, 20, and 43 of `docs/ARCHITECTURE.md` alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use inupm_protocol::{
-    Access, Conversation, ConversationId, Delivery, Epoch, Lane, Load, MemberId, Message,
-    MessageId, Page, Position, Project, Record, RecordKey, Scope, ScopeContent, Seq, ServerFrame,
-    Snapshot, Stretch, TaskId,
+    Access, ChatLine, Comment, CommentId, Conversation, ConversationId, Delivery, Epoch, Lane,
+    Load, MemberId, Message, MessageContent, MessageId, Page, Position, Project, ProjectId, Record,
+    RecordKey, Scope, ScopeContent, Seq, ServerFrame, Snapshot, Stretch, TaskId, Template,
+    TemplateId,
 };
 
 use super::{Live, Person, timeline};
@@ -25,6 +26,10 @@ pub struct Copy {
     pub islands: BTreeMap<Lane, (Position, Position)>,
     /// Single messages that were asked for because of a mark.
     wanted: BTreeSet<MessageId>,
+    /// Projects that came into sight later than the tasks that name them.
+    late: BTreeSet<ProjectId>,
+    /// From where on the comments of a task are all there.
+    pub held: BTreeMap<TaskId, Position>,
 }
 
 fn thread_lane(message: &Message) -> Option<Lane> {
@@ -44,6 +49,8 @@ impl Copy {
             tails: BTreeMap::new(),
             islands: BTreeMap::new(),
             wanted: BTreeSet::new(),
+            late: BTreeSet::new(),
+            held: BTreeMap::new(),
         };
         for content in snapshot.scopes {
             copy.gain(content);
@@ -53,10 +60,27 @@ impl Copy {
     }
 
     fn put(&mut self, record: Record) {
+        if let Record::Task(task) = &record {
+            // Nothing is said about its comments when it moves.
+            for other in self.records.values_mut() {
+                if let Record::Comment(it) = other
+                    && it.task == task.id
+                {
+                    it.project = task.project;
+                }
+            }
+        }
         self.records.insert(record.key(), record);
     }
 
     fn drop_scope(&mut self, scope: Scope) {
+        for record in self.records.values() {
+            if let Record::Task(it) = record
+                && record.scope() == scope
+            {
+                self.held.remove(&it.id);
+            }
+        }
         self.records.retain(|_, it| it.scope() != scope);
         let is_kept = |lane: &Lane| {
             scope
@@ -86,8 +110,22 @@ impl Copy {
         let mut named = BTreeSet::new();
         for scope in delivery.lost {
             self.drop_scope(scope);
-            // An origin that is out of sight is none.
+            // An origin that is out of sight is none, as are an old key and a
+            // relation.
             for record in self.records.values_mut() {
+                if let (Record::Task(it), Scope::Project { id }) = (&mut *record, scope) {
+                    it.details.former.retain(|it| it.project != id);
+                    it.details.relations.retain(|it| it.project != id);
+                }
+                if let (Record::Message(it), Scope::Project { id }) = (&mut *record, scope) {
+                    it.task.take_if(|it| it.project == id);
+                    if let MessageContent::Line {
+                        line: ChatLine::Project { project, .. },
+                    } = &mut it.content
+                    {
+                        project.take_if(|it| *it == id);
+                    }
+                }
                 if let Record::Message(it) = record
                     && let Some(quote) = &mut it.quote
                 {
@@ -101,6 +139,9 @@ impl Copy {
         for content in delivery.gained {
             for record in &content.records {
                 assert!(named.insert(record.key()), "each record once");
+            }
+            if let Scope::Project { id } = content.scope {
+                self.late.insert(id);
             }
             self.gain(content);
         }
@@ -170,6 +211,17 @@ impl Copy {
             Record::ThreadMark(it) => joined.contains(&it.conversation),
             _ => true,
         });
+        self.held.retain(|id, _| {
+            let task = RecordKey::Task { id: *id };
+            self.records.contains_key(&task)
+        });
+        self.records.retain(|_, record| match record {
+            Record::Comment(it) => self
+                .held
+                .get(&it.task)
+                .is_some_and(|from| it.position >= *from),
+            _ => true,
+        });
     }
 
     fn holds(&self, id: ConversationId) -> bool {
@@ -184,6 +236,14 @@ impl Copy {
                 continue;
             }
             self.join(lane, from, to, matches!(load, Load::Around { .. }));
+        }
+        if let (Load::Comments { task, before }, Some(stretch)) = (load, page.comments) {
+            assert_eq!(stretch.task, *task);
+            let held = self.held.get(task);
+            if before.is_none() || before.as_ref() == held {
+                let from = held.map_or(stretch.from, |it| stretch.from.min(*it));
+                self.held.insert(*task, from);
+            }
         }
         for record in page.records {
             self.put(record);
@@ -309,6 +369,31 @@ impl Copy {
         messages
     }
 
+    /// Those that are held of a task, in their order.
+    pub fn comments(&self, task: TaskId) -> Vec<&Comment> {
+        let comments = self.records.values().filter_map(|it| match it {
+            Record::Comment(it) if it.task == task => Some(it),
+            _ => None,
+        });
+        let mut comments: Vec<_> = comments.collect();
+        comments.sort_by_key(|it| it.position);
+        comments
+    }
+
+    pub fn comment(&self, id: CommentId) -> Option<&Comment> {
+        match self.records.get(&RecordKey::Comment { id })? {
+            Record::Comment(it) => Some(it),
+            _ => None,
+        }
+    }
+
+    pub fn template(&self, id: TemplateId) -> Option<&Template> {
+        match self.records.get(&RecordKey::Template { id })? {
+            Record::Template(it) => Some(it),
+            _ => None,
+        }
+    }
+
     pub fn has(&self, scope: Scope) -> bool {
         self.records.values().any(|it| it.scope() == scope)
     }
@@ -376,6 +461,22 @@ impl Copy {
                 truth.put(record);
             }
         }
+        for (task, from) in &self.held {
+            let mut before = None;
+            loop {
+                let load = Load::Comments {
+                    task: *task,
+                    before,
+                };
+                let page = truth.load(&mut live, load).await;
+                let first = page.comments.expect("the task is there").from;
+                if first <= *from {
+                    break;
+                }
+                before = Some(first);
+            }
+        }
+        truth.held.clone_from(&self.held);
         truth.tails.clone_from(&self.tails);
         truth.islands.clone_from(&self.islands);
         truth.wanted.clone_from(&self.wanted);
@@ -389,6 +490,24 @@ impl Copy {
                 && held.source.is_none()
             {
                 quote.source = None;
+            }
+            // So is the task that a message is about.
+            if let (Some(Record::Message(held)), Record::Message(it)) = (held, &mut record)
+                && held.task.is_none()
+            {
+                it.task.take_if(|it| self.late.contains(&it.project));
+            }
+            // So do an old key and a relation in such a project.
+            if let (Some(Record::Task(held)), Record::Task(it)) = (held, &mut record) {
+                let held = &held.details;
+                let details = &mut it.details;
+                let is_told = |id| !self.late.contains(&id);
+                details
+                    .former
+                    .retain(|it| is_told(it.project) || held.former.contains(it));
+                details
+                    .relations
+                    .retain(|it| is_told(it.project) || held.relations.contains(it));
             }
             assert_eq!(held, Some(&record), "{key:?}");
         }

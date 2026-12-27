@@ -34,6 +34,7 @@ impl ProjectSetup {
         let mut next = self.adding.name.clone();
         if let Ok(id) = added {
             next.update(cx, |field, cx| field.set_value("", window, cx));
+            self.reveal(Item::Field(id), cx);
             // Choices are what such a field needs next.
             if kind == FieldKind::Choice {
                 self.toggle(Item::Field(id), window, cx);
@@ -146,7 +147,7 @@ impl ProjectSetup {
                 v_flex()
                     .id("setup-rows")
                     .max_h(rems(20.))
-                    .map(scrolling)
+                    .map(|rows| scrolling(rows, &self.rows))
                     .gap_1()
                     .children(rows),
             )

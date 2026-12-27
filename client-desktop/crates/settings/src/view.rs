@@ -574,7 +574,10 @@ impl Render for SettingsView {
                 let data = self.managers.data.clone();
                 system::render(self.about, data, &self.workspace, cx).into_any_element()
             }
-            Section::Shortcuts => shortcuts::render(self.about.shortcuts, cx).into_any_element(),
+            Section::Shortcuts => {
+                let data = self.workspace.read(cx);
+                shortcuts::render(self.about.shortcuts, data, cx).into_any_element()
+            }
         };
         h_flex()
             .id("settings-page")

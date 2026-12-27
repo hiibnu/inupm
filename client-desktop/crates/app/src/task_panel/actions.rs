@@ -81,6 +81,7 @@ pub(super) fn render(
         return h_flex().ml(rems(-0.625)).children(share);
     }
     let copies = TaskAction::copies(task, data);
+    let has_copies = !copies.is_empty();
     let duplicate = if copies.len() > 1 {
         let panel = cx.entity().downgrade();
         button("duplicate-task", AppIcon::Copy, "task.duplicate")
@@ -131,8 +132,8 @@ pub(super) fn render(
                 )
             }),
         )
-        .children(has_details.then_some(duplicate))
-        .children(has_details.then(|| {
+        .children(has_copies.then_some(duplicate))
+        .children(TaskAction::SaveAsTemplate.is_offered(data).then(|| {
             act(
                 "save-template",
                 AppIcon::LayoutTemplate,

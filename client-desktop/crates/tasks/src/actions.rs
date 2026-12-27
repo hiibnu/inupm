@@ -41,6 +41,9 @@ impl TaskAction {
             Self::Delete => Capability::Tasks,
             Self::Share => Capability::TaskLinks,
             Self::AskApproval => Capability::Approvals,
+            Self::Duplicate | Self::DuplicateWithParts | Self::SaveAsTemplate => {
+                Capability::Templates
+            }
             _ => Capability::TaskDetails,
         })
     }

@@ -3,9 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Access, Availability, CommandId, Contact, ConversationId, Dates, Emoji, EmojiId, Epoch, FileId,
-    Look, MemberId, MessageId, Position, Posting, Priority, ProjectId, Seq, StageId, Status,
-    TaskId,
+    Access, Availability, CommandId, CommentId, Contact, ConversationId, Emoji, EmojiId, Epoch,
+    FieldId, FieldTrait, FileId, LabelField, LinkIs, Look, MemberId, MessageId, NewComment,
+    NewField, NewOption, NewProject, NewStage, NewStep, NewTask, NewTemplate, OptionId, Position,
+    Posting, ProjectField, ProjectId, RelationIs, RelationKind, Seq, StageField, StageId, Status,
+    StepField, StepId, TagId, TaskField, TaskId, TemplateId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -179,6 +181,233 @@ pub enum Command {
     RestoreEmoji {
         emoji: EmojiId,
     },
+    CreateProject(NewProject),
+    ChangeProject {
+        project: ProjectId,
+        to: ProjectField,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<ProjectField>,
+    },
+    AddStage(NewStage),
+    ChangeStage {
+        stage: StageId,
+        to: StageField,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<StageField>,
+    },
+    /// Puts it right after another one of its project, or first.
+    PlaceStage {
+        stage: StageId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<StageId>,
+    },
+    /// Its tasks get the other one.
+    DeleteStage {
+        stage: StageId,
+        into: StageId,
+    },
+    /// With those of its tasks that still have the one they got instead.
+    RestoreStage {
+        stage: StageId,
+    },
+    AddField(NewField),
+    ChangeField {
+        field: FieldId,
+        to: FieldTrait,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<FieldTrait>,
+    },
+    /// Puts it right after another one of its project, or first.
+    PlaceField {
+        field: FieldId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<FieldId>,
+    },
+    /// The tasks keep what they said in it, out of sight.
+    DeleteField {
+        field: FieldId,
+    },
+    RestoreField {
+        field: FieldId,
+    },
+    AddOption {
+        field: FieldId,
+        option: NewOption,
+    },
+    ChangeOption {
+        option: OptionId,
+        to: LabelField,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<LabelField>,
+    },
+    DeleteOption {
+        option: OptionId,
+    },
+    RestoreOption {
+        option: OptionId,
+    },
+    /// The tag with this name, whatever its capitals: the one that exists, or a
+    /// new one with this ID. [`Answer::replaced_tags`] tells which. The rest of
+    /// the batch may use the ID either way.
+    CreateTag {
+        id: TagId,
+        name: String,
+        color: u64,
+        /// The private project of the member, for a tag that only stands on
+        /// private tasks so far.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        private_in: Option<ProjectId>,
+    },
+    ChangeTag {
+        tag: TagId,
+        to: LabelField,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<LabelField>,
+    },
+    /// Every task with the first tag has the second one instead.
+    MergeTag {
+        tag: TagId,
+        into: TagId,
+    },
+    DeleteTag {
+        tag: TagId,
+    },
+    /// Takes back that it was deleted or merged.
+    RestoreTag {
+        tag: TagId,
+        /// Without effect, but still accepted, unless it was merged into this
+        /// one. Missing: unless it was deleted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<TagId>,
+    },
+    /// Puts one tag on a task, or takes it off.
+    TagTask {
+        task: TaskId,
+        tag: TagId,
+        is_on: bool,
+        /// The tag of the task that it stands before. Without one, or if that
+        /// one is not on the task, it stands last. Moves one that is on it
+        /// already only if this is set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<TagId>,
+    },
+    /// Says whether one person helps with a task.
+    SetHelper {
+        task: TaskId,
+        member: MemberId,
+        is_helping: bool,
+    },
+    /// All of these or none. A later one can stand after an earlier one, or be
+    /// a part of it.
+    CreateTasks {
+        tasks: Vec<NewTask>,
+    },
+    /// With its parts. A part that is moved by itself leaves its whole.
+    MoveTask {
+        task: TaskId,
+        to: ProjectId,
+        /// Without effect, but still accepted, if it is in another project by
+        /// now. Set for every move.
+        from: ProjectId,
+    },
+    /// Without a kind they have nothing to do with each other.
+    Relate {
+        task: TaskId,
+        other: TaskId,
+        /// What `other` is to `task`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<RelationKind>,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<RelationIs>,
+    },
+    AddStep {
+        task: TaskId,
+        step: NewStep,
+        /// The step of the same task that it stands after. Without one it
+        /// stands first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<StepId>,
+    },
+    ChangeStep {
+        step: StepId,
+        to: StepField,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<StepField>,
+    },
+    PlaceStep {
+        step: StepId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<StepId>,
+    },
+    DeleteStep {
+        step: StepId,
+    },
+    /// Puts it back in its place.
+    RestoreStep {
+        step: StepId,
+    },
+    AddComment(NewComment),
+    EditComment {
+        comment: CommentId,
+        body: String,
+    },
+    DeleteComment {
+        comment: CommentId,
+    },
+    RestoreComment {
+        comment: CommentId,
+    },
+    /// As [`Command::React`].
+    ReactToComment {
+        comment: CommentId,
+        emoji: Emoji,
+        is_on: bool,
+    },
+    /// Of the task itself.
+    AddTaskFiles {
+        task: TaskId,
+        files: Vec<FileId>,
+    },
+    /// Takes one file off a task, or out of a comment on it.
+    RemoveTaskFile {
+        task: TaskId,
+        file: FileId,
+    },
+    /// Puts it back in its place.
+    RestoreTaskFile {
+        task: TaskId,
+        file: FileId,
+    },
+    /// Says which task a message is about.
+    LinkMessage {
+        message: MessageId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<TaskId>,
+        /// As in [`Command::ChangeTask`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<LinkIs>,
+    },
+    SaveTemplate(NewTemplate),
+    RenameTemplate {
+        template: TemplateId,
+        name: String,
+        /// As in [`Command::ChangeTask`]: the name it must have.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<String>,
+    },
+    DeleteTemplate {
+        template: TemplateId,
+    },
+    RestoreTemplate {
+        template: TemplateId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -187,7 +416,7 @@ pub enum Command {
 pub struct NewMessage {
     pub id: MessageId,
     pub conversation: ConversationId,
-    /// Empty only with files or something passed on.
+    /// Empty only with files, something passed on, or a task.
     #[serde(default)]
     pub body: String,
     /// The message that this one replies to. The author follows the thread from
@@ -206,6 +435,9 @@ pub struct NewMessage {
     /// on itself the original.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwards: Option<MessageId>,
+    /// The task that it is sent to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shares: Option<TaskId>,
 }
 
 impl NewMessage {
@@ -219,6 +451,7 @@ impl NewMessage {
             echo: None,
             files: Vec::new(),
             forwards: None,
+            shares: None,
         }
     }
 }
@@ -306,57 +539,6 @@ pub enum ProfileField {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewTask {
-    pub id: TaskId,
-    pub project: ProjectId,
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-    pub stage: StageId,
-    #[serde(default)]
-    pub priority: Priority,
-    pub owner: MemberId,
-    #[serde(default)]
-    pub dates: Dates,
-    /// As in [`Command::PlaceTask`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<TaskId>,
-}
-
-/// One field of a task with its whole value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "field", rename_all = "snake_case")]
-pub enum TaskField {
-    Title {
-        value: String,
-    },
-    Description {
-        value: String,
-    },
-    Stage {
-        value: StageId,
-    },
-    Priority {
-        value: Priority,
-    },
-    Owner {
-        value: MemberId,
-    },
-    Dates {
-        value: Dates,
-    },
-    #[serde(other)]
-    Unknown,
-}
-
-impl TaskField {
-    /// Whether both are about the same field, whatever they hold.
-    pub fn is_same_field(&self, other: &Self) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(other)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
     pub id: CommandId,
     /// `seq` means nothing in another one.
@@ -370,6 +552,9 @@ pub struct Answer {
     /// uses that one from now on, everywhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaced: Vec<Replaced>,
+    /// The same for tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced_tags: Vec<ReplacedTag>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -377,6 +562,13 @@ pub struct Replaced {
     /// From [`Command::StartChat`]. It names nothing on the server.
     pub from: ConversationId,
     pub to: ConversationId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ReplacedTag {
+    /// From [`Command::CreateTag`]. It names nothing on the server.
+    pub from: TagId,
+    pub to: TagId,
 }
 
 /// Closed on purpose: a third outcome would need another
@@ -403,11 +595,10 @@ pub enum RefusalReason {
     /// bounds for this member. Which one it was is never told, because the
     /// difference would tell about what others hide.
     Unavailable,
-    /// Another open channel, a private one that the member is in, or another
-    /// emoji has this name.
+    /// Something else of its kind has this name or prefix, and the member can
+    /// see it or may know of it.
     Taken,
-    /// There is no room for another one: pins, saved messages, different
-    /// reactions, emoji, or people in a group.
+    /// There is no room for another one, see [`limits`](crate::limits).
     Full,
     /// The command makes no sense whatever the workspace holds: a blank title,
     /// a text that is too long, a start after the due date.

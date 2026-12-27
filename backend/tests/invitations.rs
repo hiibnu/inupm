@@ -239,7 +239,9 @@ async fn a_guest_sees_one_channel(pool: PgPool) {
     let copy = guest.copy().await;
     let channels: Vec<_> = copy.conversations().map(|it| it.id).collect();
     assert_eq!(channels, [keuangan]);
-    assert_eq!(copy.projects().count(), 0);
+    // Only the one that everyone has for themselves.
+    let projects: Vec<_> = copy.projects().map(|it| it.is_private).collect();
+    assert_eq!(projects, [true]);
     assert!(!copy.has(Scope::Conversation { id: umum }));
     guest.say(keuangan, "Halo").await;
     assert_eq!(

@@ -5,7 +5,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::{
     Result, auth,
-    workspaces::{Company, Mint},
+    workspaces::{Company, Mint, add_private_project},
 };
 
 /// Someone with a session.
@@ -36,6 +36,21 @@ pub async fn dev_seed(pool: &PgPool) -> Result<Vec<Seeded>> {
     let sari = person(&mut tx, &lain, "Sari", Access::Owner).await?;
     lain.channel(&mut tx, "umum", false, &[sari.member]).await?;
     lain.project(&mut tx, "Lain", "LN", None).await?;
+    // Everyone has one, but a database of an older version, which tests fill as
+    // well, has room for a single `PR` in a workspace, and gets the others when
+    // it is brought up to date.
+    let is_present = "
+        SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'workspaces'
+                AND column_name = 'private_prefix'
+        )
+    ";
+    if sqlx::query_scalar(is_present).fetch_one(&mut *tx).await? {
+        for person in [&dewi, &budi, &sari] {
+            add_private_project(&mut tx, &mint, person.workspace, person.member).await?;
+        }
+    }
     tx.commit().await?;
     Ok(vec![rani, dewi, budi, sari])
 }

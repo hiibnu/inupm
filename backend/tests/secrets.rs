@@ -170,6 +170,13 @@ async fn nothing_hidden_is_ever_sent(pool: PgPool) {
     let keuangan = rani.channel("keuangan").await;
     let pribadi = rani.project("Pribadi").await;
     let umum = rani.channel("umum").await;
+    // Everyone has a private project, so that its first name would say nothing.
+    world
+        .sql(
+            "UPDATE projects SET name = 'RAHASIA Rani' WHERE workspace_id = $1 AND id = $2",
+            pribadi,
+        )
+        .await;
     // Budi may see the channel, but not that it belongs to a private project.
     world
         .sql(
@@ -229,11 +236,7 @@ async fn nothing_hidden_is_ever_sent(pool: PgPool) {
 
     let (_, budi_snapshot) = budi.get(&http::snapshot(budi.workspace)).await;
     let (_, sari_snapshot) = sari.get(&http::snapshot(sari.workspace)).await;
-    let mut secrets = vec![
-        "RAHASIA".to_owned(),
-        "keuangan".to_owned(),
-        "Pribadi".to_owned(),
-    ];
+    let mut secrets = vec!["RAHASIA".to_owned(), "keuangan".to_owned()];
     let hidden = [keuangan.get(), pribadi.get(), message.get()];
     secrets.extend(hidden.map(|id| id.to_string()));
     secrets.extend([task.get(), gone.get()].map(|id| id.to_string()));

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use inupm_protocol as wire;
-use wire::Replaced;
+use wire::{Replaced, ReplacedTag};
 
 use super::{Replica, SERVER, UnsentPlace, queue};
 use crate::{ConversationId, DraftPlace, MemberId, Moment, Workspace, WorkspaceId};
@@ -38,6 +38,19 @@ impl Replica {
         let extra = self.aliases.len().saturating_sub(MOST_ALIASES);
         self.aliases.drain(..extra);
         self.moves.push(it);
+    }
+
+    /// Somebody else was first to give a name to a tag.
+    pub(super) fn replace_tag(&mut self, it: ReplacedTag) {
+        if it.from == it.to || self.tag_aliases.contains(&it) {
+            return;
+        }
+        self.revision += 1;
+        queue::rename_tag(&mut self.queue, it.from, it.to, self.revision);
+        self.tag_aliases.retain(|other| other.from != it.from);
+        self.tag_aliases.push(it);
+        let extra = self.tag_aliases.len().saturating_sub(MOST_ALIASES);
+        self.tag_aliases.drain(..extra);
     }
 }
 

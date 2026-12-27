@@ -157,6 +157,9 @@ impl Workspace {
         if task.status != TaskStatus::Done {
             return None;
         }
+        if let Some(told) = &task.told {
+            return told.finished_at.map(crate::Moment::day);
+        }
         let is_done = |id| {
             let stage = self.stage(id);
             stage.is_some_and(|stage| stage.kind == TaskStatus::Done)

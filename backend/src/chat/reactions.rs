@@ -7,18 +7,8 @@ pub async fn react(change: &mut Change<'_>, id: MessageId, emoji: &Emoji, is_on:
     let (emoji, custom) = stored(emoji)?;
     let head = Head::find_open(change, id).await?;
     // A deleted one can still be taken back.
-    if let Some(custom) = custom
-        && is_on
-    {
-        let is_there = "
-            SELECT EXISTS (
-                SELECT 1 FROM emoji WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
-            )
-        ";
-        let query = sqlx::query_scalar(is_there).bind(i64::from(change.workspace));
-        if !query.bind(custom).fetch_one(&mut *change.conn).await? {
-            return Err(Stop::UNAVAILABLE);
-        }
+    if is_on {
+        check_custom(change, custom).await?;
     }
     let done = if is_on {
         let is_full = "
@@ -54,8 +44,23 @@ pub async fn react(change: &mut Change<'_>, id: MessageId, emoji: &Emoji, is_on:
     Ok(())
 }
 
+/// Whether someone can react with this one of the workspace now.
+pub async fn check_custom(change: &mut Change<'_>, custom: Option<i64>) -> Step {
+    let Some(custom) = custom else {
+        return Ok(());
+    };
+    let is_there = "
+        SELECT EXISTS (
+            SELECT 1 FROM emoji WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
+        )
+    ";
+    let query = sqlx::query_scalar::<_, bool>(is_there).bind(i64::from(change.workspace));
+    let is_there = query.bind(custom).fetch_one(&mut *change.conn).await?;
+    is_there.then_some(()).ok_or(Stop::UNAVAILABLE)
+}
+
 /// The word of the database for it, and the ID if it is one of the workspace.
-fn stored(emoji: &Emoji) -> Step<(String, Option<i64>)> {
+pub fn stored(emoji: &Emoji) -> Step<(String, Option<i64>)> {
     match emoji {
         Emoji::Drawn { name } => {
             let name = match name {

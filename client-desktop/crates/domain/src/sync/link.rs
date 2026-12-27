@@ -4,7 +4,7 @@
 use inupm_protocol::{Capability, ContentId, IdMint};
 
 use crate::{
-    EmojiId, FileId, MessageId, ProjectId, TaskId, WorkClock, Workspace, clock::real_time,
+    EmojiId, FileId, MessageId, ProjectId, StepId, TaskId, WorkClock, Workspace, clock::real_time,
 };
 
 /// Ties a screen to the [`Replica`](super::Replica) that it shows.
@@ -98,6 +98,11 @@ impl Workspace {
     pub(crate) fn next_file_id(&mut self) -> FileId {
         let id = self.mint_id();
         FileId(id.unwrap_or_else(|| self.next_keep()))
+    }
+
+    pub(crate) fn next_step_id(&mut self) -> StepId {
+        let id = self.mint_id();
+        StepId(id.unwrap_or_else(|| self.next_entry()))
     }
 
     pub(crate) fn next_emoji_id(&mut self) -> EmojiId {

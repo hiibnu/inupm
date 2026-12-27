@@ -1,17 +1,15 @@
 //! The fewest moves that turn one order into another.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, hash::Hash};
 
-use crate::TaskId;
-
-/// The places in `wanted` whose tasks have to move, from the top down. All
-/// others are a longest run that stands in the same order in `now`. Both hold
-/// the same tasks. Nobody can have moved what `is_fixed`, so it only moves if
+/// The places in `wanted` of what has to move, from the top down. All others are
+/// a longest run that stands in the same order in `now`. Both hold the same
+/// tasks, steps, or whatever it is. Nobody can have moved what `is_fixed`, so it only moves if
 /// nothing else explains the order.
-pub(super) fn moves(
-    now: &[TaskId],
-    wanted: &[TaskId],
-    is_fixed: impl Fn(TaskId) -> bool,
+pub(crate) fn moves<T: Copy + Eq + Hash>(
+    now: &[T],
+    wanted: &[T],
+    is_fixed: impl Fn(T) -> bool,
 ) -> Vec<usize> {
     let start = now.iter().zip(wanted).take_while(|(a, b)| a == b).count();
     if start == wanted.len() {
@@ -68,6 +66,7 @@ pub(super) fn moves(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TaskId;
 
     fn ids(ids: &[u64]) -> Vec<TaskId> {
         ids.iter().copied().map(TaskId).collect()

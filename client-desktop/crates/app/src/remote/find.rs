@@ -1,7 +1,7 @@
 //! Asks the server what somebody looks for. The questions stand in the
 //! workspace, and so does whatever comes back.
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, pin::Pin, time::Duration};
 
 use gpui_kit::{Context, Task};
 use inupm_domain::{Findings, Question, WorkspaceId, sync::Replica};
@@ -27,6 +27,15 @@ struct Asked {
 /// Every question that is on its way. Another one in its place ends it.
 #[derive(Default)]
 pub struct Finding(HashMap<Asked, Task<()>>);
+
+type Answer = Pin<Box<dyn Future<Output = Result<Findings, Failure>>>>;
+
+fn as_findings<T: 'static>(
+    answer: impl Future<Output = Result<T, Failure>> + 'static,
+    kind: fn(T) -> Findings,
+) -> Answer {
+    Box::pin(async move { answer.await.map(kind) })
+}
 
 impl Remote {
     pub(super) fn look_for(&mut self, cx: &mut Context<Self>) {
@@ -55,37 +64,38 @@ impl Remote {
     fn ask_question(asked: Asked, question: Question, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             // What follows the first page was not typed.
-            let is_first = match &question {
-                Question::Messages(it) => it.before.is_none(),
-                Question::Files(it) => it.before.is_none(),
-            };
-            if is_first {
+            if question.is_first_page() {
                 cx.background_executor().timer(SETTLE).await;
             }
             let mut findings = None;
             for _ in 0..TRIES {
-                let answer = match &question {
-                    Question::Messages(words) => {
-                        let answer = this.update(cx, |this, _| {
-                            let path = search::search_messages(this.open_id(asked)?);
-                            Some(this.asker.post(&path, this.session, words))
-                        });
-                        let Ok(Some(answer)) = answer else {
-                            return;
-                        };
-                        answer.await.map(Findings::Messages)
-                    }
-                    Question::Files(words) => {
-                        let answer = this.update(cx, |this, _| {
-                            let path = search::search_files(this.open_id(asked)?);
-                            Some(this.asker.post(&path, this.session, words))
-                        });
-                        let Ok(Some(answer)) = answer else {
-                            return;
-                        };
-                        answer.await.map(Findings::Files)
-                    }
+                let sent = this.update(cx, |this, _| {
+                    let id = this.open_id(asked)?;
+                    let (server, session) = (&this.asker, this.session);
+                    Some(match &question {
+                        Question::Messages(words) => {
+                            let answer = server.post(&search::search_messages(id), session, words);
+                            as_findings(answer, Findings::Messages)
+                        }
+                        Question::Files(words) => {
+                            let answer = server.post(&search::search_files(id), session, words);
+                            as_findings(answer, Findings::Files)
+                        }
+                        Question::Comments(words) => {
+                            let answer = server.post(&search::search_comments(id), session, words);
+                            as_findings(answer, Findings::Comments)
+                        }
+                        Question::CommentFiles(words) => {
+                            let path = search::search_comment_files(id);
+                            let answer = server.post(&path, session, words);
+                            as_findings(answer, Findings::CommentFiles)
+                        }
+                    })
+                });
+                let Ok(Some(answer)) = sent else {
+                    return;
                 };
+                let answer = answer.await;
                 let wait = match answer {
                     Ok(found) => {
                         findings = Some(found);

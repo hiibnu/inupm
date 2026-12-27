@@ -9,7 +9,7 @@ pub use templates::template_words;
 
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     assets::IconName as AppIcon,
     base::input::InputEvent,
@@ -19,8 +19,8 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    FieldId, FieldKind, NameProblem, OptionId, ProjectId, SetupChange, StageId, TaskStatus,
-    TemplateId, Workspace,
+    Capability, FieldId, FieldKind, NameProblem, OptionId, ProjectId, SetupChange, StageId,
+    TaskStatus, TemplateId, Workspace,
 };
 use inupm_ui::{TypeScale, soft_input, stage_label, status_label, switch_option, text, text_with};
 
@@ -88,6 +88,7 @@ pub struct ProjectSetup {
     /// The row that has the keyboard.
     resting: Option<Item>,
     row_focus: FocusHandle,
+    rows: ScrollHandle,
     focus: FocusHandle,
     _subscriptions: [Subscription; 3],
 }
@@ -144,6 +145,7 @@ impl ProjectSetup {
             },
             resting: None,
             row_focus: cx.focus_handle(),
+            rows: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -265,7 +267,16 @@ impl ProjectSetup {
             colors: Vec::new(),
             _subscription: subscription,
         });
+        self.reveal(item, cx);
         cx.notify();
+    }
+
+    /// Scrolls to a row that opened or is new.
+    fn reveal(&self, item: Item, cx: &App) {
+        let items = self.items(self.workspace.read(cx));
+        if let Some(ix) = items.iter().position(|other| *other == item) {
+            self.rows.scroll_to_item(ix);
+        }
     }
 
     fn rest_on(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
@@ -433,6 +444,9 @@ impl ProjectSetup {
                 Section::Templates,
             ),
         ];
+        let has_templates = self.workspace.read(cx).offers(Capability::Templates);
+        let sections = sections.into_iter();
+        let sections = sections.filter(|it| it.3 != Section::Templates || has_templates);
         let options = sections.map(|(id, label, icon, section)| {
             switch_option(
                 id,
@@ -544,8 +558,8 @@ impl ProjectSetup {
 }
 
 /// Rows scroll once there are many.
-fn scrolling<E: StatefulInteractiveElement>(rows: E) -> E {
-    rows.overflow_y_scroll()
+fn scrolling<E: StatefulInteractiveElement>(rows: E, scroll: &ScrollHandle) -> E {
+    rows.overflow_y_scroll().track_scroll(scroll)
 }
 
 /// What is wrong about a name. An empty one counts only once someone tried to

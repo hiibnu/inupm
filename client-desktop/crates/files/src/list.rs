@@ -60,6 +60,7 @@ pub enum FilesEvent {
 /// The files of one place, with a search.
 pub struct FilesView {
     workspace: Entity<Workspace>,
+    finder: Finder,
     scope: FileScope,
     field: Entity<InputState>,
     kind: Option<FileKind>,
@@ -72,7 +73,7 @@ pub struct FilesView {
     /// The keyboard moved the selection since the search began.
     has_stepped: bool,
     scroll: UniformListScrollHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<FilesEvent> for FilesView {}
@@ -121,8 +122,6 @@ impl FilesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // What an earlier list found may be old by now.
-        workspace.update(cx, |data, _| data.stop_looking(Finder::Files(scope)));
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(text("files.search")));
         let subscriptions = [
             cx.observe(&workspace, |this, _, cx| {
@@ -140,8 +139,13 @@ impl FilesView {
                     this.start_over(cx);
                 }
             }),
+            cx.on_release(|this, cx| {
+                this.workspace
+                    .update(cx, |data, _| data.stop_looking(this.finder));
+            }),
         ];
         let mut this = Self {
+            finder: Finder(cx.entity_id().as_u64()),
             workspace,
             scope,
             field,
@@ -191,11 +195,11 @@ impl FilesView {
     /// Asks a server, if the workspace is on one that can answer.
     fn ask(&mut self, cx: &mut Context<Self>) {
         let words = self.field.read(cx).value();
-        let (scope, kind) = (self.scope, self.kind);
+        let (finder, scope, kind) = (self.finder, self.scope, self.kind);
         self.looked_at = self.workspace.update(cx, |data, cx| {
             let all = MessageFilter::default();
             if data.offers(Capability::Files)
-                && data.look_for_files(Finder::Files(scope), &words, scope, kind, all)
+                && data.look_for_files(finder, &words, scope, kind, all)
             {
                 cx.notify();
             }
@@ -218,7 +222,7 @@ impl FilesView {
         let query = self.query(cx);
         let data = self.workspace.read(cx);
         let here = data.find_files(self.scope, &query, self.kind);
-        let found = data.with_found_files(Finder::Files(self.scope), here);
+        let found = data.with_found_files(self.finder, here);
         let count = self.rows.len();
         (self.rows, self.results) = found.map(|it| (it.place, it.file.id)).split();
         recount_list(&self.scroll, count, self.rows.len());
@@ -409,7 +413,7 @@ impl FilesView {
                     .label(text("search.more"))
                     .loading(self.results.is_loading)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let finder = Finder::Files(this.scope);
+                        let finder = this.finder;
                         this.workspace.update(cx, |data, cx| {
                             if data.find_more(finder, true) {
                                 cx.notify();

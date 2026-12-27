@@ -239,7 +239,7 @@ impl Promises {
 
 /// Everything is copied again and again, so the sample gives way to a small
 /// workspace of this computer.
-fn keep_little(client: &mut Client) {
+pub(super) fn keep_little(client: &mut Client) {
     client.root.parked.clear();
     let draft = WorkspaceDraft {
         name: "Rumah".into(),

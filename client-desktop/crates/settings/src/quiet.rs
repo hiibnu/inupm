@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Moment, QuietHours, Weekdays, Workspace};
+use inupm_domain::{Capability, Moment, QuietHours, Weekdays, Workspace};
 use inupm_ui::{
     TypeScale, choose, end_label, moment_label, notice, soft_input, text, text_count, text_with,
     undo_button,
@@ -73,7 +73,13 @@ pub fn quiet_block(workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement 
             cx,
         ));
     }
-    block("quiet.title", Some("settings.quiet_hint"), cx).child(rows(parts, cx))
+    // With a server it stays on this device, and there is no inbox yet.
+    let hint = if workspace.read(cx).offers(Capability::Inbox) {
+        "settings.quiet_hint"
+    } else {
+        "settings.quiet_hint_here"
+    };
+    block("quiet.title", Some(hint), cx).child(rows(parts, cx))
 }
 
 fn change(workspace: &Entity<Workspace>, cx: &mut App, edit: impl FnOnce(&mut Workspace)) {

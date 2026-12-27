@@ -5,7 +5,7 @@ use gpui_kit::{
     div,
 };
 use inupm_domain::{MessagePath, TaskId, Workspace, markup::one_line};
-use inupm_ui::{Actor, TokenSize, TypeScale};
+use inupm_ui::{Actor, TokenSize, TypeScale, message_words};
 
 use crate::TaskFinder;
 
@@ -69,7 +69,7 @@ impl AttachForm {
                                 .type_row()
                                 .line_clamp(2)
                                 .text_ellipsis()
-                                .child(one_line(&message.text())),
+                                .child(one_line(&message_words(message))),
                         ),
                 ),
         )

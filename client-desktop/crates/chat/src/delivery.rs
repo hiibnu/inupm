@@ -1,7 +1,7 @@
 //! Whether a message reached the others, and what can be done if it did not.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, TestSupportExt, WeakEntity,
     assets::IconName as AppIcon,
     component::{
@@ -17,6 +17,29 @@ use inupm_domain::{
 use inupm_ui::{TypeScale, text, text_count, text_with};
 
 use crate::host::MessageHost;
+
+/// Says that something is on its way, or why it is not.
+pub fn sending_line<I: Into<ElementId>>(
+    id: I,
+    data: &Workspace,
+    cx: &App,
+) -> impl IntoElement + use<I> {
+    let words = text(match data.connection() {
+        Connection::Offline => "chat.waits_for_connection",
+        Connection::Ended => "chat.not_sent",
+        Connection::Online | Connection::Failing => "chat.sending",
+    });
+    h_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Status)
+        .gap_2()
+        .type_meta()
+        .aria_label(words.clone())
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(AppIcon::Clock).small())
+        .child(words)
+}
 
 /// Below a message of the current member that is not with the others yet.
 pub fn delivery_line<V: MessageHost>(
@@ -40,18 +63,7 @@ pub fn delivery_line<V: MessageHost>(
         });
     }
     if message.delivery == Delivery::Sending {
-        let words = text(match data.connection() {
-            Connection::Offline => "chat.waits_for_connection",
-            Connection::Ended => "chat.not_sent",
-            Connection::Online | Connection::Failing => "chat.sending",
-        });
-        return Some(
-            line.aria_label(words.clone())
-                .text_color(cx.theme().muted_foreground)
-                .child(Icon::new(AppIcon::Clock).small())
-                .child(words)
-                .into_any_element(),
-        );
+        return Some(sending_line(("delivery", path.id.0), data, cx).into_any_element());
     }
     if message.delivery != Delivery::Failed || !data.can_write(path.chat) {
         return None;

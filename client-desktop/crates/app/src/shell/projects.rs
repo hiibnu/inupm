@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use inupm_domain::{Permission, ProjectId, RuleHome, TaskId, TemplateId, Workspace};
+use inupm_domain::{Capability, Permission, ProjectId, RuleHome, TaskId, TemplateId, Workspace};
 use inupm_tasks::{
     ask_name, menus,
     project_setup::{ProjectSetup, Section, SetupEvent, template_words},
@@ -45,6 +45,7 @@ impl Shell {
 
     pub(super) fn project_commands(project: ProjectId, data: &Workspace) -> Vec<Command> {
         let templates = data.templates(project);
+        let templates = templates.filter(|_| data.offers(Capability::Templates));
         let templates = templates.map(|template| Command::UseTemplate(template.id));
         let settings = data.may(Permission::SetUpProjects);
         let settings = settings.then_some(Command::ProjectSettings(project));
@@ -76,6 +77,7 @@ impl Shell {
             return;
         }
         let can_manage = data.can_manage_project(project);
+        let has_rules = data.offers(Capability::Automation);
         let workspace = self.workspace.clone();
         let setup = cx.new(|cx| ProjectSetup::new(workspace, project, section, window, cx));
         cx.subscribe_in(&setup, window, |this, _, event, window, cx| match *event {
@@ -104,7 +106,7 @@ impl Shell {
                 .footer(
                     DialogFooter::new()
                         .justify_start()
-                        .child(
+                        .children(has_rules.then(|| {
                             Button::new("project-rules")
                                 .ghost()
                                 .icon(AppIcon::Workflow)
@@ -117,8 +119,8 @@ impl Shell {
                                         let place = Some(RuleHome::Project(project));
                                         shell.open_rules(place, window, cx);
                                     });
-                                }),
-                        )
+                                })
+                        }))
                         .when(can_manage, |footer| {
                             with_manage_buttons(footer, project, &managing, cx)
                         }),

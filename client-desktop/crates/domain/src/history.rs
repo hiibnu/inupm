@@ -269,6 +269,14 @@ impl Sum {
 }
 
 impl Task {
+    /// The last time that it went from one person to another.
+    pub fn latest_handoff(&self) -> Option<Handoff> {
+        match &self.told {
+            Some(told) => told.handoff,
+            None => self.handoffs().last(),
+        }
+    }
+
     /// Adds an entry. Someone who corrects their own last change right away
     /// leaves one entry, or none when everything is as before.
     pub(crate) fn record(&mut self, by: MemberId, at: Moment, what: ChangeKind) {

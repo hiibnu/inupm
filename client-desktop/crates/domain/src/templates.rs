@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use crate::{
     ChangeKind, Due, FieldId, FieldValue, MemberId, Moment, NameProblem, Priority, ProjectId,
-    Repeat, SetupChange, Step, StepId, TagId, Task, TaskDraft, TaskId, TaskStatus, TemplateId,
-    Workspace,
+    Repeat, SetupChange, Step, TagId, Task, TaskDraft, TaskId, TaskStatus, TemplateId, Workspace,
     setup::{Entry, check_free_name, numbered_name},
 };
 
@@ -20,32 +19,32 @@ pub struct Template {
     pub project: ProjectId,
     pub name: Arc<str>,
     /// Every whole comes before its parts.
-    plans: Vec<TaskPlan>,
-    is_gone: bool,
+    pub(crate) plans: Vec<TaskPlan>,
+    pub(crate) is_gone: bool,
 }
 
 /// A task that does not exist yet. Its days count from the day it is made.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct TaskPlan {
-    title: Arc<str>,
-    description: Arc<str>,
-    priority: Priority,
-    owner: MemberId,
-    helpers: Vec<MemberId>,
-    start: Option<u32>,
-    due: Option<PlannedDue>,
-    tags: Vec<TagId>,
-    fields: Vec<(FieldId, FieldValue)>,
-    steps: Vec<(Step, Option<PlannedDue>)>,
-    repeat: Option<Repeat>,
+pub(crate) struct TaskPlan {
+    pub(crate) title: Arc<str>,
+    pub(crate) description: Arc<str>,
+    pub(crate) priority: Priority,
+    pub(crate) owner: MemberId,
+    pub(crate) helpers: Vec<MemberId>,
+    pub(crate) start: Option<u32>,
+    pub(crate) due: Option<PlannedDue>,
+    pub(crate) tags: Vec<TagId>,
+    pub(crate) fields: Vec<(FieldId, FieldValue)>,
+    pub(crate) steps: Vec<(Step, Option<PlannedDue>)>,
+    pub(crate) repeat: Option<Repeat>,
     /// The place of the whole that it is part of.
-    whole: Option<usize>,
+    pub(crate) whole: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PlannedDue {
-    after: u32,
-    time: Option<(u32, u32)>,
+pub(crate) struct PlannedDue {
+    pub(crate) after: u32,
+    pub(crate) time: Option<(u32, u32)>,
 }
 
 impl PlannedDue {
@@ -162,6 +161,29 @@ impl TaskPlan {
 }
 
 impl Workspace {
+    /// Takes over what a server has.
+    pub(crate) fn follow_templates(&mut self, project: ProjectId, wanted: &[Template]) -> bool {
+        let templates = &mut self.setup.templates;
+        let known = templates.items.iter().filter(|it| it.project == project);
+        let gone = known.filter(|it| !it.is_gone && wanted.iter().all(|other| other.id != it.id));
+        let gone: Vec<_> = gone.map(|it| it.id).collect();
+        let mut is_changed = !gone.is_empty();
+        for template in wanted {
+            if templates.get(template.id).is_none() {
+                templates.items.push(template.clone());
+                is_changed = true;
+                continue;
+            }
+            let name = TemplateTrait::Name(template.name.clone());
+            is_changed |= templates.follow(template.id, name);
+            is_changed |= templates.follow(template.id, TemplateTrait::IsGone(false));
+        }
+        for id in gone {
+            templates.follow(id, TemplateTrait::IsGone(true));
+        }
+        is_changed
+    }
+
     /// The templates of a project, the oldest first.
     pub fn templates(&self, project: ProjectId) -> impl Iterator<Item = &Template> {
         let templates = self.setup.templates.items.iter();
@@ -240,7 +262,8 @@ impl Workspace {
             let parts = self.subtasks(task.id);
             plans.extend(parts.map(|part| TaskPlan::of(part, self, first, Some(whole))));
         }
-        let id = TemplateId(self.setup.templates.next_id());
+        let id = self.mint_id();
+        let id = TemplateId(id.unwrap_or_else(|| self.setup.templates.next_id()));
         self.setup.templates.items.push(Template {
             id,
             project,
@@ -364,13 +387,13 @@ impl Workspace {
             .steps
             .iter()
             .map(|(step, due)| Step {
-                id: StepId(self.next_entry()),
+                id: self.next_step_id(),
                 due: due.map(|due| due.from(today)),
                 owner: step.owner.filter(|owner| self.can_work_on(id, *owner)),
                 ..step.clone()
             })
             .collect();
-        let Some(task) = self.tasks.get_mut(&id) else {
+        let Some(task) = self.tasks.get_mut(id) else {
             return;
         };
         (task.steps, task.helpers) = (steps, helpers);

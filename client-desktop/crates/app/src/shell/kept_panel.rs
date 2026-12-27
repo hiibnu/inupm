@@ -102,7 +102,11 @@ impl Shell {
     pub(super) fn follow_panel(&mut self, cx: &mut Context<Self>) {
         self.returning.panel_watch = match &self.panel {
             Some(Panel::Thread(it)) => Some(cx.observe(it, |_, _, cx| store::note_change(cx))),
-            Some(Panel::Task(it)) => Some(cx.observe(it, |_, _, cx| store::note_change(cx))),
+            Some(Panel::Task(it)) => Some(cx.observe(it, |this, _, cx| {
+                // Its history can be open or not.
+                this.tell_looks(cx);
+                store::note_change(cx);
+            })),
             Some(Panel::Approval(it)) => Some(cx.observe(it, |_, _, cx| store::note_change(cx))),
             _ => None,
         };

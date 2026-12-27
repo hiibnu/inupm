@@ -98,6 +98,9 @@ impl Remote {
             // Observers hear of a change before what was emitted after it.
             self.workspace.update(cx, |_, cx| cx.notify());
         }
+        if step.is_too_much {
+            cx.emit(RemoteEvent::TooMuch);
+        }
         Self::tell_missed(step.missed, cx);
         let mut words = replica.unsent().get(known..).unwrap_or_default().to_vec();
         for refused in step.refused {
@@ -109,7 +112,7 @@ impl Remote {
         self.keep(cx);
         self.move_files(cx);
         self.send_next();
-        self.ask_for_more();
+        self.ask_for_more(cx);
         self.follow_shelf(cx);
         self.look_for(cx);
         Ok(())
@@ -439,7 +442,7 @@ impl Remote {
                     || self
                         .replica
                         .as_ref()
-                        .is_some_and(|it| it.loses_files(&news));
+                        .is_some_and(|it| it.loses_files(self.workspace.read(cx), &news));
                 match self.step(cx, |replica, data| replica.deliver(data, news)) {
                     Ok(()) => {
                         if is_less {

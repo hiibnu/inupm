@@ -2,8 +2,8 @@
 
 use crate::codec::stored;
 use crate::{
-    ConversationId, Delivery, MemberId, Message, MessageId, Moment, Permission, Reaction,
-    ReactionKind, Robot, Workspace,
+    Attachment, ConversationId, Delivery, FileId, FileSource, MemberId, Message, MessageId, Moment,
+    Permission, Reaction, ReactionKind, Robot, Workspace,
 };
 
 /// Where a message is. A reply sits in the thread of `parent`.
@@ -234,6 +234,7 @@ impl Workspace {
     fn restore_place(&mut self, deleted: &DeletedMessage) -> bool {
         let path = deleted.path;
         let mut message = deleted.message.clone();
+        self.renew_files(&mut message);
         if let (Some(parent), Some((author, at))) = (path.parent, deleted.thread)
             && self.message(path.chat, parent).is_none()
             && let Some(chat) = self.conversation_mut(path.chat)
@@ -268,6 +269,17 @@ impl Workspace {
         }
         self.settle(path.chat, path.id);
         true
+    }
+
+    /// Files that never got to the server go there under new names, because it
+    /// was told to forget the old ones.
+    fn renew_files(&mut self, message: &mut Message) {
+        let is_here = |file: &&mut Attachment| !matches!(file.source, FileSource::Server { .. });
+        for file in message.files.iter_mut().filter(is_here) {
+            if let Some(id) = self.mint_id() {
+                file.id = FileId(id);
+            }
+        }
     }
 
     /// Takes a line about the conversation away together with its change.

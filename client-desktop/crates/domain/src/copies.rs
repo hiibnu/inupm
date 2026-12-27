@@ -1,6 +1,6 @@
 //! Duplicates of tasks.
 
-use crate::{ChangeKind, NewFile, Step, StepId, Task, TaskDraft, TaskId, Workspace};
+use crate::{ChangeKind, NewFile, Step, Task, TaskDraft, TaskFile, TaskId, Workspace};
 
 impl Workspace {
     /// Copies a task as a plan: what to do, by whom, and until when. What
@@ -52,12 +52,25 @@ impl Workspace {
             size: it.file.size,
             source: it.file.source.clone(),
         });
-        self.attach_to_task(copy, files.collect());
+        // A server has them already, and knows them by their IDs.
+        if self.is_on_server() {
+            let (by, at) = (self.me, self.now());
+            let files = task.files.iter().map(|it| TaskFile {
+                file: it.file.clone(),
+                by,
+                at,
+            });
+            if let Some(copy) = self.tasks.get_mut(copy) {
+                copy.files = files.collect();
+            }
+        } else {
+            self.attach_to_task(copy, files.collect());
+        }
         let steps: Vec<_> = task
             .steps
             .iter()
             .map(|step| Step {
-                id: StepId(self.next_entry()),
+                id: self.next_step_id(),
                 is_done: false,
                 owner: step.owner.filter(|owner| self.is_active(*owner)),
                 ..step.clone()
@@ -65,7 +78,7 @@ impl Workspace {
             .collect();
         let helpers = task.helpers().filter(|helper| self.is_active(*helper));
         let helpers = helpers.collect();
-        let new = self.tasks.get_mut(&copy)?;
+        let new = self.tasks.get_mut(copy)?;
         new.steps = steps;
         new.helpers = helpers;
         for change in &mut new.history {
@@ -94,10 +107,10 @@ impl Workspace {
     }
 
     pub(crate) fn adopt(&mut self, whole: TaskId, part: TaskId) {
-        if let Some(part) = self.tasks.get_mut(&part) {
+        if let Some(part) = self.tasks.get_mut(part) {
             part.parent = Some(whole);
         }
-        if let Some(Task { subtasks, .. }) = self.tasks.get_mut(&whole) {
+        if let Some(Task { subtasks, .. }) = self.tasks.get_mut(whole) {
             subtasks.push(part);
         }
     }

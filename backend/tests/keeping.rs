@@ -5,11 +5,11 @@ mod common;
 
 use std::time::Duration;
 
-use common::*;
+use common::{work::*, *};
 use inupm_protocol::{
-    Availability, ChatLine, Command, Contact, FoundMessages, Load, MessageContent, MessageId,
-    MessageSearch, NewMessage, Outcome, Position, ProfileField, Record, RecordKey, RefusalReason,
-    Status, Timestamp, Zone, limits, search,
+    Availability, ChatLine, Command, Contact, FoundMessages, Happened, Load, MessageContent,
+    MessageId, MessageSearch, NewMessage, Outcome, Position, ProfileField, Record, RecordKey,
+    RefusalReason, RelationKind, Status, TaskId, Timestamp, Zone, limits, search,
 };
 use inupm_server::{MIGRATOR, dev_seed};
 use sqlx::{PgPool, migrate::Migrator};
@@ -244,6 +244,137 @@ async fn there_is_an_end_to_what_one_person_does_at_once(pool: PgPool) {
     let stored = stored.bind(over.id.as_bytes().as_slice());
     assert_eq!(stored.fetch_one(&world.pool).await.unwrap(), 0);
     dewi.say(umum, "Masih bisa").await;
+
+    // Many tasks in one command count as many.
+    let gudang = rani.project("Gudang").await;
+    let mut last = 200;
+    for _ in 0..12 {
+        let tasks = (0..100).map(|_| new_task(gudang, "", dewi.id));
+        let tasks = tasks.collect();
+        let many = batch(vec![Command::CreateTasks { tasks }]);
+        last = world.budi.post(&many).await.0;
+        if last != 200 {
+            break;
+        }
+    }
+    assert_eq!(last, 429);
+}
+
+/// A company of step 3 with tasks, what one of its applications still had to
+/// send, and what that one was not told yet.
+#[sqlx::test(migrations = false)]
+async fn a_company_goes_on_with_its_tasks(pool: PgPool) {
+    let older = MIGRATOR.iter().filter(|it| it.version < 4).cloned();
+    let older = Migrator::with_migrations(older.collect());
+    older.run(&pool).await.unwrap();
+    let people = dev_seed(&pool).await.unwrap();
+    let old = "
+        INSERT INTO tasks (workspace_id, id, project_id, number, title, stage_id, owner_id, rank,
+            created_by, created_at, deleted_at)
+        SELECT p.workspace_id, 100 + n, p.id, n, 'Lama ' || n, s.id, m.id, n * 1000, m.id, now(),
+            CASE WHEN n = 3 THEN now() END
+        FROM projects p
+            JOIN members m ON m.workspace_id = p.workspace_id AND m.name = 'Rani'
+            JOIN stages s ON s.workspace_id = p.workspace_id AND s.project_id = p.id
+                AND s.place = 0,
+            generate_series(1, 4) AS n
+        WHERE p.name = 'Gudang'
+    ";
+    let done = sqlx::query(old).execute(&pool).await.unwrap();
+    assert_eq!(done.rows_affected(), 4);
+    let update = "UPDATE projects SET last_number = 4 WHERE name = 'Gudang'";
+    sqlx::query(update).execute(&pool).await.unwrap();
+    // Dewi sent this one, it was accepted, and the answer was lost.
+    let answered = batch(vec![Command::DeleteTask {
+        task: TaskId::new(103).unwrap(),
+    }]);
+    let stored = "INSERT INTO commands (workspace_id, member_id, id, seq, answered_at)
+        SELECT workspace_id, id, $1, 0, now() FROM members WHERE name = 'Dewi'";
+    let query = sqlx::query(stored).bind(answered.id.as_bytes().to_vec());
+    query.execute(&pool).await.unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+
+    let world = World::over(pool, people, &[]).await;
+    let (rani, dewi, budi) = (&world.rani, &world.dewi, &world.budi);
+    let gudang = rani.project("Gudang").await;
+    assert_eq!(dewi.send(&answered).await.outcome, Outcome::Accepted);
+    // What it had not sent, in the words of step 3.
+    let new = task_id();
+    let stage = rani.sees_project(gudang).await.stages[1].id;
+    let mut waiting = batch(Vec::new());
+    let words = serde_json::json!([
+        {
+            "command": "create_task", "id": new, "project": gudang, "title": "Dari luring",
+            "stage": stage, "owner": dewi.id,
+        },
+        {
+            "command": "change_task", "task": 101, "to": { "field": "title", "value": "Baru" },
+        },
+    ]);
+    waiting.commands = serde_json::from_value(words).unwrap();
+    let answer = dewi.send(&waiting).await;
+    assert_eq!(answer.outcome, Outcome::Accepted);
+    assert_eq!(dewi.send(&waiting).await, answer);
+    let mut copy = budi.copy().await;
+    let mut live = budi.follow(&copy).await;
+    let seen: Vec<_> = copy.tasks().iter().map(|it| it.number).collect();
+    assert_eq!(seen.iter().sum::<u32>(), 1 + 2 + 4 + 5, "{seen:?}");
+    // Everything new works on what is old.
+    let [one, two, three, four] = [101, 102, 103, 104].map(|it| TaskId::new(it).unwrap());
+    assert_eq!(copy.task(one).unwrap().title, "Baru");
+    let toko = rani.make_project("Toko", "TK").await;
+    let tag = rani.make_tag("Lama", None).await;
+    let last = dewi.act(Command::RestoreTask { task: three }).await;
+    copy.follow_to(&mut live, last).await;
+    dewi.do_all(vec![
+        joins(two, Some(one)),
+        tags(two, tag, true),
+        relates(three, four, Some(RelationKind::BlockedBy)),
+        moves(one, gudang, toko),
+        moves(one, toko, gudang),
+    ])
+    .await;
+    let last = dewi.act(moves(four, gudang, toko)).await;
+    copy.follow_to(&mut live, last).await;
+    copy.must_match(budi).await;
+    assert_eq!(copy.task(two).unwrap().number, 2);
+    // So does what came last: words and files, a series, a template, a message.
+    let load = Load::Comments {
+        task: two,
+        before: None,
+    };
+    copy.load(&mut live, load).await;
+    let file = dewi.task_file("lama.pdf").await;
+    let template = new_template(gudang, "Lama", vec![plan_of("Lama", dewi.id)]);
+    let umum = dewi.channel("umum").await;
+    let said = dewi.say(umum, "Soal itu").await;
+    dewi.do_all(vec![
+        Command::AddComment(new_comment(two, "Masih ada", &[file])),
+        Command::SaveTemplate(template),
+        repeats(two, Some(inupm_protocol::Repeat::Week)),
+        links(said, Some(two)),
+        Command::SendMessage(shares(umum, three)),
+    ])
+    .await;
+    dewi.finish(two).await;
+    let next = dewi.next_of(two).await.unwrap();
+    assert_eq!(dewi.see(next).await.number, 6);
+    let last = dewi.act(sets(next, title("Berikutnya"))).await;
+    copy.follow_to(&mut live, last).await;
+    copy.must_match(budi).await;
+    assert_eq!(copy.comments(two).len(), 1);
+    let load = Load::History {
+        task: one,
+        before: None,
+    };
+    let page = budi.look_up(load).await;
+    assert_eq!(page.changes.last().unwrap().what, Happened::Created);
+    let private = budi.copy().await;
+    let private = private.projects().find(|it| it.is_private).unwrap().id;
+    budi.plan(private, "Milikku").await;
+    // The history of an old task begins with its creation, by whom it was.
+    let entries = world.history(one).await;
+    assert_eq!(entries[0], Happened::Created);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

@@ -70,6 +70,20 @@ impl Project {
     }
 }
 
+/// What a server says about a task by itself, so that nobody has to load the
+/// comments or the history for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    /// How many comments there are, also those that are not here.
+    pub(crate) comments: usize,
+    /// Nothing before the first page came.
+    pub(crate) window: Option<crate::Window>,
+    /// Earlier comments that somebody answered to.
+    pub(crate) answered: Vec<Comment>,
+    pub(crate) finished_at: Option<Moment>,
+    pub(crate) handoff: Option<Handoff>,
+}
+
 /// One transfer of a task from one person to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Handoff {
@@ -120,6 +134,8 @@ pub struct Task {
     pub(crate) fields: Vec<(FieldId, FieldValue)>,
     pub(crate) repeat: Option<Repeat>,
     pub(crate) follow_up: Option<FollowUp>,
+    /// Only on a server.
+    pub(crate) told: Option<Box<Told>>,
 }
 
 /// A key that a task left behind when it moved.
@@ -226,7 +242,7 @@ stored! {
         id, number, key, former, title, description, project, status, stage, priority, owner,
         helpers, start, due, tags, history, steps, comments, files, parent, subtasks, fields,
         repeat, follow_up,
-    } if (|it| it.number < MOST_NUMBER)
+    } except { told = None } if (|it| it.number < MOST_NUMBER)
     struct FormerKey {
         project, number, key, stage, landed,
     } if (|it| it.number < MOST_NUMBER)

@@ -34,7 +34,7 @@ impl Workspace {
             (made, None)
         };
         let done = self.stage_for(project, TaskStatus::Done);
-        let new: &mut Task = self.tasks.get_mut(&made)?;
+        let new: &mut Task = self.tasks.get_mut(made)?;
         (new.owner, new.due) = (owner, found.due);
         if found.is_done {
             (new.stage, new.status) = (done, TaskStatus::Done);

@@ -410,6 +410,10 @@ impl Remote {
             let files = self.shelf.files.clone();
             let files = files.map(|it| Arc::new(Asked(it)) as Arc<dyn ServerFiles>);
             ui_files::set_server_files(files, cx);
+            // Nobody remembers what the last run left there.
+            if self.replica.as_ref().is_some_and(|it| !it.needs_snapshot()) {
+                self.prune_shelf(cx);
+            }
         }
         self.fetch_pictures(cx);
     }

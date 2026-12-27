@@ -1,6 +1,8 @@
-//! Looking for messages and files. Whoever asks only ever hears of what they
+//! Looking for messages, comments, and their files. Whoever asks only ever hears of what they
 //! see, also in the counts.
 
+mod comment_files;
+mod comments;
 mod files;
 mod messages;
 
@@ -17,6 +19,8 @@ use crate::{
     workspaces::{Visible, time_of, visible},
 };
 
+pub use comment_files::find as find_comment_files;
+pub use comments::find as find_comments;
 pub use files::find as find_files;
 pub use messages::find as find_messages;
 
@@ -89,6 +93,15 @@ fn places(visible: &Visible) -> Vec<i64> {
     places.collect()
 }
 
+/// The same for projects.
+fn projects(visible: &Visible) -> Vec<i64> {
+    let projects = visible.all().into_iter().filter_map(|scope| match scope {
+        Scope::Project { id } => Some(id.into()),
+        _ => None,
+    });
+    projects.collect()
+}
+
 /// Whether `column`, which is folded, has the word. The column is a name in
 /// this program, never something that came from outside.
 fn push_word(query: &mut QueryBuilder<Postgres>, column: &'static str, word: &str) {
@@ -117,17 +130,20 @@ fn escaped(word: &str) -> String {
     escaped
 }
 
-/// Adds the days, which are about when a message was sent.
+/// Adds the days. As with [`push_word`], the column never comes from outside.
 fn push_days(
     query: &mut QueryBuilder<Postgres>,
+    column: &'static str,
     from: Option<Timestamp>,
     until: Option<Timestamp>,
 ) -> Result<()> {
     if let Some(from) = from {
-        query.push(" AND m.sent_at >= ").push_bind(time_of(from)?);
+        query.push(" AND ").push(column);
+        query.push(" >= ").push_bind(time_of(from)?);
     }
     if let Some(until) = until {
-        query.push(" AND m.sent_at < ").push_bind(time_of(until)?);
+        query.push(" AND ").push(column);
+        query.push(" < ").push_bind(time_of(until)?);
     }
     Ok(())
 }
