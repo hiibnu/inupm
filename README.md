@@ -9,6 +9,8 @@ Team chat and project management in one native desktop app, with a virtual offic
 
 The backend is being built. Accounts, invitations, chat, tasks, the inbox, scheduled messages, and teams work, and drafts, stars, and saved views are the same on every device of a person. Without a server the app runs on sample data on one computer.
 
+To run it for your companies, follow the [guide for a VPS](backend/docs/INSTALL.md).
+
 ## Run the app
 
 ```bash

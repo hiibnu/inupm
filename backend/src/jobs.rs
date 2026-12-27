@@ -187,7 +187,13 @@ async fn round(
     for job in jobs {
         match run(&mut tx, at, &job).await {
             Ok(more) => events.extend(more),
-            Err(error) => {
+            // Its author told others too much. That is no fault of the job.
+            Err(Stop::TooMany(wait)) => wait_for(&mut tx, at, &job, wait).await?,
+            Err(stop) => {
+                let error = match stop {
+                    Stop::Failed(error) => error,
+                    _ => Error::Bug("a job that was refused"),
+                };
                 let id = i64::from(workspace);
                 tracing::error!(workspace = id, kind = job.kind, %error, "a job failed");
                 try_later(&mut tx, at, &job).await?;
@@ -209,7 +215,7 @@ async fn wait_at_most(conn: &mut PgConnection, time: Duration) -> Result<()> {
     Ok(())
 }
 
-async fn run(conn: &mut PgConnection, at: Moment<'_>, job: &Job) -> Result<Events> {
+async fn run(conn: &mut PgConnection, at: Moment<'_>, job: &Job) -> Step<Events> {
     match job.kind.as_str() {
         "send" => send(conn, at, job.about.try_into()?).await,
         "wake" => {
@@ -217,33 +223,41 @@ async fn run(conn: &mut PgConnection, at: Moment<'_>, job: &Job) -> Result<Event
             let query = sqlx::query_scalar::<_, i64>(whose).bind(i64::from(at.workspace));
             let member = query.bind(job.about).fetch_one(&mut *conn).await?;
             let deed = Deed::Wake(job.about);
-            done(by_itself(conn, at, member.try_into()?, deed).await)
+            by_itself(conn, at, member.try_into()?, deed).await
         }
-        "quiet" => done(by_itself(conn, at, job.about.try_into()?, Deed::EndQuiet).await),
-        "dates" => inbox::morning(conn, at).await,
-        _ => Err(Error::Bug("a job that nobody does")),
+        "quiet" => by_itself(conn, at, job.about.try_into()?, Deed::EndQuiet).await,
+        "dates" => Ok(inbox::morning(conn, at).await?),
+        _ => Err(Error::Bug("a job that nobody does").into()),
     }
 }
 
-/// Nothing that the server does by itself is ever refused in the end.
-fn done(step: Step<Events>) -> Result<Events> {
-    step.map_err(|stop| match stop {
-        Stop::Failed(error) => error,
-        Stop::Refused(_) | Stop::TooMany(_) => Error::Bug("a job that was refused"),
-    })
-}
-
-async fn send(conn: &mut PgConnection, at: Moment<'_>, message: MessageId) -> Result<Events> {
+async fn send(conn: &mut PgConnection, at: Moment<'_>, message: MessageId) -> Step<Events> {
     let author = "SELECT author_id FROM scheduled_messages WHERE workspace_id = $1 AND id = $2";
     let query = sqlx::query_scalar::<_, i64>(author).bind(i64::from(at.workspace));
     let author = query.bind(i64::from(message)).fetch_one(&mut *conn).await?;
     let author = MemberId::try_from(author)?;
-    done(
-        match by_itself(conn, at, author, Deed::Send(message)).await {
-            Err(Stop::Refused(_)) => by_itself(conn, at, author, Deed::SetAside(message)).await,
-            sent => sent,
-        },
-    )
+    match by_itself(conn, at, author, Deed::Send(message)).await {
+        Err(Stop::Refused(_)) => by_itself(conn, at, author, Deed::SetAside(message)).await,
+        sent => sent,
+    }
+}
+
+/// It counts as one try, however often that happens: only what was tried may wait
+/// longer than its time.
+async fn wait_for(conn: &mut PgConnection, at: Moment<'_>, job: &Job, seconds: u32) -> Result<()> {
+    let update = "
+        UPDATE jobs SET tries = greatest(tries, 1),
+            next_at = $4 + $5 * interval '1 second'
+        WHERE workspace_id = $1 AND kind = $2 AND about = $3
+    ";
+    let query = sqlx::query(update).bind(i64::from(at.workspace));
+    let query = query.bind(&job.kind).bind(job.about);
+    query
+        .bind(at.now)
+        .bind(i64::from(seconds))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 async fn try_later(conn: &mut PgConnection, at: Moment<'_>, job: &Job) -> Result<()> {

@@ -1,0 +1,13 @@
+# Nothing goes into a build but what is named here, so no secret can.
+*
+!client-desktop/Cargo.toml
+!client-desktop/crates/protocol
+!client-desktop/crates/domain
+!backend/Cargo.toml
+!backend/Cargo.lock
+!backend/src
+!backend/migrations
+!backend/deploy/backup.sh
+**/.env*
+**/.DS_Store
+**/target

@@ -1,0 +1,169 @@
+# The server on a VPS: docs/INSTALL.md. `./inupm` starts it, and .env beside this
+# file holds what is different for each one.
+#
+# The name keeps it apart from the containers and volumes for development. The
+# limits of memory suit a VPS of 4 GB and leave room for the system.
+name: inupm-live
+
+x-safe: &safe
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-backup: &backup
+  <<: *safe
+  image: ${COMPOSE_PROJECT_NAME}-backup
+  mem_limit: 512m
+  cpu_shares: 256
+  networks: [inside, outside]
+  tmpfs: [/tmp]
+  environment: &backup-environment
+    PGHOST: database
+    PGUSER: inupm
+    PGDATABASE: inupm
+    PGPASSWORD: ${INUPM_DB_PASSWORD:?make one with "openssl rand -hex 32", in .env}
+    RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
+    RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-}
+    GOMEMLIMIT: 400MiB
+    NO_COLOR: "1"
+    TZ: ${INUPM_TIMEZONE:-Asia/Jakarta}
+
+services:
+  database:
+    <<: *safe
+    # The same as in ../Dockerfile, where pg_dump comes from.
+    image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    user: postgres
+    mem_limit: 1280m
+    shm_size: 256m
+    stop_grace_period: 2m
+    networks: [inside]
+    environment:
+      POSTGRES_USER: inupm
+      POSTGRES_PASSWORD: ${INUPM_DB_PASSWORD:?make one with "openssl rand -hex 32", in .env}
+      POSTGRES_DB: inupm
+    volumes: ["database:/var/lib/postgresql"]
+    tmpfs: ["/tmp", "/var/run/postgresql:uid=999,gid=999,mode=2775"]
+    # A failed statement may hold what people wrote, and so may the details of an
+    # error: none of it goes into the log.
+    command: >-
+      postgres
+      -c max_connections=40
+      -c shared_buffers=384MB
+      -c effective_cache_size=900MB
+      -c maintenance_work_mem=96MB
+      -c random_page_cost=1.1
+      -c log_min_error_statement=panic
+      -c log_error_verbosity=terse
+      -c log_checkpoints=off
+    healthcheck:
+      # By the network, because the first start listens on the socket before it
+      # is ready.
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, inupm]
+      interval: 30s
+      timeout: 5s
+      start_period: 5m
+      start_interval: 1s
+
+  server:
+    <<: *safe
+    image: ${COMPOSE_PROJECT_NAME}-server
+    build: { context: ../.., dockerfile: backend/Dockerfile, target: server }
+    mem_limit: 1280m
+    # One for each connection. Without this some versions of Docker allow 1,024.
+    ulimits: { nofile: 65536 }
+    # It lets requests and connections end by themselves for up to 30 s.
+    stop_grace_period: 45s
+    depends_on: { database: { condition: service_healthy } }
+    networks: [inside, outside]
+    volumes: ["files:/files"]
+    environment:
+      DATABASE_URL: postgres://inupm@database:5432/inupm
+      # Apart, because an address cannot hold every sign.
+      PGPASSWORD: ${INUPM_DB_PASSWORD:?}
+      INUPM_PUBLIC_URL: https://${INUPM_DOMAIN:?write your domain into .env}
+      INUPM_SECRET: ${INUPM_SECRET:?make one with "openssl rand -hex 32", in .env}
+      INUPM_SMTP_URL: ${INUPM_SMTP_URL:?write the mail server into .env}
+      INUPM_MAIL_FROM: ${INUPM_MAIL_FROM:?write the sender of mails into .env}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # Only Caddy reaches this container.
+      INUPM_BEHIND_PROXY: "true"
+      INUPM_DB_CONNECTIONS: ${INUPM_DB_CONNECTIONS:-}
+      INUPM_FILES_QUOTA_GB: ${INUPM_FILES_QUOTA_GB:-}
+      INUPM_FILES_KEEP_FREE_GB: ${INUPM_FILES_KEEP_FREE_GB:-}
+      RUST_LOG: ${RUST_LOG:-info}
+      NO_COLOR: "1"
+    healthcheck:
+      test: [CMD, inupm-server, healthy]
+      interval: 30s
+      timeout: 6s
+      # As long as migrations may take.
+      start_period: 30m
+      start_interval: 1s
+
+  caddy:
+    <<: *safe
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    cap_add: [NET_BIND_SERVICE]
+    labels: { caddyfile: "${CADDYFILE:-}" }
+    mem_limit: 512m
+    # Too many connections shall end with one more having to wait, and not with a
+    # Caddy without memory, which would cut off everyone. Each takes up to 50 KB,
+    # and one that is passed on counts twice. So many needed 200 MB of swap.
+    ulimits: { nofile: 16384 }
+    depends_on: { server: { condition: service_healthy } }
+    networks: [outside]
+    # IPv4 only. Through the IPv6 of Docker everyone would seem to come from one
+    # address, and share its limits.
+    ports: ["0.0.0.0:80:80", "0.0.0.0:443:443"]
+    environment:
+      INUPM_DOMAIN: ${INUPM_DOMAIN:?write your domain into .env}
+      GOMEMLIMIT: 440MiB
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates.
+      - caddy:/data
+    tmpfs: [/config]
+
+  backup:
+    <<: *backup
+    build: { context: ../.., dockerfile: backend/Dockerfile, target: backup }
+    depends_on: { server: { condition: service_healthy } }
+    volumes: ["files:/files:ro", "backup:/backup", "./ssh:/ssh:ro"]
+    environment:
+      <<: *backup-environment
+      INUPM_DOMAIN: ${INUPM_DOMAIN:?write your domain into .env}
+      INUPM_SMTP_URL: ${INUPM_SMTP_URL:?write the mail server into .env}
+      INUPM_MAIL_FROM: ${INUPM_MAIL_FROM:?write the sender of mails into .env}
+      INUPM_ADMIN_MAIL: ${INUPM_ADMIN_MAIL:?write your own address into .env}
+      INUPM_BACKUP_AT: ${INUPM_BACKUP_AT:-03:00}
+      INUPM_BACKUP_DAYS: ${INUPM_BACKUP_DAYS:-7}
+      INUPM_BACKUP_WEEKS: ${INUPM_BACKUP_WEEKS:-4}
+      INUPM_BACKUP_MONTHS: ${INUPM_BACKUP_MONTHS:-6}
+
+  # Only runs while `./inupm restore` does, and only it may write the files.
+  restore:
+    <<: *backup
+    profiles: [restore]
+    restart: "no"
+    volumes: ["files:/files", "backup:/backup", "./ssh:/ssh:ro"]
+
+networks:
+  # The database is here, and nothing here reaches the outside.
+  inside: { internal: true }
+  outside: {}
+
+volumes:
+  database:
+  files:
+  backup:
+  caddy:

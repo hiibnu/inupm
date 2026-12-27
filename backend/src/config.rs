@@ -23,6 +23,7 @@ const SECRET: &str = "INUPM_SECRET";
 const PUBLIC_URL: &str = "INUPM_PUBLIC_URL";
 const SMTP_URL: &str = "INUPM_SMTP_URL";
 const MAIL_FROM: &str = "INUPM_MAIL_FROM";
+const ADMIN_MAIL: &str = "INUPM_ADMIN_MAIL";
 const BEHIND_PROXY: &str = "INUPM_BEHIND_PROXY";
 /// Holds the bytes of all files.
 pub const FOLDER: &str = "INUPM_FILES";
@@ -60,9 +61,7 @@ impl Config {
 
     fn read(value: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let value = |name| value(name).filter(|it| !it.is_empty());
-        let listen = value(LISTEN).map_or(Ok((Ipv4Addr::LOCALHOST, 8787).into()), |it| {
-            it.parse().map_err(|_| ConfigError::Unclear(LISTEN))
-        })?;
+        let listen = listen(value(LISTEN))?;
         let connections = value(CONNECTIONS).map_or(Ok(10), |it| {
             let count = it.parse().ok().filter(|count| *count > 0);
             count.ok_or(ConfigError::Unclear(CONNECTIONS))
@@ -73,6 +72,17 @@ impl Config {
             connections,
         })
     }
+}
+
+/// Where the server of this environment listens, whatever else is set.
+pub fn listen_from_env() -> Result<SocketAddr, ConfigError> {
+    listen(env::var(LISTEN).ok().filter(|it| !it.is_empty()))
+}
+
+fn listen(value: Option<String>) -> Result<SocketAddr, ConfigError> {
+    value.map_or(Ok((Ipv4Addr::LOCALHOST, 8787).into()), |it| {
+        it.parse().map_err(|_| ConfigError::Unclear(LISTEN))
+    })
 }
 
 impl Debug for Config {
@@ -173,6 +183,40 @@ impl Accounts {
             mailer,
             google,
             is_behind_proxy,
+        })
+    }
+}
+
+/// How to write to whoever runs the server. It has no `Debug`, because it holds
+/// a password.
+pub struct Notices {
+    pub(crate) smtp_url: String,
+    pub(crate) from: Mailbox,
+    pub(crate) to: Mailbox,
+}
+
+impl Notices {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::read(|name| env::var(name).ok())
+    }
+
+    fn read(value: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let needed = |name| {
+            let value = value(name).filter(|it| !it.is_empty());
+            value.ok_or(ConfigError::Missing(name))
+        };
+        let mailbox = |name| {
+            let mailbox = needed(name)?.parse::<Mailbox>();
+            mailbox.map_err(|_| ConfigError::Unclear(name))
+        };
+        let smtp_url = needed(SMTP_URL)?;
+        if !is_safe_to_mail_through(&smtp_url) {
+            return Err(ConfigError::Unclear(SMTP_URL));
+        }
+        Ok(Self {
+            smtp_url,
+            from: mailbox(MAIL_FROM)?,
+            to: mailbox(ADMIN_MAIL)?,
         })
     }
 }
@@ -321,6 +365,24 @@ mod tests {
         assert_eq!(error(GOOGLE_SECRET, "a"), ConfigError::Missing(GOOGLE_ID));
         assert_eq!(error(BEHIND_PROXY, "1"), ConfigError::Unclear(BEHIND_PROXY));
         assert_eq!(error(MAIL_FROM, "x"), ConfigError::Unclear(MAIL_FROM));
+    }
+
+    #[test]
+    fn whoever_runs_the_server_is_written_to_safely() {
+        let read = |changed: (&str, &str)| {
+            let admin = [(ADMIN_MAIL, "me@inupm.example")];
+            let values: Vec<_> = [changed].into_iter().chain(admin).chain(GOOD).collect();
+            Notices::read(|name| {
+                let found = values.iter().find(|(known, _)| *known == name);
+                found.map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert!(read(("", "")).is_ok());
+        for (name, wrong) in [(ADMIN_MAIL, "me"), (SMTP_URL, "smtp://a.example")] {
+            assert_eq!(read((name, wrong)).err(), Some(ConfigError::Unclear(name)));
+        }
+        let missing = read((ADMIN_MAIL, "")).err();
+        assert_eq!(missing, Some(ConfigError::Missing(ADMIN_MAIL)));
     }
 
     #[test]

@@ -71,7 +71,7 @@ All bodies are JSON. Paths and types are in `protocol::http`.
 | 404 | `unavailable` | no such workspace, no member of it, no longer active: the same for all. Also an invitation that is not there or not for this person, and a request that only managers may make | stops, keeps everything, says so. For a request about people: says that it is not possible any more |
 | 409 | `changed` | a part of a file that is there with other bytes, or a file ID with another name or size | begins the upload anew, section 24 |
 | 426 | `outdated` | `inupm-protocol` is missing or below what the server supports (now 2) | stops, keeps everything, says so |
-| 429 | `too_many`, with `wait` in seconds, or without it if time does not help | a limit of sections 13 to 17 or 27. Which one is not told | for commands and parts of a file: tries by itself after `wait`, the queue stays as it is. For everything else: says when to try again, and never tries by itself |
+| 429 | `too_many`, with `wait` in seconds, or without it if time does not help | a limit of sections 13 to 17 or 27. Which one is not told | for commands, a snapshot, the session, and a new connection: tries by itself after a pause that grows up to 30 s, and the queue stays as it is. For parts of a file: by itself after `wait`. For a download and a search: by itself a few times. For everything that someone does with a button, such as a code to sign in: says when to try again, and never tries by itself |
 | 507 | `over_quota`, `no_room` | the workspace has no room for more files, or the disk of the server has not | says which, keeps the message and its files unsent, tries again only when asked |
 | 500, 503 | `failed` | anything else | tries again. For a request of sections 13 to 17: says so, and the person tries again |
 
@@ -670,7 +670,10 @@ The address of a person is their name in small letters at `{workspace ID}.test`,
 - Deleting a status with very many tasks, or moving a task that very many messages are about, is one event for each of them. Above 5,000 everyone loads a snapshot.
 - A deleted message stays readable to the server for 30 days, so that it can come back, and in backups as long as those are kept.
 - Several workspaces that are stuck at the same time can still use up the connections to the database, because each may take a third.
-- The number of requests at once has no limit, nor has the number of snapshots that wait to be read by a slow network. The proxy in front must limit both, for each address. The server itself only ends a connection that takes nothing from it for 75 s: one that never asks, sends a request letter by letter, or does not read its answer. The first byte after an answer gets the 75 s anew, so a request (50 s at most) on an old connection is not cut. A proxy should keep unused connections to the server for less than that. While a part of a file comes in (section 24) this does not count, because that has its own limits.
+- A connection that takes nothing from the server for 75 s is ended: one that never asks, sends a request letter by letter, or does not read its answer. The first byte after an answer gets the 75 s anew, so a request (50 s at most) on an old connection is not cut. An answer has 75 s for all of it, also if someone reads a little again and again, unless it is a file. A proxy should keep unused connections to the server for less than that. While a part of a file comes in (section 24) this does not count, because that has its own limits.
+- How many connections someone may open without asking for anything is not counted, nor how many requests may wait for a place (section 27). Each costs a few KiB for a short time. Caddy has no limit for each address either: one that opens some ten thousand slow connections can use up all that Caddy may have, and then some new connections of others fail until those end.
+- Some callers with addresses in different networks, and an account each, can together hold all places for snapshots for 75 s at a time. Everyone who is connected goes on. Whoever needs a new snapshot waits. Ten addresses can in the same way hold all places for requests, also without an account, with requests that they never finish.
+- The budget for items (section 27) is that of whoever makes them, not of whoever gets them. One member can still aim some ten thousand at one person, and so push that person's older items out at the next cleaning.
 - Whoever sends something with an ID learns whether that ID is free, also if it is used where they cannot look. They learn nothing else about it.
 - The entries of a history have numbers, and pages need them. Whoever sees a gap, or a first entry with a high number, learns about how many entries there may have been that they do not see, for instance from the time in Pribadi. Joined entries leave gaps as well, so it is no exact count.
 - What a workspace may hold has a ceiling (section 62), and it is one for all shared projects. A member who wants to can fill it, and then nobody can add a task until something is deleted. Finishing tasks that repeat can go above it a little.
@@ -1415,6 +1418,10 @@ All in memory, for one process, and gone when it restarts. A bucket holds `burst
 | `Load` | 8 that wait on a connection, 2 of one and 16 of all in a pass | `ComeBack` |
 | `Typing` | one in 2 s for a connection | dropped |
 | connections of a member | 32, as before | 503 |
+| requests at a time | 200 for one address, 2,000 for all. Each counts from the door until the connection has taken its answer; a new connection for news only until it is open, a download only until its bytes begin | waits 10 s, then 429 with `wait` 2 |
+| snapshots at a time | 4 for one address, 12 for all, counted in the same way | waits 20 s, then the same |
+| items that a member makes for others | burst 50,000, refill 10 a second. Counted in rows that were really written or raised, also if the batch is taken back | see below |
+| the same words raised by reactions of the same member | burst 3, refill 1 in 20 minutes | the reaction counts, the item is not raised (section 49) |
 
 | Size | Most |
 | --- | --- |
@@ -1445,6 +1452,12 @@ All in memory, for one process, and gone when it restarts. A bucket holds `burst
 | conversations in the order of a member | 5,000 |
 | a name of a team; of a section or a keyword; of a view; a setup, in characters | 60; 40; 32; 4,000 |
 | what shared projects hold, what one member holds, texts of messages in a snapshot | 128 MiB, 32 MiB, 64 MiB |
+
+**Requests at a time** (`src/door.rs`). The address is the one of section 19, and for IPv6 the first 48 bits of it, the largest part that anyone gets by asking. Those that come together wait in a queue instead of being refused, because 100 people of one office are one address and all come back in the moment that the server is there again: with a session, a new connection, and a snapshot of 1.2 MB each they were done after 6 s in a debug build. The places of one address are taken first, and the few for all snapshots last, so whoever waits for their own holds up nobody else. `/healthz` is not counted among all requests, so a server that is full is not taken for a broken one. An answer is handed to the connection in pieces of 64 KiB, or it would count as taken while all of it still waits in memory.
+
+**Items** (`Change::may_tell`). `@kanal` to 500 people a hundred times at once is fine, and 72 times more in each hour. The bucket is looked at once in a batch, before the first item: with anything in it the whole batch goes on and may leave a debt, else nothing of the batch happens and the answer is 429 with `wait`. So a message goes out with all of its items or not at all, and a refused try writes nothing that has to be taken back. Everything that tells nobody goes on: a message without a call, reading, tasks of one's own. That is the server. The application sends one after the other and leaves a refused batch at the head of its queue, so what the same person does after it waits as well. A reply in a thread that everyone follows costs as much as `@kanal`: with 2,000 people that is 25 at once and 18 more in each hour. One batch can hold 200 commands, so in the first hour one member makes at most 50,000 + 36,000 items and those of one more batch. Measured with 500 people, for the first minute: 199,600 rows before, 74,850 with this (batches of 50 calls), and then at most 600 a minute.
+
+Keywords, teams, `@sini`, comments, edits, and new owners all end in the same place in `src/inbox/making.rs`, so they share the bucket. A planned message whose author has nothing left waits and is tried again after `wait` (section 57). Items about dates are not counted: there is one for each task and owner, and each needs a command.
 
 `CreateTasks` counts as one command for each of its tasks. The two searches of section 44 share the bucket of the others, and the new loads count as `Load`.
 
@@ -2145,7 +2158,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 | restored | there again as it was, read or cleared or not. Not raised |
 | the last reaction of someone else is taken back | the same as deleted. The next reaction raises it |
 | one of several reactions is taken back | `from` is whoever of the others reacted last. Not raised |
-| a further reaction | the same item: `from`, `at`, `shown_at`, unread, not cleared, not put off, raised |
+| a further reaction | the same item: `from`, `at`, `shown_at`, unread, not cleared, not put off, raised. If the same member raised it three times within the hour (section 27): only `from`, so switching a reaction on and off is no news without end. A try that is refused for the limit on items does not count |
 | the owner changes | the new one gets `assigned`. That of the old one stays: it happened. The same owner again later: the same item, raised |
 | the date changes, the task is finished, deleted, or gets another owner | section 53 |
 | the task moves | its items follow it, as comments do. Who does not see the new project loses them |
@@ -2157,6 +2170,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 ### `@kanal` to 500 people
 
 - The transaction adds one message, one event, and one statement that inserts all items. Measured on this schema on a laptop, in a database: 13 ms for 499 items. There is no event for each person.
+- Whoever does it again and again has to wait after about a hundred times (section 27).
 - Keywords are read with one query for the people in the conversation. The text is folded once, and each different word is looked for once.
 - The sender loads the items of all its readers with one query by message, and their counts with one query (section 52). Counting 499 people who have 1,000 items each took 260 ms, outside of the lock. One person: 2 ms.
 - The whole server, a debug build on a laptop, with 500 people, 490,000 items, 100,000 of them waiting, and 100,000 tasks: `@kanal` was answered after 32 ms, a plain message after 10 ms. With 497 of them connected, the last one had it with their item and counts after 0.75 s (median), 1.2 s at most.
@@ -2225,7 +2239,7 @@ An event of its own is written only where no event of the source tells it: `assi
 
 **The application holds** the items it got, in its base and its file, so the inbox is there offline, and one `InboxStretch` for each filter. A row is shown in a list if its place is not after `next`, or there is no `next`. A delivery keeps stretches true, because it names every item that changed. After a snapshot the held items stay on screen until the first page came, and then only what the server says counts.
 
-**Removal**, every hour: items whose `shown_at` is more than `INBOX_DAYS` (90) ago and that do not wait, and those above `INBOX_KEPT` (1,000) of a member, those that wait last and then the lowest `shown_at` first. Each with a personal event with nothing after it, at most 500 in a step. Items of a member who left stay for as long. Finding them reads all items of the workspace, 0.35 s for half a million, so it happens without the lock. Under the lock a step removes only those that are still as they were found: 2.4 ms for 500. With 20,000 to remove nobody waited longer than 23 ms.
+**Removal**, every hour. In between, only the limit of section 27 bounds what one member can add: items whose `shown_at` is more than `INBOX_DAYS` (90) ago and that do not wait, and those above `INBOX_KEPT` (1,000) of a member, those that wait last and then the lowest `shown_at` first. Each with a personal event with nothing after it, at most 500 in a step. Items of a member who left stay for as long. Finding them reads all items of the workspace, 0.35 s for half a million, so it happens without the lock. Under the lock a step removes only those that are still as they were found: 2.4 ms for 500. With 20,000 to remove nobody waited longer than 23 ms.
 
 | Race | Why it is right |
 | --- | --- |
@@ -2367,7 +2381,7 @@ What the server does by itself at a time. `jobs(workspace_id, kind, about, due_a
 | `quiet` | the member | `quiet_until` is set | section 54 |
 | `dates` | the workspace | always | section 53 |
 
-**No code writes a job.** Triggers keep the table in step with what it follows from, in the same transaction, so there is no job without a reason and no reason without a job. The only other write is a try that failed.
+**No code writes a job.** Triggers keep the table in step with what it follows from, in the same transaction, so there is no job without a reason and no reason without a job. The only other writes are a try that failed, and one that has to wait because its author told others too much (section 27): `next_at` = now + `wait`, and `tries` at least 1, because only what was tried may wait longer than its time.
 
 **One worker task**, `src/jobs.rs`, owned by `Running`:
 
@@ -2639,3 +2653,120 @@ The tables of races above are the list of tests, one for each line. Besides:
 | jobs | `run_due` with two workers at once, with a connection that is cut at each step, and with a time days ahead |
 | the ceiling | full to the last byte, a snapshot is still below 256 MiB, and deleting works |
 | real applications | `scripts/inbox.py`, with three of them |
+
+## 65. One VPS: what runs there
+
+For one person who runs one small VPS (2 processors, 4 GB) for several companies. `docs/INSTALL.md` is the guide, `deploy/` holds everything:
+
+| File | Holds |
+| --- | --- |
+| `deploy/inupm` | every command: start, status, backup, restore, update, back. Bash, and nothing that Debian and Ubuntu do not bring |
+| `deploy/compose.yml` | the four containers. Project `inupm-live`, so it never meets the containers and volumes of `compose.yml` for development, which are `inupm` |
+| `deploy/Caddyfile` | the proxy |
+| `deploy/backup.sh` | what the container of backups does |
+| `deploy/.env.example` | what is different for each VPS |
+| `Dockerfile`, `Dockerfile.dockerignore` | both images of our own. The second one names what may go into a build, and everything else stays out |
+
+| Container | Reaches | Memory at most | Besides |
+| --- | --- | --- | --- |
+| `database` | nothing. Its network has no way out | 1280 MB | 384 MB of shared buffers, 40 connections |
+| `server` | the database, mail, Google | 1280 MB | the files |
+| `caddy` | the server, certificate authorities | 512 MB | the only one with ports. `nofile` in `compose.yml` bounds its connections: with all of them taken it needed 200 MB of swap besides, and new callers had to wait |
+| `backup` | the database, mail, the place of the backups | 512 MB | reads the files and cannot write them |
+
+All of them have a read-only system, no new privileges, no capability but `NET_BIND_SERVICE` for Caddy, a user without rights but for Caddy, and at most 50 MB of logs. The server may open 65,536 files and connections, because some versions of Docker allow only 1,024. The database logs neither the statement nor the details of an error, because both can hold what people wrote.
+
+**The images** come from one Dockerfile for arm64 and amd64. Foreign images are named by version and pinned by digest. The build fits beside the running server on 4 GB: one crate at a time, and 16 units for each. With one unit, as `Cargo.toml` says, `inupm-domain` alone takes 2.4 GB, and with 16 no crate takes more than 1.5. A cache of the build keeps the compiled crates. Our own files are touched before each build: cargo compares times, and a file copied to the VPS can be older than the last build and still be new.
+
+**Health.** `inupm-server healthy` asks `/healthz` on its own port and ends with 0 or 1. Compose waits for it before Caddy and the backups start. Caddy answers 404 for `/healthz`.
+
+**How much it carries.** `scripts/load.py` through Caddy against the release image, with all containers together on two processors of an Apple M-series Mac and within the memory of the table: 1,000 connections of 400 people and 20 messages a second reach 95 of 100 readers within 30 ms and the slowest within 60. Each container uses about a tenth of one processor. At 100 messages a second, 16,000 arrivals a second, both processors are nearly used up and 95 of 100 take 420 ms. A processor of a small VPS is slower.
+
+**Settings are read before anything stops.** `./inupm start`, `update`, and `restore` first ask both new containers whether what they read from `.env` makes sense. A wrong word ends the command with its name, and what runs goes on. The password of the database is tried before the server is replaced.
+
+**Migrations** run on a connection of their own without the 20 s of a request, because a large table may take longer.
+
+## 66. The proxy
+
+| What | How |
+| --- | --- |
+| who calls | Caddy drops every `X-Forwarded-For` that comes in and writes its own, and only Caddy reaches the server. So the last address is always the true one |
+| IPv4 only | the ports are bound to IPv4. Docker would pass on IPv6 from one inner address, so everyone there would share one set of limits. The domain must have no AAAA record |
+| slow senders | 10 s for the head of a request. The body may pause for 60 s and take 11 minutes, a little more than the 10 minutes of a part. Everything else that is slow is ended by the server after 50 s |
+| slow readers | 75 s without progress, as in section 12. A download may take as long as it moves |
+| unused connections to the server | kept for 60 s, less than the 75 s after which the server ends them |
+| uploads and downloads | nothing is gathered first |
+| headers | HSTS, `nosniff`, no framing. A policy for content and referrers only where the server does not send its own |
+| logs | none for requests. An error is logged without the request, which would hold the address and the path |
+
+## 67. Secrets on the VPS
+
+All of them are in `deploy/.env`, readable by its owner only. Compose hands each container only what it needs, in its environment: never as an argument, so no list of processes shows one. Whoever may use Docker on the VPS can read them all, which is the same as being root. `docker compose config` prints them, so the guide never asks to share that, and `./inupm status` and `./inupm logs` do not.
+
+What someone gets who takes over a container:
+
+| Container | Has | Has not |
+| --- | --- | --- |
+| `caddy` | what passes through it, the certificates | the database, the files, the secrets of the others |
+| `server` | all of the database (its user is the owner of it), all files, the mail server | the place of the backups and its password, so the backups stay |
+| `database` | all of the database | a way out |
+| `backup` | the database, the files to read, the backups **and the right to delete them**, the mail server | an open port. Nobody connects to it |
+
+## 68. Backups
+
+`pg_dump` and restic in one image: that of the database, so that `pg_dump` always fits, with the binary of restic. Also `ssh` from the image of restic for a place reached by SFTP, and our own server, which sends the mails and knows its newest migration.
+
+**When.** A loop in bash looks once a minute whether the last good backup is older than the last time it was due. So a VPS that was off at 03:00 makes up for it, and a new one begins at once. After a failure it tries again every hour.
+
+**One backup**, in this order:
+
+1. Take the lock. A file in the volume of backups, held by `flock`, so it ends with whoever holds it, also when killed. Then look who made the newest good backup at the place. Each installation has a name of its own, made at its first backup. If it was another one, nothing is stored, until a restore takes the place over.
+2. Dump the database into a file, if its size and 1 GiB more are free. A limit on the size of files ends a dump before it takes that 1 GiB from the database. Then read its newest migration from the dump itself. A failure ends everything here: nothing was stored. Files that the database names and the folder does not have are counted, and `status` tells.
+3. Store the dump and the folder of files in one snapshot with the tag `new`.
+4. Only if restic read and stored everything, the tag becomes `good`. Lists, restores, and the rule of what is kept know only `good`. Whatever is still `new` at the next backup is removed.
+5. `restic check`: restic does not store again what its list says is there, even if somebody deleted it at the place. If anything is gone, the backup counts as failed.
+6. Remember the time. Remove old ones: everything of 2 days, 7 days, 4 weeks, 6 months, and the last 3 from before an update stay.
+7. Once a week read a random 2% of the data again.
+
+**Why cleaning goes on meanwhile.** The dump comes first, so every file in it was there when it was made. A file is removed for good only a day after nothing needed it (section 24), or at once when its own upload is cancelled, and then nobody can see it. Step 3 is ended after 20 hours, so no file that anything in the dump shows can be gone before it was copied. The first backup of very many files may need several tries: restic goes on with what is there already.
+
+**Killed in the middle.** The lock of step 1 ends with its holder. restic keeps a lock of its own at the place, which would stand in the way of marking and removing for half an hour. Whoever holds the lock of step 1 is the only one at work on this VPS, so any lock at the place is a leftover and is removed. This is why two servers must never use one place. What only reads (`backups`, the look before a restore) needs no lock.
+
+**Who hears of a failure.** A mail to `INUPM_ADMIN_MAIL`, through the same mail server, once a day while it fails, and one when it works again. If the mail did not go out, the next hour tries again. On a full disk nothing can be noted, so the loop also remembers in memory that it told. This is `inupm-server notify`, which reads the mail from its input. No other tool is needed. `./inupm status` says when the last good backup was, and every start and update says it too. Without a place the server runs, and the log and the status say in capitals that there is no backup.
+
+Not covered: if the whole VPS or the container of backups is off, or mail fails as well, no mail comes. The guide says to look once a month and to try a restore.
+
+**A clock that was wrong.** A note from the future counts as none, and a backup from the future is never the last one: otherwise a clock that was once years ahead would end the backups for years. A backup that a clock far behind made is removed by the rule of step 6 at once, so it is looked for again after that, and its absence is a failure.
+
+**A place that was emptied.** A new place is set up by itself. If the same address held backups before and holds none now, the backup fails instead, because something is wrong there.
+
+## 69. Restore
+
+`./inupm restore [ID]`, into an installation that runs or into an empty one:
+
+1. Look: the password, the backup, room on the disk for it beside the present data (its files, its dump, twice the size of its database, and 1 GiB), and whether this version knows its migrations. A backup of a newer version is refused here. Then the question.
+2. Stop the server and the daily backup.
+3. Bring the files to `/files/new` and the dump into a database `inupm_new`, both checked while they are read. The present data is not touched. A new epoch is set there (section 5). If anything fails, both are removed and the server starts again with what it had.
+4. Change over: `inupm` becomes `inupm_old` and `inupm_new` becomes `inupm`, both in one transaction. Then `/files/now` becomes `/files/old` and `/files/new` becomes `/files/now`. A note in the volume says that this is going on. Killed anywhere, the next `./inupm start` goes on from there, because each step looks at what is there. A closed terminal ends `./inupm` but not its container. The next command ends that one first: otherwise it would put the backup in the place of what was written meanwhile. What a killed step 3 left is removed at the next start or restore.
+5. Start. Migrations that are newer than the backup run now.
+6. The old data stays until `./inupm restore done` removes it, or `./inupm restore undo` brings it back. Until then there is no other restore and no update.
+
+What was written after the backup is lost on the server. The applications see the new epoch, load everything again, and send what they had not sent (sections 6 and 64).
+
+| What does not fit | What happens |
+| --- | --- |
+| an object without a row: a file sent after the dump, before the copy | counted at the start and left alone (section 24) |
+| a row without an object | only for a file that nothing used. Its row goes with the next cleaning, where a missing object is as good as a deleted one. The restore counts any other and says so |
+| an unfinished upload | goes on: `missing` names the parts |
+
+## 70. Updates, and the way back
+
+`./inupm update` builds the version in this folder, or loads one from a file; asks the new program for its newest migration, which shows that it runs on this processor; makes a backup with the tag `before-update`; starts, and waits until it is healthy. A failure before the start changes nothing.
+
+A version is the two images with one tag. `latest` is what a build or a file brought, `installed` the one that shall run, `previous` the one from before the last update, and `undone` the one that `back` left. `works` is the last server that came up. So a build that was never started, or an update that was cut off, does not decide what the next start brings.
+
+`./inupm back` starts `previous`. If the update did not change the database, nothing is lost. If it did, the older program refuses to start on it, so `back` restores the backup from right before the update, after a question. `./inupm restore undo` then brings back the newer data together with `undone`.
+
+**One at a time.** `./inupm` takes a lock for `start`, `stop`, `restore`, `update`, and `back`, which ends with the script. The daily backup is stopped during a restore, and every backup takes the lock of section 68.
+
+**In the application** the seconds of an update are like a lost network: it says that it is offline, keeps what is written, tries again after 1 s and then less often, at most every 30 s, and sends the rest. The server tells its connections to end, and lets requests finish for up to 10 s.

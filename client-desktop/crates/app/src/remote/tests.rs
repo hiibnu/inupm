@@ -180,6 +180,51 @@ fn only_the_last_connection_counts(cx: &mut TestAppContext) {
     assert_eq!(heard.connection(cx), Connection::Offline);
 }
 
+/// Everyone comes back at once after the server was away, and some have to wait.
+#[gpui_kit::test]
+fn a_server_that_is_full_is_asked_again(cx: &mut TestAppContext) {
+    let heard = Heard::online(cx);
+    heard.workspace.update(cx, |data, cx| {
+        data.post(GENERAL, "Halo").expect("a message");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let next = |remote: &Remote| remote.replica.as_ref()?.next_batch().map(|it| it.id);
+    let id = heard.remote.update(cx, |remote, _| {
+        let id = next(remote).expect("it was saved");
+        remote.sending = Sending::Batch(id);
+        id
+    });
+    heard.hear(News::Answer(id, Err(Failure::TooMany(900))), cx);
+    let is_resting = |heard: &Heard, cx: &mut TestAppContext| {
+        heard.remote.read_with(cx, |remote, _| {
+            assert_eq!(next(remote), Some(id), "it still waits");
+            matches!(remote.sending, Sending::Pausing { .. })
+        })
+    };
+    assert!(is_resting(&heard, cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(!is_resting(&heard, cx), "it goes out again soon");
+
+    for news in [
+        News::Closed(LINE, Failure::TooMany(2)),
+        News::Snapshot(company(), Err(Failure::TooMany(2))),
+        News::Session(Err(Failure::TooMany(2))),
+    ] {
+        heard
+            .remote
+            .update(cx, |remote, _| remote.phase = Phase::Live(LINE));
+        heard.hear(news, cx);
+        heard.remote.read_with(cx, |remote, _| {
+            assert!(matches!(remote.phase, Phase::Pausing { .. }));
+        });
+        assert_eq!(heard.connection(cx), Connection::Offline);
+    }
+    assert_eq!(heard.said(cx), 1);
+    assert_eq!(*heard.events.borrow(), []);
+}
+
 #[gpui_kit::test]
 fn an_ended_session_is_told_once_and_ends_the_tries(cx: &mut TestAppContext) {
     let heard = Heard::online(cx);

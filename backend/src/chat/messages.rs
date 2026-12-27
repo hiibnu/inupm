@@ -162,7 +162,7 @@ pub async fn edit(change: &mut Change<'_>, id: MessageId, body: &str) -> Step {
         is_edit: true,
     };
     let thread = mine.thread_id.map(TryInto::try_into).transpose()?;
-    Ok(inbox::said(change, id, mine.conversation()?, thread, words).await?)
+    inbox::said(change, id, mine.conversation()?, thread, words).await
 }
 
 pub async fn delete(change: &mut Change<'_>, id: MessageId) -> Step {

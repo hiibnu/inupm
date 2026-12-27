@@ -116,7 +116,7 @@ pub async fn add(change: &mut Change<'_>, new: &NewComment) -> Step {
         is_edit: false,
     };
     let place = (new.task, task.project_id.try_into()?);
-    Ok(inbox::commented(change, id, place, new.answers, words).await?)
+    inbox::commented(change, id, place, new.answers, words).await
 }
 
 pub async fn edit(change: &mut Change<'_>, id: CommentId, body: &str) -> Step {
@@ -147,7 +147,7 @@ pub async fn edit(change: &mut Change<'_>, id: CommentId, body: &str) -> Step {
         is_edit: true,
     };
     let place = (task.task()?, task.project_id.try_into()?);
-    Ok(inbox::commented(change, id, place, None, words).await?)
+    inbox::commented(change, id, place, None, words).await
 }
 
 async fn set_deleted(change: &mut Change<'_>, id: i64, at: Option<OffsetDateTime>) -> Result<()> {

@@ -5,3 +5,6 @@ target/
 !.env.example
 __pycache__/
 /backend/files/
+/backend/deploy/ssh/
+/backend/deploy/.lock
+/backend/deploy/.before-update

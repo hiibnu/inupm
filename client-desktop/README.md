@@ -2,7 +2,7 @@
 
 Team chat and project management in one native desktop app, with a virtual office you can walk through. Working name.
 
-This phase covers the interface on mock data. There is no backend, real account, or real audio.
+Without a server it runs on sample data. With the address of one (`INUPM_SERVER`, see [AGENTS.md](AGENTS.md)) accounts, chat, tasks, and the inbox are real. There is no real audio yet.
 
 ## Run
 

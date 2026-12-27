@@ -1,0 +1,305 @@
+#!/bin/bash
+# Everything there is to do with the server on a VPS. docs/INSTALL.md explains
+# each command.
+set -euo pipefail
+from=$PWD
+cd "$(dirname "$0")"
+
+usage() {
+  cat << 'END'
+./inupm init            make .env with new secrets, once
+./inupm start           start everything, or bring a change of .env into effect
+./inupm stop            stop everything. All data stays
+./inupm status          what runs, the last good backup, and the disk
+./inupm logs [PART]     what was logged: server, caddy, database, or backup
+./inupm backup          make a backup now
+./inupm check-backup    read a part of the stored backups again
+./inupm backups         list the backups
+./inupm restore [ID]    go back to the last backup, or to one of the list
+./inupm restore undo    bring back the data from before the last restore
+./inupm restore done    remove that data for good
+./inupm update [FILE]   back up, build this version (or load it from FILE), start it
+./inupm back            go back to the version before the last update
+END
+}
+
+say() { printf '%s\n' "$*"; }
+fail() {
+  printf 'inupm: %s\n' "$*" >&2
+  exit 1
+}
+# Without the input of this script, which holds the answers to its questions.
+dc() { docker compose "$@" < /dev/null; }
+once() { dc --progress quiet run --rm --no-deps -T "$@"; }
+# Prepares or changes data, beside the running containers.
+tool() { once restore "$@"; }
+query() { dc exec -T database psql -U inupm -d inupm -XAtc "$1"; }
+is_there() { docker image inspect "$1" > /dev/null 2>&1; }
+image() { docker image inspect -f '{{.Id}}' "$1" 2> /dev/null || echo none; }
+
+# Only the word itself is a yes.
+ask() {
+  local answer=
+  printf '%s\nType "%s" to go on: ' "$1" "$2"
+  read -r answer || true
+  [ "$answer" = "$2" ] || fail "nothing was changed"
+}
+
+ready() {
+  docker info > /dev/null 2>&1 || fail "Docker does not answer. Is it installed and running, and may you use it? Try with sudo"
+  [ -n "${COMPOSE_ENV_FILES:-}" ] || [ -f .env ] || fail "there is no .env yet. Begin with ./inupm init"
+  # Compose would put something else in the place of what follows the sign.
+  local line
+  line=$(grep -m 1 -oE "^[A-Za-z_]+=([^'].*)?[$]" .env 2> /dev/null) &&
+    fail "${line%%=*} in .env holds a \$. Put its value into single quotes: ${line%%=*}='...'"
+  # What stands there counts, also if the shell has a value of the same name, such
+  # as from working with restic by hand.
+  unset $(grep -oE '^[A-Za-z_]+' .env 2> /dev/null)
+  dc config --quiet || fail "something in .env is missing or wrong. The line above says what"
+  server=$(dc config --images | grep -- '-server$')
+  backup=${server%-server}-backup
+  # So that a new Caddyfile makes a new container: Docker alone would go on with
+  # the old one.
+  CADDYFILE=$(cksum < Caddyfile)
+  export CADDYFILE
+}
+
+# One change at a time. Held until this script ends, however it ends. By perl,
+# which every Debian and Ubuntu has and which knows flock everywhere.
+alone() {
+  exec 9> .lock
+  perl -e 'use Fcntl ":flock"; open(my $lock, ">&=", 9) or die $!; exit !flock($lock, LOCK_EX | LOCK_NB)' ||
+    fail "another ./inupm is still at work here. Wait for its end"
+  # A closed terminal ends this script but not what it began. A restore that went
+  # on unseen would put old data in the place of what was written since.
+  docker ps -aq --filter "label=com.docker.compose.project=${server%-server}" \
+    --filter label=com.docker.compose.service=restore | xargs docker rm -f > /dev/null 2>&1 || true
+}
+
+# So that a wrong word in .env stops nothing that runs.
+settings() {
+  once backup settings || fail "a value in .env is wrong. The line above names it. What runs was not changed"
+  once server settings server || fail "a value in .env is wrong. The line above names it. What runs was not changed"
+}
+
+build() {
+  say "Building. The first time takes long: 10 to 40 minutes on a small VPS"
+  dc build || fail "the build failed, and nothing was changed. If a compiler was killed, there is too little memory: docs/INSTALL.md, \"Memory for the build\""
+}
+
+# Every version is two images with the same tag. Containers are made from
+# `latest`, which is also what a build or a file brings. `installed` is the one
+# that shall run, whatever was cut off. Besides there is `previous`, from before
+# the last update, `undone`, which `back` left, and for the server `works`, the
+# last one that came up.
+version() { docker tag "$backup:$1" "$backup:$2" && docker tag "$server:$1" "$server:$2"; }
+
+installed() {
+  if is_there "$server:installed"; then
+    [ "$(image "$server:installed")" = "$(image "$server:latest")" ] ||
+      say "Another version is here that was never started. It stays aside until ./inupm update"
+    version installed latest
+  else
+    is_there "$server" && is_there "$backup" || build
+    version latest installed
+  fi
+}
+
+# A container that keeps ending waits longer before each new try, and one that is
+# sick is given up at once. In place of both, a new one is made.
+renew() {
+  local sick
+  sick=$(dc ps --all --format '{{.Service}} {{.State}} {{.Health}}' "$@" |
+    awk '$2 == "restarting" || $3 == "unhealthy" { print $1 }')
+  # Several words on purpose.
+  [ -z "$sick" ] || dc rm --stop --force $sick
+}
+
+# $1 = --no-recreate: as it is, because a new version of it waits for the backup.
+database() {
+  renew database
+  dc up -d --wait --wait-timeout 300 "$@" database || fail "the database does not start. ./inupm logs database says why"
+}
+
+up() {
+  database
+  # Ends an exchange of data that was cut off.
+  tool turn || fail "the data could not be changed over. The lines above say why. Then: ./inupm start"
+  renew server caddy backup
+  dc up -d --wait --wait-timeout 1900 --remove-orphans && docker tag "$server:installed" "$server:works"
+}
+
+why() {
+  say
+  say "The last words of the server, and what Caddy complains about:"
+  dc logs --no-log-prefix --tail 6 server 2>&1 | cut -c 1-400
+  dc logs --no-log-prefix --tail 50 caddy 2>&1 | grep '"level":"error"' | tail -n 3 | cut -c 1-400 || true
+}
+
+start() {
+  installed
+  go
+}
+
+go() {
+  settings
+  up || {
+    why
+    fail "it did not start. The lines above say why. If it says that a port is in use, another program such as a web server holds 80 or 443"
+  }
+  once backup status
+  once backup try || say "THE NEXT BACKUP WILL FAIL. The lines above say why"
+  say "It runs."
+}
+
+status() {
+  dc ps --all --format 'table {{.Service}}\t{{.Status}}'
+  say
+  dc exec -T backup backup status || say "Backup: it does not run, so THERE IS NO BACKUP. ./inupm start"
+  dc exec -T server df -h /files | awk 'NR == 2 { print "Disk: " $4 " free of " $2 }' ||
+    say "The server does not run. ./inupm start"
+}
+
+is_aside() { tool aside > /dev/null; }
+
+restore() {
+  local id has version=
+  installed
+  settings
+  database --no-recreate
+  case ${1:-} in
+    undo)
+      has=$(tool aside) || fail "there is nothing from before a restore"
+      # After ./inupm back that data belongs to the version that was left.
+      if [ "$has" -gt "$(docker run --rm "$server" schema)" ]; then
+        version=undone
+        is_there "$server:$version" && [ "$has" -le "$(docker run --rm "$server:$version" schema)" ] ||
+          fail "the data from before the last restore belongs to a newer version, which is not here any more"
+        say "The version that this data belongs to comes back with it."
+      fi
+      ask "This brings back the data from before the last restore. What was written since then is lost." undo
+      dc stop server backup
+      [ -z "$version" ] || { version "$version" installed && version installed latest; }
+      tool undo || say "It was cut off. Going on"
+      go
+      return
+      ;;
+    done)
+      is_aside || fail "there is nothing from before a restore"
+      ask "This removes the data from before the last restore for good." remove
+      tool drop
+      return
+      ;;
+  esac
+  ! is_aside || fail "the data from before the last restore is still here. First ./inupm restore done or ./inupm restore undo"
+  id=$(tool choose "${1:-latest}") || fail "nothing was changed"
+  ask "This puts the backup $id in the place of what is here now. The present data is kept aside until you remove it." restore
+  bring "$id"
+}
+
+# $1: the backup. $2: the version that it belongs to, if that is not the one here.
+bring() {
+  dc stop server backup
+  if ! tool fetch "$1"; then
+    say "Starting again with the data as it was"
+    up || why
+    fail "the restore failed, and the data is as it was. The lines above say why"
+  fi
+  # Not before the data is here: the older version cannot work with the present one.
+  [ -z "${2:-}" ] || { version installed undone && version "$2" installed && version installed latest; }
+  go || fail "the restored data does not start. ./inupm restore undo brings back what was here before"
+  if is_aside; then
+    say "Look whether everything is there. Then ./inupm restore done frees the disk, or ./inupm restore undo goes back."
+  fi
+}
+
+update() {
+  local file=${1:-} before after id=none works
+  is_there "$server:installed" || fail "there is no server to update yet. ./inupm start"
+  database --no-recreate
+  ! is_aside || fail "the data from before a restore is still here. First ./inupm restore done or ./inupm restore undo"
+  if [ -n "$file" ]; then
+    # As it was meant where this was called.
+    [[ $file = /* ]] || file=$from/$file
+    docker load -i "$file" || fail "$file could not be loaded, and nothing was changed"
+  else
+    build
+  fi
+  # It also shows that the new program runs on this processor.
+  after=$(docker run --rm "$server" schema) || fail "the new version does not run here. The old one still does"
+  settings
+  before=$(query 'SELECT max(version) FROM _sqlx_migrations') || fail "the database does not answer. What runs was not changed"
+  [ "$after" -ge "$before" ] || fail "this version is older than the one that runs. ./inupm back goes back"
+  if [ -n "$(once backup place)" ]; then
+    once backup now before-update || fail "without a backup there is no update. The old version still runs"
+    id=$(once backup last)
+  else
+    ask "THERE IS NO BACKUP. If the new version changes the database, nothing leads back." update
+  fi
+  # What does not work is nothing to go back to.
+  works=$(image "$server:works")
+  if [ "$works" = "$(image "$server:installed")" ] && [ "$works" != "$(image "$server")" ]; then
+    version installed previous
+    echo "$before $id" > .before-update
+  fi
+  version latest installed
+  up || {
+    why
+    fail "the new version does not work. ./inupm back goes back to the one before"
+  }
+  once backup status
+  say "The new version runs. If something is wrong with it: ./inupm back"
+}
+
+back() {
+  local before id
+  [ -f .before-update ] && is_there "$server:previous" &&
+    [ "$(image "$server:previous")" != "$(image "$server:installed")" ] ||
+    fail "there was no update that can be taken back"
+  read -r before id < .before-update
+  installed
+  database --no-recreate
+  if [ "$(query 'SELECT max(version) FROM _sqlx_migrations')" = "$before" ]; then
+    ask "This starts the version from before the last update. Nothing that was written is lost." back
+    version previous installed
+    version installed latest
+    go
+  else
+    [ "$id" != none ] || fail "the update changed the database, and there is no backup from before it. Only a repaired newer version helps"
+    ! is_aside || fail "the data from before a restore is still here. First ./inupm restore done or ./inupm restore undo"
+    id=$(tool choose "$id") || fail "nothing was changed"
+    ask "The update changed the database, so going back needs the backup $id from right before it. What was written since then is lost on the server." back
+    bring "$id" previous
+  fi
+}
+
+init() {
+  local line
+  [ ! -e .env ] || fail ".env is already there. Its secrets must not change, so nothing was done"
+  umask 077
+  while IFS= read -r line; do
+    case $line in
+      INUPM_SECRET= | INUPM_DB_PASSWORD= | RESTIC_PASSWORD=) line+=$(openssl rand -hex 32) ;;
+    esac
+    printf '%s\n' "$line"
+  done < .env.example > .env.new
+  mkdir -p ssh
+  mv .env.new .env
+  say "Made .env with new secrets. Fill in what is empty under \"Needed\", then ./inupm start"
+  say "Copy .env to a safe place that is not this VPS. Without RESTIC_PASSWORD no backup can be read."
+}
+
+command=${1:-help}
+[ $# = 0 ] || shift
+case $command in
+  init) init ;;
+  start | restore | update | back) ready && alone && "$command" "$@" ;;
+  stop) ready && alone && dc stop ;;
+  status) ready && status ;;
+  logs) ready && dc logs --tail 200 "$@" ;;
+  backup) ready && once backup now ;;
+  check-backup) ready && once backup check ;;
+  backups) ready && once backup list ;;
+  help | --help | -h) usage ;;
+  *) usage >&2 && exit 2 ;;
+esac

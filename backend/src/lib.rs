@@ -8,12 +8,14 @@ mod cleaning;
 mod config;
 #[cfg(debug_assertions)]
 mod dev_seed;
+mod door;
 mod error;
 mod files;
 mod inbox;
 mod jobs;
 mod limits;
 mod mail;
+mod operating;
 mod own;
 mod patience;
 mod projects;
@@ -28,17 +30,18 @@ mod workspaces;
 use std::time::Duration;
 
 use sqlx::{
-    PgPool,
-    migrate::Migrator,
+    Connection, PgConnection, PgPool,
+    migrate::{MigrateError, Migrator},
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use tokio::{net::TcpListener, signal, sync::watch, time::timeout};
 
-pub use config::{Accounts, Config, ConfigError, Storage};
+pub use config::{Accounts, Config, ConfigError, Notices, Storage, listen_from_env};
 #[cfg(debug_assertions)]
 pub use dev_seed::{Seeded, dev_seed};
 pub use error::{Error, Result};
 pub use jobs::run_due;
+pub use operating::{healthy, notify, schema};
 
 use api::App;
 use files::Depot;
@@ -49,6 +52,9 @@ pub static MIGRATOR: Migrator = sqlx::migrate!();
 
 /// How long requests and connections may take to end when the server stops.
 const FAREWELL: Duration = Duration::from_secs(10);
+
+/// To the database.
+const CONNECTING: Duration = Duration::from_secs(5);
 
 /// Brings the database up to date and serves until the process is told to end.
 pub async fn run(config: &Config, accounts: Accounts, storage: Storage) -> Result<()> {
@@ -64,18 +70,40 @@ pub async fn run(config: &Config, accounts: Accounts, storage: Storage) -> Resul
 
 /// Opens the database and brings it up to date.
 pub async fn connect(config: &Config) -> Result<PgPool> {
+    let options = config.database_url.parse::<PgConnectOptions>()?;
+    migrate(&options).await?;
     // Nobody waits longer than an application waits for its answer.
-    let options = config.database_url.parse::<PgConnectOptions>()?.options([
+    let options = options.options([
         ("statement_timeout", "20s"),
         ("idle_in_transaction_session_timeout", "30s"),
     ]);
     let pool = PgPoolOptions::new()
         .max_connections(config.connections)
-        .acquire_timeout(Duration::from_secs(5))
+        .acquire_timeout(CONNECTING)
         .connect_with(options)
         .await?;
-    MIGRATOR.run(&pool).await?;
     Ok(pool)
+}
+
+/// On a connection of its own, because a change of a large table may take longer
+/// than any request.
+async fn migrate(options: &PgConnectOptions) -> Result<()> {
+    let connecting = timeout(CONNECTING, PgConnection::connect_with(options));
+    let mut conn = connecting
+        .await
+        .map_err(|_| Error::Busy("the database does not answer"))??;
+    let done = MIGRATOR.run(&mut conn).await;
+    if let Err(MigrateError::VersionMissing(newest)) = done {
+        tracing::error!(
+            newest,
+            known = schema(),
+            "a newer version of inupm changed this database. Start that version, \
+            or restore a backup from before the update"
+        );
+    }
+    done?;
+    conn.close().await?;
+    Ok(())
 }
 
 /// Serves until `stop` is done, and then lets everyone finish. The database

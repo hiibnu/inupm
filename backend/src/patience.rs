@@ -27,7 +27,9 @@ use tokio::{
 const PATIENCE: Duration = Duration::from_secs(75);
 
 /// Accepts connections and ends each one that takes nothing from the server for
-/// too long: one that never asks, asks letter by letter, or does not read.
+/// too long: one that never asks, asks letter by letter, or does not read. Also
+/// one that takes a small part of an answer again and again, unless it is a
+/// file.
 pub struct Patient {
     listener: TcpListener,
     patience: Duration,
@@ -60,9 +62,17 @@ impl Listener for Patient {
 pub struct Peer {
     pub address: SocketAddr,
     is_sending: Arc<AtomicBool>,
+    is_answered: Arc<AtomicBool>,
 }
 
 impl Peer {
+    /// Until this is dropped, everything that goes out is one answer, which has
+    /// to be taken in the time that a pause may last.
+    pub fn takes_once(&self) -> TakesOnce {
+        self.is_answered.store(true, Ordering::Relaxed);
+        TakesOnce(self.is_answered.clone())
+    }
+
     /// Until this is dropped, everything that comes gets the whole time once
     /// more. For a request that is so large that it takes longer. Whoever reads
     /// it has to end it if it takes too long.
@@ -80,11 +90,20 @@ impl Drop for SendsMuch {
     }
 }
 
+pub struct TakesOnce(Arc<AtomicBool>);
+
+impl Drop for TakesOnce {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
 impl Connected<IncomingStream<'_, Patient>> for Peer {
     fn connect_info(stream: IncomingStream<'_, Patient>) -> Self {
         Self {
             address: *stream.remote_addr(),
             is_sending: stream.io().is_sending.clone(),
+            is_answered: stream.io().is_answered.clone(),
         }
     }
 }
@@ -97,6 +116,9 @@ pub struct Watched {
     /// whole time once more, so that a request on an old connection has it too.
     is_idle: bool,
     is_sending: Arc<AtomicBool>,
+    is_answered: Arc<AtomicBool>,
+    /// Some of the answer went out, so its time is running.
+    has_begun: bool,
 }
 
 impl Watched {
@@ -107,6 +129,8 @@ impl Watched {
             end: Box::pin(sleep(patience)),
             is_idle: true,
             is_sending: Arc::default(),
+            is_answered: Arc::default(),
+            has_begun: false,
         }
     }
 
@@ -121,7 +145,13 @@ impl Watched {
     ) -> Poll<io::Result<usize>> {
         match done {
             Poll::Ready(Ok(_)) => {
-                self.begin_anew();
+                let is_answered = self.is_answered.load(Ordering::Relaxed);
+                if !(is_answered && self.has_begun) {
+                    self.begin_anew();
+                } else if self.end.as_mut().poll(context).is_ready() {
+                    return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+                }
+                self.has_begun = is_answered;
                 self.is_idle = true;
                 done
             }
@@ -145,8 +175,10 @@ impl AsyncRead for Watched {
         let before = buffer.filled().len();
         let done = Pin::new(&mut self.stream).poll_read(context, buffer);
         let is_more = buffer.filled().len() > before;
-        if is_more && (self.is_idle || self.is_sending.load(Ordering::Relaxed)) {
+        let is_new = self.is_idle && !self.is_answered.load(Ordering::Relaxed);
+        if is_more && (is_new || self.is_sending.load(Ordering::Relaxed)) {
             self.is_idle = false;
+            self.has_begun = false;
             self.begin_anew();
         }
         done
@@ -205,6 +237,16 @@ mod tests {
     const SHORT: Duration = Duration::from_millis(400);
     const LONG: Duration = Duration::from_secs(10);
 
+    struct Pieces<F>(F);
+
+    impl<F: FnMut() -> Option<Vec<u8>> + Unpin> futures_core::Stream for Pieces<F> {
+        type Item = io::Result<Vec<u8>>;
+
+        fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready((self.0)().map(Ok))
+        }
+    }
+
     async fn serve() -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -219,8 +261,17 @@ mod tests {
             let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
             body.len().to_string()
         });
+        let once = get(async |ConnectInfo(peer): ConnectInfo<Peer>| {
+            let takes = peer.takes_once();
+            let mut left = vec![vec![b'x'; 64 * 1024]; 1024].into_iter();
+            Body::from_stream(Pieces(move || {
+                let _takes = &takes;
+                left.next()
+            }))
+        });
         let router = Router::new()
             .route("/", get(async || "here"))
+            .route("/once", once)
             .route("/slowly", slowly)
             .route("/large", large)
             .into_make_service_with_connect_info::<Peer>();
@@ -268,6 +319,33 @@ mod tests {
         assert_eq!(silent.await.unwrap(), 0);
         slow.await.unwrap();
         deaf.await.unwrap();
+    }
+
+    /// How many bytes come within a long time, if a few are read again and again.
+    fn sip(address: SocketAddr, path: &str) -> (usize, bool) {
+        let mut client = open(address);
+        let ask = format!("GET {path} HTTP/1.1\r\nhost: it\r\n\r\n");
+        client.write_all(ask.as_bytes()).unwrap();
+        let (mut all, mut some) = (0, vec![0; 256 * 1024]);
+        let began = std::time::Instant::now();
+        while began.elapsed() < SHORT * 4 {
+            match client.read(&mut some) {
+                Ok(0) | Err(_) => return (all, true),
+                Ok(more) => all += more,
+            }
+            thread::sleep(SHORT / 20);
+        }
+        (all, false)
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_taken_once_has_one_time() {
+        let address = serve().await;
+        let once = tokio::task::spawn_blocking(move || sip(address, "/once"));
+        let other = tokio::task::spawn_blocking(move || sip(address, "/large"));
+        let (some, is_ended) = once.await.unwrap();
+        assert!(is_ended && some < 64 * 1024 * 1024, "{some}");
+        assert!(!other.await.unwrap().1, "a file may take its time");
     }
 
     #[tokio::test]

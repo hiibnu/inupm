@@ -13,9 +13,11 @@ The server that several people share a workspace through. One Rust process with 
 | `src/lib.rs` | Opening the database, the run and the end of the server |
 | `src/api.rs`, `src/api/` | The requests, who may make them, and what an error looks like |
 | `src/config.rs`, `src/error.rs` | The environment, the error enum |
+| `src/operating.rs` | What the program does for whoever runs the server: `healthy`, `schema`, `notify`. `main.rs` adds `settings`, which only reads the environment |
 | `src/running.rs` | Owns every task that outlives a request |
 | `src/patience.rs` | That a connection which leads nowhere is ended |
 | `src/shares.rs` | That nobody takes all connections: places for each workspace and each member |
+| `src/door.rs` | How many requests, and how many snapshots, run at once for one address and for all |
 | `src/limits.rs` | How much one person may do in a while |
 | `src/cleaning.rs`, `src/files/cleaning.rs` | Remove for good what was deleted long ago, and files that nothing uses |
 | `src/jobs.rs` | What the server does by itself at a time, once each. Nothing but the triggers in the database makes a job |
@@ -39,7 +41,12 @@ The server that several people share a workspace through. One Rust process with 
 | `scripts/chat.py` | The whole chat in three stages side by side: `talk`, `files`, and `past`, each with a server, a database, and applications of its own. A picture of every step. What the stages share is in `scripts/chat_stage.py` |
 | `scripts/tasks.py` | Projects and tasks in three stages side by side: `project`, `panel`, and `links`, with the classes of `chat.py`. What the stages share is in `scripts/tasks_stage.py` |
 | `scripts/inbox.py` | What is for one person, with three applications, two of them of one member, in three stages side by side: `news` (inbox, notices, muting, teams), `later` (planned messages, reminders, dates), and `own` (drafts, stars, sections, views, refusals). What the stages share is in `scripts/inbox_stage.py` |
+| `scripts/load.py` | A thousand open connections of several hundred people, how long a message takes to all of them, and all of them coming back at once. Only against a database to throw away |
+| `scripts/deploy.py` | The server as on a VPS, with nothing but the commands of `docs/INSTALL.md`, in five stages side by side: `life` (two applications, an update, the way back, a lost VPS), `trouble` (wrong settings, full disks, everything killed in the middle), `harm` (a second VPS, a wrong clock, a damaged place, a backup beside busy people, a kill before every command of `backup.sh`), `updates` (cut off at each step, there and back), and `outside` (what is reached, slow callers, HTTPS, secrets). What the stages share is in `scripts/deploy_stage.py`; `scripts/deploy_kills.sh` runs inside of a container |
 | `compose.yml` | PostgreSQL and a mailbox for development |
+| `Dockerfile` | The image of the server and that of the backups. Built from the root of the repository. `Dockerfile.dockerignore` names the only files that get in |
+| `deploy/` | The server on a VPS: `inupm` (every command), `compose.yml`, `Caddyfile`, `backup.sh`, `.env.example`. Sections 65 to 70 of `docs/ARCHITECTURE.md` say why |
+| `docs/INSTALL.md` | The guide for whoever installs it on a VPS |
 
 May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules such as `Access::may`. On nothing else in `client-desktop/`.
 
@@ -71,6 +78,7 @@ May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules suc
 | `INUPM_PUBLIC_URL` | Where people reach the server. Needed |
 | `INUPM_SMTP_URL`, `INUPM_MAIL_FROM` | How mails go out. Needed |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Both or neither. `docs/GOOGLE.md` |
+| `INUPM_ADMIN_MAIL` | Who `notify` writes to. Only the backups of a VPS need it |
 | `INUPM_BEHIND_PROXY` | `true` if a proxy in front tells who calls |
 | `INUPM_FILES` | The folder of the files. `files` here without it. Back it up after the database |
 | `INUPM_FILES_QUOTA_GB`, `INUPM_FILES_KEEP_FREE_GB` | GiB for each workspace, and GiB that stay free on the disk. 10 and 2 without them |
@@ -85,7 +93,11 @@ cargo run -- dev-seed
 cargo run
 ```
 
+On a VPS all of this comes from `deploy/.env`. `inupm-server healthy` asks the server on `INUPM_LISTEN` whether it can work, `schema` prints the newest migration it knows, and `settings server` or `settings notify` says whether the environment makes sense for either.
+
 Migrations run at the start. `dev-seed` prints one line per person: name, workspace, member, token.
+
+A new version of a foreign image is a new tag and digest in `Dockerfile` and `deploy/compose.yml`. `docker buildx imagetools inspect IMAGE` shows the digest. PostgreSQL stands in both and must be the same.
 
 ## Checks
 
@@ -98,7 +110,13 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Three tests only run when asked for: `how_long_it_takes_with_much_to_look_through` measures the search, `how_much_five_thousand_tasks_cost` measures tasks, and `a_write_that_does_not_fit_leaves_nothing` fills the small disk in `TEST_SMALL_DISK`.
+Four tests only run when asked for: `how_long_it_takes_with_much_to_look_through` measures the search, `how_much_five_thousand_tasks_cost` measures tasks, `how_much_one_member_makes_in_a_minute` measures a flood of items (`FLOOD` is `calls`, `replies`, `reactions`, or `tasks`), and `a_write_that_does_not_fit_leaves_nothing` fills the small disk in `TEST_SMALL_DISK`.
+
+How fast it is with many people, against a release build and an empty database that is thrown away afterwards. It ends with 1 if 95 of 100 arrivals took longer than 150 ms, or if any is missing:
+
+```bash
+scripts/load.py http://127.0.0.1:8787 --sql "psql postgres://..." --pid <of the server>
+```
 
 After a change of what goes over the wire, also both applications against the server:
 
@@ -109,4 +127,10 @@ scripts/accounts.py /tmp/accounts   # also needs the mailbox
 scripts/chat.py /tmp/chat           # or one stage: scripts/chat.py /tmp/chat past
 scripts/tasks.py /tmp/tasks         # or one stage: scripts/tasks.py /tmp/tasks panel
 scripts/inbox.py /tmp/inbox         # or one stage: scripts/inbox.py /tmp/inbox own
+```
+
+After a change in `deploy/`, `Dockerfile`, or the migrations, the same as on a VPS. It takes about a quarter of an hour, needs Docker with `axllent/mailpit`, and has names, volumes, and an `.env` of its own:
+
+```bash
+scripts/deploy.py /tmp/deploy       # or one stage: scripts/deploy.py /tmp/deploy trouble
 ```

@@ -5,6 +5,8 @@ mod search;
 mod sign_in;
 mod workspaces;
 
+pub use files::DOWNLOAD_PATH;
+
 use std::{
     future::ready,
     sync::Arc,
@@ -37,6 +39,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, oneshot, watch};
 use crate::{
     Accounts, Error, Result,
     auth::{self, Caller, Google, Keys, Session},
+    door::{self, Door},
     files::{Depot, Traffic},
     limits::Limits,
     mail::Mailer,
@@ -62,6 +65,9 @@ const TURN: Duration = Duration::from_secs(25);
 /// Longer than a part of a file may take, which has limits of its own.
 const LARGE_REQUEST: Duration = Duration::from_mins(12);
 
+pub const SNAPSHOT_PATH: &str = "/v1/workspaces/{workspace}/snapshot";
+pub const HEALTH_PATH: &str = "/healthz";
+
 /// What every request works with.
 pub struct App {
     pub pool: PgPool,
@@ -81,6 +87,7 @@ pub struct App {
     turns: Shares<WorkspaceId>,
     seats: Shares<Reader>,
     pub limits: Limits,
+    pub door: Door,
     pub depot: Arc<Depot>,
     pub traffic: Traffic,
     pub searches: Shares<WorkspaceId>,
@@ -112,6 +119,7 @@ impl App {
             turns: Shares::new(places(connections / 3)),
             seats: Shares::new(CONNECTIONS),
             limits: Limits::default(),
+            door: Door::default(),
             depot: Arc::new(depot),
             traffic: Traffic::default(),
             searches: Shares::new(crate::search::AT_ONCE),
@@ -143,13 +151,13 @@ impl App {
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route(SESSION, get(session))
-        .route("/v1/workspaces/{workspace}/snapshot", get(snapshot))
+        .route(SNAPSHOT_PATH, get(snapshot))
         .route(
             "/v1/workspaces/{workspace}/commands",
             post(commands).layer(DefaultBodyLimit::max(limits::BATCH_BYTES)),
         )
         .route("/v1/workspaces/{workspace}/live", get(live))
-        .route("/healthz", get(health))
+        .route(HEALTH_PATH, get(health))
         .merge(files::routes())
         .merge(search::routes())
         .merge(sign_in::routes())
@@ -157,6 +165,7 @@ pub fn router(app: Arc<App>) -> Router {
         .fallback(async || Refused::Unavailable)
         .method_not_allowed_fallback(async || Refused::Malformed(StatusCode::METHOD_NOT_ALLOWED))
         .layer(DefaultBodyLimit::max(BODY))
+        .layer(middleware::from_fn_with_state(app.clone(), door::guard))
         .layer(middleware::from_fn(watch_over))
         .with_state(app)
 }

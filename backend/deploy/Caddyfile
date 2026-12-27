@@ -1,0 +1,54 @@
+# HTTPS for the domain in .env, and the way to the server. Caddy gets and renews
+# the certificate by itself.
+{
+	admin off
+	persist_config off
+	# There is no log of requests. What Caddy says about a failed one would hold
+	# the address of the caller and the path.
+	log {
+		format filter {
+			request delete
+			wrap json
+		}
+	}
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			# A part of a file: no pause above 60 s, and at most 10 minutes. The
+			# server ends whatever else is slow after 50 s.
+			read_body_idle 60s
+			read_body 11m
+			# A download may take hours if it goes on at all.
+			write_idle 75s
+			idle 2m
+		}
+	}
+}
+
+{$INUPM_DOMAIN} {
+	# Only for the container itself.
+	respond /healthz 404
+
+	header {
+		Strict-Transport-Security max-age=31536000
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		-Server
+		-Via
+		# What the server says itself counts more.
+		?Referrer-Policy no-referrer
+		?Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+	}
+
+	# Nothing is gathered first, in either direction. X-Forwarded-For is written
+	# anew: whatever a caller puts there is dropped.
+	reverse_proxy server:8787 {
+		transport http {
+			dial_timeout 5s
+			# Less than the 75 s after which the server ends an unused one.
+			keepalive 60s
+			compression off
+		}
+	}
+}

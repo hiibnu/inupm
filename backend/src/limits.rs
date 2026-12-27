@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::api::Reader;
+use crate::{api::Reader, inbox::Felt};
 
 /// Below this many buckets nobody looks which of them are full again.
 const FEW: usize = 1_024;
@@ -20,6 +20,11 @@ pub struct Limits {
     /// Files that someone asks room for.
     pub uploads: Buckets<Reader>,
     pub searches: Buckets<Reader>,
+    /// Items in inboxes, by whoever caused them. For 500 people a hundred calls
+    /// at once, and 72 more in each hour.
+    pub items: Buckets<Reader>,
+    /// How often someone brings up the same words by reacting to them.
+    pub raises: Buckets<(Reader, Felt)>,
 }
 
 impl Default for Limits {
@@ -29,6 +34,8 @@ impl Default for Limits {
             conversations: Buckets::new(20, Duration::from_mins(3)),
             uploads: Buckets::new(100, Duration::from_secs(6)),
             searches: Buckets::new(20, Duration::from_millis(500)),
+            items: Buckets::new(50_000, Duration::from_millis(100)),
+            raises: Buckets::new(3, Duration::from_mins(20)),
         }
     }
 }

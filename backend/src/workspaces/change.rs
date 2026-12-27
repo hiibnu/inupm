@@ -97,6 +97,8 @@ pub struct Change<'a> {
     replaced_sections: Vec<ReplacedSection>,
     /// How many conversations the batch made up to now.
     made: u32,
+    /// It may make items for others, however many.
+    is_telling: bool,
     events: Events,
     /// Who saw what before the first command that could change it.
     seen_before: BTreeMap<(MemberId, Scope), bool>,
@@ -127,6 +129,7 @@ impl<'a> Change<'a> {
             replaced_tags: Vec::new(),
             replaced_sections: Vec::new(),
             made: 0,
+            is_telling: false,
             events: Events::default(),
             seen_before: BTreeMap::new(),
         }
@@ -216,6 +219,18 @@ impl Change<'_> {
         let reader = self.reader();
         let limit = &self.tools.limits.conversations;
         limit.look(&reader, self.made).map_err(Stop::TooMany)
+    }
+
+    /// Must be asked before anything is written for the people that a command
+    /// tells something. Only the first time counts, so that a batch is never
+    /// refused because of its own items: it leaves a debt instead.
+    pub fn may_tell(&mut self) -> Step {
+        if !self.is_telling {
+            let limit = &self.tools.limits.items;
+            limit.look(&self.reader(), 1).map_err(Stop::TooMany)?;
+            self.is_telling = true;
+        }
+        Ok(())
     }
 
     /// From here on `from` means `to`, for the rest of the batch and for

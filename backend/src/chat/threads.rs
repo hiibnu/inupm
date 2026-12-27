@@ -4,9 +4,8 @@ use inupm_protocol::{MemberId, MessageId, RecordKey};
 
 use super::Head;
 use crate::{
-    Result,
     teams::{Called, called},
-    workspaces::Change,
+    workspaces::{Change, Step},
 };
 
 /// Someone replied. `root` is as it was before.
@@ -16,7 +15,7 @@ pub async fn note_reply(
     root: &Head,
     position: i64,
     body: &str,
-) -> Result<()> {
+) -> Step {
     let author = change.me;
     involve(change, thread, root, &[author], false, position).await?;
     let saw = "
@@ -36,12 +35,7 @@ pub async fn note_reply(
 }
 
 /// Someone changed the words of a reply, or of a message with replies.
-pub async fn note_edit(
-    change: &mut Change<'_>,
-    id: MessageId,
-    head: &Head,
-    body: &str,
-) -> Result<()> {
+pub async fn note_edit(change: &mut Change<'_>, id: MessageId, head: &Head, body: &str) -> Step {
     let (thread, position) = match head.thread_id {
         Some(thread) => (thread.try_into()?, head.position),
         None if head.reply_count > 0 => {
@@ -67,7 +61,7 @@ async fn involve_called(
     thread: MessageId,
     head: &Head,
     seen: i64,
-) -> Result<bool> {
+) -> Step<bool> {
     let people: Vec<_> = called.people.into_iter().collect();
     involve(change, thread, head, &people, called.is_everyone, seen).await
 }
@@ -82,7 +76,7 @@ async fn involve(
     people: &[MemberId],
     is_everyone: bool,
     seen: i64,
-) -> Result<bool> {
+) -> Step<bool> {
     let insert = "
         INSERT INTO thread_marks AS known
             (workspace_id, member_id, thread_id, conversation_id, is_involved, seen_position)
@@ -91,6 +85,10 @@ async fn involve(
         ON CONFLICT (workspace_id, thread_id, member_id) DO UPDATE SET is_involved = true
             WHERE NOT known.is_involved
     ";
+    // Whoever is called is told as well, so this ends with the same limit.
+    if is_everyone || people.len() > 1 {
+        change.may_tell()?;
+    }
     let people: Vec<_> = people.iter().copied().map(i64::from).collect();
     let query = sqlx::query(insert).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(thread)).bind(head.conversation_id);

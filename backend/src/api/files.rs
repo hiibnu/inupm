@@ -22,10 +22,13 @@ use crate::{
 /// Ends the only path whose requests are large.
 pub const PART_PATH: &str = "/v1/workspaces/{workspace}/files/{file}/parts/{part}";
 
+/// The only path whose answers are large and read as they are taken.
+pub const DOWNLOAD_PATH: &str = "/v1/workspaces/{workspace}/files/{file}";
+
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/workspaces/{workspace}/files", post(begin))
-        .route("/v1/workspaces/{workspace}/files/{file}", get(download))
+        .route(DOWNLOAD_PATH, get(download))
         .route(
             "/v1/workspaces/{workspace}/files/{file}/upload",
             get(state).delete(cancel),

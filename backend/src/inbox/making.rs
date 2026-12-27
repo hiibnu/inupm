@@ -9,7 +9,7 @@ use sqlx::FromRow;
 use crate::{
     Result,
     teams::called,
-    workspaces::{Change, visible},
+    workspaces::{Change, Step, visible},
 };
 
 /// What someone said, or changed about what they said.
@@ -38,13 +38,14 @@ async fn tell(
     change: &mut Change<'_>,
     people: &BTreeMap<i64, &'static str>,
     source: Source,
-) -> Result<()> {
+) -> Step {
     let me = i64::from(change.me);
     let others = people.iter().filter(|(id, _)| **id != me);
     let (who, why): (Vec<i64>, Vec<&str>) = others.unzip();
     if who.is_empty() {
         return Ok(());
     }
+    change.may_tell()?;
     let (message, task, comment) = match source {
         Source::Message(id) => (Some(i64::from(id)), None, None),
         Source::Task(id) => (None, Some(i64::from(id)), None),
@@ -66,7 +67,10 @@ async fn tell(
     let query = query.bind(who).bind(why);
     let query = query.bind(message).bind(task).bind(comment);
     let query = query.bind(me).bind(change.now).bind(change.next_seq);
-    query.execute(&mut *change.conn).await?;
+    let done = query.execute(&mut *change.conn).await?;
+    // At once, so that a batch which is taken back costs as much.
+    let told = u32::try_from(done.rows_affected())?;
+    change.tools.limits.items.owe(change.reader(), told);
     Ok(())
 }
 
@@ -171,7 +175,7 @@ pub async fn said(
     conversation: ConversationId,
     thread: Option<MessageId>,
     words: Words<'_>,
-) -> Result<()> {
+) -> Step {
     let people = people_in(change, conversation).await?;
     let mut reasons = BTreeMap::new();
     if let Some(thread) = thread.filter(|_| !words.is_edit) {
@@ -202,7 +206,7 @@ pub async fn commented(
     (task, project): (TaskId, ProjectId),
     answers: Option<CommentId>,
     words: Words<'_>,
-) -> Result<()> {
+) -> Step {
     let people = people_at(change, project).await?;
     let mut reasons = BTreeMap::new();
     if !words.is_edit {
@@ -232,7 +236,7 @@ pub async fn commented(
 }
 
 /// What someone reacted to.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Felt {
     Message(MessageId),
     Comment(TaskId, CommentId),
@@ -245,15 +249,24 @@ pub async fn reacted(
     author: i64,
     scope: Scope,
     is_on: bool,
-) -> Result<()> {
+) -> Step {
     if !is_on {
-        return speak_for_others(change, to).await;
+        return Ok(speak_last(change, to).await?);
     }
     let member = MemberId::try_from(author)?;
     let scopes = [scope].into();
     let visible = visible(change.conn, change.workspace, &[member], Some(&scopes)).await?;
     if !visible.sees(member, scope) {
         return Ok(());
+    }
+    // Before the next limit, or tries that are refused here would use it up.
+    if member != change.me {
+        change.may_tell()?;
+    }
+    // Whoever switches it on and off comes up only a few times.
+    let raises = &change.tools.limits.raises;
+    if raises.take((change.reader(), to), 1).is_err() {
+        return Ok(speak_last(change, to).await?);
     }
     let source = match to {
         Felt::Message(id) => Source::Message(id),
@@ -262,9 +275,9 @@ pub async fn reacted(
     tell(change, &[(author, "reaction")].into(), source).await
 }
 
-/// The item names whoever is left and reacted last. With nobody left it is no
-/// record, and stays as it is.
-async fn speak_for_others(change: &mut Change<'_>, to: Felt) -> Result<()> {
+/// The item names whoever reacted last. With nobody left it is no record, and
+/// stays as it is.
+async fn speak_last(change: &mut Change<'_>, to: Felt) -> Result<()> {
     let (update, id) = match to {
         Felt::Message(id) => (
             "
@@ -299,7 +312,7 @@ async fn speak_for_others(change: &mut Change<'_>, to: Felt) -> Result<()> {
 
 /// A task belongs to someone else from now on, because whoever changes
 /// something decided so. Not for an undo.
-pub async fn assigned(change: &mut Change<'_>, task: TaskId, owner: MemberId) -> Result<()> {
+pub async fn assigned(change: &mut Change<'_>, task: TaskId, owner: MemberId) -> Step {
     let to = [(i64::from(owner), "assigned")].into();
     tell(change, &to, Source::Task(task)).await
 }

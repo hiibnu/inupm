@@ -1,0 +1,266 @@
+# Installing the server on a VPS
+
+For one small VPS that serves several companies. Plan about two hours, and a day of waiting if the domain or the mail service is new. You need to be able to open a terminal and copy commands; nothing here asks for more.
+
+Words in capitals, such as `ADDRESS`, stand for something of yours. `chat.example.com` stands for your domain.
+
+Every command that begins with `./inupm` runs on the VPS, in the folder `inupm/backend/deploy`. `./inupm` alone lists all of them. After signing in to the VPS again: `cd ~/inupm/backend/deploy`.
+
+## 1. What you need
+
+| What | Which | Costs money |
+| --- | --- | --- |
+| A VPS | 2 processors, 4 GB of memory, 40 GB of disk or more, a current Ubuntu LTS or Debian, a public IPv4 address, Intel/AMD or ARM | every month |
+| A domain | any. A name below one that you have, such as `chat.example.com`, is enough | every year, unless you have one |
+| A mail service | one that takes mails by SMTP with TLS. Codes for signing in go through it | many are free for few mails |
+| A place for backups | storage that speaks S3, or another server with SSH. **Not at the same company as the VPS** if you can: then one lost account does not take both | a little every month, by size |
+
+**Disk.** About 20 GB are for the system, the images, and building. The rest is for the database and files. Keep more than half of that free: a restore puts the backup beside the present data. Each workspace may hold 10 GB of files unless you change `INUPM_FILES_QUOTA_GB`, and below 2 GB of free disk the server takes no more files.
+
+Anyone who can reach the server and receive a mail can sign in and make a workspace of their own. Nobody sees a workspace without being invited.
+
+## 2. The VPS
+
+Do this right after renting it.
+
+1. **Sign in with an SSH key**, a file that takes the place of a password. On your computer: `ssh-keygen -t ed25519`, then give the content of `~/.ssh/id_ed25519.pub` to the company of the VPS when you order it. It tells you the address of the VPS and the name of the first user. Sign in:
+
+   ```bash
+   ssh root@ADDRESS        # or another name, such as ubuntu or debian
+   ```
+
+   If that is not `root`, it may use `sudo` already: go on with it. As `root`, make a user of your own, here `me`:
+
+   ```bash
+   apt update && apt install sudo
+   adduser me              # asks for a password, which sudo wants to know later
+   usermod -aG sudo me
+   install -d -m 700 -o me -g me /home/me/.ssh
+   install -m 600 -o me -g me ~/.ssh/authorized_keys /home/me/.ssh/
+   ```
+
+   Leave this terminal open. In a second one, `ssh me@ADDRESS` must work without the password of the user, and `sudo true` must work there. Only then turn passwords off, or you lock yourself out:
+
+   ```bash
+   echo 'PasswordAuthentication no' | sudo tee /etc/ssh/sshd_config.d/00-inupm.conf
+   sudo systemctl reload ssh
+   ```
+
+2. **Security updates by themselves**, and a correct clock:
+
+   ```bash
+   sudo apt update && sudo apt upgrade
+   sudo apt install unattended-upgrades git curl openssl nano
+   sudo dpkg-reconfigure -plow unattended-upgrades
+   timedatectl     # must say: System clock synchronized: yes
+   ```
+
+   Some updates need a restart: `sudo reboot` when `/var/run/reboot-required` exists. The server comes back by itself.
+
+3. **Firewall.** In the panel of the company let in only TCP 22, 80, and 443. That one is the one that counts: a firewall on the VPS such as `ufw` does not stop what Docker opens. Docker opens only 80 and 443 here.
+
+4. **Docker**, 25 or newer with Compose 2.24 or newer. Follow <https://docs.docker.com/engine/install/> for your system, "Install using the apt repository". Then:
+
+   ```bash
+   sudo usermod -aG docker "$USER"     # sign out and in again after this
+   docker compose version
+   ```
+
+   Whoever is in this group is as good as root. Add nobody else.
+
+5. **Memory for the build.** Building takes up to 1.5 GB beside what already runs. A swap file keeps it from failing when that is not free:
+
+   ```bash
+   sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile
+   sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   ```
+
+## 3. The domain
+
+Make one **A** record from the domain to the IPv4 address of the VPS. Make **no AAAA** record: the server is reached by IPv4 only. Wait until this, on the VPS, shows its address:
+
+```bash
+getent ahostsv4 chat.example.com
+```
+
+The address of the server is built into each app (step 6), so another domain later means a new app for everyone.
+
+If a service such as Cloudflare manages the domain, turn its proxy off for this name. Otherwise everyone seems to come from the same few addresses, and they lock each other out.
+
+## 4. The code and the settings
+
+If the repository is not public, the VPS needs a key to read it: `ssh-keygen -t ed25519` there, and add the content of `~/.ssh/id_ed25519.pub` to the repository as a "deploy key" that may only read.
+
+```bash
+cd ~
+git clone ADDRESS-OF-THE-REPOSITORY inupm
+cd inupm/backend/deploy
+./inupm init
+nano .env               # Ctrl+O and Enter save, Ctrl+X leaves
+```
+
+`init` makes `.env` with three secrets. Fill in what is empty under "Needed"; the file explains each line. After a later change of `.env`, `./inupm start` brings it into effect.
+
+**Now copy `.env` to a safe place that is not the VPS**, such as a password manager, and again after each change. `cat .env` shows it. Two of its lines matter most:
+
+| Line | Without it |
+| --- | --- |
+| `RESTIC_PASSWORD` | **no backup can ever be read again**, by anyone |
+| `INUPM_SECRET` | after a restore, open attempts to sign in end, and managers must renew the links of their workspaces. Nothing else is lost |
+
+Never send anyone `.env` or the output of `docker compose config`. `./inupm status` and `./inupm logs` hold no secrets and no texts.
+
+### Mail
+
+Take the address, user, and password from your mail service, and write them into `INUPM_SMTP_URL` as the file shows. The service tells you which records your domain needs, so that mails do not end up as spam:
+
+| Record | Says |
+| --- | --- |
+| SPF | which servers may send for the domain. Only one such record for a domain: add to an existing one |
+| DKIM | the key that mails are signed with |
+| DMARC | what to do with mails that fail both. Begin with `v=DMARC1; p=none` |
+
+The address in `INUPM_MAIL_FROM` must belong to that domain.
+
+### Google
+
+Optional, and possible at any time later. [GOOGLE.md](GOOGLE.md) says where the two values come from. The address there is `https://YOUR-DOMAIN/v1/google/callback`.
+
+### A place for backups
+
+**Storage that speaks S3.** Make a bucket that is not public, and a key that may read, write, and delete only there. Fill in `RESTIC_REPOSITORY`, both keys, and the region if the company names one.
+
+**Another server by SFTP.** `RESTIC_REPOSITORY` is `sftp:USER@OTHER-SERVER:/folder/inupm`. Make a key only for this, in `backend/deploy/ssh`, which is not part of the repository:
+
+```bash
+ssh-keygen -t ed25519 -N '' -f ssh/key
+ssh-keyscan OTHER-SERVER > ssh/known_hosts
+cat ssh/key.pub      # belongs into ~/.ssh/authorized_keys on the other server
+chmod 711 ssh && chmod 644 ssh/known_hosts
+sudo chown 10001 ssh/key      # the user inside of the container, who alone may read it
+```
+
+`ssh-keygen -lf ssh/known_hosts` shows the fingerprint, which must be the one that the other server really has. If it listens on another port, such as 2222: `ssh-keyscan -p 2222`, and `sftp://USER@OTHER-SERVER:2222//folder/inupm` with two slashes before the folder.
+
+Without a place the server runs, and says at each start that there is no backup. Do not let others use it like that.
+
+## 5. Start
+
+```bash
+./inupm start
+```
+
+The first time builds the server, which takes 10 to 40 minutes. It ends with `It runs.`, or with why it does not. Then look:
+
+```bash
+./inupm status
+./inupm logs caddy          # "certificate obtained successfully"
+curl -i https://chat.example.com/v1/session     # 426 is right: a browser is not the app
+```
+
+A few minutes later `./inupm status` must show the first backup. If it does not: `./inupm logs backup`.
+
+**Building on another computer** is possible if the VPS is too small. In the root of the repository, with `linux/arm64` for an ARM VPS:
+
+```bash
+docker build --platform linux/amd64 --build-arg JOBS=4 -f backend/Dockerfile --target server -t inupm-live-server .
+docker build --platform linux/amd64 --build-arg JOBS=4 -f backend/Dockerfile --target backup -t inupm-live-backup .
+docker save inupm-live-server:latest inupm-live-backup:latest -o inupm.tar
+```
+
+Copy `inupm.tar` to the VPS. The first time: `docker load -i inupm.tar`, then `./inupm start`. Later: `./inupm update inupm.tar`. Each job takes up to 1.5 GB of memory. It is slow if the processors differ.
+
+## 6. The app
+
+The app has the address of its server built in. On a Mac with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository:
+
+```bash
+cd client-desktop
+INUPM_SERVER=https://chat.example.com cargo run --release
+```
+
+The program is then `target/release/inupm`. It needs no variable any more, and everyone needs one that was built like this.
+
+**First sign in.** Enter your address, take the code from the mail, and make a workspace. You own it. Invite others from the settings of the workspace. If no code comes: `./inupm logs server`.
+
+## 7. Try a restore, before you need one
+
+A backup that was never restored is a hope. Do this once now, and once or twice a year:
+
+```bash
+./inupm backup
+./inupm restore          # asks first. Everyone is offline for some minutes
+```
+
+Look into the app: messages, tasks, a file. Then either
+
+```bash
+./inupm restore undo     # back to the data from before
+./inupm restore done     # keep the restored one, and free the disk
+```
+
+What was written after the backup is not in it, and whoever was removed or signed out since then is back. `undo` loses what was written after the restore. Do it at a quiet hour and choose `undo` if anyone wrote meanwhile.
+
+## 8. Every month
+
+`./inupm status` shows what runs, the last good backup, and the free disk. If a daily backup fails, a mail goes to `INUPM_ADMIN_MAIL`. No mail can come if the whole VPS is gone or mail itself does not work, so look now and then.
+
+Kept are the backups of the last 7 days, 4 weeks, and 6 months. `./inupm backups` lists them.
+
+## 9. Update
+
+```bash
+cd ~/inupm && git pull && cd backend/deploy
+./inupm update
+```
+
+It builds first, while everyone goes on working. Then it makes a backup, and starts the new version: the apps are offline for some seconds, keep what people write, and send it by themselves. If anything fails before the start, the old version just goes on.
+
+If the new version does not work:
+
+```bash
+./inupm back
+```
+
+If the update did not change the database, nothing is lost. Otherwise `back` says so and asks, because it then needs the backup from right before the update. `./inupm restore undo` takes even that back, and `./inupm restore done` ends it.
+
+Old images and leftovers of builds take room. When no update is in doubt any more: `docker image prune` and `docker builder prune`. The next build is slow again after the second one. **Never** use `docker volume prune` or `docker compose down -v`: that deletes the data.
+
+PostgreSQL, Caddy, restic, and the system inside the images are pinned to exact versions, so their repairs arrive with updates of this repository.
+
+## 10. Another VPS, or a lost one
+
+1. If the old one still runs: `./inupm backup`, then `./inupm stop`, and do not start it again. Two servers must never back up to the same place.
+2. Step 2 on the new one, and `git clone` as in step 4. Then **the old `.env`** in place of `./inupm init`: `nano .env`, paste your copy, and `chmod 600 .env`. If you use SFTP, make the key as in step 4 again: `mkdir ssh` first.
+3. `./inupm restore` in place of `./inupm start`. It builds first.
+4. Change the A record. Caddy asks for the certificate again and again, with longer and longer pauses. Once `getent` of step 3 shows the new address, `docker compose restart caddy` makes it ask at once.
+5. `./inupm status`, and look into the app. Then stop paying for the old one, not before.
+
+If you did start with a new `.env` by mistake, nothing is lost, because its backups are refused at the old place: put the old one there and run `./inupm restore`. Only the password of the database must then stay the one of the new `.env`, because the database was made with it.
+
+People stay signed in. The apps notice by themselves that the data is another one, load it again, and send what they had not sent yet.
+
+## When something is wrong
+
+`./inupm status` first, then `./inupm logs`, or with `server`, `caddy`, `database`, or `backup` behind it.
+
+| What you see | What to do |
+| --- | --- |
+| `required variable ... is missing a value` | Fill in that line of `.env` |
+| `... makes no sense`, `is no number`, `is no time ...`, `holds a $` | That line of `.env` has a wrong form. The file shows the right one. Until then the server goes on with the old one. Then `./inupm start` |
+| `port is already allocated`, `address already in use` | Another web server runs on the VPS. `sudo ss -ltnp` shows which. Remove it |
+| no certificate, or the browser warns | The A record is wrong or new, an AAAA record exists, or port 80 or 443 is closed in the firewall. Caddy tries again by itself |
+| no mail arrives | `./inupm logs server`. "it was refused": wrong user, password, or sender. "cannot be reached": wrong host, or the company of the VPS blocks mail. Try port 587, or ask them |
+| the build was killed | Too little memory: step 2.5, or build on another computer |
+| `password authentication failed` for the database | `INUPM_DB_PASSWORD` was changed later. Put the old one back |
+| `a newer version of inupm changed this database` | An older version was started after an update. Get the newer one, or `./inupm back` |
+| `NO BACKUP`, `RESTIC_PASSWORD is not the password` | It must be the one that the place was first used with |
+| `was made by another installation, so nothing was stored` | Two servers use one place. If this one takes over from the other: step 10. Otherwise give it another folder in `RESTIC_REPOSITORY` |
+| a mail that the stored backups `may be DAMAGED` | `./inupm check-backup` looks again. If it says the same, set a new, empty place in `RESTIC_REPOSITORY` and run `./inupm start`, so that a good backup exists today. Keep the old place: parts of it may still be readable |
+| `parts are GONE from this VPS` | Pieces of uploaded files are missing on the disk, by a damage or by hand. All else works. An older backup may have them, but `./inupm restore ID` takes everything back to that time. `./inupm restore undo` leads forward again |
+| `the very first start of the database was cut off`, or at the very first start `the database does not start`, or it lets nobody in though `.env` never changed | **Only if the server never ran here before**, because this deletes the database: `docker compose rm -sf database`, `docker volume rm inupm-live_database`, `./inupm start` |
+| `the disk is too full`, `INUPM_FILES cannot be written to` | `df -h`, then the pruning in step 9. Otherwise a larger disk. Then `./inupm start` |
+| `the data from before a restore is still here` | You did not decide yet: `./inupm restore done` or `./inupm restore undo`, step 7 |
+| a restore or an update was cut off | `./inupm start`. It goes on, or starts with the data as it was |
+| the apps say they are offline | `./inupm status`. If all is healthy, look at the domain and the certificate with the `curl` of step 5 |
