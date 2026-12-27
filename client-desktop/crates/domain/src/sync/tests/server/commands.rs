@@ -7,7 +7,7 @@ impl Data {
         self.note_for(None, What::Record(key), before, after);
     }
 
-    fn note_for(
+    pub(super) fn note_for(
         &mut self,
         member: Option<MemberId>,
         what: What,
@@ -30,7 +30,7 @@ impl Data {
         let people: Vec<_> = self.members.keys().copied().collect();
         let before: Vec<_> = people.iter().map(|it| self.scopes(*it)).collect();
         for (ix, command) in commands.iter().enumerate() {
-            self.one(by, command).map_err(|reason| Refusal {
+            self.one_and_tell(by, command).map_err(|reason| Refusal {
                 command: u32::try_from(ix).expect("few"),
                 reason,
             })?;
@@ -47,6 +47,39 @@ impl Data {
         Ok(())
     }
 
+    fn one_and_tell(&mut self, by: MemberId, command: &Command) -> Outcomes {
+        if !self.post.is_on {
+            return self.one(by, command);
+        }
+        let (dates, events) = (self.dates(), self.events.len());
+        match self.one(by, command) {
+            Err(Unsupported) => self.talk(by, command)?,
+            done => done?,
+        }
+        match command {
+            Command::SendMessage(new) => {
+                if let Some(thread) = new.thread {
+                    self.put_in_thread(by, new.id, thread, new.echo)?;
+                }
+                self.tell_message(by, new.id, false);
+            }
+            Command::EditMessage { .. } | Command::EditComment { .. }
+                if self.events.len() == events => {}
+            Command::EditMessage { message, .. } => self.tell_message(by, *message, true),
+            Command::DeleteMessage { message } | Command::RestoreMessage { message } => {
+                if let Some(reply) = self.messages[message].it.reply {
+                    self.note_thread(reply.thread);
+                }
+            }
+            Command::MarkRead { conversation, .. } => self.read_mentions(by, *conversation),
+            Command::AddComment(new) => self.tell_comment(by, new.id, false),
+            Command::EditComment { comment, .. } => self.tell_comment(by, *comment, true),
+            _ => {}
+        }
+        self.tell_tasks(by, command, &dates);
+        Ok(())
+    }
+
     fn one(&mut self, by: MemberId, command: &Command) -> Outcomes {
         match command {
             Command::SendMessage(wire::NewMessage {
@@ -54,6 +87,7 @@ impl Data {
                 conversation,
                 body,
                 shares,
+                files,
                 ..
             }) => {
                 let link = shares.map(|it| self.share(by, it)).transpose()?;
@@ -63,16 +97,21 @@ impl Data {
                 };
                 let chat = self.can_write(by, *conversation)?;
                 let may_post = chat.posting == Posting::Everyone || chat.managers.contains(&by);
-                if !may_post || self.messages.contains_key(id) {
+                if !may_post || self.messages.contains_key(id) || self.is_waiting(*id) {
                     return Err(Unavailable);
                 }
                 let content = MessageContent::Text {
                     body,
                     is_edited: false,
                 };
+                let files = self.take_uploads(by, files)?;
                 self.say(by, *id, *conversation, content);
                 let message = &mut self.messages.get_mut(id).expect("it").it;
+                message.files = files;
                 (message.shares_task, message.task) = (link.is_some(), link);
+                if let Some(task) = shares {
+                    self.touch(*task);
+                }
                 Ok(())
             }
             Command::EditMessage { message, body } => {
@@ -123,6 +162,10 @@ impl Data {
                 member,
             } => self.remove(by, *conversation, *member),
             // The server of step 1. Those after it are tested in backend/.
+            command if self.own.is_on => match self.own(by, command) {
+                Err(Unsupported) => self.work(by, command),
+                done => done,
+            },
             command if self.work.is_on => self.work(by, command),
             _ => Err(Unsupported),
         }
@@ -130,7 +173,7 @@ impl Data {
 
     // Messages
 
-    fn say(
+    pub(super) fn say(
         &mut self,
         by: MemberId,
         id: MessageId,
@@ -171,9 +214,13 @@ impl Data {
             return Ok(());
         }
         kept.is_deleted = is_deleted;
+        let link = kept.it.task.clone();
         let scope = Some(Scope::Conversation {
             id: kept.it.conversation,
         });
+        if let Some(link) = link {
+            self.touch(link.task);
+        }
         let (before, after) = if is_deleted {
             (scope, None)
         } else {

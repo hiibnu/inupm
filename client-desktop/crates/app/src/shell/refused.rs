@@ -1,46 +1,158 @@
 //! What someone reads when the server did not take a change of theirs.
 
-use gpui_kit::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    TestSupportExt, Window,
-    component::{ActiveTheme, WindowExt, button::Button, notification::Notification, v_flex},
-    div, rems,
-};
-use inupm_domain::sync::{Refused, Unsent};
-use inupm_protocol::{ChannelField, Command, ProjectField, RefusalReason, TaskField, limits};
-use inupm_ui::{copy_words, notice, text, text_with};
+mod list;
 
+use gpui_kit::{Context, Entity, SharedString, Window, component::WindowExt};
+use inupm_domain::{
+    ConversationId, MessageId, MessagePath, Project, ProjectId, Scheduled, SendProblem, TaskId,
+    Workspace,
+    sync::{Refused, Unsent, UnsentPlace},
+};
+use inupm_protocol::{
+    self as wire, ChannelField, Command, ProjectField, RefusalReason, TaskField, limits,
+};
+use inupm_ui::{notice, text, text_with};
+
+pub(super) use list::Untaken;
+
+use super::Shell;
 use crate::remote::Remote;
 
-/// In characters. The button copies all of it.
-const PREVIEW: usize = 160;
+impl Shell {
+    pub(super) fn tell_refused(
+        &mut self,
+        refused: &Refused,
+        words: &[Unsent],
+        remote: &Entity<Remote>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut commands = refused.batches.iter().flat_map(|batch| &batch.commands);
+        let first = commands.find(|it| {
+            let is_mark = matches!(
+                it,
+                Command::MarkRead { .. }
+                    | Command::MarkUnread { .. }
+                    | Command::MarkThreadRead { .. }
+            );
+            !is_mark
+        });
+        let reason = refused.reason;
+        if reason == RefusalReason::Unavailable {
+            match first {
+                Some(Command::EditScheduled { message, .. }) => {
+                    let sent = self.sent_from(*message, words, cx);
+                    let is_back = remote.update(cx, |remote, cx| {
+                        let back = words.iter().filter(|it| remote.go_on_with(it, cx));
+                        back.count() == words.len()
+                    });
+                    if is_back {
+                        let words = sent.map_or("later.waits_no_more", |_| "later.sent_before");
+                        window.push_notification(notice(move || text(words)).autohide(false), cx);
+                        return;
+                    }
+                }
+                Some(Command::DeleteScheduled { message }) => {
+                    if let Some(path) = self.sent_from(*message, words, cx) {
+                        self.tell_sent_already(path, window, cx);
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let is_own = first.is_some_and(|it| is_of_ones_own(it, self.workspace.read(cx)));
+        let first = first.cloned();
+        let title = move || {
+            let what = what(first.as_ref());
+            let why = why(first.as_ref(), reason, is_own);
+            SharedString::from(format!("{what} {why}"))
+        };
+        if words.is_empty() {
+            self.tell_not_done(title, window, cx);
+        } else {
+            self.tell_words(title, words.to_vec(), remote, window, cx);
+        }
+    }
 
-pub(super) fn tell_refused(
-    refused: &Refused,
-    words: &[Unsent],
-    remote: &Entity<Remote>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let mut commands = refused.batches.iter().flat_map(|batch| &batch.commands);
-    let first = commands.find(|it| {
-        let is_mark = matches!(
-            it,
-            Command::MarkRead { .. } | Command::MarkUnread { .. } | Command::MarkThreadRead { .. }
-        );
-        !is_mark
-    });
-    let first = first.cloned();
-    let reason = refused.reason;
-    let title = move || {
-        let (what, why) = (what(first.as_ref()), why(first.as_ref(), reason));
-        SharedString::from(format!("{what} {why}"))
+    /// Where a message is that waited until now, if it was sent.
+    fn sent_from(
+        &self,
+        message: wire::MessageId,
+        words: &[Unsent],
+        cx: &gpui_kit::App,
+    ) -> Option<MessagePath> {
+        let data = self.workspace.read(cx);
+        let id = MessageId::from(message);
+        let place = words.first().and_then(|it| match it.place {
+            UnsentPlace::Message { conversation } | UnsentPlace::Reply { conversation, .. } => {
+                Some(ConversationId::from(conversation))
+            }
+            _ => None,
+        });
+        let chats = data.visible_conversations().map(|chat| chat.id);
+        place
+            .into_iter()
+            .chain(chats)
+            .find_map(|chat| data.locate(chat, id))
+    }
+
+    /// Says once what a server could not send at its time, and what it did not
+    /// keep for the other devices.
+    pub(super) fn tell_unsendable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_settled(window, cx);
+        let unsendable = self.workspace.update(cx, |data, cx| {
+            let unsendable = data.take_unsendable();
+            if !unsendable.is_empty() {
+                cx.notify();
+            }
+            unsendable
+        });
+        for Scheduled {
+            id,
+            text: words,
+            problem,
+            ..
+        } in unsendable
+        {
+            let why = match problem {
+                Some(SendProblem::Closed) => "later.why_closed",
+                Some(SendProblem::Gone) | None => "later.why_gone",
+            };
+            let title = move || format!("{} {}", text("later.not_sent"), text(why)).into();
+            self.tell_not_sent(title, words.to_string(), id, window, cx);
+        }
+        let data = self.workspace.read(cx);
+        let refused = data.drafts().map(|draft| draft.place);
+        let refused: Vec<_> = refused.filter(|it| data.is_draft_refused(*it)).collect();
+        let is_new = refused.iter().any(|it| !self.live.kept_here.contains(it));
+        self.live.kept_here = refused;
+        if is_new {
+            let words = notice(|| text("drafts.not_taken")).autohide(true);
+            window.push_notification(words, cx);
+        }
+    }
+}
+
+/// Whether it needs room among what only this person has.
+fn is_of_ones_own(command: &Command, data: &Workspace) -> bool {
+    let in_project = |id: wire::ProjectId| {
+        data.project(ProjectId::from(id))
+            .is_some_and(Project::is_private)
     };
-    if words.is_empty() {
-        // Nobody may be looking while their change is taken back.
-        window.push_notification(notice(title).autohide(false), cx);
-    } else {
-        window.push_notification(with_words(title, words.to_vec(), remote), cx);
+    let of_task = |id: wire::TaskId| {
+        let task = data.task(TaskId::from(id));
+        let project = task.and_then(|task| data.project(task.project));
+        project.is_some_and(Project::is_private)
+    };
+    match command {
+        Command::CreateTask(new) => in_project(new.project),
+        Command::CreateTasks { tasks } => tasks.first().is_some_and(|it| in_project(it.project)),
+        Command::MoveTask { to, .. } => in_project(*to),
+        Command::ChangeTask { task, .. }
+        | Command::RestoreTask { task }
+        | Command::AddStep { task, .. } => of_task(*task),
+        _ => false,
     }
 }
 
@@ -147,11 +259,61 @@ fn what_of_work(command: &Command) -> SharedString {
         | Command::PlaceTask { .. }
         | Command::DeleteTask { .. }
         | Command::RestoreTask { .. } => "server.refused_task_change",
+        command => return what_of_ones_own(command),
+    })
+}
+
+/// The same for messages that wait, teams, the sidebar, and saved views.
+fn what_of_ones_own(command: &Command) -> SharedString {
+    text(match command {
+        Command::Schedule(_) => "server.refused_later",
+        Command::SendScheduled { .. } => "server.refused_message",
+        Command::EditScheduled { .. }
+        | Command::MoveScheduled { .. }
+        | Command::DeleteScheduled { .. }
+        | Command::RestoreScheduled { .. } => "server.refused_later_change",
+        Command::CreateTeam(new) => return text_with("server.refused_team", "name", &new.name),
+        Command::RenameTeam { .. }
+        | Command::SetTeamMember { .. }
+        | Command::DeleteTeam { .. }
+        | Command::RestoreTeam { .. } => "server.refused_team_change",
+        Command::CreateSection { name, .. } => {
+            return text_with("server.refused_section", "name", name);
+        }
+        Command::RenameSection { .. }
+        | Command::PlaceSection { .. }
+        | Command::DeleteSection { .. }
+        | Command::RestoreSection { .. }
+        | Command::PutInSection { .. }
+        | Command::SetStar { .. }
+        | Command::OrderRows { .. }
+        | Command::SortShelf { .. } => "server.refused_sidebar",
+        Command::SaveView(new) => return text_with("server.refused_view", "name", &new.name),
+        Command::RenameView { .. }
+        | Command::ChangeView { .. }
+        | Command::DeleteView { .. }
+        | Command::RestoreView { .. } => "server.refused_view_change",
         _ => "server.refused_change",
     })
 }
 
-fn why(command: Option<&Command>, reason: RefusalReason) -> SharedString {
+/// Whether it adds to what all tasks together may hold.
+fn needs_room(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::CreateTask(_)
+            | Command::CreateTasks { .. }
+            | Command::ChangeTask { .. }
+            | Command::RestoreTask { .. }
+            | Command::MoveTask { .. }
+            | Command::AddStep { .. }
+            | Command::ChangeStep { .. }
+            | Command::RestoreStep { .. }
+    )
+}
+
+/// `is_own` says that it is about something that only this person has.
+fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> SharedString {
     let is_about_access = matches!(
         command,
         Some(
@@ -189,87 +351,38 @@ fn why(command: Option<&Command>, reason: RefusalReason) -> SharedString {
                 &limits::TEMPLATES.to_string(),
             );
         }
+        (
+            RefusalReason::Full,
+            Some(Command::CreateSection { .. } | Command::RestoreSection { .. }),
+        ) => {
+            return text_with(
+                "server.why_sections",
+                "count",
+                &limits::SECTIONS.to_string(),
+            );
+        }
+        (
+            RefusalReason::Full,
+            Some(
+                Command::Schedule(_)
+                | Command::EditScheduled { .. }
+                | Command::RestoreScheduled { .. }
+                | Command::SaveView(_)
+                | Command::RenameView { .. }
+                | Command::ChangeView { .. }
+                | Command::RestoreView { .. },
+            ),
+        ) => "server.why_own_full",
+        (RefusalReason::Full, Some(command)) if needs_room(command) => {
+            if is_own {
+                "server.why_own_tasks_full"
+            } else {
+                "server.why_tasks_full"
+            }
+        }
         (RefusalReason::Full, _) => "server.why_full",
         (RefusalReason::Unsupported | RefusalReason::Unknown, _) => "server.why_unsupported",
     })
-}
-
-/// Says something about words and hands them back. It stays until someone
-/// decides, and until they are copied they stay on the disk as well.
-pub(super) fn with_words(
-    title: impl Fn() -> SharedString + 'static,
-    words: Vec<Unsent>,
-    remote: &Entity<Remote>,
-) -> Notification {
-    let all = words.iter().map(|it| it.text.as_str());
-    let all: Vec<_> = all.filter(|it| !it.is_empty()).collect();
-    let all = all.join("\n\n");
-    let short: SharedString = match all.char_indices().nth(PREVIEW) {
-        Some((end, _)) => format!("{}…", all[..end].trim_end()).into(),
-        None => all.clone().into(),
-    };
-    let files = words.iter().flat_map(|it| &it.files);
-    let files: Vec<_> = files.map(|it| it.name.as_str()).collect();
-    let has_files = !files.is_empty();
-    let files = SharedString::from(files.join(", "));
-    let remote = remote.downgrade();
-    Notification::new()
-        .content(move |_, _, cx| {
-            v_flex()
-                .gap_2()
-                .text_sm()
-                .line_height(rems(1.25))
-                .child(title())
-                .child(
-                    div()
-                        .pl_3()
-                        .border_l_2()
-                        .border_color(cx.theme().border)
-                        .text_color(cx.theme().muted_foreground)
-                        .children((!short.is_empty()).then(|| div().child(short.clone())))
-                        .children(has_files.then(|| {
-                            div()
-                                .id("refused-files")
-                                .test_support()
-                                .line_clamp(3)
-                                .text_ellipsis()
-                                .child(files.clone())
-                        })),
-                )
-                .into_any_element()
-        })
-        .action(move |_, _, cx| {
-            let (all, words, remote) = (all.clone(), words.clone(), remote.clone());
-            if has_files {
-                // A clipboard would hold the words only.
-                return Button::new("write-again")
-                    .outline()
-                    .border_color(cx.theme().border)
-                    .label(text("server.write_again"))
-                    .on_click(cx.listener(move |note, _, window, cx| {
-                        // An error means that the application ends.
-                        let back = remote.update(cx, |remote, cx| {
-                            let back = words.iter().filter(|it| remote.go_on_with(it, cx));
-                            back.count()
-                        });
-                        let sorry = notice(|| text("server.place_gone")).autohide(true);
-                        if back.is_ok_and(|count| count == 0) {
-                            window.push_notification(sorry, cx);
-                        }
-                        note.dismiss(window, cx);
-                    }));
-            }
-            Button::new("copy-refused")
-                .outline()
-                .border_color(cx.theme().border)
-                .label(text("server.copy"))
-                .on_click(cx.listener(move |note, _, window, cx| {
-                    copy_words(all.clone(), cx);
-                    // An error means that the application ends.
-                    _ = remote.update(cx, |remote, cx| remote.let_go(&words, cx));
-                    note.dismiss(window, cx);
-                }))
-        })
 }
 
 #[cfg(test)]
@@ -299,7 +412,7 @@ mod tests {
             let words = what(Some(&command));
             assert!(words.contains("gudang"), "{words}");
             assert!(!words.contains("server."), "{words}");
-            let reason = why(Some(&command), RefusalReason::Taken);
+            let reason = why(Some(&command), RefusalReason::Taken, false);
             assert_eq!(reason, text("server.why_taken"));
         }
     }
@@ -334,17 +447,60 @@ mod tests {
             assert_ne!(words, text("server.refused_change"));
         }
         assert!(what(Some(&tag)).contains("gudang"));
-        let reason = why(Some(&relate), RefusalReason::Unavailable);
+        let reason = why(Some(&relate), RefusalReason::Unavailable, false);
         assert_eq!(reason, text("server.why_relation"));
     }
 
     #[test]
     fn a_full_list_says_how_much_fits() {
         let message = 9_u64.try_into().expect("an ID");
-        let full = |command| why(Some(&command), RefusalReason::Full);
+        let full = |command| why(Some(&command), RefusalReason::Full, false);
         let pins = full(Command::PinMessage { message });
         assert!(pins.contains(&limits::PINS.to_string()), "{pins}");
         let saved = full(Command::SaveMessage { message });
         assert!(saved.contains(&limits::SAVED.to_string()), "{saved}");
+    }
+
+    #[test]
+    fn a_full_workspace_says_whose_room_is_meant() {
+        let step = Command::RestoreTask {
+            task: 8_u64.try_into().expect("an ID"),
+        };
+        let shared = why(Some(&step), RefusalReason::Full, false);
+        assert_eq!(shared, text("server.why_tasks_full"));
+        let own = why(Some(&step), RefusalReason::Full, true);
+        assert_eq!(own, text("server.why_own_tasks_full"));
+        let waiting = Command::EditScheduled {
+            message: 9_u64.try_into().expect("an ID"),
+            body: "Halo".into(),
+        };
+        let own = why(Some(&waiting), RefusalReason::Full, false);
+        assert_eq!(own, text("server.why_own_full"));
+        for words in [shared, own] {
+            assert!(!words.starts_with("server."), "{words}");
+        }
+    }
+
+    #[test]
+    fn what_is_ones_own_has_words_of_its_own() {
+        let message = 9_u64.try_into().expect("an ID");
+        let section = 5_u64.try_into().expect("an ID");
+        let team = 6_u64.try_into().expect("an ID");
+        let view = 7_u64.try_into().expect("an ID");
+        let name = "gudang".to_owned();
+        for command in [
+            Command::MoveScheduled {
+                message,
+                at: inupm_protocol::Timestamp::from_unix_millis(1),
+            },
+            Command::DeleteTeam { team },
+            Command::DeleteSection { section },
+            Command::DeleteView { view },
+            Command::CreateSection { id: section, name },
+        ] {
+            let words = what(Some(&command));
+            assert!(!words.starts_with("server."), "{words}");
+            assert_ne!(words, text("server.refused_change"));
+        }
     }
 }

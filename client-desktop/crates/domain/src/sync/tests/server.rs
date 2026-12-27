@@ -3,9 +3,13 @@
 //! copy under test.
 
 mod commands;
+mod inbox;
+mod own;
 mod parts;
 mod said;
 mod tags;
+mod taking;
+mod threads;
 mod work;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -95,12 +99,17 @@ struct Data {
     /// What the server of step 4 knows besides.
     work: work::Work,
     said: said::Said,
+    own: own::Own,
+    post: inbox::Post,
+    follows: BTreeMap<(MessageId, MemberId), threads::Mark>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Server {
     pub epoch: Epoch,
     pub capabilities: Vec<Capability>,
+    /// How many rows a page of the inbox has.
+    pub rows_in_page: usize,
     data: Data,
 }
 
@@ -132,6 +141,7 @@ impl Server {
         Self {
             epoch: Epoch::from_bytes([1; 16]),
             capabilities: Capability::STEP_1.to_vec(),
+            rows_in_page: limits::INBOX_ROWS,
             data,
         }
     }
@@ -175,6 +185,7 @@ impl Server {
             outcome,
             replaced: Vec::new(),
             replaced_tags: self.data.work.replaced_in(batch.id),
+            replaced_sections: self.data.own.replaced_in(batch.id),
         }
     }
 
@@ -222,6 +233,9 @@ impl Server {
             let What::Record(key) = event.what else {
                 continue;
             };
+            if matches!(key, RecordKey::InboxItem { .. }) {
+                continue;
+            }
             if event.member.is_some_and(|member| member != me) {
                 continue;
             }
@@ -244,6 +258,9 @@ impl Server {
                 None if was_seen => delivery.removed.push(key),
                 None => {}
             }
+        }
+        if data.post.is_on {
+            self.tell_items(me, &news, &mut delivery);
         }
         delivery.lost = lost.into_iter().collect();
         let gained = gained.into_iter();
@@ -314,6 +331,7 @@ impl Server {
             RecordKey::Message { id } => self.data.messages.contains_key(&id),
             RecordKey::Task { id } => self.data.tasks.contains_key(&id),
             RecordKey::Comment { id } => self.data.has_comment(id),
+            RecordKey::Scheduled { message } => self.data.is_waiting(message),
             _ => false,
         }
     }
@@ -423,6 +441,7 @@ impl Data {
                 let keeper = self.projects[&id].1;
                 keeper.map_or(is_open, |keeper| keeper == me)
             }
+            Scope::Own => self.own.is_on,
             Scope::Unknown => false,
         }
     }
@@ -430,7 +449,10 @@ impl Data {
     fn scopes(&self, me: MemberId) -> BTreeSet<Scope> {
         let chats = self.chats.keys().map(|id| Scope::Conversation { id: *id });
         let projects = self.projects.keys().map(|id| Scope::Project { id: *id });
-        let all = [Scope::Workspace].into_iter().chain(chats).chain(projects);
+        let all = [Scope::Workspace, Scope::Own]
+            .into_iter()
+            .chain(chats)
+            .chain(projects);
         all.filter(|scope| self.sees(me, *scope)).collect()
     }
 
@@ -464,8 +486,18 @@ impl Data {
                 Record::Conversation(chat)
             }
             RecordKey::Message { id } => {
-                let kept = self.messages.get(&id).filter(|kept| !kept.is_deleted)?;
-                Record::Message(self.message_for(me, kept.it.clone()))
+                let kept = self.messages.get(&id)?;
+                let replies = self.replies(id).filter(|_| self.post.is_on);
+                if kept.is_deleted && replies.is_none() {
+                    return None;
+                }
+                let mut message = self.message_for(me, kept.it.clone());
+                message.replies = replies;
+                if kept.is_deleted {
+                    message.content = MessageContent::Deleted;
+                    message.reactions.clear();
+                }
+                Record::Message(message)
             }
             RecordKey::Project { id } => Record::Project(self.projects.get(&id)?.0.clone()),
             RecordKey::Task { id } => {
@@ -478,11 +510,14 @@ impl Data {
                 conversation,
                 seen: Position(*self.seen.get(&(conversation, me))?),
                 unread: None,
+                mentions: self.mentions_in(me, conversation),
             }),
+            RecordKey::InboxCounts if self.post.is_on => Record::InboxCounts(self.counts(me)),
+            RecordKey::ThreadMark { thread } => Record::ThreadMark(self.thread_record(me, thread)?),
             RecordKey::Tag { id } => Record::Tag(self.tag_record(id)?),
             RecordKey::Comment { id } => Record::Comment(self.comment_record(id)?),
             RecordKey::Template { id } => Record::Template(self.template_record(id)?),
-            _ => return None,
+            _ => return self.own_record(me, key),
         })
     }
 
@@ -501,6 +536,7 @@ impl Data {
                 keys.extend(messages.map(|kept| RecordKey::Message { id: kept.it.id }));
                 keys.push(RecordKey::ReadMark { conversation: id });
                 keys.push(RecordKey::Conversation { id });
+                keys.extend(self.thread_keys(me, id));
             }
             Scope::Project { id } => {
                 let tasks = self.tasks.values();
@@ -510,8 +546,10 @@ impl Data {
                 keys.extend(self.tag_keys(scope));
                 keys.extend(self.template_keys(id));
             }
+            Scope::Own => keys.push(RecordKey::InboxCounts),
             Scope::Unknown => {}
         }
+        keys.extend(self.own_keys(me, scope));
         let records = keys.into_iter().filter_map(|key| self.load(me, key));
         ScopeContent {
             scope,

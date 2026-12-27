@@ -2,7 +2,7 @@ use inupm_protocol::{LinkIs, MessageId, RecordKey, TaskId};
 
 use super::Head;
 use crate::{
-    tasks::{living_projects, may_be_linked},
+    tasks::{living_projects, may_be_linked, note_only},
     workspaces::{Change, Step, Stop},
 };
 
@@ -35,5 +35,6 @@ pub async fn link(
     let query = query.bind(i64::from(id)).bind(to.map(i64::from));
     query.execute(&mut *change.conn).await?;
     change.changed(RecordKey::Message { id }, head.scope()?);
-    Ok(())
+    let about = head.task_id.into_iter().chain(to.map(i64::from));
+    Ok(note_only(change, about).await?)
 }

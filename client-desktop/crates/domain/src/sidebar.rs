@@ -123,12 +123,15 @@ impl Workspace {
     /// Makes a section below the others.
     pub fn create_section(&mut self, name: &str) -> Result<SectionId, NameProblem> {
         let name = self.check_section_name(name, None)?;
-        let id = SectionId(self.next_section);
-        self.next_section += 1;
+        let id = SectionId(self.mint_id().unwrap_or_else(|| {
+            self.next_section += 1;
+            self.next_section - 1
+        }));
+        let last = self.sections.last().map(|it| it.rank + 1);
         self.sections.push(Section {
             id,
             name: name.into(),
-            rank: id.0,
+            rank: last.unwrap_or(0).max(id.0),
         });
         Ok(id)
     }

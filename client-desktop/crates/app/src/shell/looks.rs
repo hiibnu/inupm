@@ -34,6 +34,10 @@ impl Shell {
             match self.place {
                 Place::Threads => looks.push(OnScreen::Threads),
                 Place::Saved => looks.push(OnScreen::Saved),
+                Place::Inbox => {
+                    let inbox = self.inbox.as_ref();
+                    looks.extend(inbox.map(|it| OnScreen::Inbox(it.read(cx).filter())));
+                }
                 _ => {}
             }
         }

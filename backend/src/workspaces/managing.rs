@@ -8,7 +8,10 @@ use inupm_protocol::{
 use sqlx::types::Json;
 
 use super::{Change, Step, Stop, invitations::end_link, time_of, word};
-use crate::{Error, Result, auth, chat};
+use crate::{
+    Error, Result, auth, chat,
+    inbox::{self, Whose},
+};
 
 /// The rights are those of the application.
 pub fn may(access: Access, what: Permission) -> bool {
@@ -268,7 +271,8 @@ pub async fn restore(change: &mut Change<'_>, member: MemberId) -> Step {
         return Ok(());
     }
     note_everything(change, member).await?;
-    set_active(change, member, true).await
+    set_active(change, member, true).await?;
+    Ok(inbox::settle(change, Whose::Owner(member)).await?)
 }
 
 async fn set_active(change: &mut Change<'_>, member: MemberId, is_active: bool) -> Step {
@@ -315,7 +319,7 @@ async fn is_last_owner(change: &mut Change<'_>) -> Result<bool> {
 
 /// Whatever someone is, decides about every place in the workspace.
 async fn note_everything(change: &mut Change<'_>, member: MemberId) -> Result<()> {
-    let mut scopes = vec![Scope::Workspace];
+    let mut scopes = vec![Scope::Workspace, Scope::Own];
     let conversations = "SELECT id FROM conversations WHERE workspace_id = $1";
     let query = sqlx::query_scalar::<_, i64>(conversations).bind(i64::from(change.workspace));
     for id in query.fetch_all(&mut *change.conn).await? {

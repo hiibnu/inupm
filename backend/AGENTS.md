@@ -18,10 +18,14 @@ The server that several people share a workspace through. One Rust process with 
 | `src/shares.rs` | That nobody takes all connections: places for each workspace and each member |
 | `src/limits.rs` | How much one person may do in a while |
 | `src/cleaning.rs`, `src/files/cleaning.rs` | Remove for good what was deleted long ago, and files that nothing uses |
+| `src/jobs.rs` | What the server does by itself at a time, once each. Nothing but the triggers in the database makes a job |
 | `src/auth/` | Sessions, signing in with a code and with Google, the limits |
 | `src/mail/` | The mails, what they say in each language, and sending them |
-| `src/workspaces/` | `change.rs`: the one way to change a workspace. `visible.rs`: the one rule for who sees what. Making a workspace, people, invitations |
-| `src/chat/` | The commands and the records of conversations, and which task a message is about (`links.rs`, `about.rs`) |
+| `src/workspaces/` | `change.rs`: the one way to change a workspace. `by_itself.rs`: the same without a request, for a job. `visible.rs`: the one rule for who sees what. `held.rs`: the ceilings of what a snapshot carries. Making a workspace, people, invitations |
+| `src/chat/` | The commands and the records of conversations, and which task a message is about (`links.rs`, `about.rs`). `later.rs`: messages that wait for their time |
+| `src/own/` | What a member sets up for themselves, which nobody else ever hears of: `sidebar.rs`, `views.rs`, `drafts.rs`, `settings.rs`. `taking.rs` takes over what a device kept before, `cleaning.rs` removes what is about places out of sight |
+| `src/inbox/` | What waits for a member: `making.rs` which event makes which item for whom, `dates.rs` what the morning says about tasks, `reading.rs` what a member does with items, `records.rs` pages and deliveries, `counts.rs`. Whether an item is there at all is only in the view `known_items` |
+| `src/teams.rs` | Teams, and who is called in a text |
 | `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |
 | `src/tasks/` | Tasks and all that hangs on them. `mod.rs` finds a task and the project it is in, and who may work there. `stage.rs` is the only place that changes a status, `history.rs` the only one that writes a history. `lists.rs`: the order of steps, fields, and tags. `repeating.rs` makes the next task of a series, `changes.rs` reads a history for one reader, `forget.rs` removes tasks and comments for good |
 | `src/files/` | The bytes: `uploads.rs` part by part, `downloads.rs` and who may read, `attach.rs` what a message brings, `picture.rs` what is shown as a picture, `depot.rs` the only place that touches the folder |
@@ -29,11 +33,12 @@ The server that several people share a workspace through. One Rust process with 
 | `src/sync/` | Events, what a reader must hear (`news.rs`), the sender and its connections (`hub.rs`, `live.rs`), parts of histories (`loads.rs`), who writes and who is there (`ephemeral.rs`), snapshots, and what the server announces (`mod.rs`) |
 | `src/dev_seed.rs` | Two companies for development. Only in debug builds |
 | `migrations/` | The schema, in order. A migration that ran anywhere never changes |
-| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries and holds parts of histories (`copy.rs`), what people do with tasks (`work.rs`), the way to the mailbox, a Google that runs in the test, and what was logged |
+| `tests/` | Tests against a real PostgreSQL, through HTTP and WebSocket. `common/` holds a small application that follows deliveries and holds parts of histories (`copy.rs`), what people do with tasks (`work.rs`) and set up for themselves (`own.rs`), what an inbox shows and what is due (`inbox.rs`), the way to the mailbox, a Google that runs in the test, and what was logged |
 | `scripts/two_apps.py` | Two real applications and one real server, end to end. What it needs stands at its top |
 | `scripts/accounts.py` | Real people from the first screen to the last: codes out of the mailbox, a Google and a browser that the script plays, invitations, several workspaces, signing out. A picture of every step |
 | `scripts/chat.py` | The whole chat in three stages side by side: `talk`, `files`, and `past`, each with a server, a database, and applications of its own. A picture of every step. What the stages share is in `scripts/chat_stage.py` |
 | `scripts/tasks.py` | Projects and tasks in three stages side by side: `project`, `panel`, and `links`, with the classes of `chat.py`. What the stages share is in `scripts/tasks_stage.py` |
+| `scripts/inbox.py` | What is for one person, with three applications, two of them of one member, in three stages side by side: `news` (inbox, notices, muting, teams), `later` (planned messages, reminders, dates), and `own` (drafts, stars, sections, views, refusals). What the stages share is in `scripts/inbox_stage.py` |
 | `compose.yml` | PostgreSQL and a mailbox for development |
 
 May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules such as `Access::may`. On nothing else in `client-desktop/`.
@@ -103,4 +108,5 @@ scripts/two_apps.py /tmp/two-apps
 scripts/accounts.py /tmp/accounts   # also needs the mailbox
 scripts/chat.py /tmp/chat           # or one stage: scripts/chat.py /tmp/chat past
 scripts/tasks.py /tmp/tasks         # or one stage: scripts/tasks.py /tmp/tasks panel
+scripts/inbox.py /tmp/inbox         # or one stage: scripts/inbox.py /tmp/inbox own
 ```

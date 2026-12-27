@@ -115,6 +115,8 @@ pub struct Member {
     pub(crate) status: Option<Status>,
     /// Read it through [`crate::Workspace::quiet_until`], which knows the time.
     pub(crate) quiet_until: Option<Moment>,
+    /// A server says only this of others, and never until when.
+    pub(crate) is_quiet: bool,
     pub look: Look,
     /// Shown instead of the character wherever there is no figure. A small
     /// square; see [`crate::Workspace::set_my_photo`].
@@ -138,7 +140,7 @@ impl Member {
 }
 
 stored! {
-    struct Member { id, name, role, access, presence, status, quiet_until, look, photo, contact }
+    struct Member { id, name, role, access, presence, status, quiet_until, look, photo, contact } except { is_quiet = false }
     struct Status { text, until }
     struct Look { skin, hair, hair_color, outfit, glasses }
     struct Contact { team, phone, email, zone }

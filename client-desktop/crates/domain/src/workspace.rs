@@ -5,9 +5,9 @@ use crate::{
     Arrival, Attachment, AuditEntry, Call, Change, ChangeKind, Connection, Conversation,
     ConversationId, ConversationKind, Cue, CustomEmoji, Dates, DeletedComment, DeletedStep,
     DeletedTask, Doc, Draft, Emoji, Floor, Group, InboxItem, Invite, InviteLink, Meeting, Member,
-    MemberId, Message, MessageId, MessagePath, Moment, Placement, Priority, Project, ProjectId,
-    Relation, Saved, Scheduled, Section, SharedTask, Tag, Task, TaskDraft, TaskId, TaskStatus,
-    Team, WorkClock, WorkspaceId,
+    MemberId, Message, MessageId, MessagePath, Moment, OtherWords, Placement, Priority, Project,
+    ProjectId, Relation, Saved, Scheduled, Section, SharedTask, Tag, Task, TaskDraft, TaskId,
+    TaskStatus, Team, WorkClock, WorkspaceId,
     chat_changes::ChatLog,
     colleagues::Company,
     finds::Finds,
@@ -18,6 +18,7 @@ use crate::{
     relations::{Bond, Pair},
     robots::Robots,
     setup::Setup,
+    shared_drafts::DraftMark,
     shelves::Arrangement,
     staff::Standing,
     step_order::StepLog,
@@ -105,6 +106,10 @@ pub struct Workspace {
     /// The one changed last at the end. Also holds drafts that are out of reach
     /// for now.
     pub(crate) drafts: Vec<Draft>,
+    /// What the server does not know about them yet.
+    pub(crate) draft_marks: Vec<DraftMark>,
+    /// What other devices wrote in the same places.
+    pub(crate) other_words: Vec<OtherWords>,
     /// In the order they were written.
     pub(crate) scheduled: Vec<Scheduled>,
     /// Also deleted ones, so they can come back.
@@ -651,7 +656,7 @@ stored! {
         conversations, projects, tasks, task_order, next_task, next_entry, tags, tag_log, step_log,
         spent_numbers, task_claims, last_names, late_steps, late_comments, bonds, bond_log,
         spot_log, parent_log, inbox, floor, next_message, sections, next_section, arrangement,
-        chat_log, connection, outbox, saved, drafts, scheduled, docs, thread_marks, teams, emoji,
+        chat_log, connection, outbox, saved, drafts, draft_marks, other_words, scheduled, docs, thread_marks, teams, emoji,
         recent_emoji, next_keep, setup, quiet, arrivals, company, calls, meetings, recent_searches,
         robots, parked, account, owner, origin, opened, utc_offset = WIB,
     } except {

@@ -6,13 +6,13 @@ use std::collections::HashSet;
 use inupm_protocol as wire;
 use serde::{Deserialize, Serialize};
 use wire::{
-    Batch, ChannelField, Command, CommandId, CommentId, ConversationId, MessageId, RefusalReason,
-    Seq, StepField, TaskField, TaskId, Timestamp, limits,
+    Batch, Capability, ChannelField, Command, CommandId, CommentId, ConversationId, DraftPlace,
+    MessageId, RefusalReason, Seq, StepField, TaskField, TaskId, Timestamp, limits,
 };
 
 use super::{
     dependents::Work,
-    diff::work_needs,
+    diff::{own_needs, work_needs},
     facts::Fact,
     uploads::{Upload, files_of},
 };
@@ -63,8 +63,22 @@ impl Refused {
     pub fn is_worth_telling(&self) -> bool {
         let mut commands = self.batches.iter().flat_map(|batch| &batch.commands);
         commands.any(|command| match command {
-            Command::SaveMessage { .. } => self.reason == RefusalReason::Full,
-            Command::UnsaveMessage { .. } | Command::FollowThread { .. } => false,
+            // Drafts have their own words for it.
+            Command::UnsaveMessage { .. }
+            | Command::FollowThread { .. }
+            | Command::SetDraft { .. }
+            | Command::DropWords { .. }
+            | Command::TakeOver(_) => false,
+            // Whatever it was about is gone, and so is its place.
+            Command::SaveMessage { .. }
+            | Command::SetStar { .. }
+            | Command::PutInSection { .. }
+            | Command::PlaceSection { .. }
+            | Command::OrderRows { .. }
+            | Command::SortShelf { .. }
+            | Command::SetAttention { .. }
+            | Command::ClearInbox { .. }
+            | Command::PutOff { .. } => self.reason == RefusalReason::Full,
             command => !is_mark(command),
         })
     }
@@ -74,6 +88,7 @@ impl Refused {
 pub(super) fn brings(command: &Command) -> Option<wire::RecordKey> {
     Some(match command {
         Command::SendMessage(message) => wire::RecordKey::Message { id: message.id },
+        Command::SendScheduled { message } => wire::RecordKey::Message { id: *message },
         Command::AddComment(comment) => wire::RecordKey::Comment { id: comment.id },
         Command::RestoreComment { comment } => wire::RecordKey::Comment { id: *comment },
         _ => return None,
@@ -89,12 +104,21 @@ pub(super) fn takes(command: &Command) -> Option<wire::RecordKey> {
     }
 }
 
-/// Whether it only says how far someone has read.
+/// Whether it only says what someone has read.
 pub(super) fn is_mark(command: &Command) -> bool {
     matches!(
         command,
-        Command::MarkRead { .. } | Command::MarkUnread { .. } | Command::MarkThreadRead { .. }
+        Command::MarkRead { .. }
+            | Command::MarkUnread { .. }
+            | Command::MarkThreadRead { .. }
+            | Command::ReadInbox { .. }
+            | Command::MarkInbox { .. }
     )
+}
+
+/// Whether it is about words that nobody sent yet.
+pub(super) fn is_draft(command: &Command) -> bool {
+    draft_of(command).is_some()
 }
 
 /// Words of the person that the server did not take. They stay until the person
@@ -191,7 +215,12 @@ impl Entry {
             }
         };
         for command in &self.batch.commands {
-            if let Command::SendMessage(message) = command {
+            let said = match command {
+                Command::SendMessage(message) => Some(message),
+                Command::Schedule(new) => Some(&new.message),
+                _ => None,
+            };
+            if let Some(message) = said {
                 let conversation = message.conversation;
                 let place = match message.thread {
                     Some(thread) => UnsentPlace::Reply {
@@ -228,7 +257,8 @@ impl Entry {
                     let conversation = *conversation;
                     keep(UnsentPlace::Purpose { conversation }, value);
                 }
-                Command::EditMessage { message, body } => {
+                Command::EditMessage { message, body }
+                | Command::EditScheduled { message, body } => {
                     keep(UnsentPlace::Edit { message: *message }, body);
                 }
                 Command::EditComment { comment, body } => {
@@ -273,10 +303,26 @@ fn keep_task(task: &wire::NewTask, keep: &mut impl FnMut(UnsentPlace, &String)) 
 }
 
 /// The conversation that a command is about, if it is not the one it makes.
-fn chat_of(command: &mut Command) -> Option<&mut ConversationId> {
+pub(super) fn chat_of(command: &mut Command) -> Option<&mut ConversationId> {
     match command {
         Command::SendMessage(message) => Some(&mut message.conversation),
-        Command::MarkRead { conversation, .. }
+        Command::Schedule(new) => Some(&mut new.message.conversation),
+        Command::SetDraft {
+            place: DraftPlace::Conversation { id },
+            ..
+        }
+        | Command::DropWords {
+            place: DraftPlace::Conversation { id },
+            ..
+        }
+        | Command::SaveView(wire::SavedView {
+            place: wire::ViewPlace::Channel { id },
+            ..
+        }) => Some(id),
+        Command::SetStar { conversation, .. }
+        | Command::PutInSection { conversation, .. }
+        | Command::SetAttention { conversation, .. }
+        | Command::MarkRead { conversation, .. }
         | Command::MarkUnread { conversation, .. }
         | Command::ChangeChannel { conversation, .. }
         | Command::SetManager { conversation, .. }
@@ -301,6 +347,9 @@ struct Held {
     talked_about: HashSet<TaskId>,
     comments: HashSet<CommentId>,
     files: HashSet<wire::FileId>,
+    drafts: HashSet<DraftPlace>,
+    /// What someone sets up for themselves keeps its order.
+    has_setup: bool,
     /// The same kinds of everything else keep their order.
     others: Vec<std::mem::Discriminant<Command>>,
 }
@@ -354,6 +403,52 @@ fn is_for_tasks(command: &Command) -> bool {
     ) || work_needs(command).is_some()
 }
 
+/// Whether it is about what a member sets up for themselves.
+fn is_setup(command: &Command) -> bool {
+    let needed = own_needs(command);
+    needed.is_some_and(|it| {
+        let own = [
+            Capability::OwnSidebar,
+            Capability::SavedViews,
+            Capability::Quiet,
+        ];
+        own.contains(&it)
+    })
+}
+
+fn draft_of(command: &Command) -> Option<DraftPlace> {
+    match command {
+        Command::SetDraft { place, .. } | Command::DropWords { place, .. } => Some(*place),
+        _ => None,
+    }
+}
+
+/// The conversations that a command only names, besides the one it is about.
+fn named_chats(command: &Command) -> Vec<ConversationId> {
+    match command {
+        Command::OrderRows { rows } => rows.clone(),
+        Command::TakeOver(kept) => {
+            let choices = kept.choices.iter().map(|it| it.conversation);
+            choices.chain(kept.settings.rows.iter().copied()).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether it needs a project or a task that may not be there yet.
+fn is_beside_tasks(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SetDraft {
+            place: DraftPlace::Task { .. },
+            ..
+        } | Command::SaveView(wire::SavedView {
+            place: wire::ViewPlace::Project { .. },
+            ..
+        }) | Command::TakeOver(_)
+    )
+}
+
 fn shares_task(command: &Command) -> bool {
     matches!(command, Command::SendMessage(message) if message.shares.is_some())
 }
@@ -362,9 +457,21 @@ fn shares_task(command: &Command) -> bool {
 fn any_chat_of(command: &Command) -> Option<ConversationId> {
     match command {
         Command::CreateChannel(new) => Some(new.id),
-        Command::StartChat { id, .. } => Some(*id),
         Command::SendMessage(message) => Some(message.conversation),
-        Command::MarkRead { conversation, .. }
+        Command::Schedule(new) => Some(new.message.conversation),
+        Command::StartChat { id, .. }
+        | Command::SetDraft {
+            place: DraftPlace::Conversation { id },
+            ..
+        }
+        | Command::SaveView(wire::SavedView {
+            place: wire::ViewPlace::Channel { id },
+            ..
+        }) => Some(*id),
+        Command::SetStar { conversation, .. }
+        | Command::PutInSection { conversation, .. }
+        | Command::SetAttention { conversation, .. }
+        | Command::MarkRead { conversation, .. }
         | Command::MarkUnread { conversation, .. }
         | Command::ChangeChannel { conversation, .. }
         | Command::SetManager { conversation, .. }
@@ -381,12 +488,16 @@ impl Held {
         }
         let chat = any_chat_of(command);
         let mut messages = messages_of(command).into_iter().flatten();
+        let is_apart = is_mark(command) || own_needs(command).is_some();
         // That someone has read something waits for no message.
-        chat.is_some_and(|it| {
-            self.made.contains(&it) || !is_mark(command) && self.chats.contains(&it)
-        }) || messages.any(|it| self.messages.contains(&it))
+        chat.is_some_and(|it| self.made.contains(&it) || !is_apart && self.chats.contains(&it))
+            || !self.made.is_empty() && named_chats(command).iter().any(|it| self.made.contains(it))
+            || self.has_setup && is_setup(command)
+            || draft_of(command).is_some_and(|it| self.drafts.contains(&it))
+            || messages.any(|it| self.messages.contains(&it))
             || emoji_of(command).is_some_and(|it| self.emoji.contains(&it))
-            || self.has_tasks && (is_for_tasks(command) || shares_task(command))
+            || self.has_tasks
+                && (is_for_tasks(command) || shares_task(command) || is_beside_tasks(command))
             || self.stops_talk(command)
             || self.others.contains(&std::mem::discriminant(command))
     }
@@ -415,11 +526,16 @@ impl Held {
         self.files.extend(files_of(command));
         let is_talk = talk_of(command).is_some() || comments != [None, None];
         self.has_tasks |= is_for_tasks(command) && !is_talk;
+        self.drafts.extend(draft_of(command));
+        self.has_setup |= is_setup(command);
         match command {
             Command::SendMessage(message) => {
                 self.messages.insert(message.id);
                 self.chats.insert(message.conversation);
             }
+            // Nothing that is said now waits for it.
+            Command::Schedule(new) => _ = self.messages.insert(new.message.id),
+            _ if draft_of(command).is_some() || is_setup(command) => {}
             Command::CreateChannel(_) | Command::StartChat { .. } => {
                 self.made.extend(any_chat_of(command));
             }
@@ -458,7 +574,17 @@ pub(super) fn first_ready(queue: &[Entry], is_ready: impl Fn(&Entry) -> bool) ->
 pub(super) fn messages_of(command: &Command) -> [Option<MessageId>; 2] {
     match command {
         Command::SendMessage(message) => [message.thread, message.forwards],
-        Command::EditMessage { message, .. }
+        Command::Schedule(new) => [new.message.thread, None],
+        Command::SetDraft {
+            place: DraftPlace::Thread { id },
+            ..
+        } => [Some(*id), None],
+        Command::EditScheduled { message, .. }
+        | Command::MoveScheduled { message, .. }
+        | Command::SendScheduled { message }
+        | Command::DeleteScheduled { message }
+        | Command::RestoreScheduled { message }
+        | Command::EditMessage { message, .. }
         | Command::DeleteMessage { message }
         | Command::RestoreMessage { message }
         | Command::RemoveFile { message, .. }
@@ -487,78 +613,6 @@ pub(super) fn lane_of(command: &Command) -> Option<wire::Lane> {
     }
 }
 
-/// Lets everything that waits mean another conversation, and marks what
-/// changed with `revision`. The command that starts the conversation keeps
-/// its own name for it.
-pub(super) fn rename(queue: &mut [Entry], from: ConversationId, to: ConversationId, revision: u64) {
-    for entry in queue {
-        for command in &mut entry.batch.commands {
-            if let Some(chat) = chat_of(command).filter(|chat| **chat == from) {
-                *chat = to;
-                entry.since = revision;
-            }
-        }
-    }
-}
-
-/// Lets everything that waits mean another tag. The command that makes it keeps
-/// its own name for it.
-pub(super) fn rename_tag(
-    queue: &mut Vec<Entry>,
-    from: wire::TagId,
-    to: wire::TagId,
-    revision: u64,
-) {
-    for entry in queue.iter_mut() {
-        let mut is_changed = false;
-        let mut turn = |it: &mut wire::TagId| {
-            if *it == from {
-                *it = to;
-                is_changed = true;
-            }
-        };
-        entry.batch.commands.retain_mut(|command| {
-            match command {
-                Command::ChangeTag { tag, .. } | Command::DeleteTag { tag } => turn(tag),
-                Command::MergeTag { tag, into } => {
-                    turn(tag);
-                    turn(into);
-                    // Both have become one, which is what someone wanted.
-                    return tag != into;
-                }
-                Command::RestoreTag { tag, from } => {
-                    turn(tag);
-                    from.iter_mut().for_each(&mut turn);
-                }
-                Command::TagTask { tag, before, .. } => {
-                    turn(tag);
-                    before.iter_mut().for_each(&mut turn);
-                    before.take_if(|it| it == tag);
-                }
-                Command::CreateTask(task) => turn_tags(task, &mut turn),
-                Command::CreateTasks { tasks } => {
-                    for task in tasks {
-                        turn_tags(task, &mut turn);
-                    }
-                }
-                _ => {}
-            }
-            true
-        });
-        if is_changed {
-            entry.since = revision;
-        }
-    }
-    queue.retain(|entry| !entry.batch.commands.is_empty());
-}
-
-fn turn_tags(task: &mut wire::NewTask, turn: &mut impl FnMut(&mut wire::TagId)) {
-    let tags = &mut task.details.tags;
-    tags.iter_mut().for_each(&mut *turn);
-    let mut seen = HashSet::new();
-    tags.retain(|it| seen.insert(*it));
-}
-
 /// Takes a refused entry out together with every later one that is about
 /// something it made. None of those ever left this computer, so what only
 /// stands next to such a task gets the place above it instead. Returns the
@@ -582,6 +636,8 @@ pub(super) fn take_out(queue: &mut Vec<Entry>, ix: usize, revision: u64) -> Vec<
             for command in &entry.batch.commands {
                 match command {
                     Command::SendMessage(message) => _ = messages.insert(message.id),
+                    Command::Schedule(new) => _ = messages.insert(new.message.id),
+                    Command::SendScheduled { message } => _ = messages.insert(*message),
                     Command::CreateChannel(new) => _ = chats.insert(new.id),
                     Command::StartChat { id, .. } => _ = chats.insert(*id),
                     Command::AddEmoji { id, .. } => _ = emoji.insert(*id),
@@ -618,7 +674,7 @@ pub(super) fn facts(queue: &[Entry]) -> impl Iterator<Item = Fact> {
 
 /// The places of those that the server may have seen without an answer: the
 /// first one, and the first that passed those with files.
-fn maybe_out(queue: &[Entry]) -> [Option<usize>; 2] {
+pub(super) fn maybe_out(queue: &[Entry]) -> [Option<usize>; 2] {
     let mut waiting = queue.iter();
     let first = waiting.position(|it| it.progress == Progress::Waiting);
     [first, first_ready(queue, |it| it.files.is_empty())]

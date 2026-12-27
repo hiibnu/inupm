@@ -93,6 +93,13 @@ pub struct TaskDetails {
     /// The last time it went from one owner to another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<Handoff>,
+    /// The reader, if nobody else ever had to do with it: with its history,
+    /// files, steps, comments, and reactions to those, and if no message is about
+    /// it. Then they may move it to their private project, unless what they see
+    /// themselves speaks against it: owner, helpers, relations, parts. Missing for
+    /// everyone else, because it could tell of a message that they do not see.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<MemberId>,
 }
 
 impl TaskDetails {

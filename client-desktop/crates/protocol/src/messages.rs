@@ -235,6 +235,11 @@ pub struct ReadMark {
     /// Missing if there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<Unread>,
+    /// Derived: the mentions in the timeline that wait unread in the inbox,
+    /// whether the conversation is muted or not. At most
+    /// [`limits::COUNTED`](crate::limits::COUNTED).
+    #[serde(default)]
+    pub mentions: u32,
 }
 
 /// What one person has to do with one thread. Missing for a thread that they

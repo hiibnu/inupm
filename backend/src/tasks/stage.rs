@@ -3,6 +3,7 @@ use inupm_protocol::{Happened, StageId};
 use super::{TaskRow, history, repeating};
 use crate::{
     Error, Result,
+    inbox::{self, Whose},
     projects::{StageRow, stages_of},
     workspaces::{Change, Step},
 };
@@ -31,7 +32,7 @@ pub async fn set_stage(
         UPDATE tasks SET stage_id = $3, finished_at = coalesce(finished_at, $4)
         WHERE workspace_id = $1 AND id = ANY($2)
     ";
-    let query = sqlx::query(update).bind(change.workspace_id()).bind(ids);
+    let query = sqlx::query(update).bind(change.workspace_id()).bind(&ids);
     let query = query.bind(i64::from(to)).bind(change.now);
     query.execute(&mut *change.conn).await?;
 
@@ -43,6 +44,7 @@ pub async fn set_stage(
         task.note(change)?;
     }
     history::note_all(change, entries).await?;
+    inbox::settle(change, Whose::Tasks(&ids)).await?;
     repeating::follow(change, tasks, &stages, to_mark.kind, leaving).await
 }
 

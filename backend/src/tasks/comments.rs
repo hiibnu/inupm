@@ -13,6 +13,7 @@ use time::OffsetDateTime;
 use super::{RESTORE_DAYS, TaskRow, files};
 use crate::{
     Result, chat, files as uploads,
+    inbox::{self, Felt, Words},
     workspaces::{Change, Step, Stop, timestamp},
 };
 
@@ -109,7 +110,13 @@ pub async fn add(change: &mut Change<'_>, new: &NewComment) -> Step {
     let own: Vec<_> = own.into_iter().map(|it| (it, false)).collect();
     files::attach(change, task.id, Some(id), &own).await?;
     change.created(RecordKey::Comment { id }, task.scope()?);
-    Ok(task.note(change)?)
+    task.note(change)?;
+    let words = Words {
+        body,
+        is_edit: false,
+    };
+    let place = (new.task, task.project_id.try_into()?);
+    Ok(inbox::commented(change, id, place, new.answers, words).await?)
 }
 
 pub async fn edit(change: &mut Change<'_>, id: CommentId, body: &str) -> Step {
@@ -135,7 +142,12 @@ pub async fn edit(change: &mut Change<'_>, id: CommentId, body: &str) -> Step {
     let query = query.bind(comment.id).bind(body);
     query.execute(&mut *change.conn).await?;
     change.changed(RecordKey::Comment { id }, task.scope()?);
-    Ok(())
+    let words = Words {
+        body,
+        is_edit: true,
+    };
+    let place = (task.task()?, task.project_id.try_into()?);
+    Ok(inbox::commented(change, id, place, None, words).await?)
 }
 
 async fn set_deleted(change: &mut Change<'_>, id: i64, at: Option<OffsetDateTime>) -> Result<()> {
@@ -209,6 +221,10 @@ pub async fn react(change: &mut Change<'_>, id: CommentId, emoji: &Emoji, is_on:
     };
     if done.rows_affected() > 0 {
         change.changed(RecordKey::Comment { id }, task.scope()?);
+        // Whether nobody else had to do with it can be different now.
+        task.note(change)?;
+        let felt = Felt::Comment(task.task()?, id);
+        inbox::reacted(change, felt, comment.author_id, task.scope()?, is_on).await?;
     }
     Ok(())
 }

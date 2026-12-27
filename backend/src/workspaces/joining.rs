@@ -186,7 +186,7 @@ async fn enter(
             add_private_project(&mut tx, &app.mint, workspace, member).await?;
             auth::remember_name(&mut tx, account, name).await?;
             let reader = Reader { workspace, member };
-            let mut change = Change::begin(&mut tx, reader, access, now, app);
+            let mut change = Change::begin(&mut tx, reader, access, now, seq, app.into());
             change.created(RecordKey::Member { id: member }, Scope::Workspace);
             let channel = match found.conversation_id {
                 Some(id) => Some(id),

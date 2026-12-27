@@ -118,6 +118,7 @@ fn records() -> Vec<Record> {
             conversation: id(5),
             seen: Position(11),
             unread: None,
+            mentions: 0,
         }),
         Record::Project(Project {
             id: id(9),
@@ -264,6 +265,7 @@ fn everything_returns_as_it_was() {
             outcome,
             replaced: Vec::new(),
             replaced_tags: Vec::new(),
+            replaced_sections: Vec::new(),
         });
     }
     let content = ScopeContent {
@@ -363,6 +365,7 @@ fn the_names_on_the_wire_stay() {
             conversation: id(6),
             seen: Position(1),
             unread: None,
+            mentions: 0,
         })],
     });
     assert_eq!(
@@ -372,7 +375,7 @@ fn the_names_on_the_wire_stay() {
             "lost": [{ "scope": "conversation", "id": 5 }],
             "gained": [{ "scope": "workspace", "records": [] }],
             "removed": [{ "record": "task", "id": 2 }],
-            "records": [{ "record": "read_mark", "conversation": 6, "seen": 1 }],
+            "records": [{ "record": "read_mark", "conversation": 6, "seen": 1, "mentions": 0 }],
         })
     );
     let refused = Outcome::Refused(Refusal {

@@ -44,6 +44,20 @@ impl List {
             WHERE task_steps.workspace_id = $1 AND task_steps.id = spread.id
         ",
     };
+    /// Of the sidebar. They belong to a member.
+    pub const SECTIONS: Self = Self {
+        order: "
+            SELECT id, rank FROM sections WHERE workspace_id = $1 AND member_id = $2 ORDER BY rank
+        ",
+        spread: "
+            UPDATE sections SET rank = spread.nth * $3
+            FROM (
+                SELECT id, row_number() OVER (ORDER BY rank) AS nth FROM sections
+                WHERE workspace_id = $1 AND member_id = $2
+            ) AS spread
+            WHERE sections.workspace_id = $1 AND sections.id = spread.id
+        ",
+    };
     pub const TAGS: Self = Self {
         order: "
             SELECT tag_id, rank FROM task_tags WHERE workspace_id = $1 AND task_id = $2

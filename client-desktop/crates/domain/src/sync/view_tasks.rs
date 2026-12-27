@@ -323,6 +323,11 @@ impl View {
                     Arc::make_mut(template).name.clone_from(name);
                 }
             }
+            Fact::Team { team, name } => {
+                if let Some(team) = self.personal.teams.get_mut(team) {
+                    team.name.clone_from(name);
+                }
+            }
             Fact::Link { message, task } => self.link(*message, *task),
         }
     }
@@ -573,6 +578,7 @@ impl View {
             tags,
             steps: from.steps.iter().map(step_of).collect(),
             values: from.values.clone(),
+            only: self.me.on_wire(),
             ..wire::TaskDetails::default()
         }
     }

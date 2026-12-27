@@ -807,7 +807,7 @@ impl OfficeView {
                     at: Vec2::new(desk.seat.x, desk.seat.y - 48.),
                     name: owner.first_name().to_owned().into(),
                     presence: owner.presence,
-                    is_quiet: workspace.quiet_until(owner.id).is_some(),
+                    is_quiet: workspace.is_quiet(owner.id),
                 })
             })
             .collect();
@@ -874,7 +874,7 @@ impl OfficeView {
             sprite: Sprite::Figure(look, facing, step),
             name: member.map_or_default(|member| member.first_name().to_owned().into()),
             presence: member.map_or(Presence::Offline, |member| member.presence),
-            is_quiet: member.is_some_and(|it| workspace.quiet_until(it.id).is_some()),
+            is_quiet: member.is_some_and(|it| workspace.is_quiet(it.id)),
             emote: member.and_then(|member| self.emote(member.id, reduce_motion, cx)),
         }
     }

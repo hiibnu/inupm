@@ -53,6 +53,9 @@ impl Shell {
                 InboxEvent::Later(item, at) => this.ask_until(item, at, window, cx),
             }),
         );
+        // Another list has to come from the server.
+        self.subscriptions
+            .push(cx.observe(&inbox, |this, _, cx| this.tell_looks(cx)));
         self.inbox = Some(inbox);
     }
 

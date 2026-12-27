@@ -10,8 +10,11 @@ mod config;
 mod dev_seed;
 mod error;
 mod files;
+mod inbox;
+mod jobs;
 mod limits;
 mod mail;
+mod own;
 mod patience;
 mod projects;
 mod running;
@@ -19,6 +22,7 @@ mod search;
 mod shares;
 mod sync;
 mod tasks;
+mod teams;
 mod workspaces;
 
 use std::time::Duration;
@@ -34,6 +38,7 @@ pub use config::{Accounts, Config, ConfigError, Storage};
 #[cfg(debug_assertions)]
 pub use dev_seed::{Seeded, dev_seed};
 pub use error::{Error, Result};
+pub use jobs::run_due;
 
 use api::App;
 use files::Depot;
@@ -86,6 +91,7 @@ pub async fn serve(
     let (stopping, is_stopping) = watch::channel(false);
     let app = App::new(pool, accounts, depot, is_stopping.clone());
     sync::start_forgetting(&app);
+    jobs::start(&app);
     let mut told = is_stopping.clone();
     let router = api::router(app.clone()).into_make_service_with_connect_info::<Peer>();
     let server = axum::serve(Patient::new(listener), router)

@@ -23,6 +23,7 @@ fn answer(client: &mut Client, outcome: Outcome) {
         outcome,
         replaced: Vec::new(),
         replaced_tags: Vec::new(),
+        replaced_sections: Vec::new(),
         seq: client.replica.cursor,
     };
     let step = client.replica.answer(&mut client.root, &answer);

@@ -14,6 +14,7 @@ the data of both applications, the screenshots, and the logs. macOS or Linux,
 with a screen to open windows on, because the applications really paint.
 """
 
+import base64
 import json
 import os
 import pathlib
@@ -34,6 +35,8 @@ SERVER = BACKEND / "target/debug/inupm-server"
 APP = BACKEND.parent / "client-desktop/target/debug/inupm"
 DATABASE = f"inupm_two_apps_{os.getpid()}"
 SELECTOR_WAIT = 15
+# Records that a snapshot never has, because an application asks for them.
+LATER = ("inbox_item", "comment")
 
 
 def free_port():
@@ -135,10 +138,65 @@ class Server:
         scopes = ask_ok(self.ask(name, "snapshot"))["scopes"]
         return by_key(it for scope in scopes for it in scope["records"])
 
+    def inbox(self, name):
+        """The inbox of a person with what they put off, as a new copy gets it
+        page by page over an open connection."""
+        whole = ask_ok(self.ask(name, "snapshot"))
+        person, items = self.people[name], {}
+        with socket.create_connection(("127.0.0.1", self.port), timeout=20) as line:
+            read = line.makefile("rb")
+            line.sendall((
+                f"GET /v1/workspaces/{person['workspace']}/live HTTP/1.1\r\n"
+                f"host: 127.0.0.1:{self.port}\r\nconnection: Upgrade\r\n"
+                "upgrade: websocket\r\nsec-websocket-version: 13\r\n"
+                f"sec-websocket-key: {base64.b64encode(secrets.token_bytes(16)).decode()}\r\n"
+                f"authorization: Bearer {person['token']}\r\ninupm-protocol: 2\r\n\r\n"
+            ).encode())
+            status = read.readline()
+            if b" 101 " not in status:
+                raise RuntimeError(f"no open connection: {status!r}")
+            while read.readline().strip():
+                pass
+            send_frame(line, {"frame": "start", "protocol": 2, "epoch": whole["epoch"],
+                              "cursor": whole["seq"]})
+            for number, filter in enumerate(("all", "later")):
+                load = {"load": "inbox", "filter": filter}
+                while load:
+                    send_frame(line, {"frame": "load", "request": number, "load": load})
+                    while (page := read_frame(read))["frame"] != "page":
+                        pass
+                    items |= {it["id"]: it for it in page["records"]
+                              if it["record"] == "inbox_item"} if "records" in page else {}
+                    after = page.get("inbox", {}).get("next")
+                    load = {**load, "before": after} if after else None
+        return items
+
     def command(self, name, command):
         """What someone does without an application."""
         batch = {"id": uuid.uuid4().hex, "commands": [command]}
         return ask_ok(self.ask(name, "commands", batch))
+
+
+def send_frame(line, frame):
+    """One message of a WebSocket, masked as a client has to."""
+    data, mask = json.dumps(frame).encode(), secrets.token_bytes(4)
+    size = bytes([0x80 | len(data)]) if len(data) < 126 else \
+        bytes([0x80 | 126]) + len(data).to_bytes(2, "big")
+    masked = bytes(byte ^ mask[ix % 4] for ix, byte in enumerate(data))
+    line.sendall(b"\x81" + size + mask + masked)
+
+
+def read_frame(read):
+    """The next message of the server that holds something."""
+    while True:
+        kind, size = read.read(2)
+        if size >= 126:
+            size = int.from_bytes(read.read(2 if size == 126 else 8), "big")
+        data = read.read(size)
+        if kind == 0x81:
+            return json.loads(data)
+        if kind == 0x88:
+            raise RuntimeError("the server closed the connection")
 
 
 def ask_ok(answer):
@@ -150,9 +208,27 @@ def ask_ok(answer):
 
 def by_key(records):
     names = ("id", "thread", "message", "conversation")
-    return {
-        (it["record"], next(it[name] for name in names if name in it)): it for it in records
-    }
+
+    def key(it):
+        # A draft is named by its place. Of the settings there is only one.
+        place = it["place"] if it["record"] == "draft" else it
+        return next((place[name] for name in names if name in place), None)
+    return {(it["record"], key(it)): it for it in records}
+
+
+def wrong_items(server, app):
+    """How the inbox in a copy is not what the server says. An application holds
+    the pages that it asked for, and everything that came since."""
+    copy, there = app.copy(), server.inbox(app.name)
+    held = {it["id"]: it for it in copy["base"] if it["record"] == "inbox_item"}
+    for id, it in held.items():
+        if not it.get("is_cleared") and there.get(id) != it:
+            yield f"{app.name}: inbox item {it} is not {there.get(id)}"
+    ends = {it["filter"]: it for it in copy.get("inbox", {}).get("ends", [])}
+    for id in there.keys() - held.keys():
+        end = ends.get("later" if there[id].get("later") else "all")
+        if end and not end.get("next"):
+            yield f"{app.name}: inbox item {there[id]} is missing"
 
 
 class Line:
@@ -294,10 +370,29 @@ class App:
                 return json.loads(answer)
 
     def do(self, line):
+        if line.startswith("click "):
+            self.wait_for_notices(line.removeprefix("click ").removesuffix(" right"))
         answer = self.tell(line)
         if not answer.get("ok"):
             raise RuntimeError(f"{self.name}: {line!r}: {json.dumps(answer)[:600]}")
         return answer
+
+    def wait_for_notices(self, selector, most=20):
+        """A notice lies over what is below it for some seconds, and would get
+        the click."""
+        end = time.monotonic() + most
+        while time.monotonic() < end:
+            notices = self.tell("find role:alert").get("elements", [])
+            target = notices and self.tell(f"find {selector}").get("elements", [])
+            if not target or "notification" in target[0]["path"]:
+                return
+            its = target[0]["bounds"]
+            x, y = its["x"] + its["width"] / 2, its["y"] + its["height"] / 2
+            if not any(it["x"] <= x <= it["x"] + it["width"]
+                       and it["y"] <= y <= it["y"] + it["height"]
+                       for it in (notice["bounds"] for notice in notices)):
+                return
+            time.sleep(0.05)
 
     def until(self, selector, is_there=True, most=SELECTOR_WAIT):
         """Waits until something is on the screen, or no longer."""
@@ -414,7 +509,8 @@ def differences(server, app):
     copy, records = app.copy(), server.records(app.name)
     if copy["queue"]:
         yield f"{app.name}: {len(copy['queue'])} batches wait"
-    base = by_key(copy["base"])
+    yield from wrong_items(server, app)
+    base = {key: it for key, it in by_key(copy["base"]).items() if key[0] not in LATER}
     for key in base.keys() ^ records.keys():
         yield f"{app.name}: {key} is only on one side"
     for key in base.keys() & records.keys():

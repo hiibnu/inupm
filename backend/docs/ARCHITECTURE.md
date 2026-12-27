@@ -2,7 +2,7 @@
 
 The contract between `backend/` and `client-desktop/`. The types are in `client-desktop/crates/protocol`, the tables in `migrations/`. If the code and this document disagree, one of them has a bug: fix it in the same change.
 
-"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what. Sections 31 to 45 are the whole tasks of step 4, with 46 and 47 as 29 and 30.
+"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what. Sections 31 to 45 are the whole tasks of step 4, with 46 and 47 as 29 and 30. Sections 48 to 62 are step 5: what belongs to one member, from the inbox to drafts, with 63 and 64 as 29 and 30.
 
 ## 1. The model
 
@@ -25,10 +25,11 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 
 | Scope | R sees it if |
 | --- | --- |
-| workspace | always. Holds the workspace, all members, also those who left, and all tags that are not private |
+| workspace | always. Holds the workspace, all members, also those who left, all teams, and all tags that are not private |
 | conversation | R is in it, or it is not private and R is no guest. Direct conversations and groups are always private |
 | project with a keeper | R is the keeper |
 | project without a keeper | R is no guest, or R is in any conversation linked to it |
+| own | always, and nobody else ever does (section 48) |
 
 A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43).
 
@@ -38,7 +39,7 @@ No role gives access to a private channel or a private project, not even owner. 
 
 `protocol::ids` has the limits and the mint. Three rules besides:
 
-- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, and a template before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
+- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, a template, a team, a section, and a saved view before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
 - The database key is always `(workspace_id, id)`. An ID that is used in another workspace is free here.
 - The server uses its own `IdMint` for lines in a conversation, for private projects, and for the next task of a series with its steps. On a collision (`INSERT ... ON CONFLICT DO NOTHING` adds no row) it takes the next one.
 
@@ -74,7 +75,7 @@ All bodies are JSON. Paths and types are in `protocol::http`.
 | 507 | `over_quota`, `no_room` | the workspace has no room for more files, or the disk of the server has not | says which, keeps the message and its files unsent, tries again only when asked |
 | 500, 503 | `failed` | anything else | tries again. For a request of sections 13 to 17: says so, and the person tries again |
 
-**Protocol 2** begins with step 3. An application of step 2 would show a reply as a message and take the last 50 messages for all of them, so it is told to be outdated and keeps its queue. `RECORDS` is 2 as well: the new application loads its copy again, and keeps the queue, the texts, and the mint (section 6). Step 4 stays at protocol 2, because an application of step 3 can skip what is new (section 46). Its `RECORDS` is 3.
+**Protocol 2** begins with step 3. An application of step 2 would show a reply as a message and take the last 50 messages for all of them, so it is told to be outdated and keeps its queue. `RECORDS` is 2 as well: the new application loads its copy again, and keeps the queue, the texts, and the mint (section 6). Step 4 stays at protocol 2, because an application of step 3 can skip what is new (section 46). Its `RECORDS` is 3. Step 5 stays at protocol 2 for the same reason (section 63), with `RECORDS` 4.
 
 Checked in the order 426, 401, 404, 400, 429, 409, 507. A path that does not exist is 404 as well, and a method that a path does not have is 405 with `malformed`.
 
@@ -133,6 +134,7 @@ An event says that a record changed, and who could see it. It never holds conten
 - `thread_mark` and `saved`: `record_id` is the message, `member_id` the owner. Only the owner ever hears of it.
 - `pin` names the message, `emoji` the emoji. The scope of an emoji is the workspace.
 - Deleting a message also notes `pin` if it is pinned and `saved` for each person who saved it, all with `after` none, and restoring it notes them with `before` none. The rows stay.
+- `team` names the team, in the workspace. `chat_choice`, `settings`, `section`, `saved_view`, `chat_draft`, `thread_draft`, `task_draft`, `scheduled`, and `inbox_item` have the owner in `member_id`, and only the owner hears of them (section 48). `settings` has the member as its record. Counts have no events.
 - `tag`, `comment`, and `template` name what they say. A tag is in the workspace, or in the private project of its keeper; one that becomes shared moves from there to the workspace.
 - A comment that is added, deleted, or restored notes its task as changed, because the count in it did. Moving or deleting a task notes none of its comments (section 36).
 - What a task says about others changes with them: section 38 lists what a move notes, 37 what a relation does.
@@ -193,6 +195,14 @@ An event says that a record changed, and who could see it. It never holds conten
 | `ChangeTask` with `Repeat`, and finishing a task that has one | section 39 | | task |
 | `CreateTasks`, templates | section 41 | | task, template |
 | `LinkMessage`, `SendMessage` with `shares` | section 42 | | message |
+| `ReadInbox`, `MarkInbox`, `ClearInbox`, `PutOff` | section 50 | | inbox_item |
+| `Schedule` .. `RestoreScheduled` | section 56 | | scheduled, message |
+| teams | section 58 | | team |
+| `SetAttention`, keywords, do not disturb | section 54 | | chat_choice, settings, member |
+| `SetStar` .. `SortShelf` | section 59 | | chat_choice, section, settings |
+| saved views, drafts, `TakeOver` | sections 60 and 61 | | saved_view, the drafts, all of the above |
+
+Many of these also make items for others (section 49), and what grows is held against the ceilings of section 62.
 
 - **manage C**: C is a channel, R is in it and a manager of it, and it is not archived. No role replaces that, also not owner.
 - `taken` and `full` come last, after every other check, and only where the table says so. The first could tell about something hidden; section 21 says why it does not.
@@ -255,7 +265,7 @@ One transaction, `REPEATABLE READ, READ ONLY`. Its first statement reads the cou
    - It is there, and its scope is in `V`: add it to `records`, unless that scope is in `gained`.
    - Otherwise, if the `before` or `after` of any of its events in `E` is in `V` and not in `gained`: add its key to `removed`. What was gained replaces everything the reader had of it, and that something was deleted before they came is a secret.
    - Otherwise say nothing. Its existence is a secret.
-3. **Counts.** For each conversation with a `message` event in `E` in which R is a member: the `ReadMark` of R, also without a `read_mark` event. For each message with one, if R has a row for the thread below it: the `ThreadMark` of R, or its key in `removed` if the message is gone. Every reply gives its root an event. After R came into a conversation (a `read_mark` event of R without `before`): the `ThreadMark`s of R there, chosen as in section 5. So no event is written for a hundred people because one of them wrote. Section 22.
+3. **Counts.** For each conversation with a `message` event in `E` in which R is a member: the `ReadMark` of R, also without a `read_mark` event. For each message with one, if R has a row for the thread below it: the `ThreadMark` of R, or its key in `removed` if the message is gone. Every reply gives its root an event. After R came into a conversation (a `read_mark` event of R without `before`): the `ThreadMark`s of R there, chosen as in section 5. So no event is written for a hundred people because one of them wrote. Section 22. The items of R about whatever has an event, and the counts of the inbox, come along in the same way: sections 51 and 52.
 4. Send `Delivery { from: A, to: B, .. }`, **also if it is empty**.
 
 `Conversation.project`, `ChatLine::Project.project`, `Quote.source`, `Message.task`, and each entry of `TaskDetails.former` and `TaskDetails.relations` are only filled in if what they name is in `V`. A `comment` whose task is not there is not there either.
@@ -305,7 +315,7 @@ What "all" of a conversation is, in a snapshot and in `gained`:
 | --- | --- | --- |
 | the conversation; its pins; what R saved there; if R is in it, the `ReadMark` of R and the `ThreadMark`s of R there: the 50 with the newest replies, and those that are followed and unread, together at most 200 | the last `PAGE` messages of its timeline, with `from`; the root of each reply among them | no message. `from` = `last_position` + 1, so the application knows that it holds the end and nothing before it |
 
-What "all" of a project is: the project with its living stages and fields, its living templates, and its living tasks with all their details. No comments and no history (section 43). All of the workspace has the shared tags too, also deleted and merged ones, because tasks keep their IDs.
+What "all" of a project is: the project with its living stages and fields, its living templates, and its living tasks with all their details. No comments and no history (section 43). All of the workspace has the shared tags too, also deleted and merged ones, because tasks keep their IDs, and the living teams. All of a conversation has the `ChatChoice` of R too. All of `own` is everything in section 48 with that scope. No items of the inbox: they are loaded (section 51).
 
 Pins and saved messages are marks. Their messages come only if they are among the others; the application asks for them when it shows them.
 
@@ -381,7 +391,7 @@ Each step starts with a **diff** (section 7), because whatever is not in the que
 - **An answer.** Accepted, and its `seq` is at most the cursor: remove the entry. Accepted otherwise: mark it `accepted(seq)` and keep it applied. Refused: section 8. An answer with another epoch than ours: ignore it and reload.
 - **A delivery.** Only if `from` is the cursor; otherwise connect again. Apply its fields in order to the base, set the cursor, remove entries with `accepted(seq)` up to the cursor, compute the view, write the difference to the screen.
 - **A snapshot.** Replaces base, epoch, cursor, and capabilities. **The same epoch:** remove entries accepted up to its `seq`. **Another epoch:** turn every `accepted` entry back into `waiting`, because the backup may not hold it. If it does, the server knows the ID.
-- **Records of `Unknown` kind, scope, or key** are skipped. If `records` in the file differs from `protocol::RECORDS`, load a snapshot first.
+- **Records of `Unknown` kind, scope, or key** are skipped. If `records` in the file differs from `protocol::RECORDS`, load a snapshot. From `SHOWN_FROM` on the old copy is shown until it came (section 63).
 
 | Without | What happens |
 | --- | --- |
@@ -493,7 +503,25 @@ What is not here is not compared. A message outside of the parts that the applic
 
 **Derived, never sent, never compared:** `number`, `key`, `former`, `subtasks`, `status`, `is_edited`, `delivery`, `history`, `follow_up`, `finished_at`, lines about the conversation (`Message.event`), key and title of `shared`, the inbox, the audit, all ledgers, all counters. Lines that the domain wrote for itself are removed by the write that follows the diff; the server sends the real ones.
 
-**Of this device, left alone:** drafts, sections, stars, tabs, muting, kept-unread marks, recent searches, recent emoji.
+From step 5 on, with the details of each line in section 63:
+
+| In the application | In the view | Diff |
+| --- | --- | --- |
+| new team; its name, its people; gone, or back | none; the field; the other way | `CreateTeam`; `RenameTeam`, one `SetTeamMember` for each; `DeleteTeam`, `RestoreTeam` |
+| `is_starred`, `section`, level with `muted_until` | `ChatChoice` | `SetStar`, `PutInSection`, `SetAttention` |
+| new section, its name, its place; gone, or back | the section | `CreateSection`, right before what needs it; `RenameSection`, `PlaceSection` for the fewest; `DeleteSection`, `RestoreSection` |
+| `Arrangement.rows` within one shelf, its order | `Settings` | `OrderRows` with the whole shelf, `SortShelf` |
+| saved view: new, name, setup, gone, back | the view | `SaveView`, `RenameView`, `ChangeView`, `DeleteView`, `RestoreView` |
+| a waiting message: new, words, time, gone, back | the record | `Schedule`, once its files are whole; `EditScheduled`, `MoveScheduled`, `DeleteScheduled`, `RestoreScheduled` |
+| keywords; pause; weekly hours | `Settings` | `AddKeyword`, `RemoveKeyword`; `SetQuiet`; `SetQuietHours` |
+
+Order in a batch: sections, choices, order, views; teams before the messages that call them, waiting messages after messages.
+
+**Asked for, not compared:** everything that is done with items, `SendScheduled`, `SetDraft`, `DropWords`, `TakeOver`. A comparison cannot tell which items were on the screen, or that words are finished.
+
+**Write, from step 5 on:** `Team`, `ChatChoice`, `Section`, `Settings`, `SavedView`, and `Scheduled` into the fields above; `Scheduled.problem` as stuck, with its reason; `Draft` only into an editor without unsent words (section 61); items into the inbox, with `at`, `shown_at`, and `later` as moments; `Profile.is_quiet` as the moon.
+
+**Of this device, left alone:** tabs, folded groups, "only unread", kept-unread marks, recent searches, recent emoji, the files of drafts, the sound and the level for the whole application, `told_to`. As long as the server does not announce what sends them, also drafts, sections, stars, saved views, and muting.
 
 ### Write
 
@@ -526,13 +554,14 @@ Only records that differ between the old and the new view are written, so everyt
 ## 8. Refused
 
 1. Remove the entry.
-2. **Take along what depends on it:** every later batch that names a message, a task, a conversation, an emoji, a project, a status, a field, an option, a tag, a step, a comment, or a template which a removed batch created, and so on from there. A task that only stands `after` a refused one stays, with the `after` of that `CreateTask` instead. Those batches never left this computer, so they may change.
+2. **Take along what depends on it:** every later batch that names a message, a task, a conversation, an emoji, a project, a status, a field, an option, a tag, a step, a comment, a template, a team, a section, a view, or a waiting message which a removed batch created, and so on from there. A task that only stands `after` a refused one stays, with the `after` of that `CreateTask` instead. Those batches never left this computer, so they may change.
 3. Everything else stays. Whether it still makes sense is for the server to say.
 4. Compute the view and write it. The screen is back at the version of the server.
 5. Texts of removed `SendMessage`, `EditMessage`, `CreateTask`, and `ChangeTask` (title, description) go into `unsent`, in the same save that removes the entry. From step 4 on also those of `CreateTasks`, `AddComment`, `EditComment`, `AddStep`, and `ChangeStep`, with the files of a comment.
    A `CreateTag` that is refused does not take a task along that only has the tag: the tag is left out of that batch, which has never left the device. The same for a value, an option, and a step that something stands `after`. A `CreateProject` takes along everything in the project, and is told once.
    So do the own files of a removed `SendMessage`: `unsent` keeps their paths, and pasted bytes are kept in the data folder until the person lets go. A removed `CreateChannel` or `StartChat` takes the messages in it along, and they are told together, once.
-6. Tell the person once per refusal: what it was, and a way to get the text back. A refused `MarkRead` alone is dropped silently.
+   From step 5 on also the words of `Schedule`, `EditScheduled`, and `SetDraft`. Words for a waiting message that was sent meanwhile go into the draft of its place. A refused `CreateSection` leaves its conversations with their kind.
+6. Tell the person once per refusal: what it was, and a way to get the text back. A refused `MarkRead` alone is dropped silently, and so is what changes only one's own setup: a star, a section, an order, a choice, items. Several notices with words never lie on each other: each can be read and copied.
 
 Example: offline, Rani makes a task, renames it, and sends a message. The project was archived meanwhile. `CreateTask` is refused, the rename goes with it, both texts are kept, and the message is sent.
 
@@ -589,6 +618,20 @@ Rani, before 6 reached her:  Urgent -> High, only if Urgent: still Normal, no ne
 | linking a message | `LinkMessage` back, with `only_if` | nothing |
 | a comment, a file | `DeleteComment`, `RestoreComment`, `RemoveTaskFile`, `RestoreTaskFile` | after 30 days `unavailable` |
 
+**Undo from step 5 on.**
+
+| Undone | Command | If it came too late |
+| --- | --- | --- |
+| clearing a row | `ClearInbox` for the same items, `is_cleared` false | an item that was raised since is there anyway |
+| putting off, bringing back | section 50 | the same |
+| deleting a waiting message | `RestoreScheduled` | its time passed: it is sent at once, which the notice says |
+| its words, its time | the opposite | it was sent: `unavailable`, and the person is told |
+| a team, its people, its name | section 58 | the name was given again: `taken` |
+| deleting a section | `RestoreSection` | there is another one with that name: they join |
+| a star, a section, a level, a keyword, an order | the opposite | the later one wins |
+| a saved view | `RestoreView`, or `ChangeView` with the setup before | the name is taken: "name 2" |
+| throwing a draft away | `SetDraft` with its words | words were written since: both stay (section 61) |
+
 The rule of `own` (section 6) holds for every value above that has an `only_if`: a delivery that brings another value takes the undo away. `can_change_task` and the checks of `undo_place`, `undo_stage`, and `undo_relation` stay on the screen, but the server asks again, so an undo in an archived project is refused.
 
 ## 10. Order of work when connecting
@@ -617,7 +660,7 @@ The address of a person is their name in small letters at `{workspace ID}.test`,
 
 - The last change to arrive wins, also in a long description, and also if it was written offline long before.
 - One slow query of one workspace delays only that workspace. Batches of one workspace run one after the other.
-- A snapshot and a gained scope come in one piece, with at most `PAGE_BYTES` of texts for each conversation that the reader is in. Someone in some hundred conversations full of very long messages has a slow start.
+- A snapshot and a gained scope come in one piece, at most 256 MiB (section 62). Someone in some hundred conversations full of very long messages has a slow start, with fewer messages of each.
 - A batch with more than 5,000 events, such as opening a project to a very large company, makes everyone load a snapshot instead of a delivery.
 - The source of a quote is filled in when the message is read. If the reader gains that conversation later, a message that they hold stays without a source until it changes or is loaded again. If they lose it, the application takes the source out of every message it holds, because the server does not send those again.
 - The names of tags that are not private are for everyone in the workspace, also for a guest who sees none of the tasks with them.
@@ -630,7 +673,11 @@ The address of a person is their name in small letters at `{workspace ID}.test`,
 - The number of requests at once has no limit, nor has the number of snapshots that wait to be read by a slow network. The proxy in front must limit both, for each address. The server itself only ends a connection that takes nothing from it for 75 s: one that never asks, sends a request letter by letter, or does not read its answer. The first byte after an answer gets the 75 s anew, so a request (50 s at most) on an old connection is not cut. A proxy should keep unused connections to the server for less than that. While a part of a file comes in (section 24) this does not count, because that has its own limits.
 - Whoever sends something with an ID learns whether that ID is free, also if it is used where they cannot look. They learn nothing else about it.
 - The entries of a history have numbers, and pages need them. Whoever sees a gap, or a first entry with a high number, learns about how many entries there may have been that they do not see, for instance from the time in Pribadi. Joined entries leave gaps as well, so it is no exact count.
-- The number of tasks has no limit, nor do all their texts together, nor all templates of a workspace. One member who wants to can send enough long descriptions in some minutes to make everyone's snapshot larger than the 256 MiB that the application takes. What a workspace may hold is still to be decided.
+- What a workspace may hold has a ceiling (section 62), and it is one for all shared projects. A member who wants to can fill it, and then nobody can add a task until something is deleted. Finishing tasks that repeat can go above it a little.
+- A waiting message that failed by an error of the server is tried again later, and one planned after it can go out before it.
+- `@sini` calls everyone who did not choose to be away, also those who are offline, because who was there may not be stored.
+- `commands` keeps when each batch was answered, for as long as batches are kept. It tells the server when a member did something, though nobody can ask for it.
+- When a pause ends on time, others see it up to a second late. When the server was off, as late as it starts.
 - Whoever deletes a status with about a thousand tasks that repeat into one for finished work, or restores one like that, can hear `full` (section 3): each one makes a whole new task.
 - Answers are the same for hidden and missing things. The time they take is not equalised.
 - A batch that passed the door just before its session was revoked is still accepted. It counts as sent before.
@@ -1144,10 +1191,10 @@ A row in `thread_marks` exists for whoever has something to do with a thread. It
 | everyone, if the root or this reply calls `@kanal` | the same |
 | whoever uses the bell | as before, `choice` set. A new row: `last_position` |
 
-- `inupm_domain::called(text, names of active members)` finds who is called, up to the 100th `@` of a text, because everyone waits for the lock meanwhile, with the same code that the application uses. `EditMessage` of a reply, or of a root with replies, does the same for whoever is called newly; `seen` of a new row is then right before that reply, or before the last living one.
+- `inupm_domain::called(text, names of active members)` finds who is called, from step 5 on with teams (section 49), up to the 100th `@` of a text, because everyone waits for the lock meanwhile, with the same code that the application uses. `EditMessage` of a reply, or of a root with replies, does the same for whoever is called newly; `seen` of a new row is then right before that reply, or before the last living one.
 - **`@sini` makes nobody a follower.** It would store who was there at that moment.
 - `choice` wins over `is_involved`. Nobody is taken out of a thread because a text was edited.
-- Keywords of a person and teams are of the device, so they make nobody a follower here.
+- A team that is called makes those of its members followers who are in the conversation. A keyword does not: it is no call, and following would go on after the word was removed.
 
 ### Counts
 
@@ -1176,7 +1223,7 @@ The server derives both at B, whenever it sends a mark: in a scope, after an eve
 
 `Load::Threads { before }` returns the threads that R follows, with at least one living reply, in conversations that R is in and that are not archived, newest reply first: `THREADS` (15) roots after `before`, with the `ThreadMark` and the last `THREAD_REPLIES` (3) replies of each as its tail. `next` is where the next page begins.
 
-The application holds `ThreadMark`s from three places: the scopes (section 5), deliveries, and this page. The page of threads shows those that it holds and follows, unread ones first, then by `last_at`. It is complete down to the last `next`; below that it asks for more when someone scrolls. A gained conversation or a reload sets that back to the beginning. A thread without its root or without its tail in the base is asked for with `Load::Messages` or `Latest`.
+The application holds `ThreadMark`s from three places: the scopes (section 5), deliveries, and this page. The page of threads shows those that it holds and follows, unread ones first, then by `last_at`. It is complete down to the last `next`; below that it asks for more when someone scrolls. A gained conversation or a reload sets that back to the beginning. A thread without its root or without its tail in the base is asked for with `Load::Messages` or `Latest`. The same goes for the root of every thread with an own draft or an own waiting reply: the application asks for it and keeps it, so that the words stay on the pages Drafts and Scheduled.
 
 ## 23. Who writes, and who is there
 
@@ -1205,7 +1252,7 @@ Whoever only reads an open channel without being in it is told nothing. Nobody h
 - A person sees themselves with their own choice, also without a connection. Without a connection the application knows of nobody else and shows no presence at all, instead of the last one it knew.
 - `until` of a status passes in each application by itself.
 
-`@sini` and `@here` reach whoever is online and not `away`, at the moment that the application of the reader decides what to show. The server does not evaluate them, because the answer would have to be stored.
+`@sini` and `@here` must not make the server store who was there. So for the server they call everyone in the conversation who did not choose `away`, also whoever is offline (section 49). `crowd` and `group_members` on the screen of the author count in the same way in a server workspace.
 
 | Race | Why it is right |
 | --- | --- |
@@ -1255,7 +1302,7 @@ Every answer has `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `
 
 Every hour and at the start, in one owned task, in small steps, for each workspace under its lock:
 
-1. **Unused files.** Not in `message_files` or `task_files`, no photo, no emoji: `unused_at` = now if it was empty. Used again: empty. `unused_at` older than 24 hours: delete the row. So an unfinished upload, a file that never made it into a message, and an old photo all go between 24 and 26 hours after nobody needed them. `POST files` for an existing ID clears `unused_at`, which gives another day.
+1. **Unused files.** Not in `message_files`, `task_files`, or `scheduled_files`, no photo, no emoji: `unused_at` = now if it was empty. Used again: empty. `unused_at` older than 24 hours: delete the row. So an unfinished upload, a file that never made it into a message, and an old photo all go between 24 and 26 hours after nobody needed them. `POST files` for an existing ID clears `unused_at`, which gives another day.
 2. **What was deleted 30 days ago.** Messages: a reply, or a message without replies: the row is deleted, and with it files, reactions, pins, marks. A message that still has any row replying to it: body and quote emptied, its rows in `message_files`, `reactions`, `pins`, and `saved_messages` deleted, `emptied_at` set. Replies come first in each run. Rows in `message_files` and `task_files` with `removed_at` older than 30 days. Emoji that no reaction shows, on a message or a comment. The files that nothing holds any more go with 1. No events but for tasks and comments (section 45): it cannot be restored by then, and nothing shows a deleted emoji that a copy still has. A workspace that fails does not hold up the others.
 3. **Orphans.** For blobs older than an hour: lock the row with `SKIP LOCKED`, and **then, in a second statement**, look whether a part has it. One statement would look with a picture from before it had the lock. Without a part: set `condemned_at`, commit, delete the object, delete the row. A missing object is as good as a deleted one. One that cannot be deleted stays condemned for the next run, and does not hold up the others.
 4. **Objects without a row** cannot come to be. Once at the start the folder is listed, and objects without a row that are older than a day are counted in a warning and left alone: they are not ours.
@@ -1388,6 +1435,16 @@ All in memory, for one process, and gone when it restarts. A bucket holds `burst
 | tags, helpers, steps, parts, relations, files, comments of a task | 50, 50, 200, 200, 100, 50, 5,000 |
 | tasks in one `CreateTasks`, plans in a template | 500 |
 | all texts of a template, in characters | 500,000 |
+| rows in one page of the inbox, items in one command, items of a member | 30, 200, 1,000 |
+| an item stays | 90 days after it was last shown |
+| something can be put off, planned, or paused for | 730 days |
+| waiting messages of a member, with those that could not go out | 200 |
+| living teams, people in one | 200, 500 |
+| sections, saved views, keywords, drafts of a member | 50, 200, 30, 500 |
+| other words that a draft keeps | 5 |
+| conversations in the order of a member | 5,000 |
+| a name of a team; of a section or a keyword; of a view; a setup, in characters | 60; 40; 32; 4,000 |
+| what shared projects hold, what one member holds, texts of messages in a snapshot | 128 MiB, 32 MiB, 64 MiB |
 
 `CreateTasks` counts as one command for each of its tasks. The two searches of section 44 share the bucket of the others, and the new loads count as `Load`.
 
@@ -1660,7 +1717,7 @@ A guest sees the names of all shared tags, also of those on tasks that they do n
 
 "Make a task of this step" is `CreateTask` with the text, the owner, and the day of the step, and `DeleteStep`, in one batch. As a subtask with `whole`. Undo is `DeleteTask` and `RestoreStep`.
 
-A comment follows its task. Its record says in which project the task is, and nothing else decides who sees it. When a task is deleted or moves, **no event** is written for its comments: the application drops them with the task, or takes the project from it. Because of that a comment is never left out of a delivery for being in a project that was just gained, and its removal is told to everyone who sees one of its projects: a task can come there from a place where they held its comments. A mention in a comment is only its text; telling the person about it is step 5.
+A comment follows its task. Its record says in which project the task is, and nothing else decides who sees it. When a task is deleted or moves, **no event** is written for its comments: the application drops them with the task, or takes the project from it. Because of that a comment is never left out of a delivery for being in a project that was just gained, and its removal is told to everyone who sees one of its projects: a task can come there from a place where they held its comments. A mention in a comment is only its text; section 49 says who hears of it.
 
 **Files.** Uploads, quota, and the cache are those of section 24, with `FilePurpose::Task` (up to `FILE_BYTES`). R may download a file if a living task in `V(R)` has it, itself or in a living comment, and it is not removed there, besides the reasons of section 24. `IS_USED` in `files/cleaning.rs` must look at `task_files` too, also at deleted tasks. A duplicate has the same file with `is_copy`: no second upload and no more room, and the bytes stay until the last task lets go.
 
@@ -1709,7 +1766,7 @@ A refusal because of a circle can come from tasks that a guest does not see (sec
 
 Events: each moved task with its old and new scope; the whole that it left; every living task that is related to one of them, because `Relation.project` changed; every living message with a link to one of them, because `TaskLink.project` did.
 
-**Into Pribadi.** Only by the keeper, and only what nobody else had to do with, as `can_be_private` in the domain. For the task and each of its living parts: R owns it, no one else is a helper, owns a living step, added a file that is there, wrote a living comment, or is `changed_by` in its history; it has no relation to a living task; no living message is about it. Otherwise `unavailable`. Afterwards deleted messages lose their link to it, relations to deleted tasks are deleted, and deleted steps keep their owner until they are restored (section 36). Three triggers look at the end of the transaction that nothing private is named elsewhere.
+**Into Pribadi.** Only by the keeper, and only what nobody else had to do with, as `can_be_private` in the domain. For the task and each of its living parts: R owns it, no one else is a helper, owns a living step, added a file that is there, wrote a living comment, reacted to one, or is `changed_by` in its history; it has no relation to a living task; no living message is about it. Otherwise `unavailable`. Afterwards deleted messages lose their link to it, relations to deleted tasks are deleted, and deleted steps keep their owner until they are restored (section 36). Three triggers look at the end of the transaction that nothing private is named elsewhere.
 
 **Out of Pribadi.** Everyone who sees the new project now sees the task with its description, steps, comments, files, and tags. They do not see what its history says about the time before (section 40), nor its private key.
 
@@ -1956,7 +2013,7 @@ The views look at `TaskDetails` for everything today. They have to ask for `Comm
 
 **An older application on this server** works as before. It skips the new kinds and fields, and sees a message that only shares a task as an empty one. **This application on an older server** gets no new capability and shows nothing new. The new epoch in `0004` makes every copy load again once, and `RECORDS` 3 does the same for the new application. The queue stays in both, and what was accepted before is sent again and recognised by its ID.
 
-**Still hidden:** the inbox and its badge, reasons for notices, reminders, scheduled messages, teams, documents, calls, meetings, goals, approvals, automation, apps, the office. Saved views, stars, drafts, and muting stay on the device.
+**Still hidden** in step 4: the inbox and its badge, reasons for notices, reminders, scheduled messages, teams, documents, calls, meetings, goals, approvals, automation, apps, the office. Saved views, stars, drafts, and muting stay on the device. Section 63 says what changes with step 5.
 
 ## 47. Who builds what in step 4
 
@@ -2017,3 +2074,568 @@ As section 30: two parts on each side, the second after the first, and the two s
 4. A file that was taken out of a message which the window does not hold stays in the cache until the next `prune`.
 
 Tests that both sides owe each other, as in section 30: the model server, the small application in `backend/tests/common/`, and a script with real applications after `scripts/two_apps.py`. The tables of races above are the list of tests: one for each line.
+
+## 48. What belongs to one member
+
+Sections 48 to 62 are step 5: the inbox, messages that go out later, teams, and everything that a member sets up for themselves. Tables: `migrations/0005_own.sql`. Types: `inbox.rs`, `later.rs`, `teams.rs`, `own.rs` in `protocol`.
+
+**The scope `own`.** What belongs to a reader alone and to no place, or must outlive their sight of a place. `V(R)` always has it, for every active member. In `events` it is `own` with the ID of the member, and `own_is_of_the_member` holds that nobody else is named. It comes with the snapshot, never by itself as `lost` or `gained`, except when a member is deactivated or brought back, as `workspace` does.
+
+| Record | Scope | Told by |
+| --- | --- | --- |
+| `Settings`, `Section`, `SavedView`, `Draft`, `Scheduled` | own | a personal event each |
+| `ChatChoice` | its conversation, so it goes and comes with the sight of it | a personal event |
+| `InboxCounts` | own | no event: derived, like `ReadMark.unread` (section 52) |
+| `InboxItem` | that of its source: the conversation, or the project where the task is now | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
+| `Team` | workspace | an event for everyone |
+| `Profile.is_quiet` | the member, workspace | the event of the member |
+
+A personal event has `member_id`, so `sync/news.rs` drops it for every other reader before anything is loaded, as it does for `read_mark`. One kind can be both: a `task` event with a member says that only `TaskDetails.only` changed, for the one person whom it names (section 63).
+
+`Settings` is a record exactly as long as the row in `member_settings` is there. `settings::touch` makes the row and notes the event, and whoever changes keywords or quiet hours calls it too. A `ChatChoice` that says nothing, or only names a deleted section, is no record.
+
+**What others can learn: nothing.** No answer, refusal, count, or event of one member depends on what another one set up, read, put off, or drafted. A command that names an item, section, view, draft, or waiting message of someone else does the same as one that names nothing. Making something under an ID that someone else has taken is `unavailable` as with every ID, and those are random. Two things are seen by all: `is_quiet` (section 54) and teams. The empty delivery that follows a personal batch of someone else says only that `seq` went up, as a `MarkRead` does since step 1. The database holds no time of reading, clearing, or putting off. `drafts.written_at` is needed to compare two devices and goes with the draft.
+
+**Cleaning.** Every hour, in steps of 500 under the lock, `src/cleaning.rs` also does this:
+
+| Thing | Goes |
+| --- | --- |
+| section, view, team, waiting message | 30 days after it was deleted |
+| choice, view, draft of a place that the member does not see, also of someone who was deactivated | the first pass sets `unseen_at`, one that finds it in sight clears it, and 30 days later the row goes. Until then the record is there and the application does not show it. A place that is gone for good takes them along at once |
+| inbox item | section 51 |
+
+A removal that takes away a record which the reader can hold notes a personal event with nothing after it. `unseen_at` alone notes nothing. Neither does a choice that says nothing any more, whose row goes at once.
+
+## 49. Which event makes which item, for whom
+
+`src/inbox/` makes items in the transaction of the command that causes them, after its own writes, with one `INSERT .. SELECT` for all recipients. Only active members get any. Nobody gets one for what they did themselves (`nobody_tells_themselves`).
+
+| Happened | Who | Reason | Domain |
+| --- | --- | --- | --- |
+| a message, a reply, an echoed reply | who is in the conversation, and is called by first or full name, by `@kanal`, by a team they are in, by `@sini` unless they chose `away`, or whose keyword is in the words | `mention` | `note_message`, `calls_me` |
+| a reply | who follows the thread (section 22, after this reply made its followers) and is not called | `reply` | `follows` |
+| a message in a timeline that calls nobody | nobody. The application can still say it aloud (section 55) | | `arrive` without a reason |
+| a comment | who sees the project, and is called as above, where "in the conversation" is "sees the project" | `mention` | `note_comment` |
+| the same | the author of the comment that it answers, if they still see the project and are not called | `reply` | |
+| the same | who owns, helps with, made, or commented on the task, sees the project, and has none of the two above | `comment` | `takes_part_in` |
+| a reaction to a message or a comment | its author, if they see it | `reaction` | `note_reaction` |
+| `CreateTask`, `CreateTasks` with another owner; `ChangeTask` with `Owner` and without `only_if` | the new owner | `assigned` | the notice of `handoff` |
+| 08:00 of the day of an open task | its owner | `due` | `note_due`, `due_reason` |
+| 08:00 of the day after it | its owner | `overdue` | the same |
+
+None of these makes an item: a line of the conversation, a quote (its words were said elsewhere), the card of a task, becoming a helper or the owner of a step, a relation, a move, a next task of a series, a template, bringing something back, and every undo (`only_if`).
+
+**Words are judged once, at the time they are written**, with the names, teams, and keywords of that moment. A name that is given later calls nobody in old messages.
+
+**`@sini`.** Who is connected may never be stored (section 23), and an item for only those people would store it. So on the server `@sini` calls everyone in the conversation who did not choose `away`, which is a part of their record that everyone sees. Whoever is offline finds it when they come. It makes nobody a follower.
+
+**The shared rule.** Both sides find names with `inupm_domain::called`, up to the 100th `@`. The server gives it the names of teams, `sini`, and `here` as further names (`src/teams.rs`), unless a person has that very name. `has_word` for keywords is private in the domain, so `src/inbox/making.rs` has the same few lines, and gets the text folded once. A change to one is a change to both. `AddKeyword` with a word that has no letter and no digit is `invalid`, because it could stand anywhere.
+
+### One item, although several reasons fit
+
+`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment), `reaction`, `assigned`, and `date` (due, overdue). In `words` the first reason wins in the order mention, reply, comment. So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
+
+### What later changes do
+
+| Change | The item |
+| --- | --- |
+| an edit calls someone new | they get a `mention`. If they had a `reply` or `comment` for these words, that one becomes the mention and is raised |
+| an edit takes a name out, or calls someone again | stays as it is. People may have read it already |
+| message, comment, or task deleted | the row stays and is no record: gone from pages, counts, and badges |
+| restored | there again as it was, read or cleared or not. Not raised |
+| the last reaction of someone else is taken back | the same as deleted. The next reaction raises it |
+| one of several reactions is taken back | `from` is whoever of the others reacted last. Not raised |
+| a further reaction | the same item: `from`, `at`, `shown_at`, unread, not cleared, not put off, raised |
+| the owner changes | the new one gets `assigned`. That of the old one stays: it happened. The same owner again later: the same item, raised |
+| the date changes, the task is finished, deleted, or gets another owner | section 53 |
+| the task moves | its items follow it, as comments do. Who does not see the new project loses them |
+| rights are lost | the items are no records any more. When they come back, the items are there as they were |
+| a team is changed or deleted | nothing. It called whom it called |
+
+**Raised** means: `raised` = the number of this batch, `shown_at` = `at` = now, `is_read` = false, `is_cleared` = false, `later_until` = nothing. Only what is new is raised, because `raised` lets every device speak once (section 55) and keeps commands that were given before from touching it (section 50).
+
+### `@kanal` to 500 people
+
+- The transaction adds one message, one event, and one statement that inserts all items. Measured on this schema on a laptop, in a database: 13 ms for 499 items. There is no event for each person.
+- Keywords are read with one query for the people in the conversation. The text is folded once, and each different word is looked for once.
+- The sender loads the items of all its readers with one query by message, and their counts with one query (section 52). Counting 499 people who have 1,000 items each took 260 ms, outside of the lock. One person: 2 ms.
+- The whole server, a debug build on a laptop, with 500 people, 490,000 items, 100,000 of them waiting, and 100,000 tasks: `@kanal` was answered after 32 ms, a plain message after 10 ms. With 497 of them connected, the last one had it with their item and counts after 0.75 s (median), 1.2 s at most.
+
+## 50. Reading, clearing, putting off
+
+A row of the inbox is an `InboxSubject`: a message with its replies, or a task with its comments. The four commands name items and not rows, because a row can get a new item at any time.
+
+**`up_to`** is the cursor of the copy on the screen when the person acted. Every command changes only items of R with `raised` <= `up_to`. Items that are not there, not of R, or out of sight are passed over without a word. If nothing is left: nothing.
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `ReadInbox` | the subject is known | `is_read` for all items of it, also cleared ones and those that wait | inbox_item for each that changed |
+| `MarkInbox` | 1 to `INBOX_ITEMS` items, else `invalid` | `is_read` | the same |
+| `ClearInbox` | the same | `is_cleared`. `is_read` stays, so an undo brings it back as it was | the same |
+| `PutOff` with `until` in the future | the same; at most `LATER_DAYS` ahead, else `invalid` | `later_until`, and unread | the same |
+| `PutOff` with `until` in the past | the same | `shown_at` = `until`, no `later_until`, unread. That is how an offline choice arrives late, and how an undo restores something that had come back | the same |
+| `PutOff` without `until` | the same | no `later_until`, `shown_at` = `at`. `is_read` stays | the same |
+
+**Undo**, as `restore_news`: clearing with `ClearInbox { is_cleared: false }`. Putting off with `PutOff` to the earlier `later`, or to `shown_at` if that differs from `at`, or to nothing, and a `MarkInbox` for each value of `is_read`. None of them touches `is_cleared`, so what was cleared since stays cleared.
+
+**Reading in one place is reading everywhere:**
+
+| What the person does | Command, as it is | Also marks as read, in the same transaction |
+| --- | --- | --- |
+| reads a conversation | `MarkRead` | mentions in its timeline at positions up to the new `seen`. Not those of replies, also not of echoed ones: they are read in the thread, as `is_mention_in` says |
+| reads a thread | `MarkThreadRead` | all items of the thread and its first message, at positions up to `seen` |
+| opens a task | `ReadInbox` with the task | |
+| opens an item | `ReadInbox` with its subject | |
+| `MarkUnread` | | nothing. The inbox does not become unread again |
+
+`MarkRead` and `MarkThreadRead` look for such items also if `seen` does not go up, because an edit can call someone in an old message. If they mark any, the batch has an event.
+
+**Coming back** is the job `wake` (section 57): `shown_at` = `later_until`, `at` stays, unread, `raised` = this batch. If it was cleared meanwhile, it stays cleared. If its source is out of sight, it comes back when that does, at its place.
+
+| Race | Why it is right |
+| --- | --- |
+| a new reaction arrives while another device reads the item | the lock orders them. Read first: the reaction raises it, unread. Reaction first: `raised` is above `up_to`, so the read passes it over. Unread both times |
+| a row is cleared, and a new reply is on its way | the command names items. The new one has another ID, stays, and the row is there with it alone |
+| put off on one device, read on another | the later one wins for each field. Read, then put off: waits, unread. Put off, then read: waits, and comes back unread, because that is what it was put off for |
+| put off again while it comes back | the job runs under the lock. Put off first: the trigger moved the job, so it is not due. Job first: `raised` went above `up_to` of the command, so nothing happens, and the item is there. The person sees it and can put it off again |
+| two devices clear and put back | each command sets a value, never toggles |
+| the queue was offline for a day | `up_to` is of that day. What came since is untouched |
+
+## 51. Pages, delivery, and removal of items
+
+**`Load::Inbox { filter, before }`** answers at the cursor with `records` and `Page.inbox`. It counts as a load (section 27), and has its order from `InboxPlace`. With 981 items a page took 9 to 24 ms and about 12 KB.
+
+1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment. The words of the filter decide which items are in a row, as in `inbox_rows`.
+2. Rows by subject. The place of a row is that of its first item. At most `INBOX_ROWS`, each with all of its items. No page can hold more than `INBOX_KEPT`.
+3. For each row, the message or comment of its lead as records, and the root of its thread. The lead is the first item that is no reaction, or else the first. The rest is loaded as pieces when it is needed. Words are read here with the rights of now, never from the item.
+4. `next` is the place of the last row, if there are more.
+
+**The view `known_items`** in the database has each item with the place of its source, and `is_living`: whether it is a record as far as deletion, reactions, and dates go. It is the only place with this rule, and pages, counts, deliveries, and commands all ask it. Sight is not in it: that is `visible()`, as everywhere.
+
+**What a delivery says about items.** One reader R, events `E`:
+
+- For each event of a message, comment, or task in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
+- `lost` takes all items in the scope along, without naming them.
+- `gained` brings none. The application throws its stretches away and asks for the first page again.
+- With each item that is told as a record, every other living item of R about the same subject. A row that stood below the end of the page comes up when something new happens in it, and the page never brought its older items. Without them the row would look shorter than it is until the next page.
+
+If R sees neither where the source was nor where it is, the event says nothing about items, and brings no counts either. An item whose scope is gained by the same event is told, like the comment or the reply that it is about: the scope itself never brings any.
+
+An event of its own is written only where no event of the source tells it: `assigned` on nothing but the task has one; dates, reading, clearing, putting off, coming back, removal.
+
+**The application holds** the items it got, in its base and its file, so the inbox is there offline, and one `InboxStretch` for each filter. A row is shown in a list if its place is not after `next`, or there is no `next`. A delivery keeps stretches true, because it names every item that changed. After a snapshot the held items stay on screen until the first page came, and then only what the server says counts.
+
+**Removal**, every hour: items whose `shown_at` is more than `INBOX_DAYS` (90) ago and that do not wait, and those above `INBOX_KEPT` (1,000) of a member, those that wait last and then the lowest `shown_at` first. Each with a personal event with nothing after it, at most 500 in a step. Items of a member who left stay for as long. Finding them reads all items of the workspace, 0.35 s for half a million, so it happens without the lock. Under the lock a step removes only those that are still as they were found: 2.4 ms for 500. With 20,000 to remove nobody waited longer than 23 ms.
+
+| Race | Why it is right |
+| --- | --- |
+| a page is on the way, a new item is made | the page is at the cursor. Either it has the item, or the next delivery does |
+| a row moves up between two pages | it is above `before`, so the next page does not repeat it, and the delivery brought it with its new place |
+| sight is lost while a page is on the way | `lost` comes first, and the page is made with the rights of its cursor |
+
+## 52. Counts and badges
+
+`InboxCounts` has `rows` and `unread` rows for each filter, for what R sees now, up to `COUNTED`. `ReadMark.mentions` is the number of unread mentions in the timeline that are not cleared and do not wait. The server counts them whether the conversation is muted or not. The application leaves the badge out if `is_muted` says so.
+
+They are told along, with one query for all readers of a pass, when a delivery
+
+- says anything about an item of R, or has an event about one that R could see, or
+- has an `access` event of R, or
+- has a project event of a project in which R has a date item, because archiving hides those.
+
+`InboxCounts` then always comes, also if it is the same. `ReadMark` comes for every conversation in which an item of R changed. Both are in the snapshot, `InboxCounts` always. The view applies the queue to the counts only as far as it holds the items: a row that it does not hold cannot be cleared here.
+
+The badge of the application is `all.unread`. `later.unread` equals `later.rows`, and is shown nowhere.
+
+## 53. Due and overdue
+
+**The clock.** `workspaces.utc_offset_minutes`: 420, 480, or 540 for the zones that the application offers. No time zone data is needed, because none of them has summer time. The morning is 08:00, `DAY_BEGINS` in the domain. SQL has it as `morning(day, offset)` and `last_morning(moment, offset)`, which `tests/own_schema.rs` pins for the three zones. A time that someone chose for a task (`due_minute`) changes nothing about this.
+
+**One job for each workspace, none for a task.** `workspaces.dates_told_on` is the last day whose morning was done. The trigger keeps the job `dates` at the morning after it. When it is due, with `now` once for the whole run:
+
+1. `D` = `last_morning(now)`, `T` = `dates_told_on`.
+2. For every living, unfinished task in a project that is not archived: with `due_on` = D a `due`, with `due_on` from T to D - 1 an `overdue`. Its owner must be active. `at` and `shown_at` are the morning of D for `due`, and the morning after `due_on` for `overdue`, as in `note_due`. `for_day` = `due_on`. The index `tasks_by_date` finds them.
+3. `ON CONFLICT`: the one date item of the task becomes this and is raised, unless `reason` and `for_day` are the same already.
+4. Steps of 1,000 changed tasks, each one a batch with its events, and each one whole or not at all. The first that finds fewer sets `dates_told_on` = D, which moves the job. 500 items out of 100,000 tasks took 60 ms.
+
+Because the state is read at the morning, everything that happened before it (another date, finishing, deleting, another owner, Pribadi) counts by itself, and there is no timer to cancel.
+
+**After the morning.** A date item is a record only while `for_day` is the date of the task, its owner is R, and it is not finished, not deleted, and in no archived project. So every such change makes it go, and taking the change back brings it again. A command that changes date, owner, status, deletion, or project, brings a project back from the archive, or lets its owner work here again, calls `dates::settle` for its tasks: step 2 and 3 for them alone, with D = `dates_told_on` and `due_on` < D for `overdue`. A task that gets today as its date at noon is `due` at once, as in the domain.
+
+**Off for days.** T is old, so what became late meanwhile is found once, and `due` only for today. A task that was due while the server was off gets `overdue`, not both. When `0005` runs, T is set to yesterday: nothing older floods anyone.
+
+| Race | Why it is right |
+| --- | --- |
+| the date changes in the moment of the morning | the lock. Change first: the job reads the new date. Job first: `settle` runs after it. The item fits the date both times |
+| two workers, or a crash in the middle of the steps | `dates_told_on` moves with the last step only. A repeated step finds `reason` and `for_day` the same, and does nothing |
+| between midnight and 08:00 | yesterday's item is still `due`, because the morning did not come. The application shows the reason of the item and does not work it out from the date |
+
+## 54. Mute, levels, keywords, do not disturb
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `SetAttention` | R is in C, also if archived. `muted_until` at most `LATER_DAYS` ahead, else `invalid` | both values. The same: nothing | chat_choice |
+| `AddKeyword` | not blank, at most `KEYWORD`, else `invalid`; at most `KEYWORDS`, else `full` | the word at `place`, others move down. There, whatever its capitals: nothing | settings |
+| `RemoveKeyword` | | the row. None: nothing | settings |
+| `SetQuiet` | each time at most `LATER_DAYS` ahead, else `invalid` | `quiet_until`, nothing if it passed; `skipped_until` if it is in the command | settings; member, if `is_quiet` changed |
+| `SetQuietHours` | `is_possible`, else `invalid` | the hours, and clears `skipped_until` | settings |
+
+- `ChatChoice` is loaded with a `muted_until` that passed as well. Whoever reads it compares it with the clock. Nothing is sent when it ends.
+- **None of this changes which items are made.** Muting, a level, and do not disturb decide what is said aloud and which badge counts. A keyword does make a `mention`, but no follower of a thread, because following would go on after the word was removed.
+- Teams make followers like names do (section 22), from this step on.
+- **The moon.** `Profile.is_quiet` is true while R has a `quiet_until`. The job `quiet` removes it when it is over, with an event for the settings and one for the member. Others learn that it began and ended, as the person means them to, but never until when, and nothing about weekly hours or keywords. `quiet_until` of the domain for someone else is therefore `Some` without a time.
+- Weekly hours need no job. Each device works out from `Settings`, with the clock of the workspace, whether it is quiet (`QuietHours::end_at`). `end_quiet` sends `SetQuiet` without `until` and with `skipped_until` = the end of the hours that cover now.
+- The times "an hour" and "until tomorrow" are made by the device and sent as times.
+
+| Race | Why it is right |
+| --- | --- |
+| a longer pause is set in the moment the old one ends | the lock. Set first: the trigger moved the job. Job first: the pause ends and begins again, and others may see the moon blink |
+| two devices add the same keyword offline | `one_keyword_of_a_kind`: the second does nothing |
+
+## 55. Notices on a device
+
+The server does not decide what a device says aloud. It says what happened, once, with a number.
+
+`told_to` is a `Seq` in the file of the copy, saved with the cursor in one write.
+
+1. After a delivery was applied: candidates are items with `raised` > `told_to`, unread, not cleared, not waiting; and messages of `records` that others wrote in a timeline where R is in, above `seen`, that the base did not hold before and that have no item. `Arrival` is made of each, with or without a reason.
+2. Left out: `is_muted` (level, reaction), what is on screen in a window that has the focus, what this device's own queue caused (a date that someone sets to today).
+3. `told_to` = the cursor. Saved before anything is said, so a crash loses a notice and never repeats one.
+4. While it is quiet, arrivals are held as today (`held`). At the end one notice says how many of them are still unread. Read elsewhere meanwhile: not counted.
+5. **One summary and not many:** if more than three are left after 2, or if this was the first delivery after a connection began and more than one is left.
+6. After a snapshot nothing is said one by one. If `all.unread` is above 0 and the first page has an item with `raised` > `told_to`: one summary with the number of the server.
+
+A second window is the same process and the same `told_to`. A second device has its own, so each device says it once. A deleted message, and one that was read before the delivery came, is no candidate, because records are as they are now.
+
+## 56. Messages that go out later
+
+`scheduled_messages`. The row has the ID that the message will have. The application makes it when the person chooses the time.
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `Schedule` | everything that `SendMessage` needs now (section 3), without `forwards`, else `invalid`; `at` at most `LATER_DAYS` ahead, else `invalid`; at most `SCHEDULED` not deleted, else `full`; section 62 | the row, and its files in `scheduled_files` | scheduled |
+| `EditScheduled` | R wrote it, it waits, not deleted. The body fits, and is not blank unless it has files or a task | the words. The same: nothing | scheduled |
+| `MoveScheduled` | the same, `at` as above | the time, and clears `problem`, so it is tried again. The same without a problem: nothing | scheduled |
+| `SendScheduled` | R wrote it, it waits, not deleted; everything `SendMessage` needs now, else its refusal | sends it. **Sent already, by R: nothing, accepted** | scheduled, and those of `SendMessage` |
+| `DeleteScheduled` | R wrote it, it is there | `deleted_at`. Deleted: nothing | scheduled |
+| `RestoreScheduled` | R wrote it, deleted at most 30 days ago; `full` | clears it. If the time passed, the job is due at once | scheduled |
+
+Sent, gone for good, and of someone else are all `unavailable`. `Schedule` with an ID or an echo that a message or a waiting one has is `unavailable`, and so is `SendMessage` with one that waits: section 3 looks into both tables, and `keep_waiting_apart` is the net below.
+
+**Sending**, by the job or by `SendScheduled`: delete the row, which frees its ID and its files, then run `SendMessage` as its author with now as the time. This is the same function with the same checks, so mentions, followers, cards, counts, and items are judged **at sending**. Who was given the name since is called, who left is not.
+
+**It may not go out.** The savepoint is taken back, the row stays, and gets a `problem`:
+
+| Then | `problem` |
+| --- | --- |
+| the author still sees the conversation, but it is archived, they are not in it, or only managers write; or the author was deactivated | `closed` |
+| the conversation, the root of the thread, or the task is out of sight or gone | `gone` |
+
+The job goes, the files stay, and the application says once: not sent, why, and the words, with copying, another time, and deleting. Nobody else hears that anything was planned. If the author comes back, or the channel is opened again, nothing goes out by itself.
+
+**Files.** A file belongs to one message, also to one that waits. `IS_USED` of the cleaning counts `scheduled_files`, also those of a deleted row, for 30 days. The quota counts files whoever uses them. `attach::check` refuses a file that waits elsewhere. The application uploads first and schedules then, as with sending.
+
+**Order.** Those of one moment go by ID, which is the order in which they were made on one device.
+
+**Sending clears the draft:** the application sends `Schedule` and `SetDraft` with an empty text in one batch.
+
+**`/ingatkan`** opens a new task that is due tomorrow at 09:00, as today, and it is a `CreateTask`. Section 53 tells about it at 08:00 of that day, so there is no other reminder. "Ingatkan nanti" is `PutOff`.
+
+**One function**, `chat/messages.rs`: `check` answers whether a new message may go out as it is, and `send` writes what was checked. `Schedule` only runs `check`, and the job and `SendScheduled` run both, after the row is gone.
+
+**The timers of the application** for `send_due`, `note_due`, `returned_since`, and `next_send` do not run in a server workspace. `Shell::keep_time` only looks at `muted_until` and quiet hours there.
+
+| Race | Why it is right |
+| --- | --- |
+| send now, and the job at the same time | the lock. The second finds no row: the job ends, the command looks for the message, finds it with R as author, and is accepted |
+| edited while it is sent | edit first: the new words go out. Job first: `unavailable`, and the application puts the new words into the draft of that place and says that the message was already sent |
+| deleted while it is sent | delete first: not sent. Job first: `unavailable`, and the application says that it was already sent, with a way to the message |
+| restored after its time | it goes out at once, which the button says |
+| moved on two devices | the later one wins |
+| the answer to `Schedule` was lost | the same command ID, the first answer |
+| removed from the conversation at that moment | the lock, then the rights at sending |
+| the root is removed for good while a reply waits | there is no foreign key on purpose: the words stay, with `gone` |
+
+## 57. Jobs
+
+What the server does by itself at a time. `jobs(workspace_id, kind, about, due_at, next_at, tries)`.
+
+| Kind | About | There while | Does |
+| --- | --- | --- | --- |
+| `send` | the message | the row waits, without `deleted_at` and `problem` | section 56 |
+| `wake` | the item | `later_until` is set | section 50 |
+| `quiet` | the member | `quiet_until` is set | section 54 |
+| `dates` | the workspace | always | section 53 |
+
+**No code writes a job.** Triggers keep the table in step with what it follows from, in the same transaction, so there is no job without a reason and no reason without a job. The only other write is a try that failed.
+
+**One worker task**, `src/jobs.rs`, owned by `Running`:
+
+1. `SELECT workspace_id FROM jobs WHERE next_at <= $now ORDER BY next_at LIMIT 1`, without those that had their turn. When nobody else is left, everyone may have one again, so a company with much to send never comes before all the others. Nothing: go to 5.
+2. Begin. Lock `workspace_counters` of it, as every batch does, but wait at most 2 seconds (`lock_timeout`, only for this lock): a company that is busy counts as a round that failed. **Then** read the due jobs of this workspace, `ORDER BY due_at, about LIMIT 100`. What another worker did meanwhile is not there any more.
+3. Each job in a savepoint. Its effect removes what it follows from, and with it the job. If it fails with an error: take the savepoint back, `tries` + 1, `next_at` = now + 2^`tries` minutes, an hour at most, and log kind and code. Stop after a second, and leave the rest for the next round.
+4. All events under one new `seq`, commit, wake the sender. Back to 1. If the round itself fails, this workspace is left aside while the others go on, and the worker looks at it again after 5 seconds at the latest.
+5. Sleep until the lowest `next_at` of those that are not left aside, or until a batch that wrote something with a time wakes the worker (`Notify`), but not longer than 60 seconds, and 5 if one is left aside.
+
+`KINDS` in `src/jobs.rs` names all four. A kind that a server does not name is not looked at, so its jobs wait without harm for one that knows it. A deed that is not possible, like a message that cannot go out any more, is no failure: `workspaces::by_itself` does another one instead, in the same transaction.
+
+There is no polling, and an idle server looks once a minute: with 100,000 jobs waiting, step 1 and the lowest `next_at` are one look into `jobs_by_time`, under a millisecond each. The 60 seconds are for a second server on the same database, and for a clock that was set. `$now` is a parameter everywhere, never `now()` in SQL, so tests give the time.
+
+**The lease is the lock.** There is no column for who took a job, because nobody can hold one longer than their transaction, and PostgreSQL ends that with the connection (`idle_in_transaction_session_timeout`).
+
+**Exactly once.** The mark that a job is done is the change itself: the row of the waiting message goes in the transaction that adds the message. The ID of the message was fixed when it was scheduled, so there could not be a second one even if everything else failed. That is why no command ID is stored for a job: a row in `commands` would be a second mark for the same fact.
+
+| It dies | Then |
+| --- | --- |
+| before 2 | nothing happened |
+| in 2 or 3 | rolled back. The next start finds the job |
+| in the commit | it went through, and the job is gone, or it did not, and the job is there. Never half |
+| after the commit, before the sender wakes | the readers get it with the next pass, or when they connect |
+| the sender dies | as with every batch: the cursor of each reader |
+
+**Off for days.** All jobs are due at once and run in the order of their times, a workspace after the other. Messages get the time at which they really went out. Items come back at the time they were put off to. Dates: section 53. Because the lock is free between rounds, people can work meanwhile.
+
+A job that fails again and again only stops itself. A message of the same author that is planned for later can then go out before it. `shortcut: no order across a failed job, until a real failure of this kind is seen`.
+
+A stopped server ends after the round it is in, which is at most a second.
+
+## 58. Teams
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `CreateTeam` | `may(ManageTeams)`, the ID is free, the members are active; a possible name, else `invalid`; `taken`; `full`: `TEAMS`, `TEAM` | the row, its members | team |
+| `RenameTeam` | the same, not deleted. `only_if` as in `ChangeTask` | the name. The same: nothing | team |
+| `SetTeamMember` | not deleted; who comes in is active; `full`: `TEAM` | the row. Already so: nothing | team |
+| `DeleteTeam` | `may(ManageTeams)` | `deleted_at`. Deleted: nothing | team |
+| `RestoreTeam` | deleted at most 30 days ago; `taken`, `full` | clears it, with its members | team |
+
+- `ManageTeams` is everyone but guests, as in the domain. No role is needed for a team that someone else made.
+- **A possible name** is exactly `channel_name(name)`, not empty, at most `CHANNEL_NAME`, and none of `kanal`, `channel`, `sini`, `here`. **Taken**: by a living team, or by the first name of an active member, whatever the capitals. Both are visible to everyone who may ask, so `taken` tells nothing. A member who gets such a name later wins over the team in `called`: `teams::Names` leaves out a team while exactly one active member has it as a first name, as the application does.
+- There is no get-or-make: nothing in the application makes a team on the way to something else, so two people who make the same one at once are told `taken`, and see the other one.
+- `@team` calls only those of the team who are in the conversation, or see the project of a comment.
+- A deleted team is no record. `@gudang` in an old message is then a word, which calls nobody and is still there to read.
+- `change_team` of the domain is `RenameTeam` and one `SetTeamMember` for each who came or went, in one batch. Undo is the opposite of each, the name with `only_if`, so what someone else changed meanwhile stays.
+- Deactivated members stay in the row, are not shown, and are called again if they come back.
+
+| Race | Why it is right |
+| --- | --- |
+| someone joins the team while a message calls it | the lock: they are in it before the message, or not |
+| two people change different members | one command each, so both hold |
+
+## 59. Stars, sections, the order of the sidebar
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `SetStar` | R sees C | the star. The same: nothing | chat_choice |
+| `PutInSection` | R sees C, the section is a living one of R | the section. The star stays, and wins | chat_choice |
+| `CreateSection` | the name fits, else `invalid`; `full`: `SECTIONS` | the section of R with this name, or a new one below the others | section |
+| `RenameSection` | living, of R; the name; `taken` | the name. The same: nothing | section |
+| `PlaceSection` | living, of R; `after` is one of R, also deleted | `rank`, as for steps (section 36) | section, for each of them because room for one can take new ranks |
+| `DeleteSection` | of R | `deleted_at`. Its conversations keep it, and stand with their kind | section, chat_choice for each |
+| `RestoreSection` | of R, at most 30 days ago; `full` | clears it. The name is taken by now: its conversations join that one, and it is gone | the same |
+| `OrderRows` | 1 to `ROWS`, none twice, else `invalid` | `arrange_rows`: these go behind the others, in this order. Those that R does not see are passed over. Above `ROWS` the first ones are forgotten | settings |
+| `SortShelf` | a shelf that is known, else `unsupported`; a section is a living one of R | `Settings.orders`. Above 60 those of deleted sections go first | settings |
+
+- **Get-or-make.** Two devices that make "Klien" offline mean one section. As with tags (section 34): `Answer.replaced_sections`, `section_aliases` in the copy, `meant_section` for the rest of the batch.
+- `Arrangement.rows` of the domain is `Settings.rows`. `move_row` ends as one `OrderRows` with the whole shelf. Two devices that sort different shelves both keep theirs. For the same shelf the later one wins, and a row that only the other one knew stands before those.
+- **Of the device stay:** folded groups, "only unread", tabs, recent searches and emoji, the level for the whole application, the sound, a bare "mark as unread".
+
+## 60. Saved views
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `SaveView` | the ID is free; the place is in `V(R)`, and one that is not known is `unsupported`; name and setup fit, else `invalid`; `full`: `VIEWS` | the row. A name that is taken in that place becomes "name 2" (`numbered_name`) | saved_view |
+| `RenameView` | living, of R | the name, numbered in the same way | saved_view |
+| `ChangeView` | living, of R | the setup. The same: nothing | saved_view |
+| `DeleteView`, `RestoreView` | of R; to restore at most 30 days, `full` | `deleted_at` | saved_view |
+
+`setup` is `ViewSetup::to_line`, with the IDs of the wire. The server never looks into it: names in it can be gone, and `living` leaves those out when it is read. One that `from_line` cannot read, of a newer application, is shown with its name and opens the standard setup, and is never sent back.
+
+## 61. Drafts, without a lost word
+
+`SetDraft { place, text, written_at, over }`. `version` of a draft is the `seq` of the batch that wrote it, so the answer to the command already tells the device what it is.
+
+**On the server**, with `written_at` cut to now:
+
+| There is | `over` | Text | Does |
+| --- | --- | --- | --- |
+| no row | any | some | a new row |
+| no row | any | none | nothing |
+| a row | its version | some | replaces the text. `others` stay |
+| a row | its version | none | the row goes, or stays with an empty text if it has `others` |
+| a row | the version of one of `others` | some, or none | replaces those words and gives them this version, or removes them. So a device that lost goes on writing its own words and adds no copy with every pause |
+| a row | another, or none | the same as there | nothing |
+| a row | another, or none | some | **conflict:** the one with the later `written_at` is the text, the server one if they are equal. The other goes into `others` with its version. More than `DRAFT_OTHERS`: `full` |
+| a row | another, or none | none | nothing. Whoever cleared it did not see these words |
+
+`others` stand in the order of their versions. A text of the server that is empty is nobody's words, so new ones take its place and nothing is lost. Two texts for one place in one batch would have one version, so the second is `invalid`. A place that is not known is `unsupported`.
+
+`invalid`: above `MESSAGE` characters. `unavailable`: writing nothing is always possible, but words need a place that R sees, where a thread is a root and a task is living. `full`: `DRAFTS`, section 62. `DropWords` removes one of `others`. Events: chat_draft, thread_draft, task_draft.
+
+**On the device:**
+
+1. A draft goes into the queue `DRAFT_REST` (3) seconds after the last key, `DRAFT_EVERY` (15) seconds after the first one that was not sent, and at once when the person leaves the place, sends, or closes the window. Until then it is in the file of the copy, as today.
+2. The queue holds at most one `SetDraft` for a place that has not left yet: a newer one replaces its text and keeps its `over`. If one is on the way, the next waits, and takes the `seq` of that answer as its `over`.
+3. **A delivery never touches an editor with words that this device wrote and that are not sent.** It changes the base. The next `SetDraft` then has an old `over`, and the server keeps both. An editor without unsent words shows the text of the delivery, and keeps the place of the cursor as far as the text allows.
+4. Of a draft with `others` the application says above the editor that there are other words, with inserting, copying, and removing. Nothing is removed by itself.
+5. Sending is one batch: `SendMessage` and `SetDraft` with an empty text and the last `over`. Accepted: the draft goes everywhere. If another device wrote more since, its words stay. Refused: the batch does nothing, and the words are in `unsent` as always.
+6. A refused `SetDraft` keeps the words on this device, marked, and is told once and quietly.
+
+**Files of a draft stay on the device.** They are uploaded only when something is sent (section 24), and a draft would hold gigabytes that nobody asked for. The list says on the other device nothing about files. `Draft.files` of the domain is device data next to the text.
+
+| Race | Why it is right |
+| --- | --- |
+| two devices write the same place online | the second has an old `over`: conflict, both are kept |
+| both wrote offline | the same. The clock decides only which one is in the editor, not what survives |
+| a device with a clock that is ahead | cut to now, so it can win once and not for ever |
+| sent on one, still written on the other | the row is gone. The next `SetDraft` makes a new one with those words |
+| the answer was lost | the same command ID, the same `seq` |
+| access is lost | the draft stays (scope own) and is not shown. Section 48 removes it after 30 days |
+
+### What a device kept before
+
+Until step 4 these things were in the file of each device. `TakeOver` brings them to the server, once for each device:
+
+1. When the capabilities `OwnSidebar`, `SavedViews`, and `Quiet` are all there and `taken_over` in the file is false: one or more `TakeOver` at the front of the queue, `taken_over` = true, and the save, in one step. `SetDraft` without `over` for each draft follows, for `SharedDrafts`.
+2. The server adds only what is missing: sections by name; a choice for a conversation without one; a view unless place, name, and setup are the same; keywords up to `KEYWORDS`; `rows`, `orders`, hours only if none are set. What does not fit, is not in sight, or has no room is passed over, never refused. A level counts only for a conversation that they are in. `skipped_until` comes only with the hours. `quiet_until` is left out. More than `KEPT_CHOICES` or `KEPT_VIEWS`: `invalid`, because no application sends that. Of more than `KEYWORDS` keywords or 60 `orders` only the first count, so that one command cannot hold the lock for long.
+3. So the second device adds its own things and overwrites nothing of the first. The same batch again is the same answer.
+4. The write that follows the answer shows the joined state. Until then the view has both.
+
+An old application goes on with what is in its own file and knows nothing of this. When it is updated, it takes over then.
+
+## 62. What a workspace may hold
+
+Tasks and all that is in `own` come with every snapshot, so they need a ceiling. The application takes `SNAPSHOT_BYTES`, 256 MiB:
+
+| Part | Most | What counts |
+| --- | --- | --- |
+| all shared projects together | `SHARED_BYTES`, 128 MiB | living tasks, their steps, values, helpers, tags, relations, and files; living templates |
+| each member alone | `OWN_BYTES`, 32 MiB | the same of their private project; drafts, waiting messages, views |
+| texts of messages | `SNAPSHOT_MESSAGES`, 64 MiB | each conversation gets an equal part, but not more than `PAGE_BYTES` |
+| above a ceiling by tasks that repeat | 4 MiB each | see the check below |
+| the rest | 24 MiB | people, conversations, tags, marks, settings, each with a limit of its own |
+
+- **`held_bytes`** has one row for the shared projects (`keeper_id` 0) and one for each member. Triggers change it by the difference, for each statement, so no command adds anything up. `wire_bytes` counts a text as at least what it needs in JSON, and every row with a fixed size on top. 100,000 short tasks are about 100 MiB.
+- Not in it: comments, history, and items, which are never in a snapshot. Those have their own numbers: `COMMENTS`, `INBOX_KEPT`.
+- **The check** is after each command that can add, in `change.rs`: refused as `full` if the row is above its ceiling **and** higher than before this command. So deleting, shortening, and moving out always work, also in a workspace that was above it when `0005` ran. Changing the status of a task may go 4 MiB above the ceiling: nobody must be kept from finishing one that repeats, but each time copies its texts, so without an end it would be a way around the ceiling. After that it is `full` until someone makes room or takes the repeat away. What does not repeat can always be finished.
+- What is deleted counts no longer, at once. Restoring counts, and can be `full`.
+- Moving a task out of Pribadi moves its bytes to the shared row.
+
+The application says for `full` of a text: "Ruang untuk tugas di workspace ini sudah penuh. Hapus atau pendekkan sesuatu dulu." and for one's own things the same about oneself, in both languages. The words that did not go in are in `unsent`.
+
+**Snapshot.** The part of a conversation is `min(PAGE_BYTES, SNAPSHOT_MESSAGES / number of conversations with messages)`, and always at least one message. Here a message counts with its texts as they are in JSON, 500 bytes on top, and the message that it answers. As in a page, the message that goes above the part is the last one, unless all of them together are above `SNAPSHOT_MESSAGES`: then it is left out. Scopes that are `gained` together share in the same way.
+
+**Measured** (`tests/ceiling.rs`): no record is larger than what is counted for it, with the largest numbers there are and with texts of quotation marks, control characters, and emoji. With both ceilings reached and 300 conversations full of quotation marks, a snapshot is 222 million bytes. For 100,000 short tasks with 600,000 changes the question who alone had to do with each takes 0.7 of 2.5 seconds, in a debug build.
+
+`shortcut: with more than about 550 conversations whose last message has 20,000 control characters each, the last ones alone are above SNAPSHOT_MESSAGES, until anyone has that many`.
+
+## 63. From the domain to the wire: step 5
+
+As sections 29 and 46. A workspace without a server stays exactly as it is.
+
+| Feature | Domain now | On the wire | What has to change |
+| --- | --- | --- | --- |
+| inbox | `inbox`, `inbox_rows`, `snoozed_rows`, `together`, `inbox_item`, `inbox_message`; `InboxItem`, `InboxGroup`, `InboxSource`, `InboxSubject` | `Load::Inbox`, `InboxItem`, `InboxStretch` | `InboxItem` gets `raised`, and `shown_at` as a field on a server. `can_see_source` trusts the server: an item that it sent is shown, except for what the queue deleted. A date item keeps its reason. `Workspace.inbox_window: Option<..>` for the stretches and counts. Rows need the message or comment: pieces |
+| making items | `note_news`, `note_message`, `note_comment`, `note_reaction`, `note_due`, `take_arrivals` | items | none of the first five runs on a server |
+| reading | `set_inbox_read`, `read_task`, `read_thread`, `read_mentions` | `MarkInbox`, `ReadInbox`, `MarkThreadRead`, `MarkRead` | **asked for, not compared:** the action itself puts the command into the queue, with `up_to` = the cursor. A diff could not tell for which items it was meant |
+| clearing, later | `set_inbox_cleared`, `snooze`, `wake_up`, `restore_news` | `ClearInbox`, `PutOff`, `MarkInbox` | the same |
+| badges | `unread_mentions`, unread rows | `ReadMark.mentions`, `InboxCounts` | the numbers of the server, with the queue applied |
+| levels, mute | `set_attention`, `set_muted`, `mute_until`; `Conversation.{attention, muted_until}` | `SetAttention`; `ChatChoice` | diff of the two fields together |
+| keywords | `add_keyword`, `remove_keyword`, `restore_keyword`; `has_keyword`, `has_word` | `AddKeyword`, `RemoveKeyword` | diff as a set with places |
+| do not disturb | `set_quiet`, `end_quiet`, `set_quiet_hours`, `quiet_until`, `follow_clock`; `Quiet` | `SetQuiet`, `SetQuietHours`; `Settings`, `Profile.is_quiet` | `held` and `looked` stay on the device. `quiet_until(other)` becomes `is_quiet(member)` |
+| notices | `arrive`, `take_arrivals`, `held_count`, `returned_since`; `app/src/shell/news.rs` | `raised` | `told_to` and section 55 |
+| scheduled | `schedule_with`, `edit_scheduled`, `move_scheduled`, `cancel_scheduled`, `restore_scheduled`, `send_scheduled`; `Scheduled`, `SendPlace` | `Schedule` .. `RestoreScheduled` | `ScheduledId` is the ID of the message. `is_also_in_chat` is `echo`. `is_stuck` is `problem.is_some()`. The diff finds new, changed, and missing ones; `send_scheduled` is asked for |
+| `/ingatkan` | `chat/src/slash.rs`, `app/src/shell/slash.rs` | `CreateTask` | only the capability |
+| teams | `create_team`, `change_team`, `delete_team`, `restore_team`, `check_team_name`, `group_members`, `called` | `CreateTeam` .. `RestoreTeam`; `Team` | a team that is no record any more stays with `is_deleted` on this device, for its undo. `access.rs` asks for `Capability::Teams` (done) |
+| stars, sections, order | `set_starred`, `move_to_section`, `create_section`, `rename_section`, `shift_section`, `place_section`, `delete_section`, `restore_section`, `place_row`, `set_row_order`; `Arrangement` | `SetStar` .. `SortShelf`; `ChatChoice`, `Section`, `Settings.{rows, orders}` | diff. `place_section` names what comes before, on the wire it is `after` |
+| saved views | `save_view`, `rename_view`, `update_view`, `delete_view`, `undo_view` | `SaveView` .. `RestoreView` | diff. IDs in the line go through `to_wire` and back |
+| drafts | `set_draft`, `take_draft`, `resume`, `discard_draft`, `restore_draft`; `Draft { files, at }` | `SetDraft`, `DropWords`; `Draft` | **asked for**, by the timer of section 61. `Draft.others`. `discard_draft` clears, `restore_draft` writes anew |
+| the clock | `Shell::keep_time`, `next_wake`, `next_send` | jobs | section 56 |
+| who may hide a task | `can_be_private` | `TaskDetails.only` | on a server: `only` is me for the task and each of its parts, and owner, helpers, and relations as now. Nothing that was loaded decides. On both sides a reaction of someone else on a comment counts as having to do with it |
+
+**`TaskDetails.only`** is filled in for the one person who it names, and missing for all others, because it depends on messages that they may not see. `src/tasks/details.rs` answers it for many tasks with one query, from the same conditions as `moving.rs::can_be_private`, which gets the reactions too. It can change without the task. `ReactToComment` notes the task as changed. **A message about the task** that is sent, deleted, restored, or linked notes it only for the one person who alone had to do with the task otherwise, with a personal event (`details::note_only`): everyone else would learn from an event that somewhere, perhaps out of their sight, someone wrote about it. Helpers, owner, and relations do not count in `only`, because the application sees those itself.
+
+**Capabilities.** `ScheduledMessages` (`sending_later`), `Inbox` (`inbox_items`), `Teams`, `Quiet`, `OwnSidebar`, `SavedViews`, `SharedDrafts`. The first two have new names on the wire because the application of step 4 shows its views for the old ones. Each one is announced when the server can do all of it, and `Capability::STEP_5` is all together. Without one, the application does as in step 4: the thing stays on the device, or its entrance is hidden. `TeamsAndEmoji` is announced by nobody.
+
+**An older application on this server** skips the new records, scopes, and fields. It keeps its own stars and drafts. What it reads marks items as read, because `MarkRead` does. **This application on an older server** finds none of the capabilities.
+
+**`RECORDS` is 4**, because tasks, members, and read marks say more, and a copy of version 3 would never hear it. The epoch of `0005` does the same for a copy that a new application loaded from an old server. The queue, `unsent`, and the mint stay.
+
+**A copy stays readable** (fault c). A file with `records` from `SHOWN_FROM` on keeps its base: it is read, shown, and worked with offline, and `needs_snapshot` is true until one came. That is right because new fields are missing and not wrong: no counts, no items, and `only` missing means that a task cannot be hidden yet. A lower number, or one above `RECORDS`, is loaded again before anything is shown, and then the application says that it needs a connection once. Whoever raises `RECORDS` decides whether `SHOWN_FROM` can stay.
+
+**Still hidden:** goals, approvals, documents, meetings, calls, automation, apps, the office, sample colleagues, with their reasons in the inbox and their switches in the settings.
+
+## 64. Who builds what in step 5
+
+As sections 30 and 47: two parts on each side, the second after the first, both sides at the same time. The types, the migration, this document, and both parts of the server are finished.
+
+| Part | Builds | Announces |
+| --- | --- | --- |
+| server A | 56, 57 with the kind `send`, 58, 59, 60, 61, 62; `SetAttention`; the scope `own`; `TaskDetails.only`; taking over | `ScheduledMessages`, `Teams`, `OwnSidebar`, `SavedViews`, `SharedDrafts` |
+| server B | 49 to 53; the rest of 54 with `is_quiet`; the kinds `wake`, `quiet`, `dates`; cleaning of items | `Inbox`, `Quiet`, which makes it `STEP_5` |
+| app A | the diff, view, and write for the same as server A, with their views, undo, and refusals; taking over; faults b to e; `only` | |
+| app B | the same as server B: inbox, badges, notices, levels, keywords, do not disturb | |
+
+`Schedule` is announced before `Inbox`, so a scheduled message of server A makes no items yet, like every other message. B adds the items inside `SendMessage`, and the job gets them by that.
+
+`TakeOver` needs `Quiet` as well, because keywords are in it. So app A sends nothing before B announces that, and server A builds the whole command.
+
+### Server: seams
+
+| File | A | B |
+| --- | --- | --- |
+| `src/workspaces/change.rs` | `run` passes on: `other => own::run`, whose rest goes to `tasks::run`. `replaced_sections`. `Change::has_time()` wakes the worker after the commit. `Change::own(record, was_and_is)` next to `personal` | arms for the inbox in `own::run` |
+| `src/workspaces/held.rs` | new: section 62 | |
+| `src/workspaces/by_itself.rs` | done: `by_itself(conn, at, member, deed)` does one `Deed` as a member, at a given time, under the lock and the savepoint of the job, and returns its events | adds `Deed`s |
+| `src/jobs.rs` | done: the worker, `run_due(pool, now)` for tests, the kind `send` | done: the other three. `wake` and `quiet` are a `Deed` each, `dates` is `inbox::morning` |
+| `src/own/{mod,sidebar,views,drafts,settings,taking,cleaning}.rs` | new. `settings.rs`: `rows`, `orders`, loading | keywords and quiet in `settings.rs` |
+| `src/chat/{messages,later}.rs` | `later.rs` new. `messages::check` and `messages::send` for both. The IDs and files that wait in its checks | done: calls `inbox::said` at the end of `send` and `edit`, and `inbox::reacted` in `react` |
+| `src/teams.rs` | done: names and teams, read once | done: `teams::called(change, texts)` gives `Called { people, is_everyone, is_here }` to `threads.rs` and `src/inbox/making.rs` |
+| `src/inbox/{mod,making,reading,dates,records,counts,cleaning}.rs` | | done. `making.rs` is the table of section 49 |
+| `src/chat/threads.rs`, `src/chat/marks.rs` | teams make followers | `MarkRead`, `MarkThreadRead` read items |
+| `src/tasks/{create,commands,moving,comments}.rs` | `only`, reactions in `can_be_private`, noting the task | `inbox::assigned`, `inbox::commented`, `dates::settle` |
+| `src/files/{cleaning,attach}.rs` | `IS_USED`, `check` | |
+| `src/sync/events.rs`, `src/workspaces/visible.rs` | done: all kinds of 0005, the scope `own` | |
+| `src/sync/news.rs` | `Records::load` for `Scope::Own` and the records of A | done: items with `src/inbox/records.rs`, `InboxCounts`, and `mentions` with `counts.rs` |
+| `src/sync/snapshot.rs` | `own`; the equal part for conversations | counts |
+| `src/sync/loads.rs` | | done: `Load::Inbox` |
+| `src/sync/mod.rs` | the 29 of `STEP_4` and five more | done: `STEP_5` |
+| `src/cleaning.rs` | `unseen_at`, deleted things | items |
+| `domain/src/mentions.rs` | unchanged: teams go into `called` as further names | unchanged: so does `@sini`, and `has_word` is in `making.rs` as well |
+| `migrations/0005_own.sql` | there for both, and may be corrected as long as it ran nowhere but in tests | the same |
+| `tests/projects.rs` | the list of capabilities | the same |
+
+`tests/own_schema.rs` holds what the database refuses. As in step 4, each constraint is a net below a check in the code.
+
+### Application: seams
+
+| File | A | B |
+| --- | --- | --- |
+| `domain/src/sync/base.rs` | the records of A in `put`, `remove`; `lose` for `ChatChoice`. Today it skips all of step 5 | `items`, `counts`, `lose` for items, stretches in a new `inbox.rs` |
+| `domain/src/sync/view.rs` | a new `view_own.rs`: commands of A | `view_inbox.rs` |
+| `domain/src/sync/{diff,write,convert}.rs` | `diff_own.rs`, `write_own.rs`, `convert_own.rs`; new IDs in `from_wire!`, `on_wire!` | `write_inbox.rs`; levels, keywords, quiet in `diff_own.rs` |
+| `domain/src/sync/asks.rs` | `SetDraft` with coalescing and `over`, `SendScheduled`, `TakeOver` | the commands of section 50 |
+| `domain/src/sync/dependents.rs` | sections, views, teams, waiting messages | |
+| `domain/src/sync/file.rs` | `section_aliases`, `taken_over`, `SHOWN_FROM` | `told_to`, held items |
+| `domain/src/sync/pages.rs` | | `Page.inbox` |
+| `domain/src/sync/tests/server/` | the model server for A, from this document alone | for B, with the table of section 49 |
+| `domain/src/{drafts,scheduled,mentions,views,sidebar,shelves,private,workspace}.rs` | what section 63 says. `Workspace::forget_tasks` gives the server no warning today and must not begin to (fault d) | `news.rs`, `inbox.rs`, `quiet.rs` |
+| `app/src/shell/{later,drafts,keep,arrange,sidebar,managing}.rs`, `app/src/remote/` | for A; the timer of drafts | |
+| `app/src/shell/{inbox,news}.rs`, `inbox/` | "Drafts" and "Scheduled" pages | the rest |
+| `app/src/shell/refused.rs` | notices with refused words stack, and each has its own copy button (fault e) | |
+| `locales/` | both languages | both languages |
+
+**Fault b: own replies that count twice after a snapshot.** The snapshot can hold a batch whose answer never came, and the view adds it again. Nothing in the snapshot could tell. So **the entry in doubt is settled first**: before a snapshot is asked for, the first `waiting` entry that can go, the only one that can ever have left the device (section 6), is sent. If it had arrived before, the server knows its ID and answers with the `seq` it had. The snapshot is asked for after that answer, so it is at that `seq` or later, and section 6 removes the entry. Without an answer there is no network for the snapshot either. A refusal of the request itself (401, 404, 426) ends the connection as always. With a new epoch the answer has the new one: if the server knew the batch, it is in the snapshot; if not, it ran just now, and is in it as well. The entry is removed if the snapshot has the epoch of the answer and at least its `seq`. This is an exception to "ignore an answer with another epoch" in section 6, for this one entry.
+
+### What must be proven
+
+The tables of races above are the list of tests, one for each line. Besides:
+
+| What | How |
+| --- | --- |
+| section 49 | one table in a test, cause by recipient, run through the domain and through the server, with the same result |
+| any order of commands | random runs with three people, each on two devices: the copy after deliveries equals a fresh load, items and counts too, page by page |
+| privacy | whatever Rani does with commands of sections 50, 54, 59, 60, 61: the frames of Dewi are equal, byte by byte, to those of a run without it, but for `seq`, and `is_quiet` |
+| jobs | `run_due` with two workers at once, with a connection that is cut at each step, and with a time days ahead |
+| the ceiling | full to the last byte, a snapshot is still below 256 MiB, and deleting works |
+| real applications | `scripts/inbox.py`, with three of them |

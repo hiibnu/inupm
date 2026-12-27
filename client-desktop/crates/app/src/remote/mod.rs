@@ -110,6 +110,9 @@ enum Phase {
     Idle,
     /// Waits for the answer to a request.
     Asking,
+    /// Waits for what became of the batch in doubt, before everything is loaded
+    /// again.
+    Settling(CommandId),
     /// The connection with this number is being made.
     Joining(u64),
     Live(u64),
@@ -153,6 +156,8 @@ pub struct Remote {
     saving: Option<Task<()>>,
     /// Waits until nobody writes any more. Only there while somebody does.
     typing: Option<Task<()>>,
+    /// Waits until nobody goes on with a draft. Only there while one is new.
+    resting: Option<Task<()>>,
     /// Waits until something may be asked again. Only there while it is old.
     looking: Option<Task<()>>,
     /// When the server last heard that this person writes.
@@ -330,6 +335,7 @@ impl Remote {
             behind: None,
             saving: None,
             typing: None,
+            resting: None,
             looking: None,
             said: None,
             has_told_unsent: Vec::new(),
@@ -404,6 +410,12 @@ impl Remote {
     /// Whether there is a workspace of the server to show.
     pub fn has_content(&self) -> bool {
         self.replica.as_ref().is_some_and(Replica::has_content)
+    }
+
+    /// Whether there is a copy that this version cannot show.
+    pub fn has_old_copy(&self) -> bool {
+        let known = self.replica.as_ref();
+        known.is_some_and(|it| it.was_loaded() && !it.has_content())
     }
 
     pub fn stopped(&self) -> Option<Stop> {

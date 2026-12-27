@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use inupm_protocol::{
-    Lane, Load, MemberId, MessageId, Page, Position, Record, Scope, Seq, TaskId, ThreadPlace,
-    WorkspaceId, limits,
+    InboxStretch, Lane, Load, MemberId, MessageId, Page, Position, Record, Scope, Seq, TaskId,
+    ThreadPlace, WorkspaceId, limits,
 };
 use sqlx::PgConnection;
 
@@ -12,7 +12,7 @@ use super::news::{for_reader, named_in};
 use crate::{
     Result,
     chat::{self, Rows, Threads},
-    tasks,
+    inbox, tasks,
     workspaces::{Visible, visible},
 };
 
@@ -29,6 +29,9 @@ struct Found {
     /// many there are.
     talk: Vec<MessageId>,
     count: Option<u32>,
+    /// Items with the comments that stand for them, and where their list ends.
+    items: Vec<Record>,
+    inbox: Option<InboxStretch>,
 }
 
 /// `conn` must show the workspace as it was at `at`, up to where the reader has
@@ -74,6 +77,7 @@ pub async fn answer(
     let marks = chat::load_thread_marks(conn, workspace, &[reader], threads).await?;
     let marks = marks.into_iter().filter_map(|(_, _, it)| it);
     records.extend(marks.map(Record::ThreadMark));
+    records.extend(found.items);
     Ok(Page {
         request,
         at,
@@ -82,6 +86,7 @@ pub async fn answer(
         next: found.next,
         messages: found.talk,
         count: found.count,
+        inbox: found.inbox,
         ..Page::default()
     })
 }
@@ -212,6 +217,19 @@ async fn find(
                 let talk = chat::about(conn, workspace, *task, &places, *before);
                 (found.talk, found.count) = talk.await?;
                 found.pieces = found.talk.iter().map(|it| i64::from(*it)).collect();
+            }
+            return Ok(found);
+        }
+        Load::Inbox { filter, before } => {
+            let page = inbox::page(conn, workspace, reader, *filter, *before).await?;
+            if let Some(page) = page {
+                found.items = page.records().collect();
+                let comments = tasks::load_comments(conn, workspace, &page.comments).await?;
+                found
+                    .items
+                    .extend(comments.into_iter().map(Record::Comment));
+                found.pieces = page.messages;
+                found.inbox = Some(page.stretch);
             }
             return Ok(found);
         }

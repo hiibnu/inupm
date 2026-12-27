@@ -73,7 +73,7 @@ pub fn quiet_block(workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement 
             cx,
         ));
     }
-    // With a server it stays on this device, and there is no inbox yet.
+    // Without an inbox on the server it stays on this device.
     let hint = if workspace.read(cx).offers(Capability::Inbox) {
         "settings.quiet_hint"
     } else {
@@ -235,6 +235,7 @@ pub fn keyword_block(
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let is_empty = field.read(cx).value().trim().is_empty();
+    let is_full = workspace.read(cx).has_all_keywords();
     let words = workspace.read(cx).keywords();
     let words: Vec<_> = words
         .iter()
@@ -265,7 +266,12 @@ pub fn keyword_block(
         })
         .collect();
     let list = (!words.is_empty()).then(|| h_flex().flex_wrap().gap_2().children(words));
-    block("settings.keywords", Some("settings.keywords_hint"), cx).child(
+    let hint = if is_full {
+        "settings.keywords_full"
+    } else {
+        "settings.keywords_hint"
+    };
+    block("settings.keywords", Some(hint), cx).child(
         v_flex().gap_3().children(list).child(
             h_flex()
                 .gap_2()
@@ -280,7 +286,7 @@ pub fn keyword_block(
                         .outline()
                         .border_color(theme.border)
                         .label(text("settings.keyword_add"))
-                        .disabled(is_empty)
+                        .disabled(is_empty || is_full)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.add_keyword(window, cx);
                         })),
@@ -291,6 +297,9 @@ pub fn keyword_block(
 
 impl SettingsView {
     pub(crate) fn add_keyword(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.read(cx).has_all_keywords() {
+            return;
+        }
         let typed = self.keyword.read(cx).value();
         change(&self.workspace, cx, |data| _ = data.add_keyword(&typed));
         self.keyword.update(cx, |field, cx| {

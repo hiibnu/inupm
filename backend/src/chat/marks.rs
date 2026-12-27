@@ -3,7 +3,10 @@
 use inupm_protocol::{ConversationId, MessageId, Position, RecordKey};
 
 use super::{Head, Room};
-use crate::workspaces::{Change, Step, Stop};
+use crate::{
+    inbox,
+    workspaces::{Change, Step, Stop},
+};
 
 /// Beyond every message means the last one anyway.
 fn stored(position: Position) -> i64 {
@@ -18,7 +21,10 @@ pub async fn mark_read(change: &mut Change<'_>, id: ConversationId, seen: Positi
             AND c.workspace_id = $1 AND c.id = $2
             AND i.seen_position < least($4, c.last_position)
     ";
-    set_seen(change, id, update, stored(seen)).await
+    set_seen(change, id, update, stored(seen)).await?;
+    // Also without any new message: an old one can call someone since it was
+    // edited.
+    inbox::read_mentions(change, id).await
 }
 
 pub async fn mark_unread(change: &mut Change<'_>, id: ConversationId, from: Position) -> Step {
@@ -79,7 +85,7 @@ pub async fn mark_thread_read(change: &mut Change<'_>, thread: MessageId, seen: 
     let query = query.bind(stored(seen));
     let done = query.execute(&mut *change.conn).await?;
     note(change, thread, id, done.rows_affected());
-    Ok(())
+    inbox::read_thread(change, thread, seen).await
 }
 
 pub async fn follow(change: &mut Change<'_>, thread: MessageId, is_followed: bool) -> Step {

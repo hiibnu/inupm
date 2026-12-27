@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     Error, Result,
+    inbox::{self, Whose},
     projects::{StageRow, meanings},
     workspaces::{Change, Step, word},
 };
@@ -97,7 +98,7 @@ async fn make_next(change: &mut Change<'_>, task: &TaskRow, stored: &str, stage:
     plan.extend(parts::living_parts(change, task.id).await?);
     let mut ids = Vec::new();
     for _ in &plan {
-        ids.push(TaskId::from(change.app.mint.next(change.now)?));
+        ids.push(TaskId::from(change.tools.mint.next(change.now)?));
     }
     let next = ids[0];
     insert(change, &plan, &ids, stage, later).await?;
@@ -139,7 +140,8 @@ async fn make_next(change: &mut Change<'_>, task: &TaskRow, stored: &str, stage:
         history::note(change, whole.id, Happened::PartAdded { part }).await?;
         whole.note(change)?;
     }
-    Ok(())
+    let ids: Vec<_> = ids.into_iter().map(i64::from).collect();
+    Ok(inbox::settle(change, Whose::Tasks(&ids)).await?)
 }
 
 /// The next tasks themselves, each one behind the one before it, and the first
@@ -292,7 +294,7 @@ async fn copy_steps(change: &mut Change<'_>, old: &[i64], new: &[i64], later: Du
     let (mut from, mut to, mut due_on) = (Vec::new(), Vec::new(), Vec::new());
     for (id, due) in steps {
         from.push(id);
-        to.push(change.app.mint.next(change.now)?.into());
+        to.push(change.tools.mint.next(change.now)?.into());
         due_on.push(put_off(due, later)?);
     }
     let to: Vec<i64> = to;

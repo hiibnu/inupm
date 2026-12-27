@@ -82,6 +82,9 @@ pub struct Told {
     pub(crate) answered: Vec<Comment>,
     pub(crate) finished_at: Option<Moment>,
     pub(crate) handoff: Option<Handoff>,
+    /// The current member, if nobody else had to do with it. Also counts what
+    /// is not here, or what they may not see.
+    pub(crate) is_only_mine: bool,
 }
 
 /// One transfer of a task from one person to another.

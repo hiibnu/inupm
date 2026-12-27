@@ -21,7 +21,7 @@ pub struct Team {
     pub id: TeamId,
     pub name: Arc<str>,
     pub members: Vec<MemberId>,
-    is_deleted: bool,
+    pub(crate) is_deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,7 +282,8 @@ impl Workspace {
 
     pub fn create_team(&mut self, name: &str, members: &[MemberId]) -> Result<TeamId, NameProblem> {
         let name = self.check_team_name(name, None)?;
-        let id = TeamId(self.next_keep());
+        let id = self.mint_id();
+        let id = TeamId(id.unwrap_or_else(|| self.next_keep()));
         self.teams.push(Team {
             id,
             name: name.into(),

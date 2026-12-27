@@ -157,6 +157,7 @@ fn profile() -> Profile {
             text: "Rapat".into(),
             until: Some(AT),
         }),
+        is_quiet: true,
     }
 }
 
@@ -232,6 +233,7 @@ fn records() -> Vec<Record> {
                 count: limits::COUNTED,
                 first: Position(4),
             }),
+            mentions: 2,
         }),
         Record::ThreadMark(thread_mark()),
         Record::Pin(Pin {
@@ -508,6 +510,7 @@ fn the_names_on_the_wire_stay() {
                 to: id(6),
             }],
             replaced_tags: Vec::new(),
+            replaced_sections: Vec::new(),
         },
         &json!({
             "id": "01".repeat(16), "epoch": "02".repeat(16), "seq": 4,

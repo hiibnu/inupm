@@ -268,7 +268,7 @@ fn describe_comment(
         _ => "inbox.commented",
     };
     let place = task.map_or("", |task| &task.key);
-    let comment = task.and_then(|task| task.comment(comment));
+    let comment = task.and_then(|task| task.answered(comment));
     let words = comment.map_or_default(|it| one_line(&it.text()).into());
     (text_with(key, "place", place), words)
 }
@@ -290,7 +290,7 @@ fn with_others(
     }
     let count = match source {
         InboxSource::Comment(task, id) => {
-            let comment = data.task(task).and_then(|task| task.comment(id));
+            let comment = data.task(task).and_then(|task| task.answered(id));
             let reactions = comment.map_or_default(|it| &*it.reactions);
             let mut people: Vec<_> = reactions.iter().flat_map(|it| &it.by).collect();
             people.retain(|by| **by != data.me());

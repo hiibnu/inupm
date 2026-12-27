@@ -48,6 +48,10 @@ pub(super) enum Fact {
         template: wire::TemplateId,
         name: String,
     },
+    Team {
+        team: wire::TeamId,
+        name: String,
+    },
     /// The task that a message is about.
     Link {
         message: wire::MessageId,
@@ -127,6 +131,7 @@ impl Fact {
                     template: other, ..
                 },
             ) => template == other,
+            (Self::Team { team, .. }, Self::Team { team: other, .. }) => team == other,
             (Self::Link { message, .. }, Self::Link { message: other, .. }) => message == other,
             _ => false,
         }
@@ -201,6 +206,17 @@ impl Fact {
             } => {
                 let of = |name: &String| Self::Template {
                     template: *template,
+                    name: name.clone(),
+                };
+                (of(name), only_if.as_ref().map(of))
+            }
+            Command::RenameTeam {
+                team,
+                name,
+                only_if,
+            } => {
+                let of = |name: &String| Self::Team {
+                    team: *team,
                     name: name.clone(),
                 };
                 (of(name), only_if.as_ref().map(of))
@@ -284,6 +300,14 @@ impl Fact {
                 name,
                 only_if: only_if.and_then(|it| match it {
                     Self::Template { name, .. } => Some(name),
+                    _ => None,
+                }),
+            },
+            Self::Team { team, name } => Command::RenameTeam {
+                team,
+                name,
+                only_if: only_if.and_then(|it| match it {
+                    Self::Team { name, .. } => Some(name),
                     _ => None,
                 }),
             },
@@ -389,6 +413,10 @@ impl Fact {
             Self::Template { template, .. } => Self::Template {
                 template: *template,
                 name: view.templates.get(template)?.name.clone(),
+            },
+            Self::Team { team, .. } => Self::Team {
+                team: *team,
+                name: view.personal.teams.get(team)?.name.clone(),
             },
             Self::Link { message, .. } => Self::Link {
                 message: *message,

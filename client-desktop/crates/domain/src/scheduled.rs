@@ -3,6 +3,8 @@
 use crate::codec::stored;
 use std::{borrow::Cow, sync::Arc};
 
+use inupm_protocol::Command;
+
 use crate::{
     Attachment, ConversationId, DraftPlace, MessageId, MessagePath, Moment, ScheduledId, Workspace,
     files::words_or_names, keep::put_back,
@@ -27,6 +29,21 @@ pub struct Scheduled {
     pub text: Arc<str>,
     pub files: Vec<Attachment>,
     pub at: Moment,
+    /// What a reply will be called in the conversation, fixed on a server when
+    /// it is planned.
+    pub(crate) echo: Option<MessageId>,
+    /// Why a server could not send it.
+    pub problem: Option<SendProblem>,
+    /// Whether somebody was told about the problem.
+    pub(crate) is_told: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendProblem {
+    /// The conversation is there, but this person may not write in it.
+    Closed,
+    /// The conversation, the thread, or the task is out of sight or deleted.
+    Gone,
 }
 
 impl SendPlace {
@@ -102,13 +119,19 @@ impl Workspace {
         if text.is_empty() && files.is_empty() || at <= self.now() || !self.can_send_to(place) {
             return None;
         }
-        let id = ScheduledId(self.next_keep());
+        let id = self.mint_id();
+        let echo = id.filter(|_| place.is_also_in_chat && place.parent.is_some());
+        let echo = echo.and_then(|_| self.mint_id()).map(MessageId);
+        let id = ScheduledId(id.unwrap_or_else(|| self.next_keep()));
         self.scheduled.push(Scheduled {
             id,
             place,
             text: text.into(),
             files,
             at,
+            echo,
+            problem: None,
+            is_told: false,
         });
         Some(id)
     }
@@ -128,7 +151,14 @@ impl Workspace {
             return false;
         };
         let place = gone.place.draft_place();
-        if self.resume(place, &gone.text, gone.files.clone()) {
+        let mut files = gone.files.clone();
+        if self.is_on_server() {
+            // It keeps the old ones for the message that waited.
+            for file in &mut files {
+                file.id = self.next_file_id();
+            }
+        }
+        if self.resume(place, &gone.text, files) {
             return true;
         }
         self.restore_scheduled(gone);
@@ -140,12 +170,14 @@ impl Workspace {
     }
 
     /// Everything that waits, the next one first. What belongs to a deleted
-    /// thread waits out of sight for its return.
+    /// thread waits out of sight for its return, until a server gave up on it:
+    /// then its words can be found here alone.
     pub fn all_scheduled(&self) -> Vec<&Scheduled> {
         let waiting = self.scheduled.iter().filter(|it| {
             let parent = it.place.parent;
-            self.is_visible(it.place.chat)
-                && parent.is_none_or(|parent| self.message(it.place.chat, parent).is_some())
+            it.problem.is_some()
+                || self.is_visible(it.place.chat)
+                    && parent.is_none_or(|parent| self.message(it.place.chat, parent).is_some())
         });
         let mut waiting: Vec<_> = waiting.collect();
         waiting.sort_by_key(|it| (it.at, it.id));
@@ -162,6 +194,9 @@ impl Workspace {
     /// Whether its time has come and it could not be sent, for example because
     /// the channel was archived.
     pub fn is_stuck(&self, scheduled: &Scheduled) -> bool {
+        if self.is_on_server() {
+            return scheduled.problem.is_some();
+        }
         scheduled.at <= self.now() && !self.can_send_to(scheduled.place)
     }
 
@@ -182,7 +217,19 @@ impl Workspace {
         if at <= now || scheduled.at == at {
             return None;
         }
+        (scheduled.problem, scheduled.is_told) = (None, false);
         Some(std::mem::replace(&mut scheduled.at, at))
+    }
+
+    /// What a server could not send, each once.
+    pub fn take_unsendable(&mut self) -> Vec<Scheduled> {
+        let news = self.scheduled.iter_mut();
+        let news = news.filter(|it| it.problem.is_some() && !it.is_told);
+        news.map(|it| {
+            it.is_told = true;
+            it.clone()
+        })
+        .collect()
     }
 
     pub fn cancel_scheduled(&mut self, id: ScheduledId) -> Option<Scheduled> {
@@ -195,7 +242,8 @@ impl Workspace {
         put_back(&mut self.scheduled, scheduled, |it| it.id.0)
     }
 
-    /// Sends a message now, whatever its time.
+    /// Sends a message now, whatever its time. A server may just have done that
+    /// itself, so it is asked and sends it only once.
     pub fn send_scheduled(&mut self, id: ScheduledId) -> Option<MessagePath> {
         let Scheduled {
             place, text, files, ..
@@ -204,6 +252,17 @@ impl Workspace {
             return None;
         }
         let chat = place.chat;
+        if self.is_on_server() {
+            let message = MessageId(id.0);
+            let command = Command::SendScheduled {
+                message: message.on_wire()?,
+            };
+            return self.wish(command).then_some(MessagePath {
+                chat,
+                parent: place.parent,
+                id: message,
+            });
+        }
         let sent = if let Some(parent) = place.parent {
             self.reply_with(chat, parent, &text, files, place.is_also_in_chat)
         } else {
@@ -220,6 +279,24 @@ impl Workspace {
             parent: place.parent,
             id: sent,
         })
+    }
+
+    /// Takes back [`Self::send_scheduled`]. On a server the ID belongs to the
+    /// message for good, and so do its files, so its words wait as a new one.
+    pub fn unsend(&mut self, path: MessagePath, known: Scheduled) -> bool {
+        if !self.is_on_server() {
+            return self.delete_message(path).is_some() && self.restore_scheduled(known);
+        }
+        let Scheduled {
+            place, text, at, ..
+        } = known;
+        // Its time may have passed, and the draft be another one by now.
+        let has_room = at > self.now() || self.draft(place.draft_place()).is_none();
+        if !has_room || self.delete_message(path).is_none() {
+            return false;
+        }
+        self.schedule(place, &text, at).is_some()
+            || self.resume(place.draft_place(), &text, Vec::new())
     }
 
     /// Sends everything whose time has come. What cannot be sent stays. A
@@ -249,8 +326,12 @@ impl Workspace {
 }
 
 stored! {
-    struct Scheduled { id, place, text, files, at }
+    struct Scheduled { id, place, text, files, at, echo, problem, is_told }
     struct SendPlace { chat, parent, is_also_in_chat }
+}
+
+stored! {
+    enum SendProblem { Closed, Gone }
 }
 
 #[cfg(test)]

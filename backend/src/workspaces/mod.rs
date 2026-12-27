@@ -1,9 +1,11 @@
 //! What every capability needs: one change of a workspace at a time, who sees
 //! what, and the people.
 
+mod by_itself;
 mod change;
 mod emoji;
 mod founding;
+mod held;
 mod invitations;
 mod joining;
 mod managing;
@@ -18,11 +20,13 @@ use time::OffsetDateTime;
 
 use crate::Result;
 
-pub use change::{Change, Step, Stop, accept, access_of, lock};
+pub use by_itself::{Deed, Moment, by_itself};
+pub use change::{Change, Step, Stop, Tools, accept, access_of, lock, moment};
 pub use emoji::load as load_emoji;
 pub use founding::found;
 #[cfg(debug_assertions)]
 pub use founding::{Company, add_private_project};
+pub use held::Held;
 pub use invitations::{Inviter, change_link, invite, list, resend, withdraw};
 pub use joining::{decline, invitations_for, join, look};
 pub use managing::{is_manager, may};

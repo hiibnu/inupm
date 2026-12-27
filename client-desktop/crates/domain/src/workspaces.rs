@@ -175,6 +175,8 @@ impl Workspace {
             outbox: Vec::new(),
             saved: Vec::new(),
             drafts: Vec::new(),
+            draft_marks: Vec::new(),
+            other_words: Vec::new(),
             scheduled: Vec::new(),
             docs: Vec::new(),
             thread_marks: Vec::new(),
@@ -409,6 +411,7 @@ impl Member {
             id,
             access: Access::Owner,
             quiet_until: None,
+            is_quiet: false,
             status: None,
             ..self
         }

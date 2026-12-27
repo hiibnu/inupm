@@ -37,7 +37,7 @@ async fn stage_of(person: &Person, task: TaskId) -> StageId {
 async fn a_server_says_only_what_it_can_do(pool: PgPool) {
     let world = World::new(pool).await;
     let known = world.rani.snapshot().await.capabilities;
-    assert_eq!(known, Capability::STEP_4);
+    assert_eq!(known, Capability::STEP_5);
     // What nobody knows is refused, and leaves nothing of its batch behind.
     let gudang = world.rani.project("Gudang").await;
     let task = world.rani.plan(gudang, "Pesan rak").await;

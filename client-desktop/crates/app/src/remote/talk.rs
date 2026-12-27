@@ -139,6 +139,19 @@ impl Remote {
         })
     }
 
+    /// Lets drafts go to the other devices once nobody writes in them.
+    pub(super) fn rest_drafts(&mut self, cx: &mut Context<Self>) {
+        let now = real_time();
+        let next = self.workspace.update(cx, |data, _| data.rest_drafts(now));
+        self.resting = next.map(|wait| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                // An error means that the application ends.
+                _ = this.update(cx, Self::notice);
+            })
+        });
+    }
+
     /// A key changed what this person writes there.
     pub fn write_at(&mut self, place: TalkPlace, cx: &Context<Self>) {
         let (Some(number), Some(network)) = (self.live(), &self.network) else {

@@ -32,7 +32,7 @@ use inupm_protocol::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use sqlx::PgPool;
-use tokio::sync::{OwnedSemaphorePermit, oneshot, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, oneshot, watch};
 
 use crate::{
     Accounts, Error, Result,
@@ -66,6 +66,8 @@ const LARGE_REQUEST: Duration = Duration::from_mins(12);
 pub struct App {
     pub pool: PgPool,
     pub hub: Hub,
+    /// Wakes whoever does what has a time.
+    pub alarm: Notify,
     pub running: Running,
     pub mint: Mint,
     pub keys: Keys,
@@ -99,6 +101,7 @@ impl App {
         Arc::new(Self {
             pool,
             hub: Hub::default(),
+            alarm: Notify::new(),
             running: Running::default(),
             mint: Mint::default(),
             keys: accounts.keys,

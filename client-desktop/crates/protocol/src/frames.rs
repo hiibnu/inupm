@@ -150,6 +150,10 @@ pub enum Capability {
     Pins,
     /// Passing a message on to another place.
     Forwarding,
+    // An application of step 4 knows this one and `Inbox` under the names of
+    // their variants, see below.
+    /// Messages that wait on the server.
+    #[serde(rename = "sending_later")]
     ScheduledMessages,
     // An application of step 3 knows these four under the names of their
     // variants. It would show the views and could send nothing of what someone
@@ -170,6 +174,8 @@ pub enum Capability {
     /// parts of it that a server has are named one by one further below.
     People,
     TeamsAndEmoji,
+    /// Items, reading, putting off, and due tasks.
+    #[serde(rename = "inbox_items")]
     Inbox,
     Documents,
     Goals,
@@ -211,6 +217,15 @@ pub enum Capability {
     Repeating,
     /// Templates, and duplicates of tasks.
     Templates,
+    // From step 5 on.
+    Teams,
+    /// Keywords, do not disturb, and what each conversation may say aloud.
+    Quiet,
+    /// Stars, sections, and the order of the rows.
+    OwnSidebar,
+    SavedViews,
+    /// The words of drafts, not their files.
+    SharedDrafts,
     #[serde(other)]
     Unknown,
 }
@@ -283,5 +298,44 @@ impl Capability {
         Self::Templates,
         Self::TaskHistory,
         Self::TaskLinks,
+    ];
+    /// What the server of step 5 announces.
+    pub const STEP_5: [Self; 36] = [
+        Self::Messages,
+        Self::ChannelMembers,
+        Self::Tasks,
+        Self::Members,
+        Self::Invitations,
+        Self::Profile,
+        Self::WorkspaceName,
+        Self::Channels,
+        Self::DirectMessages,
+        Self::Threads,
+        Self::Reactions,
+        Self::Pins,
+        Self::Forwarding,
+        Self::Typing,
+        Self::Presence,
+        Self::Contact,
+        Self::Files,
+        Self::Look,
+        Self::Photo,
+        Self::Emoji,
+        Self::Search,
+        Self::Projects,
+        Self::TaskDetails,
+        Self::Comments,
+        Self::TaskFiles,
+        Self::Repeating,
+        Self::Templates,
+        Self::TaskHistory,
+        Self::TaskLinks,
+        Self::ScheduledMessages,
+        Self::Inbox,
+        Self::Teams,
+        Self::Quiet,
+        Self::OwnSidebar,
+        Self::SavedViews,
+        Self::SharedDrafts,
     ];
 }

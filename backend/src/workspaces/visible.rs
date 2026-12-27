@@ -22,7 +22,7 @@ impl Visible {
 
     pub fn sees(&self, member: MemberId, scope: Scope) -> bool {
         match scope {
-            Scope::Workspace => self.active.contains(&member),
+            Scope::Workspace | Scope::Own => self.active.contains(&member),
             _ => self.scopes.contains(&(member, scope)),
         }
     }
@@ -31,10 +31,10 @@ impl Visible {
         self.active.contains(&member)
     }
 
-    /// Every scope that anyone here sees, with the workspace.
+    /// Every scope that anyone here sees, with those that everyone has.
     pub fn all(&self) -> BTreeSet<Scope> {
         let scopes = self.scopes.iter().map(|(_, scope)| *scope);
-        scopes.chain([Scope::Workspace]).collect()
+        scopes.chain([Scope::Workspace, Scope::Own]).collect()
     }
 }
 

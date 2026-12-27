@@ -5,19 +5,30 @@ use time::{Duration, OffsetDateTime};
 use super::{Head, New, Room, append, is_free, is_text, keep, threads};
 use crate::{
     files,
-    tasks::{Named, name_to_share},
+    inbox::{self, Words},
+    tasks::{Named, name_to_share, note_only},
     workspaces::{Change, Step, Stop},
 };
 
 /// How long something deleted can come back.
 pub(super) const RESTORE_DAYS: Duration = Duration::days(30);
 
-/// `conversation` is what the one in the message means.
-pub async fn send(
+/// A message that can be sent at this moment.
+pub(super) struct Ready<'a> {
+    pub body: &'a str,
+    root: Option<(MessageId, Head)>,
+    quote: Option<Quoted>,
+    shares: Option<Named>,
+    files: files::Attached,
+}
+
+/// Everything that sending needs, without changing anything. `conversation` is
+/// what the one in the message means.
+pub(super) async fn check<'a>(
     change: &mut Change<'_>,
-    message: &NewMessage,
+    message: &'a NewMessage,
     conversation: ConversationId,
-) -> Step {
+) -> Step<Ready<'a>> {
     let &NewMessage {
         id,
         thread,
@@ -72,15 +83,38 @@ pub async fn send(
         None => passed_task,
     };
     let files = files::check(change, &message.files, passed_on).await?;
+    Ok(Ready {
+        body,
+        root,
+        quote,
+        shares,
+        files,
+    })
+}
 
+/// Sends it in the name of whoever changes something, who is its author.
+/// `conversation` is what the one in the message means.
+pub async fn send(
+    change: &mut Change<'_>,
+    message: &NewMessage,
+    conversation: ConversationId,
+) -> Step {
+    let Ready {
+        body,
+        root,
+        quote,
+        shares,
+        files,
+    } = check(change, message, conversation).await?;
+    let id = message.id;
     let new = New {
         id,
         conversation,
         author: change.me,
         body: Some(body),
         line: None,
-        thread,
-        echo,
+        thread: message.thread,
+        echo: message.echo,
         quote: quote.as_ref(),
         file_names: &files.names,
         shares: shares.as_ref(),
@@ -91,7 +125,12 @@ pub async fn send(
         change.changed(RecordKey::Message { id: thread }, root.scope()?);
         threads::note_reply(change, thread, &root, position, body).await?;
     }
-    Ok(())
+    let words = Words {
+        body,
+        is_edit: false,
+    };
+    inbox::said(change, id, conversation, message.thread, words).await?;
+    Ok(note_only(change, shares.map(|it| it.id)).await?)
 }
 
 pub async fn edit(change: &mut Change<'_>, id: MessageId, body: &str) -> Step {
@@ -118,7 +157,12 @@ pub async fn edit(change: &mut Change<'_>, id: MessageId, body: &str) -> Step {
     query.execute(&mut *change.conn).await?;
     change.changed(RecordKey::Message { id }, mine.scope()?);
     threads::note_edit(change, id, &mine, body).await?;
-    Ok(())
+    let words = Words {
+        body,
+        is_edit: true,
+    };
+    let thread = mine.thread_id.map(TryInto::try_into).transpose()?;
+    Ok(inbox::said(change, id, mine.conversation()?, thread, words).await?)
 }
 
 pub async fn delete(change: &mut Change<'_>, id: MessageId) -> Step {
@@ -175,6 +219,7 @@ async fn note_life(change: &mut Change<'_>, id: MessageId, head: &Head, is_there
         let id = root.try_into()?;
         change.changed(RecordKey::Message { id }, scope);
     }
+    note_only(change, head.task_id).await?;
     keep::note_life(change, id, scope, is_there).await
 }
 

@@ -7,9 +7,11 @@ pub mod copy;
 pub mod device;
 pub mod files;
 pub mod google;
+pub mod inbox;
 pub mod live;
 pub mod logs;
 pub mod mailbox;
+pub mod own;
 pub mod work;
 
 use std::{
@@ -234,6 +236,11 @@ impl World {
     /// Another server on the same database. Everything in memory is gone.
     pub async fn restart(&mut self) {
         self.stop().await;
+        self.server_again().await;
+    }
+
+    /// After `stop`.
+    pub async fn server_again(&mut self) {
         let (address, stop, server) = Self::begin(&self.pool, &self.folder, &[]).await;
         (self.stop, self.server) = (Some(stop), Some(server));
         self.address = address;

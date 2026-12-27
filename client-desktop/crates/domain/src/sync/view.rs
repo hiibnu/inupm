@@ -13,8 +13,11 @@ use super::{
     base::Base,
     bin::Bin,
     convert,
+    inbox::Inbox,
+    personal::Personal,
     talk::{Chat, Line},
     view_comments::Talk,
+    view_own::SectionAliases,
 };
 use crate::{ConversationId, MemberId, MessageId, ProjectId, TaskId};
 
@@ -44,6 +47,11 @@ pub(super) struct View {
     pub comments: HashMap<TaskId, Talk>,
     pub aliases: Aliases,
     pub tag_aliases: TagAliases,
+    pub section_aliases: SectionAliases,
+    pub personal: Personal,
+    pub inbox: Arc<Inbox>,
+    /// The same without the queue.
+    pub inbox_there: Arc<Inbox>,
     /// Tasks whose rank does not say where they stand, because the queue put
     /// them there.
     moved: HashSet<TaskId>,
@@ -83,14 +91,13 @@ impl View {
             order: order.iter().map(|task| task.id.into()).collect(),
             tags: base.tags.clone(),
             templates: base.templates.clone(),
-            comments: base
-                .comments
-                .tasks
-                .iter()
-                .map(|(id, held)| ((*id).into(), Talk::of(held)))
-                .collect(),
+            comments: Talk::all(base),
             aliases,
             tag_aliases,
+            section_aliases: SectionAliases::new(),
+            personal: base.personal.clone(),
+            inbox: Arc::clone(&base.inbox),
+            inbox_there: Arc::clone(&base.inbox),
             moved: HashSet::new(),
             gone_lines: HashMap::new(),
             gone_tasks: HashMap::new(),
@@ -112,6 +119,7 @@ impl View {
     /// Does what the server will do, as far as that can be known here. What is
     /// about something that is not here does nothing.
     pub fn apply(&mut self, command: &Command, made: Timestamp, bin: &Bin) {
+        self.read_along(command);
         match command {
             Command::CreateTask(task) => self.create(task, made, bin),
             Command::ChangeTask { task, to, only_if } => {
@@ -155,6 +163,8 @@ impl View {
             Command::SetAccess { .. }
             | Command::DeactivateMember { .. }
             | Command::RestoreMember { .. } => {}
+            _ if self.apply_inbox(command, made) => {}
+            _ if self.apply_own(command, made, bin) => {}
             _ if self.apply_work(command, made, bin) => {}
             _ if self.apply_comments(command, made, bin) => {}
             _ => self.apply_talk(command, made, bin),
@@ -313,6 +323,22 @@ impl View {
             RecordKey::Template { id } => {
                 let template = self.templates.get(&id)?;
                 Some(wire::Record::Template(wire::Template::clone(template)))
+            }
+            RecordKey::Team { id } => {
+                let team = self.personal.teams.get(&id)?;
+                Some(wire::Record::Team(team.clone()))
+            }
+            RecordKey::Section { id } => {
+                let section = self.section(id)?;
+                Some(wire::Record::Section(section.clone()))
+            }
+            RecordKey::SavedView { id } => {
+                let view = self.personal.views.get(&id)?;
+                Some(wire::Record::SavedView(view.clone()))
+            }
+            RecordKey::Scheduled { message } => {
+                let waiting = self.personal.scheduled.get(&message)?;
+                Some(wire::Record::Scheduled(waiting.clone()))
             }
             _ => None,
         }

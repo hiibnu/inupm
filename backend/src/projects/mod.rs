@@ -11,6 +11,7 @@ use inupm_protocol::{Command, NewProject, ProjectField, ProjectId, RecordKey, Sc
 
 use crate::{
     Result,
+    inbox::{self, Whose},
     tasks::Workplace,
     workspaces::{Change, Step, Stop},
 };
@@ -94,7 +95,7 @@ fn label(typed: &str) -> Step<String> {
     title(typed, limits::LABEL_NAME)
 }
 
-fn title(typed: &str, most: usize) -> Step<String> {
+pub fn title(typed: &str, most: usize) -> Step<String> {
     let title = limits::clean_title(typed);
     if title.is_empty() || !limits::fits(&title, most) {
         return Err(Stop::INVALID);
@@ -108,7 +109,7 @@ fn color(color: u64) -> Step<i64> {
 
 /// The name that something gets when it comes back among these others. As
 /// `numbered_name` in the domain, but equal is what the database calls equal.
-async fn free_name(
+pub async fn free_name(
     change: &mut Change<'_>,
     name: &str,
     most: usize,
@@ -178,7 +179,7 @@ async fn create(change: &mut Change<'_>, new: &NewProject) -> Step {
 }
 
 /// Whether there can be one more.
-fn is_room(count: i64, most: usize) -> Step {
+pub fn is_room(count: i64, most: usize) -> Step {
     let has_room = usize::try_from(count).is_ok_and(|it| it < most);
     has_room.then_some(()).ok_or(Stop::FULL)
 }
@@ -293,5 +294,9 @@ async fn set(
     };
     query.execute(&mut *change.conn).await?;
     change.changed(RecordKey::Project { id }, Scope::Project { id });
+    // The mornings passed over an archived project.
+    if is_archived {
+        inbox::settle(change, Whose::Project(id)).await?;
+    }
     Ok(())
 }

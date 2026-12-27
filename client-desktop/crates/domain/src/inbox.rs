@@ -135,6 +135,8 @@ pub struct InboxItem {
     /// Out of sight until then. It stays afterwards, because it says that the
     /// item came back.
     pub later: Option<Moment>,
+    /// Where it stands if a server put it somewhere else than at its time.
+    pub(crate) shown: Option<Moment>,
 }
 
 impl InboxItem {
@@ -148,7 +150,8 @@ impl InboxItem {
 
     /// Where it stands among the others: it returns as if it were new.
     pub fn shown_at(&self) -> Moment {
-        self.later.map_or(self.at, |later| later.max(self.at))
+        let own = self.shown.unwrap_or(self.at);
+        self.later.map_or(own, |later| later.max(own))
     }
 }
 
@@ -172,7 +175,7 @@ pub struct Arrival {
 }
 
 stored! {
-    struct InboxItem { id, reason, source, from, at, is_read, is_cleared, later }
+    struct InboxItem { id, reason, source, from, at, is_read, is_cleared, later } except { shown = None }
     struct Arrival { reason, source, from }
 }
 

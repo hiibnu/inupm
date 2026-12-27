@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// In characters. It has to fit next to the title of a page.
-const LONGEST_NAME: usize = 32;
+pub(crate) const LONGEST_NAME: usize = 32;
 
 /// What a page covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -335,7 +335,7 @@ pub struct SavedView {
     pub scope: Scope,
     pub name: Arc<str>,
     pub setup: ViewSetup,
-    is_gone: bool,
+    pub(crate) is_gone: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -400,7 +400,8 @@ impl Workspace {
         setup: &ViewSetup,
     ) -> Result<ViewId, NameProblem> {
         let name = self.check_view_name(scope, typed, None)?.into();
-        let id = ViewId(self.setup.views.next_id());
+        let id = self.mint_id();
+        let id = ViewId(id.unwrap_or_else(|| self.setup.views.next_id()));
         self.setup.views.items.push(SavedView {
             id,
             scope,

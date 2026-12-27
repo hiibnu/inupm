@@ -6,6 +6,7 @@ mod channels;
 mod chats;
 mod counts;
 mod keep;
+mod later;
 mod links;
 mod marks;
 mod members;
@@ -34,6 +35,11 @@ pub use channels::{change_channel, create_channel, set_manager};
 pub use chats::start;
 pub use counts::{Threads, load_read_marks, load_thread_marks};
 pub use keep::{Of, load_pins, load_saved, pin, save, unpin, unsave};
+pub use later::{
+    delete as delete_scheduled, edit as edit_scheduled, load as load_scheduled,
+    move_to as move_scheduled, restore as restore_scheduled, schedule, send_due, send_now,
+    set_aside,
+};
 pub use links::link;
 pub use marks::{follow, mark_read, mark_thread_read, mark_unread};
 pub use members::{add, enter, leave_all, remove};
@@ -198,11 +204,15 @@ struct New<'a> {
 }
 
 /// Whether a message can have this ID, which is not the second name of a reply
-/// either.
+/// either. One that waits has its IDs already.
 async fn is_free(change: &mut Change<'_>, id: MessageId) -> Result<bool> {
     let free = "
         SELECT NOT EXISTS (SELECT 1 FROM messages WHERE workspace_id = $1 AND id = $2)
             AND NOT EXISTS (SELECT 1 FROM messages WHERE workspace_id = $1 AND echo_id = $2)
+            AND NOT EXISTS (SELECT 1 FROM scheduled_messages WHERE workspace_id = $1 AND id = $2)
+            AND NOT EXISTS (
+                SELECT 1 FROM scheduled_messages WHERE workspace_id = $1 AND echo_id = $2
+            )
     ";
     let query = sqlx::query_scalar(free).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(id));
@@ -264,7 +274,7 @@ async fn tell(
     line: &ChatLine,
 ) -> Result<i64> {
     loop {
-        let id = change.app.mint.next(change.now)?.into();
+        let id = change.tools.mint.next(change.now)?.into();
         if is_free(change, id).await? {
             let line = New {
                 id,
@@ -283,8 +293,17 @@ async fn tell(
     }
 }
 
+/// The conversation of a message that replies can go on under.
+pub async fn root_of(change: &mut Change<'_>, id: MessageId) -> Result<Option<ConversationId>> {
+    match Head::find(change, id).await {
+        Ok(head) if head.is_root() => Ok(Some(head.conversation()?)),
+        Ok(_) | Err(Stop::Refused(_) | Stop::TooMany(_)) => Ok(None),
+        Err(Stop::Failed(error)) => Err(error),
+    }
+}
+
 /// Whether all of them work here. No ID may be there twice.
-async fn are_active(change: &mut Change<'_>, members: &[MemberId]) -> Result<bool> {
+pub async fn are_active(change: &mut Change<'_>, members: &[MemberId]) -> Result<bool> {
     let ids: Vec<_> = members.iter().copied().map(i64::from).collect();
     let count = "
         SELECT count(*) = cardinality($2::bigint[]) FROM members

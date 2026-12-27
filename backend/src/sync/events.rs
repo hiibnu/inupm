@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use inupm_protocol::{MemberId, RecordKey, Scope, WorkspaceId};
+use inupm_protocol::{DraftPlace, MemberId, RecordKey, Scope, WorkspaceId};
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 
@@ -31,6 +31,14 @@ impl Events {
     ) {
         let known = self.records.entry((record, only));
         known.or_insert((before, after)).1 = after;
+    }
+
+    /// Adds those of another change that goes under the same number.
+    pub fn extend(&mut self, more: Self) {
+        for ((record, only), (before, after)) in more.records {
+            self.note(record, only, before, after);
+        }
+        self.access.extend(more.access);
     }
 
     pub fn note_access(&mut self, member: MemberId, scope: Scope) {
@@ -122,15 +130,33 @@ impl Columns {
             Some(RecordKey::Tag { id }) => ("tag", Some(id.into())),
             Some(RecordKey::Comment { id }) => ("comment", Some(id.into())),
             Some(RecordKey::Template { id }) => ("template", Some(id.into())),
+            Some(RecordKey::Team { id }) => ("team", Some(id.into())),
+            Some(RecordKey::ChatChoice { conversation }) => {
+                ("chat_choice", Some(conversation.into()))
+            }
+            // One for each person, whose number it has.
+            Some(RecordKey::Settings) => ("settings", member.map(i64::from)),
+            // They follow from other events.
+            Some(RecordKey::InboxCounts) => return Err(Error::Bug("an event about counts")),
+            Some(RecordKey::InboxItem { id }) => ("inbox_item", Some(id.into())),
+            Some(RecordKey::Section { id }) => ("section", Some(id.into())),
+            Some(RecordKey::SavedView { id }) => ("saved_view", Some(id.into())),
+            Some(RecordKey::Scheduled { message }) => ("scheduled", Some(message.into())),
+            Some(RecordKey::Draft { place }) => match place {
+                DraftPlace::Conversation { id } => ("chat_draft", Some(id.into())),
+                DraftPlace::Thread { id } => ("thread_draft", Some(id.into())),
+                DraftPlace::Task { id } => ("task_draft", Some(id.into())),
+                DraftPlace::Unknown => return Err(Error::Bug("a draft nowhere")),
+            },
             Some(RecordKey::Unknown) => return Err(Error::Bug("an event about nothing")),
         };
         self.kinds.push(kind);
         self.records.push(id);
         self.members.push(member.map(i64::from));
-        let (kind, id) = scope_columns(workspace, before)?;
+        let (kind, id) = scope_columns(workspace, member, before)?;
         self.before_kinds.push(kind);
         self.before_ids.push(id);
-        let (kind, id) = scope_columns(workspace, after)?;
+        let (kind, id) = scope_columns(workspace, member, after)?;
         self.after_kinds.push(kind);
         self.after_ids.push(id);
         Ok(())
@@ -139,6 +165,7 @@ impl Columns {
 
 fn scope_columns(
     workspace: WorkspaceId,
+    member: Option<MemberId>,
     scope: Option<Scope>,
 ) -> Result<(Option<&'static str>, Option<i64>)> {
     Ok(match scope {
@@ -146,6 +173,10 @@ fn scope_columns(
         Some(Scope::Workspace) => (Some("workspace"), Some(workspace.into())),
         Some(Scope::Conversation { id }) => (Some("conversation"), Some(id.into())),
         Some(Scope::Project { id }) => (Some("project"), Some(id.into())),
+        Some(Scope::Own) => {
+            let member = member.ok_or(Error::Bug("something of nobody"))?;
+            (Some("own"), Some(member.into()))
+        }
         Some(Scope::Unknown) => return Err(Error::Bug("an event nowhere")),
     })
 }
@@ -199,18 +230,7 @@ pub async fn load(
 fn event(row: &EventRow) -> Result<Event> {
     let what = match (row.kind.as_str(), row.record_id, row.member_id) {
         ("access", None, Some(member)) => What::Access(member.try_into()?),
-        ("read_mark", Some(id), Some(member)) => {
-            let conversation = id.try_into()?;
-            What::Personal(RecordKey::ReadMark { conversation }, member.try_into()?)
-        }
-        ("thread_mark", Some(id), Some(member)) => {
-            let thread = id.try_into()?;
-            What::Personal(RecordKey::ThreadMark { thread }, member.try_into()?)
-        }
-        ("saved", Some(id), Some(member)) => {
-            let message = id.try_into()?;
-            What::Personal(RecordKey::Saved { message }, member.try_into()?)
-        }
+        (kind, Some(id), Some(member)) => What::Personal(own(kind, id)?, member.try_into()?),
         ("pin", Some(id), None) => {
             let message = id.try_into()?;
             What::Record(RecordKey::Pin { message })
@@ -226,6 +246,7 @@ fn event(row: &EventRow) -> Result<Event> {
         ("task", Some(id), None) => What::Record(RecordKey::Task { id: id.try_into()? }),
         ("tag", Some(id), None) => What::Record(RecordKey::Tag { id: id.try_into()? }),
         ("comment", Some(id), None) => What::Record(RecordKey::Comment { id: id.try_into()? }),
+        ("team", Some(id), None) => What::Record(RecordKey::Team { id: id.try_into()? }),
         ("template", Some(id), None) => What::Record(RecordKey::Template { id: id.try_into()? }),
         _ => return Err(Error::Bug("an event of an unknown kind")),
     };
@@ -237,11 +258,44 @@ fn event(row: &EventRow) -> Result<Event> {
     })
 }
 
+/// What an event says that only one person hears of.
+fn own(kind: &str, id: i64) -> Result<RecordKey> {
+    let draft = |place| RecordKey::Draft { place };
+    Ok(match kind {
+        "read_mark" => RecordKey::ReadMark {
+            conversation: id.try_into()?,
+        },
+        "thread_mark" => RecordKey::ThreadMark {
+            thread: id.try_into()?,
+        },
+        "saved" => RecordKey::Saved {
+            message: id.try_into()?,
+        },
+        "chat_choice" => RecordKey::ChatChoice {
+            conversation: id.try_into()?,
+        },
+        "settings" => RecordKey::Settings,
+        // Only for them is something in it that others do not have.
+        "task" => RecordKey::Task { id: id.try_into()? },
+        "section" => RecordKey::Section { id: id.try_into()? },
+        "saved_view" => RecordKey::SavedView { id: id.try_into()? },
+        "chat_draft" => draft(DraftPlace::Conversation { id: id.try_into()? }),
+        "thread_draft" => draft(DraftPlace::Thread { id: id.try_into()? }),
+        "task_draft" => draft(DraftPlace::Task { id: id.try_into()? }),
+        "scheduled" => RecordKey::Scheduled {
+            message: id.try_into()?,
+        },
+        "inbox_item" => RecordKey::InboxItem { id: id.try_into()? },
+        _ => return Err(Error::Bug("an event of an unknown kind")),
+    })
+}
+
 fn scope(kind: Option<&str>, id: Option<i64>) -> Result<Option<Scope>> {
     Ok(match (kind, id) {
         (None, None) => None,
         (Some("workspace"), Some(_)) => Some(Scope::Workspace),
         (Some("conversation"), Some(id)) => Some(Scope::Conversation { id: id.try_into()? }),
+        (Some("own"), Some(_)) => Some(Scope::Own),
         (Some("project"), Some(id)) => Some(Scope::Project { id: id.try_into()? }),
         _ => return Err(Error::Bug("an event in an unknown scope")),
     })

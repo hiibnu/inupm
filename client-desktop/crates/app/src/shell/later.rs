@@ -178,6 +178,18 @@ impl Shell {
         }
     }
 
+    /// The same for one that could not be sent, wherever someone is.
+    pub(super) fn ask_other_time(
+        &mut self,
+        id: ScheduledId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let home = self.focus.clone();
+        self.pick_time(Waiting::Known(id), at, home, window, cx);
+    }
+
     fn move_scheduled(
         &mut self,
         id: ScheduledId,
@@ -227,20 +239,22 @@ impl Shell {
         };
         let chat = self.workspace.read(cx).conversation(path.chat);
         let place = chat.map_or_default(inupm_domain::Conversation::title);
-        let shell = cx.weak_entity();
-        let undo = notice(move || text_with("forward.sent", "place", &place))
+        let sent = notice(move || text_with("later.sent", "place", &place))
             .id1::<Sent>(("sent-now", id.0))
-            .action(undo_button("undo-send-now", move |_, cx| {
-                // An error means the window closed.
-                _ = shell.update(cx, |shell, cx| {
-                    let known = known.clone();
-                    shell.mark(cx, |workspace| {
-                        workspace.delete_message(path).is_some()
-                            && workspace.restore_scheduled(known)
-                    });
-                });
-            }))
             .autohide(true);
+        // Its files belong to the sent message for good.
+        if self.workspace.read(cx).is_on_server() && !known.files.is_empty() {
+            window.push_notification(sent, cx);
+            return;
+        }
+        let shell = cx.weak_entity();
+        let undo = sent.action(undo_button("undo-send-now", move |_, cx| {
+            // An error means the window closed.
+            _ = shell.update(cx, |shell, cx| {
+                let known = known.clone();
+                shell.mark(cx, |workspace| workspace.unsend(path, known));
+            });
+        }));
         window.push_notification(undo, cx);
     }
 
@@ -371,6 +385,7 @@ impl Shell {
         self.run_rules(cx);
         self.await_wake(cx);
         self.await_send(cx);
+        self.tell_unsendable(window, cx);
         self.await_delivery(cx);
         self.tell_repeats(window, cx);
         self.await_answer(cx);

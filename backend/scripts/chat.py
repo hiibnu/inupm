@@ -29,7 +29,9 @@ def no_secrets(stage):
     columns = (("messages", "body"), ("files", "name"), ("members", "name"),
                ("conversations", "name"), ("projects", "name"), ("tasks", "title"),
                ("comments", "body"), ("task_steps", "text"), ("tags", "name"),
-               ("templates", "name"), ("fields", "name"))
+               ("templates", "name"), ("fields", "name"), ("teams", "name"),
+               ("sections", "name"), ("keywords", "word"), ("saved_views", "name"),
+               ("drafts", "body"), ("scheduled_messages", "body"))
     said = {word for table, column in columns
             for word in stage.sql(f"SELECT DISTINCT {column} FROM {table}").splitlines()}
     said |= {person["token"] for person in stage.server.people.values()}

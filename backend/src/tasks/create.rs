@@ -11,7 +11,9 @@ use super::{
     values,
 };
 use crate::{
-    Result, projects,
+    Result,
+    inbox::{self, Whose},
+    projects,
     workspaces::{Change, Step, Stop},
 };
 
@@ -184,5 +186,6 @@ pub async fn create(change: &mut Change<'_>, new: &NewTask) -> Step {
         history::note(change, whole.id, Happened::PartAdded { part }).await?;
         whole.note(change)?;
     }
-    Ok(())
+    inbox::assigned(change, new.id, new.owner).await?;
+    Ok(inbox::settle(change, Whose::Tasks(&[id])).await?)
 }

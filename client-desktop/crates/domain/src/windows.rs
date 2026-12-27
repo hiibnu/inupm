@@ -3,8 +3,10 @@
 //! nothing in here ever happens there.
 
 use crate::{
-    Conversation, ConversationId, MemberId, Message, MessageId, MessagePath, Moment, ProjectId,
-    TaskId, Workspace, past::Sheets,
+    Conversation, ConversationId, InboxList, MemberId, Message, MessageId, MessagePath, Moment,
+    ProjectId, TaskId, Workspace,
+    inbox_window::{InboxWindow, Telling},
+    past::Sheets,
 };
 
 /// Which part of a row of messages is here.
@@ -53,6 +55,7 @@ pub enum OnScreen {
     Overview(ProjectId),
     /// The tasks that a conversation is about.
     TasksIn(ConversationId),
+    Inbox(InboxList),
 }
 
 /// One row of messages: a conversation, or the replies to a message in it.
@@ -69,6 +72,7 @@ pub(crate) enum Want {
     EarlierComments(TaskId),
     MoreHistory(TaskId),
     MoreTalk(TaskId),
+    MoreInbox(InboxList),
 }
 
 /// Where someone went who wants to see a message.
@@ -90,6 +94,10 @@ pub(crate) struct Windows {
     /// The list of all threads.
     pub threads: Window,
     pub sheets: Sheets,
+    /// Only where a server keeps the inbox.
+    pub inbox: Option<InboxWindow>,
+    /// How to tell about what arrived there.
+    pub telling: Telling,
 }
 
 impl Message {
@@ -158,7 +166,7 @@ impl Conversation {
 }
 
 impl Workspace {
-    fn want(&mut self, want: Want) -> bool {
+    pub(crate) fn want(&mut self, want: Want) -> bool {
         let is_new = self.is_on_server() && !self.windows.wants.contains(&want);
         if is_new {
             self.windows.wants.push(want);

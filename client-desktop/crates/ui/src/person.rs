@@ -355,7 +355,7 @@ impl PresenceDot {
     pub fn of(member: &Member, data: &Workspace) -> Option<Self> {
         let presence = data.presence_of(member.id)?;
         Some(Self {
-            is_quiet: data.quiet_until(member.id).is_some(),
+            is_quiet: data.is_quiet(member.id),
             ..Self::new(presence)
         })
     }

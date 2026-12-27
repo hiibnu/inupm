@@ -60,6 +60,7 @@ impl Data {
             steps: steps.map(|it| it.it.clone()).collect(),
             values: values.collect(),
             relations: relations.collect(),
+            only: (task.created_by == me && self.is_only_mine(me, task.id)).then_some(me),
             ..TaskDetails::default()
         };
         self.say_more(task, &mut details);

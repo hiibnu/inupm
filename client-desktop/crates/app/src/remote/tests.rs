@@ -2,6 +2,8 @@
 //! threads and a real server are in `backend/scripts/two_apps.py`.
 
 mod account;
+mod inbox;
+mod own;
 mod screen;
 mod server;
 mod talk;
@@ -214,6 +216,7 @@ fn a_refused_message_leaves_the_screen_and_gives_its_words_back(cx: &mut TestApp
         }),
         replaced: Vec::new(),
         replaced_tags: Vec::new(),
+        replaced_sections: Vec::new(),
         seq: inupm_protocol::Seq(5),
     };
     heard.hear(News::Answer(id, Ok(answer)), cx);

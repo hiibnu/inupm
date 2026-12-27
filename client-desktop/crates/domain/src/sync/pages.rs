@@ -297,7 +297,7 @@ pub(super) fn load(need: &Need, base: &Base) -> Option<Load> {
             task: *task,
             before: *before,
         })?,
-        Need::CommentPieces(comments) => Load::CommentPieces {
+        Need::CommentPieces(comments) | Need::InboxPieces(comments) => Load::CommentPieces {
             comments: comments.clone(),
         },
         Need::History(task, before) => is_there(task).then_some(Load::History {
@@ -309,6 +309,10 @@ pub(super) fn load(need: &Need, base: &Base) -> Option<Load> {
             before: *before,
         })?,
         Need::LatestChanges(project) => Load::LatestChanges { project: *project },
+        Need::Inbox(filter, before) => Load::Inbox {
+            filter: *filter,
+            before: *before,
+        },
         Need::TasksIn(conversation) => Load::TasksIn {
             conversation: *conversation,
         },

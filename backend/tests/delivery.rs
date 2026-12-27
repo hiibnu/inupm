@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use inupm_protocol::{
     Command, ConversationId, Epoch, MemberId, MessageId, Outcome, Position, Priority, ProjectId,
-    RecordKey, Resume, Scope, Seq, TaskField, TaskId,
+    Record, RecordKey, Resume, Scope, Seq, TaskField, TaskId,
 };
 use inupm_server::MIGRATOR;
 use sqlx::PgPool;
@@ -154,9 +154,22 @@ async fn everyone_ends_with_the_same_whatever_they_do_at_once(pool: PgPool) {
     // One order and one version for everybody who sees a thing.
     let (rani, dewi) = (world.rani.copy().await, world.dewi.copy().await);
     for (key, record) in &dewi.records {
-        if !matches!(key, RecordKey::ReadMark { .. }) {
-            assert_eq!(rani.records.get(key).unwrap_or(record), record);
+        if matches!(key, RecordKey::ReadMark { .. } | RecordKey::InboxCounts) {
+            continue;
         }
+        let Some(of_rani) = rani.records.get(key) else {
+            continue;
+        };
+        // Only the one person who it names hears of it.
+        let [one, other] = [(of_rani, rani.me), (record, dewi.me)].map(|(it, reader)| {
+            let mut it = it.clone();
+            if let Record::Task(it) = &mut it {
+                let only = it.details.only.take();
+                assert!(only.is_none_or(|it| it == reader));
+            }
+            it
+        });
+        assert_eq!(one, other);
     }
 }
 
@@ -384,12 +397,15 @@ async fn access_comes_and_goes_with_everything_in_it(pool: PgPool) {
     })
     .await;
     // Away since before all of it, or since Budi was inside: out both times.
+    // Rights can take items along, so the counts come, whatever they say.
+    let counts = [Record::InboxCounts(inupm_protocol::InboxCounts::default())];
     for since in [&away, &inside] {
         let mut late = since.clone();
         let mut live = budi.follow(&late).await;
         let delivery = live.delivery().await;
         assert_eq!(delivery.lost, [scope]);
-        assert!(delivery.gained.is_empty() && delivery.records.is_empty());
+        assert_eq!(delivery.gained, []);
+        assert_eq!(delivery.records, counts);
         late.apply(delivery);
         late.must_match(budi).await;
     }
@@ -400,7 +416,8 @@ async fn access_comes_and_goes_with_everything_in_it(pool: PgPool) {
         let mut live = budi.follow(&late).await;
         let delivery = live.delivery().await;
         assert_eq!(delivery.gained.len(), 1);
-        assert!(delivery.lost.is_empty() && delivery.records.is_empty());
+        assert_eq!(delivery.lost, []);
+        assert_eq!(delivery.records, counts);
         late.apply(delivery);
         assert_eq!(late.cursor, seq);
         late.must_match(budi).await;

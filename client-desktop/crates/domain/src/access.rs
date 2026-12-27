@@ -59,7 +59,7 @@ impl Permission {
             Self::SeeOpenPlaces => return None,
             Self::CreateChannels => Capability::Channels,
             Self::SetUpProjects => Capability::Projects,
-            Self::ManageTeams => Capability::TeamsAndEmoji,
+            Self::ManageTeams => Capability::Teams,
             Self::ManageEmoji => Capability::Emoji,
             Self::MakeRules => Capability::Automation,
             Self::ConnectApps => Capability::Apps,

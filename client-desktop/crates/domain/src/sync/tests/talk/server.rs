@@ -197,6 +197,7 @@ impl Server {
             outcome,
             replaced,
             replaced_tags: Vec::new(),
+            replaced_sections: Vec::new(),
         };
         self.answers.insert(batch.id, answer.clone());
         answer
@@ -314,6 +315,7 @@ impl Server {
             | Load::LatestChanges { .. }
             | Load::Talk { .. }
             | Load::TasksIn { .. }
+            | Load::Inbox { .. }
             | Load::Unknown => {}
             Load::Latest { lane }
             | Load::Earlier { lane, .. }
@@ -446,7 +448,7 @@ impl Data {
                 .chats
                 .get(&id)
                 .is_some_and(|chat| chat.members.contains(&me) || !chat.is_private),
-            Scope::Project { .. } | Scope::Unknown => false,
+            Scope::Project { .. } | Scope::Own | Scope::Unknown => false,
         }
     }
 
@@ -611,6 +613,7 @@ impl Data {
             conversation: id,
             seen: Position(seen),
             unread: self.unread(me, lane, seen),
+            mentions: 0,
         })
     }
 

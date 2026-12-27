@@ -120,6 +120,64 @@ pub const TASKS_IN: usize = 5_000;
 /// Minutes in which changes of the same thing by one person count as one.
 pub const HISTORY_MERGE: i64 = 5;
 
+/// Rows in one [`Load::Inbox`](crate::Load::Inbox).
+pub const INBOX_ROWS: usize = 30;
+/// Items in one command.
+pub const INBOX_ITEMS: usize = 200;
+/// Items of one person. The hourly cleaning removes the lowest above it.
+pub const INBOX_KEPT: usize = 1_000;
+/// Days after [`InboxItem::shown_at`](crate::InboxItem::shown_at) until an item
+/// is removed. One that is put off stays until it was back that long.
+pub const INBOX_DAYS: i64 = 90;
+/// Days until the last time that something can be put off to, or sent.
+pub const LATER_DAYS: i64 = 730;
+/// Messages of one person that wait, with those that could not be sent.
+pub const SCHEDULED: usize = 200;
+/// Living ones in a workspace.
+pub const TEAMS: usize = 200;
+/// People in one.
+pub const TEAM: usize = 500;
+/// Living ones of one person.
+pub const SECTIONS: usize = 50;
+/// In characters.
+pub const SECTION_NAME: usize = 40;
+/// Conversations in the order of one person.
+pub const ROWS: usize = 5_000;
+/// Living ones of one person.
+pub const VIEWS: usize = 200;
+/// In characters.
+pub const VIEW_NAME: usize = 32;
+/// Of what a view shows and how, in characters.
+pub const VIEW_SETUP: usize = 4_000;
+/// Of one person.
+pub const KEYWORDS: usize = 30;
+/// In characters.
+pub const KEYWORD: usize = 40;
+/// Of one person.
+pub const DRAFTS: usize = 500;
+/// Other words that one draft keeps.
+pub const DRAFT_OTHERS: usize = 5;
+/// Seconds without a key until a draft is sent.
+pub const DRAFT_REST: u64 = 3;
+/// Seconds until it is sent although someone goes on writing.
+pub const DRAFT_EVERY: u64 = 15;
+
+/// In one [`Command::TakeOver`](crate::Command::TakeOver). A device with more
+/// sends several.
+pub const KEPT_CHOICES: usize = 2_000;
+/// The same for views.
+pub const KEPT_VIEWS: usize = 100;
+
+/// Bytes of a snapshot that the application takes.
+pub const SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
+/// Of that: what all shared projects hold together, as it goes over the wire.
+pub const SHARED_BYTES: i64 = 128 * 1024 * 1024;
+/// What one person holds alone: their private project, drafts, messages that
+/// wait, and views.
+pub const OWN_BYTES: i64 = 32 * 1024 * 1024;
+/// Texts of messages in one snapshot. Conversations share it evenly.
+pub const SNAPSHOT_MESSAGES: usize = 64 * 1024 * 1024;
+
 /// Of what someone looks for, in characters.
 pub const SEARCH: usize = 200;
 /// What one page of a search holds.

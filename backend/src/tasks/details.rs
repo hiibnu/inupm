@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 
 use inupm_protocol::{
-    FieldValue, KeyIn, Relation, RelationKind, Step, TaskDetails, ValueIn, WorkspaceId,
+    FieldValue, KeyIn, RecordKey, Relation, RelationKind, Scope, Step, TaskDetails, ValueIn,
+    WorkspaceId,
 };
 use sqlx::{FromRow, PgConnection};
 
 use super::{due, files, values::ValueRow};
-use crate::{Error, Result};
+use crate::{Error, Result, workspaces::Change};
 
 /// One query for each table, however many tasks.
 pub async fn of_tasks(
@@ -79,10 +80,68 @@ pub async fn of_tasks(
             AND n.deleted_at IS NULL AND n.project_id = t.project_id
     ";
     let query = sqlx::query_as::<_, (i64, i64)>(query).bind(workspace);
-    for (task, next) in query.bind(tasks).fetch_all(conn).await? {
+    for (task, next) in query.bind(tasks).fetch_all(&mut *conn).await? {
         found.entry(task).or_default().next = Some(next.try_into()?);
     }
+    let query = sqlx::query_as::<_, (i64, i64, i64)>(PEOPLE).bind(workspace);
+    for (task, _, person) in query.bind(tasks).bind(false).fetch_all(conn).await? {
+        found.entry(task).or_default().only = Some(person.try_into()?);
+    }
     Ok(found)
+}
+
+/// Those of the living tasks that only one person had to do with, each with its
+/// project and that person. The third parameter says whether messages about them
+/// are overlooked. `moving::can_be_private` has the same conditions.
+const PEOPLE: &str = "
+    SELECT t.id, t.project_id, min(had.person) FROM tasks t, LATERAL (
+        SELECT changed_by AS person FROM task_changes
+        WHERE workspace_id = $1 AND task_id = t.id
+        UNION ALL
+        SELECT owner_id FROM task_steps
+        WHERE workspace_id = $1 AND task_id = t.id AND deleted_at IS NULL
+        UNION ALL
+        SELECT added_by FROM task_files
+        WHERE workspace_id = $1 AND task_id = t.id AND removed_at IS NULL
+        UNION ALL
+        SELECT author_id FROM comments
+        WHERE workspace_id = $1 AND task_id = t.id AND deleted_at IS NULL
+        UNION ALL
+        SELECT r.member_id FROM comments c JOIN comment_reactions r
+            ON r.workspace_id = c.workspace_id AND r.comment_id = c.id
+        WHERE c.workspace_id = $1 AND c.task_id = t.id AND c.deleted_at IS NULL
+    ) AS had
+    WHERE t.workspace_id = $1 AND t.id = ANY($2) AND t.deleted_at IS NULL
+        AND ($3 OR NOT EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.workspace_id = $1 AND m.task_id = t.id AND m.deleted_at IS NULL
+        ))
+    GROUP BY t.id, t.project_id HAVING min(had.person) = max(had.person)
+";
+
+/// A message about these tasks came, went, or is about another one now. That can
+/// change `TaskDetails::only`, which one person has at most. Nobody else is told,
+/// because it would say that there is a message somewhere.
+pub async fn note_only(
+    change: &mut Change<'_>,
+    tasks: impl IntoIterator<Item = i64>,
+) -> Result<()> {
+    let tasks: Vec<_> = tasks.into_iter().collect();
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let query = sqlx::query_as::<_, (i64, i64, i64)>(PEOPLE).bind(change.workspace_id());
+    let query = query.bind(tasks).bind(true);
+    for (task, project, person) in query.fetch_all(&mut *change.conn).await? {
+        let key = RecordKey::Task {
+            id: task.try_into()?,
+        };
+        let scope = Scope::Project {
+            id: project.try_into()?,
+        };
+        change.changed_for(person.try_into()?, key, scope);
+    }
+    Ok(())
 }
 
 #[derive(FromRow)]

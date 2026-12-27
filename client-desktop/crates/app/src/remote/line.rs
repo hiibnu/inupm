@@ -27,6 +27,7 @@ impl Remote {
     /// workspace, also after those that come from here.
     pub(super) fn notice(&mut self, cx: &mut Context<Self>) {
         self.follow_replacement(cx);
+        self.rest_drafts(cx);
         // An error is not possible, because nothing comes from the server.
         _ = self.step(cx, |replica, data| Ok(replica.notice(data)));
     }
@@ -110,12 +111,24 @@ impl Remote {
             }
         }
         self.keep(cx);
+        self.tell_news(cx);
         self.move_files(cx);
         self.send_next();
         self.ask_for_more(cx);
         self.follow_shelf(cx);
         self.look_for(cx);
         Ok(())
+    }
+
+    /// Hands on what is new to this device, once the disk knows that it was told.
+    fn tell_news(&mut self, cx: &mut Context<Self>) {
+        if let Some(replica) = &mut self.replica {
+            self.workspace.update(cx, |data, cx| {
+                if replica.tell(data) {
+                    cx.notify();
+                }
+            });
+        }
     }
 
     /// What the person sees of the network. Before the first try has ended,
@@ -157,6 +170,7 @@ impl Remote {
         let mut all = self.replica.iter_mut().chain(&mut self.others);
         if let Some(replica) = all.find(|it| is_same(it, copy)) {
             replica.saved(copy.revision());
+            self.tell_news(cx);
             self.move_files(cx);
             self.send_next();
         }
@@ -219,14 +233,56 @@ impl Remote {
                 let number = network.join(replica.id_on_server(), start);
                 number.map(Phase::Joining)
             }
-            (Some(replica), None) => {
-                let snapshot = Request::Snapshot(replica.id_on_server());
-                network.ask(snapshot).then_some(Phase::Asking)
-            }
+            (Some(_), None) => self.settle().or_else(|| self.ask_for_all()),
         };
         match phase {
             Some(phase) => self.phase = phase,
             None => self.pause(cx),
+        }
+    }
+
+    /// Asks what became of the batch in doubt. A snapshot could hold it without
+    /// saying so.
+    fn settle(&mut self) -> Option<Phase> {
+        let (network, replica) = (self.network.as_ref()?, self.replica.as_mut()?);
+        let batch = replica.in_doubt()?.clone();
+        let id = batch.id;
+        if !matches!(self.sending, Sending::Batch(sent) if sent == id) {
+            let files = replica.files_of(id).iter().map(Upload::announced).collect();
+            let ask = Request::Commands(replica.id_on_server(), batch, files);
+            if !network.ask(ask) {
+                return None;
+            }
+            self.sending = Sending::Batch(id);
+            replica.leaves(id);
+        }
+        Some(Phase::Settling(id))
+    }
+
+    fn ask_for_all(&self) -> Option<Phase> {
+        let (network, replica) = self.network.as_ref().zip(self.replica.as_ref())?;
+        let snapshot = Request::Snapshot(replica.id_on_server());
+        network.ask(snapshot).then_some(Phase::Asking)
+    }
+
+    /// Goes on with the snapshot, now that nothing is in doubt.
+    fn hear_settled(
+        &mut self,
+        id: CommandId,
+        answer: Result<Answer, Failure>,
+        cx: &mut Context<Self>,
+    ) {
+        self.sending = Sending::Nothing;
+        let step = match answer {
+            Ok(answer) => self.step(cx, |replica, data| Ok(replica.settle_doubt(data, &answer))),
+            Err(Failure::Malformed) => {
+                self.step(cx, |replica, data| Ok(replica.answer_unreadable(data, id)))
+            }
+            Err(failure) => return self.fail(failure, cx),
+        };
+        match step {
+            Ok(()) => self.go_on(cx),
+            Err(_) => self.pause(cx),
         }
     }
 
@@ -325,6 +381,19 @@ impl Remote {
                 }
             }
             News::Answer(id, answer) => self.hear_answer(id, answer, cx),
+            // So it never arrived.
+            News::NotWhole(id, _, state) if matches!(self.phase, Phase::Settling(it) if it == id) =>
+            {
+                self.sending = Sending::Nothing;
+                if let Some(replica) = &mut self.replica {
+                    replica.stays(id);
+                }
+                match (state, self.ask_for_all()) {
+                    (Err(failure), _) => self.fail(failure, cx),
+                    (Ok(_), Some(phase)) => self.phase = phase,
+                    (Ok(_), None) => self.pause(cx),
+                }
+            }
             News::NotWhole(id, file, state) => {
                 if matches!(self.sending, Sending::Batch(sent) if sent == id) {
                     self.sending = Sending::Nothing;
@@ -546,6 +615,11 @@ impl Remote {
             // From before the session belonged to someone else.
             return;
         }
+        if matches!(self.phase, Phase::Settling(it) if it == id) {
+            let answer = answer.and_then(|it| (it.id == id).then_some(it).ok_or(Failure::Failing));
+            self.hear_settled(id, answer, cx);
+            return;
+        }
         self.sending = Sending::Nothing;
         let is_its = |it: &Replica| it.next_batch().is_some_and(|batch| batch.id == id);
         let other = self.others.iter().position(is_its);
@@ -553,6 +627,12 @@ impl Remote {
             Ok(answer) if answer.id == id => {
                 self.pauses.1.reset();
                 let step = self.step_in(other, cx, |replica, data| replica.answer(data, &answer));
+                if step.is_err() {
+                    // From another history, and the snapshot will have it.
+                    _ = self.step_in(other, cx, |replica, data| {
+                        Ok(replica.settle_doubt(data, &answer))
+                    });
+                }
                 match (step, other) {
                     (Ok(()), _) => {}
                     (Err(_), None) => self.reload(cx),

@@ -142,6 +142,7 @@ impl Server {
                 });
                 page.tasks = tasks.copied().collect();
             }
+            other if data.post.is_on => self.inbox_page(me, other, &mut page),
             _ => {}
         }
         page
@@ -173,6 +174,15 @@ impl Data {
 
     pub(super) fn has_comment(&self, id: CommentId) -> bool {
         self.said.comments.contains_key(&id)
+    }
+
+    pub(super) fn comment_row(&self, id: CommentId) -> &Kept<Comment> {
+        &self.said.comments[&id]
+    }
+
+    pub(super) fn commenters(&self, task: TaskId) -> Vec<MemberId> {
+        let all = self.living_comments(task);
+        all.iter().map(|it| it.author).collect()
     }
 
     fn living_comments(&self, task: TaskId) -> Vec<&Comment> {
@@ -365,13 +375,18 @@ impl Data {
             }),
         }
         reactions.retain(|it| !it.by.is_empty());
+        let task = kept.it.task;
         self.note_comment(id, false, false);
+        self.touch(task);
+        if self.post.is_on {
+            self.tell_reaction(by, inbox::About::Comment(id), is_on);
+        }
         Ok(())
     }
 
     // Files
 
-    fn take_uploads(&mut self, by: MemberId, ids: &[FileId]) -> Outcomes<Vec<File>> {
+    pub(super) fn take_uploads(&mut self, by: MemberId, ids: &[FileId]) -> Outcomes<Vec<File>> {
         let mut files = Vec::new();
         for id in ids {
             let known = self.said.uploads.get(id).filter(|it| it.1 == by);
@@ -521,7 +536,10 @@ impl Data {
         let comments = self.living_comments(id);
         let mut messages = self.messages.values();
         files.all(|it| it.is_removed || it.it.by == by)
-            && comments.iter().all(|it| it.author == by)
+            && comments.iter().all(|it| {
+                let mut reactions = it.reactions.iter().flat_map(|it| &it.by);
+                it.author == by && reactions.all(|it| *it == by)
+            })
             && changes.all(|it| it.by == by)
             && !messages.any(|it| {
                 let link = it.it.task.as_ref();
@@ -658,6 +676,9 @@ impl Data {
             id: kept.it.conversation,
         });
         self.messages.get_mut(&id).expect("it").it.task = to;
+        for task in [held, task].into_iter().flatten() {
+            self.touch(task);
+        }
         self.note(RecordKey::Message { id }, scope, scope);
         Ok(())
     }

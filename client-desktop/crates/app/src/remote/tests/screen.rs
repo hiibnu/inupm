@@ -9,8 +9,8 @@ use super::*;
 use crate::{Shell, Subject};
 
 const SECRET: ConversationId = ConversationId(2);
-const PROJECT: u64 = 1;
-const TASK: TaskId = TaskId(70);
+pub(super) const PROJECT: u64 = 1;
+pub(super) const TASK: TaskId = TaskId(70);
 
 pub(super) struct Seen {
     pub heard: Heard,
@@ -19,7 +19,7 @@ pub(super) struct Seen {
 }
 
 /// In sight from now on: a channel with a message, and a project with a task.
-fn gained(from: u64) -> ServerFrame {
+pub(super) fn gained(from: u64) -> ServerFrame {
     let mut words = message(60)[0].clone();
     words["conversation"] = json!(SECRET.0);
     let frame = json!({

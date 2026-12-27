@@ -34,6 +34,7 @@ use crate::{
 
 mod attachments;
 mod offers;
+mod others;
 mod sending;
 
 use offers::{Dismissed, Suggestions};
@@ -82,6 +83,8 @@ struct Kept {
     /// changed the draft elsewhere.
     known: SharedString,
     _subscription: Subscription,
+    /// The versions of other words for this place.
+    others: Vec<u64>,
 }
 
 /// A growing text field. Whether Enter sends is a preference.
@@ -105,6 +108,7 @@ pub struct Composer {
     kept: Option<Kept>,
     /// Announces the draft after a rest.
     rest: Option<Task<()>>,
+    is_composing: bool,
     emoji: Option<OpenEmoji>,
     question: Option<Question>,
     /// A command that does not exist, until the text changes.
@@ -139,14 +143,23 @@ impl Composer {
                 this.suggest(true, cx);
             }
             InputEvent::Blur => {
+                this.leave(cx);
                 this.suggestions = None;
                 cx.notify();
             }
             // Someone may have gone on with the draft in another window.
             InputEvent::Focus => this.follow_draft(window, cx),
         });
-        // The caret may have left the name.
-        let caret = cx.observe(&input, |this, _, cx| {
+        let caret = cx.observe(&input, |this, input, cx| {
+            // The field tells of such words only when they are complete, and
+            // until then others could be put in their place.
+            let is_composing = input.read(cx).is_composing();
+            if (std::mem::replace(&mut this.is_composing, is_composing) || is_composing)
+                && let Some(place) = this.keep(cx)
+            {
+                cx.emit(ComposerEvent::Writing(place));
+            }
+            // The caret may have left the name.
             if this.suggestions.is_some() {
                 this.suggest(false, cx);
             }
@@ -171,6 +184,7 @@ impl Composer {
             is_optional: false,
             kept: None,
             rest: None,
+            is_composing: false,
             emoji: None,
             question: None,
             unknown: None,
@@ -182,6 +196,7 @@ impl Composer {
     /// Shows the draft for a place, and from now on keeps it there.
     pub fn write_to(&mut self, place: DraftPlace, window: &mut Window, cx: &mut Context<Self>) {
         self.keep(cx);
+        self.leave(cx);
         let known = draft_text(self.workspace.read(cx).draft(place));
         self.chat = match place {
             DraftPlace::Chat(chat) | DraftPlace::Thread(chat, _) => Some(chat),
@@ -195,8 +210,11 @@ impl Composer {
             known: known.clone(),
             _subscription: cx.observe_in(&self.workspace.clone(), window, |this, _, window, cx| {
                 this.follow_draft(window, cx);
+                this.follow_others(cx);
             }),
+            others: Vec::new(),
         });
+        self.follow_others(cx);
         self.set_draft(known, window, cx);
     }
 
@@ -232,7 +250,20 @@ impl Composer {
         talk
     }
 
-    /// Takes over a draft that was discarded or restored elsewhere.
+    /// The other devices may have the words now.
+    fn leave(&self, cx: &mut Context<Self>) {
+        let Some(kept) = &self.kept else {
+            return;
+        };
+        self.workspace.update(cx, |workspace, cx| {
+            if workspace.leave_draft(kept.place) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Takes over a draft that was discarded or restored elsewhere, or that
+    /// another device changed.
     fn follow_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kept) = &mut self.kept else {
             return;
@@ -241,7 +272,21 @@ impl Composer {
         let is_blank = draft.is_empty() && kept.known.trim().is_empty();
         if draft != kept.known && !is_blank {
             kept.known = draft.clone();
-            self.set_draft(draft, window, cx);
+            self.show_draft(draft, window, cx);
+        }
+    }
+
+    /// Shows other words and leaves the caret where it was, or after the last
+    /// word if it was there.
+    fn show_draft(&mut self, draft: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let (caret, end) = (input.cursor(), input.value().len());
+        let caret = (caret < end).then(|| draft.floor_char_boundary(caret));
+        self.set_draft(draft, window, cx);
+        if let Some(caret) = caret {
+            self.input.update(cx, |input, cx| {
+                input.set_selected_range(caret..caret, cx);
+            });
         }
     }
 
@@ -526,6 +571,7 @@ impl Render for Composer {
         let names = self.render_names(cx);
         let question = self.render_question(cx);
         let unknown = self.render_unknown(cx);
+        let others = self.render_others(cx);
         let files = self.render_files(cx);
         let problems = self.render_problems(cx);
         let is_edit = self.is_edit();
@@ -595,6 +641,7 @@ impl Render for Composer {
             })
             .child(note_bounds(&self.bounds))
             .children(names)
+            .children(others)
             .child(
                 div().type_message().px_1().child(
                     Textarea::new(&self.input)

@@ -5,24 +5,29 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Comment, CommentId, ConversationId, CustomEmoji, EmojiId, Member, MemberId, Message, MessageId,
-    Pin, Position, Project, ProjectId, ReadMark, Saved, Tag, TagId, Task, TaskId, Template,
-    TemplateId, ThreadMark, WorkspaceId,
+    ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Draft, DraftPlace, EmojiId,
+    InboxCounts, InboxItem, InboxItemId, Member, MemberId, Message, MessageId, Pin, Position,
+    Project, ProjectId, ReadMark, Saved, SavedView, Scheduled, Section, SectionId, Settings, Tag,
+    TagId, Task, TaskId, Team, TeamId, Template, TemplateId, ThreadMark, ViewId, WorkspaceId,
 };
 
 /// A part of the workspace that someone sees as a whole or not at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum Scope {
-    /// The workspace itself, its members, its emoji, and the tags that are not
-    /// private. Everyone in it sees this.
+    /// The workspace itself, its members, its emoji, its teams, and the tags that
+    /// are not private. Everyone in it sees this.
     Workspace,
     /// A conversation, its messages and pins, and what the reader keeps about
-    /// it: how far they read, threads, saved messages.
+    /// it: how far they read, threads, saved messages, what they chose.
     Conversation { id: ConversationId },
     /// A project with everything that is set up in it, its templates, and its
     /// tasks. For a private one also the tags that only its keeper has.
     Project { id: ProjectId },
+    /// What belongs to the reader alone and to no place, or outlives their sight
+    /// of it: settings, sections, views, drafts, messages that wait, and the
+    /// counts of the inbox. Everyone in the workspace sees their own.
+    Own,
     #[serde(other)]
     Unknown,
 }
@@ -63,6 +68,17 @@ pub enum Record {
     /// comments of a task, and hears of every later one.
     Comment(Comment),
     Template(Template),
+    Team(Team),
+    /// Personal, like all that follow.
+    ChatChoice(ChatChoice),
+    Settings(Settings),
+    Section(Section),
+    SavedView(SavedView),
+    Draft(Draft),
+    Scheduled(Scheduled),
+    InboxCounts(InboxCounts),
+    /// Never part of a snapshot or of a gained scope, like a comment.
+    InboxItem(InboxItem),
     #[serde(other)]
     Unknown,
 }
@@ -111,6 +127,30 @@ pub enum RecordKey {
     Template {
         id: TemplateId,
     },
+    Team {
+        id: TeamId,
+    },
+    ChatChoice {
+        conversation: ConversationId,
+    },
+    Settings,
+    Section {
+        id: SectionId,
+    },
+    SavedView {
+        id: ViewId,
+    },
+    Draft {
+        #[serde(flatten)]
+        place: DraftPlace,
+    },
+    Scheduled {
+        message: MessageId,
+    },
+    InboxCounts,
+    InboxItem {
+        id: InboxItemId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -138,6 +178,19 @@ impl Record {
             Self::Tag(it) => RecordKey::Tag { id: it.id },
             Self::Comment(it) => RecordKey::Comment { id: it.id },
             Self::Template(it) => RecordKey::Template { id: it.id },
+            Self::Team(it) => RecordKey::Team { id: it.id },
+            Self::ChatChoice(it) => RecordKey::ChatChoice {
+                conversation: it.conversation,
+            },
+            Self::Settings(_) => RecordKey::Settings,
+            Self::Section(it) => RecordKey::Section { id: it.id },
+            Self::SavedView(it) => RecordKey::SavedView { id: it.id },
+            Self::Draft(it) => RecordKey::Draft { place: it.place },
+            Self::Scheduled(it) => RecordKey::Scheduled {
+                message: it.message,
+            },
+            Self::InboxCounts(_) => RecordKey::InboxCounts,
+            Self::InboxItem(it) => RecordKey::InboxItem { id: it.id },
             Self::Unknown => RecordKey::Unknown,
         }
     }
@@ -147,7 +200,9 @@ impl Record {
         let conversation = |id| Scope::Conversation { id };
         let project = |id| Scope::Project { id };
         match self {
-            Self::Workspace(_) | Self::Member(_) | Self::Emoji(_) => Scope::Workspace,
+            Self::Workspace(_) | Self::Member(_) | Self::Emoji(_) | Self::Team(_) => {
+                Scope::Workspace
+            }
             Self::Conversation(it) => conversation(it.id),
             Self::Message(it) => conversation(it.conversation),
             Self::ReadMark(it) => conversation(it.conversation),
@@ -159,6 +214,14 @@ impl Record {
             Self::Tag(it) => it.private_in.map_or(Scope::Workspace, project),
             Self::Comment(it) => project(it.project),
             Self::Template(it) => project(it.project),
+            Self::ChatChoice(it) => conversation(it.conversation),
+            Self::InboxItem(it) => it.source.scope(),
+            Self::Settings(_)
+            | Self::Section(_)
+            | Self::SavedView(_)
+            | Self::Draft(_)
+            | Self::Scheduled(_)
+            | Self::InboxCounts(_) => Scope::Own,
             Self::Unknown => Scope::Unknown,
         }
     }

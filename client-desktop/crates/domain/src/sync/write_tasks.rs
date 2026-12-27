@@ -75,7 +75,7 @@ pub(super) fn write_tasks(screen: &mut Workspace, view: &View, files: &Sources) 
             shown.files = convert_tasks::task_files(&task.details.files, files, utc_offset);
             is_changed = true;
         }
-        is_changed |= write_told(shown, &task.details, utc_offset);
+        is_changed |= write_told(shown, &task.details, view.me, utc_offset);
         is_changed |= write_details(shown, &task.details, view);
         if shown.subtasks != parts {
             shown.subtasks = parts.to_vec();
@@ -296,7 +296,12 @@ fn write_bonds(screen: &mut Workspace, view: &View) -> bool {
 
 /// What only the server knows of comments and of the history, and which task
 /// came after this one.
-fn write_told(shown: &mut Task, details: &wire::TaskDetails, utc_offset: i64) -> bool {
+fn write_told(
+    shown: &mut Task,
+    details: &wire::TaskDetails,
+    me: crate::MemberId,
+    utc_offset: i64,
+) -> bool {
     let repeat = details.repeat.and_then(convert_tasks::repeat);
     let mut is_changed = put(&mut shown.repeat, repeat);
     let next = details.next.map(TaskId::from);
@@ -314,6 +319,10 @@ fn write_told(shown: &mut Task, details: &wire::TaskDetails, utc_offset: i64) ->
         to: it.to.into(),
         at: Moment::of(it.at, utc_offset),
     });
+    is_changed |= put(
+        &mut told.is_only_mine,
+        details.only.is_some_and(|it| it.get() == me.0),
+    );
     put(&mut told.handoff, handoff) || is_changed
 }
 

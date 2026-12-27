@@ -4,6 +4,7 @@
 
 use inupm_protocol::{self as wire, Command};
 
+use super::Replica;
 use crate::{Access, MemberId, Permission, Workspace, WorkspaceDraft, WorkspaceProblem};
 
 #[derive(Clone, Debug, Default)]
@@ -44,6 +45,37 @@ pub(crate) fn set_access(id: MemberId, to: Access, only_if: Option<Access>) -> O
         to: to.into(),
         only_if: only_if.map(wire::Access::from),
     })
+}
+
+impl Replica {
+    /// Says how much of the inbox someone had in front of them, which only the
+    /// copy knows.
+    pub(super) fn fill_wishes(&self, wishes: Vec<Command>, commands: &[Command]) -> Vec<Command> {
+        let fill = |mut wish| {
+            match &mut wish {
+                Command::ReadInbox { up_to, .. }
+                | Command::MarkInbox { up_to, .. }
+                | Command::ClearInbox { up_to, .. }
+                | Command::PutOff { up_to, .. } => *up_to = self.cursor,
+                Command::MarkRead { conversation, seen } => {
+                    let is_same = |it: &Command| {
+                        matches!(it, Command::MarkRead { conversation: other, .. }
+                            if other == conversation)
+                    };
+                    let chat = self.view.chats.get(&(*conversation).into());
+                    // Whoever reads an older part did not see the end.
+                    let chat = chat.filter(|it| it.timeline.island.is_none())?;
+                    if commands.iter().any(is_same) {
+                        return None;
+                    }
+                    *seen = wire::Position(chat.last_line()?);
+                }
+                _ => {}
+            }
+            Some(wish)
+        };
+        wishes.into_iter().filter_map(fill).collect()
+    }
 }
 
 impl Workspace {

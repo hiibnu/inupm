@@ -426,8 +426,8 @@ Under the name of a channel stand **Pesan, File, Dokumen, Tugas**. Direct and gr
 
 ### 6.16 Notices, people, and answers
 
-- A notice at the top right of the window tells about news that is not on screen, with **Buka** and, for words, **Balas**. More than two at once become one. The bell of the system rings when the settings ask for it, and the window title carries the number of what waits.
-- **Jangan ganggu** holds notices back for 30 minutes, an hour, until tomorrow, or on chosen days and hours. The inbox goes on filling, and one notice tells about it at the end. A moon on the portrait, in the profile, and in the office shows it, and a chat with that person says so above the composer.
+- A notice at the top right of the window tells about news that is not on screen, with **Buka** and, for words, **Balas**. More than two at once become one; in a workspace on a server that is more than three, or more than one right after the connection was gone. The bell of the system rings when the settings ask for it, and the window title carries the number of what waits.
+- **Jangan ganggu** holds notices back for 30 minutes, an hour, until tomorrow, or on chosen days and hours. The inbox goes on filling, and one notice tells about it at the end. A moon on the portrait, in the profile, and in the office shows it, and a chat with that person says so above the composer. On a server the others see only that, and not until when.
 - A keyword counts as a mention.
 - The profile opens from a face or a name in chat, tasks, comments, and the office. It shows how to reach someone, their local time, and their tasks.
 - There is no server, so after a message, reply, comment, request, or assignment of the user one sample colleague types and answers. The settings turn it off.

@@ -12,7 +12,7 @@ use gpui_kit::{
 use inupm_domain::{ScheduledId, markup::one_line};
 use inupm_ui::{StartRing, TypeScale, plan_title, text};
 
-use super::{DraftsEvent, DraftsView, Entry, describe, leading};
+use super::{DraftsEvent, DraftsView, Entry, TILE, describe, leading, tile};
 use crate::{row::row_action, view::ROW};
 
 impl DraftsView {
@@ -29,7 +29,9 @@ impl DraftsView {
         let data = self.workspace.read(cx);
         let waiting = data.scheduled(id)?;
         let place = waiting.place.draft_place();
-        let (name, detail) = describe(place, data)?;
+        // Its words stay when the place is gone.
+        let (name, detail) =
+            describe(place, data).unwrap_or_else(|| (text("later.no_place"), None));
         let is_stuck = data.is_stuck(waiting);
         let time = if is_stuck {
             text("later.stuck")
@@ -92,7 +94,9 @@ impl DraftsView {
                     }
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.open(entry, cx)))
-                .child(leading(place, data, cx)?)
+                .child(
+                    leading(place, data, cx).unwrap_or_else(|| tile(TILE, cx).into_any_element()),
+                )
                 .child(
                     v_flex()
                         .flex_1()

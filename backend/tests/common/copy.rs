@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use inupm_protocol::{
-    Access, ChatLine, Comment, CommentId, Conversation, ConversationId, Delivery, Epoch, Lane,
-    Load, MemberId, Message, MessageContent, MessageId, Page, Position, Project, ProjectId, Record,
-    RecordKey, Scope, ScopeContent, Seq, ServerFrame, Snapshot, Stretch, TaskId, Template,
-    TemplateId,
+    Access, ChatLine, Comment, CommentId, Conversation, ConversationId, Delivery, Epoch,
+    InboxPlace, Lane, Load, MemberId, Message, MessageContent, MessageId, Page, Position, Project,
+    ProjectId, Record, RecordKey, Scope, ScopeContent, Seq, ServerFrame, Snapshot, Stretch, TaskId,
+    Template, TemplateId,
 };
 
-use super::{Live, Person, timeline};
+use super::{Live, Person, inbox, timeline};
 
 const FIRST: Position = Position(1);
 
@@ -30,6 +30,8 @@ pub struct Copy {
     late: BTreeSet<ProjectId>,
     /// From where on the comments of a task are all there.
     pub held: BTreeMap<TaskId, Position>,
+    /// How far each list of the inbox is there: down to a row, or whole.
+    pub lists: BTreeMap<usize, Option<InboxPlace>>,
 }
 
 fn thread_lane(message: &Message) -> Option<Lane> {
@@ -51,6 +53,7 @@ impl Copy {
             wanted: BTreeSet::new(),
             late: BTreeSet::new(),
             held: BTreeMap::new(),
+            lists: BTreeMap::new(),
         };
         for content in snapshot.scopes {
             copy.gain(content);
@@ -143,6 +146,9 @@ impl Copy {
             if let Scope::Project { id } = content.scope {
                 self.late.insert(id);
             }
+            assert!(content.records.iter().all(|it| !inbox::is_item(it)));
+            // It has to ask for the first page again.
+            self.lists.clear();
             self.gain(content);
         }
         for key in delivery.removed {
@@ -245,6 +251,7 @@ impl Copy {
                 self.held.insert(*task, from);
             }
         }
+        self.take_list(load, page.inbox);
         for record in page.records {
             self.put(record);
         }
@@ -426,6 +433,22 @@ impl Copy {
         let mut truth = person.copy().await;
         assert_eq!(self.cursor, truth.cursor);
         let mut live = person.follow(&truth).await;
+        // First, because taking an answer drops what is outside the own parts.
+        for (task, from) in &self.held {
+            let mut before = None;
+            loop {
+                let load = Load::Comments {
+                    task: *task,
+                    before,
+                };
+                let page = truth.load(&mut live, load).await;
+                let first = page.comments.expect("the task is there").from;
+                if first <= *from {
+                    break;
+                }
+                before = Some(first);
+            }
+        }
         let tails = self.tails.iter().map(|(lane, from)| (*lane, *from, None));
         let islands = self.islands.iter();
         let islands = islands.map(|(lane, (from, to))| (*lane, *from, Some(*to)));
@@ -461,25 +484,11 @@ impl Copy {
                 truth.put(record);
             }
         }
-        for (task, from) in &self.held {
-            let mut before = None;
-            loop {
-                let load = Load::Comments {
-                    task: *task,
-                    before,
-                };
-                let page = truth.load(&mut live, load).await;
-                let first = page.comments.expect("the task is there").from;
-                if first <= *from {
-                    break;
-                }
-                before = Some(first);
-            }
-        }
         truth.held.clone_from(&self.held);
         truth.tails.clone_from(&self.tails);
         truth.islands.clone_from(&self.islands);
         truth.wanted.clone_from(&self.wanted);
+        inbox::must_match(self, person, &mut truth, &mut live).await;
         truth.sweep();
         for (key, record) in &truth.records {
             let held = self.records.get(key);

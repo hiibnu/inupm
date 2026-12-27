@@ -25,7 +25,7 @@ pub struct Draft {
     pub files: Vec<Attachment>,
     /// When it was changed last.
     pub at: Moment,
-    order: u64,
+    pub(crate) order: u64,
 }
 
 impl Draft {
@@ -48,7 +48,7 @@ impl Workspace {
         drafts.filter(|draft| self.is_in_reach(draft.place))
     }
 
-    fn is_in_reach(&self, place: DraftPlace) -> bool {
+    pub(crate) fn is_in_reach(&self, place: DraftPlace) -> bool {
         match place {
             DraftPlace::Chat(chat) => self.is_visible(chat),
             DraftPlace::Thread(chat, message) => {
@@ -62,8 +62,16 @@ impl Workspace {
     /// whether a draft came or went, because the text alone changes with every
     /// key.
     pub fn set_draft(&mut self, place: DraftPlace, text: &str) -> bool {
-        let old = self.discard_draft(place);
+        let old = self.drop_draft(place);
         let was_there = old.is_some();
+        let words = |text: &str| !text.trim().is_empty();
+        let is_same = match &old {
+            Some(old) => *old.text == *text || !words(&old.text) && !words(text),
+            None => !words(text),
+        };
+        if !is_same {
+            self.note_draft(place, false);
+        }
         let files = old.map_or_default(|draft| draft.files);
         self.fill_draft(place, text, files) != was_there
     }
@@ -100,7 +108,7 @@ impl Workspace {
         if files.is_empty() {
             return false;
         }
-        let old = self.discard_draft(place);
+        let old = self.drop_draft(place);
         let (text, mut all) = old.map_or_default(|draft| (draft.text, draft.files));
         all.extend(files);
         all.sort_by_key(|file| file.id);
@@ -114,7 +122,7 @@ impl Workspace {
         let ix = draft.files.iter().position(|file| file.id == id)?;
         let file = draft.files.remove(ix);
         if draft.files.is_empty() && draft.text.trim().is_empty() {
-            self.discard_draft(place);
+            self.drop_draft(place);
         }
         Some(file)
     }
@@ -128,10 +136,41 @@ impl Workspace {
     /// Lets someone go on with a message that was not sent after all, unless
     /// they are writing another one there.
     pub(crate) fn resume(&mut self, place: DraftPlace, text: &str, files: Vec<Attachment>) -> bool {
-        self.draft(place).is_none() && self.fill_draft(place, text, files)
+        let is_free = self.draft(place).is_none();
+        if is_free {
+            self.note_draft(place, true);
+        }
+        is_free && self.fill_draft(place, text, files)
     }
 
+    /// Also on the other devices of the member.
     pub fn discard_draft(&mut self, place: DraftPlace) -> Option<Draft> {
+        let draft = self.drop_draft(place)?;
+        self.note_draft(place, true);
+        Some(draft)
+    }
+
+    /// Shows what the server has. The files belong to this device.
+    pub(crate) fn show_draft(&mut self, place: DraftPlace, text: &str, at: Option<Moment>) -> bool {
+        let known = self.draft(place);
+        let is_same = known.map_or("", |it| &*it.text) == text;
+        if is_same && known.is_none_or(|it| at.is_none_or(|at| it.at == at)) {
+            return false;
+        }
+        let files = self.drop_draft(place).map_or_default(|it| it.files);
+        self.fill_draft(place, text, files);
+        if let Some((draft, at)) = self
+            .drafts
+            .last_mut()
+            .filter(|it| it.place == place)
+            .zip(at)
+        {
+            draft.at = at;
+        }
+        true
+    }
+
+    pub(crate) fn drop_draft(&mut self, place: DraftPlace) -> Option<Draft> {
         let ix = self.drafts.iter().position(|draft| draft.place == place)?;
         Some(self.drafts.remove(ix))
     }
@@ -139,7 +178,13 @@ impl Workspace {
     /// Takes back [`Self::discard_draft`], unless something else was written
     /// there since.
     pub fn restore_draft(&mut self, draft: Draft) -> bool {
-        self.draft(draft.place).is_none() && put_back(&mut self.drafts, draft, |draft| draft.order)
+        let place = draft.place;
+        let is_back =
+            self.draft(place).is_none() && put_back(&mut self.drafts, draft, |draft| draft.order);
+        if is_back {
+            self.note_draft(place, true);
+        }
+        is_back
     }
 }
 

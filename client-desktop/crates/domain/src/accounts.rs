@@ -162,6 +162,7 @@ impl Member {
             presence: Presence::Open,
             status: None,
             quiet_until: None,
+            is_quiet: false,
             look,
             photo,
             contact: Contact {
@@ -392,6 +393,7 @@ impl Workspace {
             return Ok(Member {
                 status: None,
                 quiet_until: None,
+                is_quiet: false,
                 ..me.clone()
             });
         }

@@ -8,7 +8,7 @@ import struct
 import time
 import zlib
 
-from two_apps import BACKEND, App, Server, by_key, find, sql
+from two_apps import BACKEND, LATER, App, Server, by_key, find, sql, wrong_items
 
 LOCALES = BACKEND.parent / "client-desktop/locales"
 # People who do not wait for a second longer than they have to.
@@ -206,6 +206,7 @@ class Stage:
         copy, records = person.copy(), self.server.records(person.name)
         if copy["queue"]:
             yield f"{person.name}: {len(copy['queue'])} batches wait"
+        yield from wrong_items(self.server, person)
         base = by_key(copy["base"])
         for key, it in records.items():
             if base.get(key) != it:
@@ -213,7 +214,7 @@ class Stage:
         # More than a new copy gets: older messages, and those held apart.
         more = base.keys() - records.keys()
         for key in more:
-            if key[0] != "message":
+            if key[0] not in ("message", *LATER):
                 yield f"{person.name}: {key} is only here"
         texts = dict(line.split("|", 1) for line in self.sql(
             "SELECT id, coalesce(body, '') FROM messages WHERE deleted_at IS NULL").splitlines()

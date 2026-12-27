@@ -34,6 +34,9 @@ pub async fn check(change: &mut Change<'_>, own: &[FileId], quoted: Vec<i64>) ->
             AND NOT EXISTS (
                 SELECT 1 FROM message_files WHERE workspace_id = $1 AND file_id = f.id
             )
+            AND NOT EXISTS (
+                SELECT 1 FROM scheduled_files WHERE workspace_id = $1 AND file_id = f.id
+            )
     ";
     let query = sqlx::query_scalar(free).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(change.me)).bind(&own);
@@ -65,6 +68,56 @@ pub async fn attach(change: &mut Change<'_>, message: MessageId, files: &Attache
         }
     }
     Ok(())
+}
+
+/// Ties these files, which must have been checked, to a message that waits.
+pub async fn keep_waiting(change: &mut Change<'_>, message: MessageId, files: &[FileId]) -> Step {
+    let insert = "
+        INSERT INTO scheduled_files (workspace_id, scheduled_id, file_id, place)
+        SELECT $1, $2, id, nth - 1 FROM unnest($3::bigint[]) WITH ORDINALITY AS it (id, nth)
+    ";
+    let files: Vec<_> = files.iter().copied().map(i64::from).collect();
+    if !files.is_empty() {
+        let query = sqlx::query(insert).bind(change.workspace_id());
+        let query = query.bind(i64::from(message)).bind(files);
+        query.execute(&mut *change.conn).await?;
+    }
+    Ok(())
+}
+
+/// The files that wait with a message, in their order.
+pub async fn waiting(change: &mut Change<'_>, message: MessageId) -> Result<Vec<FileId>> {
+    let files = "
+        SELECT file_id FROM scheduled_files
+        WHERE workspace_id = $1 AND scheduled_id = $2 ORDER BY place
+    ";
+    let query = sqlx::query_scalar::<_, i64>(files).bind(change.workspace_id());
+    let query = query.bind(i64::from(message));
+    let files = query.fetch_all(&mut *change.conn).await?.into_iter();
+    Ok(files.map(FileId::try_from).collect::<Result<_, _>>()?)
+}
+
+/// The files of each of these messages that wait.
+pub async fn of_waiting(
+    conn: &mut PgConnection,
+    workspace: i64,
+    messages: &[i64],
+) -> Result<HashMap<i64, Vec<File>>> {
+    let query = "
+        SELECT h.scheduled_id AS message_id, false AS is_quoted, f.id, f.name, f.size, f.width,
+            f.height
+        FROM scheduled_files h
+            JOIN files f ON f.workspace_id = h.workspace_id AND f.id = h.file_id
+        WHERE h.workspace_id = $1 AND h.scheduled_id = ANY($2)
+        ORDER BY h.scheduled_id, h.place
+    ";
+    let query = sqlx::query_as::<_, Row>(query).bind(workspace);
+    let mut files = HashMap::<_, Vec<File>>::new();
+    for row in query.bind(messages).fetch_all(conn).await? {
+        let of = files.entry(row.message_id).or_default();
+        of.push(row.file.try_into()?);
+    }
+    Ok(files)
 }
 
 /// What goes along if this message is passed on, in order: the files of its

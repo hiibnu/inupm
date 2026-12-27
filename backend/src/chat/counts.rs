@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 
 use super::records::position;
-use crate::{Result, workspaces::timestamp};
+use crate::{Result, inbox, workspaces::timestamp};
 
 /// With the newest replies, from one conversation.
 const THREADS: i64 = 50;
@@ -55,18 +55,21 @@ pub async fn load_read_marks(
         WHERE i.workspace_id = $1 AND i.member_id = ANY($2) AND i.conversation_id = ANY($3)
     ";
     let query = sqlx::query_as::<_, (i64, i64, i64, i64, Option<i64>)>(query);
-    let query = query.bind(i64::from(workspace)).bind(members);
+    let query = query.bind(i64::from(workspace)).bind(&members);
     let query = query.bind(conversations).bind(i64::from(limits::COUNTED));
-    let rows = query.fetch_all(conn).await?;
+    let rows = query.fetch_all(&mut *conn).await?;
+    let mentions = inbox::load_mentions(conn, workspace, &members, conversations).await?;
     rows.into_iter()
         .map(|(member, conversation, seen, count, first)| {
             let conversation = conversation.try_into()?;
+            let whose = (member.try_into()?, conversation);
             let mark = ReadMark {
                 conversation,
                 seen: position(seen)?,
                 unread: unread(count, first)?,
+                mentions: mentions.get(&whose).copied().unwrap_or_default(),
             };
-            Ok(((member.try_into()?, conversation), mark))
+            Ok((whose, mark))
         })
         .collect()
 }

@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use inupm_protocol as wire;
-use wire::{Replaced, ReplacedTag};
+use wire::{Replaced, ReplacedSection, ReplacedTag};
 
-use super::{Replica, SERVER, UnsentPlace, queue};
+use super::{Replica, SERVER, UnsentPlace, rename};
 use crate::{ConversationId, DraftPlace, MemberId, Moment, Workspace, WorkspaceId};
 
 /// The file of the workspace is never older than so many conversations.
@@ -20,7 +20,7 @@ impl Replica {
             return;
         }
         self.revision += 1;
-        queue::rename(&mut self.queue, it.from, it.to, self.revision);
+        rename::rename(&mut self.queue, it.from, it.to, self.revision);
         for unsent in &mut self.unsent {
             match &mut unsent.place {
                 UnsentPlace::Message { conversation }
@@ -46,11 +46,34 @@ impl Replica {
             return;
         }
         self.revision += 1;
-        queue::rename_tag(&mut self.queue, it.from, it.to, self.revision);
+        rename::rename_tag(&mut self.queue, it.from, it.to, self.revision);
         self.tag_aliases.retain(|other| other.from != it.from);
         self.tag_aliases.push(it);
         let extra = self.tag_aliases.len().saturating_sub(MOST_ALIASES);
         self.tag_aliases.drain(..extra);
+    }
+}
+
+impl Replica {
+    /// A section with this name was there already, made by another device.
+    pub(super) fn replace_section(&mut self, it: ReplacedSection) {
+        if it.from == it.to || self.section_aliases.contains(&it) {
+            return;
+        }
+        self.revision += 1;
+        rename::rename_section(&mut self.queue, it.from, it.to, self.revision);
+        self.section_aliases.retain(|other| other.from != it.from);
+        self.section_aliases.push(it);
+        let extra = self.section_aliases.len().saturating_sub(MOST_ALIASES);
+        self.section_aliases.drain(..extra);
+    }
+
+    /// A section that became another one can be made after all, once the other
+    /// one is deleted. Then it stands for itself.
+    pub(super) fn forget_section_aliases(&mut self) {
+        let sections = &self.base.personal.sections;
+        self.section_aliases
+            .retain(|it| sections.iter().all(|own| own.id != it.from));
     }
 }
 
@@ -89,11 +112,20 @@ impl Workspace {
                 is_changed = true;
             }
         }
-        let Some(old) = self.discard_draft(DraftPlace::Chat(from)) else {
+        for mark in &mut self.draft_marks {
+            if let DraftPlace::Thread(chat, _) = &mut mark.place
+                && *chat == from
+            {
+                *chat = to;
+            }
+        }
+        let place = DraftPlace::Chat(from);
+        self.draft_marks.retain(|mark| mark.place != place);
+        let Some(old) = self.drop_draft(place) else {
             return is_changed;
         };
         let place = DraftPlace::Chat(to);
-        let (text, mut files) = match self.discard_draft(place) {
+        let (text, mut files) = match self.drop_draft(place) {
             Some(known) if known.text.trim().is_empty() => (old.text.to_string(), known.files),
             Some(known) if old.text.trim().is_empty() => (known.text.to_string(), known.files),
             Some(known) => (format!("{}\n{}", known.text, old.text), known.files),

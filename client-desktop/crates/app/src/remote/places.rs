@@ -118,6 +118,7 @@ impl Remote {
     /// Puts a copy in the place of the open one, which goes on sending what
     /// waits in it.
     fn open_copy(&mut self, copy: Replica, cx: &mut Context<Self>) -> Result<(), Failure> {
+        self.workspace.update(cx, |data, _| data.leave_drafts());
         self.notice(cx);
         self.hang_up(cx);
         if let Some(mut old) = self.replica.take() {

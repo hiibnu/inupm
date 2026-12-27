@@ -21,6 +21,7 @@ pub(super) fn set_staff(data: &mut Workspace) {
         presence: Presence::Offline,
         status: None,
         quiet_until: None,
+        is_quiet: false,
         look: Look {
             skin: 1,
             hair: Hair::Bob,

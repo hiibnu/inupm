@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, FontWeight, Global, IntoElement, ParentElement, SharedString,
-    Styled, Task, Window,
+    Anchor, AnyElement, App, Context, Entity, FontWeight, Global, IntoElement, ParentElement,
+    SharedString, Styled, Task, Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, WindowExt,
@@ -17,14 +17,15 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_domain::{
-    Arrival, Connection, InboxReason, InboxSource, MeetingId, TalkPlace, Workspace,
+    Arrival, Connection, DraftPlace, InboxList, InboxReason, InboxSource, Manner, MeetingId,
+    TalkPlace, Workspace,
 };
 use inupm_inbox::{RowWords, face};
 use inupm_ui::{
     Answers, Chime, IconTile, News, Preferences, TypeScale, app_tokens, text, text_with,
 };
 
-use super::{Mode, Place, Shell, calls::Calling, windows::is_apart};
+use super::{Mode, Place, Shell, calls::Calling, refused::Untaken, windows::is_apart};
 use crate::panel::Panel;
 
 /// Identifies the notices, one per thing they are about.
@@ -55,6 +56,10 @@ pub(super) struct Live {
     /// What the latest notice was about, and its key.
     pub(super) latest: Option<(InboxSource, SharedString)>,
     pub(super) calls: Calling,
+    /// What the server did not take, while it is on screen.
+    pub(super) untaken: Option<Entity<Untaken>>,
+    /// The drafts of which someone was told that only this computer has them.
+    pub(super) kept_here: Vec<DraftPlace>,
     /// The meetings that someone was reminded of.
     pub(super) reminders: Vec<MeetingId>,
 }
@@ -150,13 +155,16 @@ impl Shell {
     /// Tells about what arrived, unless the preferences keep it quiet. A lot at
     /// once is one notice.
     pub(super) fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        const FEW: usize = 2;
         if !self.workspace.read(cx).has_arrivals() {
             return;
         }
-        let news = self
-            .workspace
-            .update(cx, |workspace, _| workspace.take_arrivals());
+        let (news, manner) = self.workspace.update(cx, |workspace, _| {
+            (workspace.take_arrivals(), workspace.take_manner())
+        });
+        let Manner::AtMost(few) = manner else {
+            self.tell_missed(window, cx);
+            return;
+        };
         let wanted = Preferences::get(cx).news;
         let mut news: Vec<_> = news
             .into_iter()
@@ -172,16 +180,27 @@ impl Shell {
             return;
         };
         self.live.latest = Some((last.source, key_of(last)));
-        if news.len() > FEW {
+        if news.len() > few {
             Self::tell_many(news.len(), window, cx);
         } else {
             for news in news {
                 self.tell(news, window, cx);
             }
         }
-        if Preferences::get(cx).chime == Chime::On {
-            window.play_system_bell();
+        ring(window, cx);
+    }
+
+    /// So much happened meanwhile that only its number is worth a notice.
+    fn tell_missed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.waiting_count(cx);
+        let is_shown =
+            window.is_window_active() && self.mode == Mode::Work && self.place == Place::Inbox;
+        if count == 0 || is_shown {
+            return;
         }
+        self.live.latest = None;
+        Self::tell_many(count, window, cx);
+        ring(window, cx);
     }
 
     /// Whether it is on screen here, or in a window of its own.
@@ -318,12 +337,26 @@ impl Shell {
         if is_quiet || !data.is_signed_in() {
             return 0;
         }
+        if data.is_on_server() {
+            let list = if wanted == News::All {
+                InboxList::All
+            } else {
+                InboxList::Mentions
+            };
+            return data.inbox_part(list).unread;
+        }
         let rows = data.inbox_rows(|item| {
             item.is_unread()
                 && !data.is_muted(item)
                 && (wanted == News::All || item.reason == InboxReason::Mention)
         });
         rows.len()
+    }
+}
+
+fn ring(window: &Window, cx: &App) {
+    if Preferences::get(cx).chime == Chime::On {
+        window.play_system_bell();
     }
 }
 
@@ -336,7 +369,7 @@ fn key_of(news: &Arrival) -> SharedString {
     }
 }
 
-/// Where someone said it, if that is a place to read.
+/// Where it can be seen, if that is a place to read.
 fn place_of(source: InboxSource) -> Option<TalkPlace> {
     match source {
         InboxSource::Message {
@@ -345,7 +378,7 @@ fn place_of(source: InboxSource) -> Option<TalkPlace> {
             ..
         } => Some(TalkPlace::Thread(chat, parent)),
         InboxSource::Message { chat, .. } => Some(TalkPlace::Chat(chat)),
-        InboxSource::Comment(task, _) => Some(TalkPlace::Task(task)),
+        InboxSource::Task(task) | InboxSource::Comment(task, _) => Some(TalkPlace::Task(task)),
         InboxSource::DocComment(doc, _) => Some(TalkPlace::Doc(doc)),
         _ => None,
     }

@@ -558,6 +558,8 @@ impl Shell {
         for id in self.on_screen().collect::<Vec<_>>() {
             self.leave_messages(id, cx);
         }
+        // Whoever saves next takes them along.
+        self.workspace.update(cx, |data, _| data.leave_drafts());
     }
 
     /// Closes the side or the window that has the keyboard. The main window

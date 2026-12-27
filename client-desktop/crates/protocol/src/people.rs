@@ -44,6 +44,10 @@ pub struct Profile {
     pub availability: Availability,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,
+    /// Does not want to be disturbed now, because they said so. Neither until
+    /// when, nor the hours that they set for every week.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_quiet: bool,
 }
 
 /// How a character is drawn. The numbers pick from palettes of the application,

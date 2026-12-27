@@ -2,25 +2,23 @@
 //! can restore it by then, and nothing shows a deleted emoji that a copy still
 //! has. Only of tasks and comments something still stands in other records.
 
-use inupm_protocol::WorkspaceId;
+use inupm_protocol::{MemberId, WorkspaceId};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
-use crate::{Result, tasks, workspaces::lock};
+use crate::{Result, inbox, own, sync::Events, tasks, workspaces::lock};
 
 /// Messages in one step, so that nobody waits long for the lock.
 const STEP: i64 = 500;
 
 /// Replies, and messages that nobody replied to.
-const DELETE: &str = "
-    DELETE FROM messages m WHERE m.workspace_id = $1 AND m.id IN (
-        SELECT d.id FROM messages d
-        WHERE d.workspace_id = $1 AND d.deleted_at < now() - interval '30 days'
-            AND NOT EXISTS (
-                SELECT 1 FROM messages r WHERE r.workspace_id = $1 AND r.thread_id = d.id
-            )
-        LIMIT $2
-    )
+const UNANSWERED: &str = "
+    SELECT d.id FROM messages d
+    WHERE d.workspace_id = $1 AND d.deleted_at < now() - interval '30 days'
+        AND NOT EXISTS (
+            SELECT 1 FROM messages r WHERE r.workspace_id = $1 AND r.thread_id = d.id
+        )
+    LIMIT $2
 ";
 /// What is left has replies, so only its place stays.
 const EMPTY: &str = "
@@ -84,6 +82,32 @@ const TEMPLATES: &str = "
     )
 ";
 
+const SECTIONS: &str = "
+    DELETE FROM sections WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM sections
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
+const VIEWS: &str = "
+    DELETE FROM saved_views WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM saved_views
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
+const TEAMS: &str = "
+    DELETE FROM teams WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM teams
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
+/// Their files go after this, like all that nothing uses.
+const WAITING: &str = "
+    DELETE FROM scheduled_messages WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM scheduled_messages
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
+
 /// `tell` hears of each workspace where something happened that people have to
 /// hear of.
 pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
@@ -95,6 +119,18 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM comments WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM fields WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM templates WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM sections WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM saved_views WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM teams WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM scheduled_messages
+            WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM chat_choices
+        UNION SELECT workspace_id FROM saved_views
+        UNION SELECT workspace_id FROM drafts
+        UNION SELECT workspace_id FROM inbox_items
+            WHERE shown_at < now() - interval '90 days' AND later_until IS NULL
+        UNION SELECT workspace_id FROM inbox_items
+            GROUP BY workspace_id, member_id HAVING count(*) > 1000
     ";
     let workspaces: Vec<i64> = sqlx::query_scalar(old).fetch_all(pool).await?;
     for workspace in workspaces {
@@ -109,11 +145,75 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
 
 async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     // Once a reply is gone, the message above it may be the next one.
-    while step(pool, workspace, DELETE).await? {}
+    while forget_messages(pool, workspace.try_into()?).await? {}
     while step(pool, workspace, EMPTY).await? {}
     while forget_tasks(pool, workspace.try_into()?).await? {}
-    for statement in [STEPS, FIELDS, TEMPLATES, EMOJI] {
+    for statement in [
+        STEPS, FIELDS, TEMPLATES, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
+    ] {
         while step(pool, workspace, statement).await? {}
+    }
+    forget_unseen(pool, workspace.try_into()?).await?;
+    forget_items(pool, workspace.try_into()?).await
+}
+
+async fn forget_items(pool: &PgPool, workspace: WorkspaceId) -> Result<()> {
+    let old = inbox::find_old(pool, workspace).await?;
+    for old in old.chunks(usize::try_from(STEP)?) {
+        let mut tx = pool.begin().await?;
+        let Some(seq) = lock(&mut tx, workspace).await? else {
+            return Ok(());
+        };
+        let mut events = Events::default();
+        inbox::forget(&mut tx, workspace, old, &mut events).await?;
+        let now = OffsetDateTime::now_utc();
+        events.store(&mut tx, workspace, seq, now).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn forget_messages(pool: &PgPool, workspace: WorkspaceId) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let Some(seq) = lock(&mut tx, workspace).await? else {
+        return Ok(false);
+    };
+    let query = sqlx::query_scalar::<_, i64>(UNANSWERED).bind(i64::from(workspace));
+    let old = query.bind(STEP).fetch_all(&mut *tx).await?;
+    if old.is_empty() {
+        return Ok(false);
+    }
+    let mut events = Events::default();
+    own::forget_of_threads(&mut tx, workspace, &old, &mut events).await?;
+    let delete = "DELETE FROM messages WHERE workspace_id = $1 AND id = ANY($2)";
+    let query = sqlx::query(delete).bind(i64::from(workspace)).bind(old);
+    query.execute(&mut *tx).await?;
+    let now = OffsetDateTime::now_utc();
+    events.store(&mut tx, workspace, seq, now).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// What members set up about places that they do not see any more. One member
+/// for each lock: nobody has much of it.
+async fn forget_unseen(pool: &PgPool, workspace: WorkspaceId) -> Result<()> {
+    let members = "
+        SELECT member_id FROM chat_choices WHERE workspace_id = $1
+        UNION SELECT member_id FROM saved_views WHERE workspace_id = $1
+        UNION SELECT member_id FROM drafts WHERE workspace_id = $1
+    ";
+    let query = sqlx::query_scalar::<_, i64>(members).bind(i64::from(workspace));
+    for member in query.fetch_all(pool).await? {
+        let mut tx = pool.begin().await?;
+        let Some(seq) = lock(&mut tx, workspace).await? else {
+            return Ok(());
+        };
+        let now = OffsetDateTime::now_utc();
+        let member = MemberId::try_from(member)?;
+        let mut events = Events::default();
+        own::forget(&mut tx, workspace, member, now, &mut events).await?;
+        events.store(&mut tx, workspace, seq, now).await?;
+        tx.commit().await?;
     }
     Ok(())
 }

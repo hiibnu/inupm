@@ -18,7 +18,7 @@ use super::{
     draft,
     server::{self, DEWI, GENERAL, LUNCH, MONEY, RANI, STORE, Server},
 };
-use crate::{FieldKind, Group, Placement, Priority as Level, ProjectId, TaskStatus};
+use crate::{FieldKind, Group, Placement, Priority as Level, ProjectId, TaskStatus, sync::Replica};
 
 const MESSAGES: u64 = 10_000;
 const TASKS: u64 = 5_000;
@@ -237,5 +237,80 @@ fn message_at(seq: u64) -> Message {
         id: wire::MessageId::new((1 << 42) + seq).expect("an ID"),
         conversation: server::conversation(GENERAL),
         ..message(2)
+    }
+}
+
+fn item_at(ix: u64, raised: u64) -> wire::InboxItem {
+    let about = message(ix);
+    let at = Timestamp::from_unix_millis(MORNING + i64::try_from(ix).expect("small"));
+    wire::InboxItem {
+        id: wire::InboxItemId::new((1 << 44) + ix).expect("an ID"),
+        reason: wire::InboxReason::Mention,
+        source: wire::InboxSource::Message {
+            conversation: about.conversation,
+            message: about.id,
+            thread: None,
+        },
+        from: server::member(DEWI),
+        at,
+        raised: Seq(raised),
+        shown_at: at,
+        later: None,
+        is_read: false,
+        is_cleared: false,
+    }
+}
+
+#[test]
+#[ignore = "a measurement, which means something only in a release build"]
+fn an_inbox_with_a_thousand_items() {
+    const ITEMS: u64 = 1_000;
+    at(0);
+    let mut server = Server::with_inbox();
+    let mut client = Client::new(RANI, &server);
+    client.settle(&mut server);
+    let mut all = server.snapshot(RANI);
+    for ix in 0..MESSAGES {
+        let message = message(ix);
+        let id = message.conversation;
+        let mut scopes = all.scopes.iter_mut();
+        let scope = scopes.find(|it| it.scope == Scope::Conversation { id });
+        let records = &mut scope.expect("in sight").records;
+        records.push(Record::Message(message));
+    }
+    let step = client.replica.load(&mut client.root, all);
+    assert!(step.expect("a sound snapshot").is_changed);
+    let (root, replica) = (&mut client.root, &mut client.replica);
+    let mut seq = replica.cursor.0;
+    let mut bring = |root: &mut _, replica: &mut Replica, items: std::ops::Range<u64>| {
+        let raised = seq + 1;
+        let records = items.map(|ix| Record::InboxItem(item_at(ix, raised)));
+        let delivery = Delivery {
+            from: Seq(seq),
+            to: Seq(raised),
+            records: records.collect(),
+            ..Delivery::default()
+        };
+        seq = raised;
+        timed(|| {
+            let step = replica.deliver(root, delivery);
+            assert!(step.expect("no gap").is_changed);
+        })
+    };
+    println!("all of them at once: {:?}", bring(root, replica, 0..ITEMS));
+    let nothing = measure("nothing changed", || timed(|| _ = replica.notice(root)));
+    let mut ix = ITEMS;
+    measure("a delivery with one item", || {
+        ix += 1;
+        bring(root, replica, ix - 1..ix)
+    });
+    let ids: Vec<_> = root.inbox().map(|it| it.id).collect();
+    let mut left = ids.iter();
+    let read = measure("one item read", || {
+        assert!(root.set_inbox_read(*left.next().expect("enough"), true));
+        timed(|| _ = replica.notice(root))
+    });
+    for time in [nothing, read] {
+        assert!(time < MOST, "{time:?} is too much");
     }
 }

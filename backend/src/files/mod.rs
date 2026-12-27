@@ -13,7 +13,9 @@ use sqlx::FromRow;
 
 use crate::{Result, api::Reader, shares::Shares};
 
-pub use attach::{attach, check, is_list, of_messages, passed_on};
+pub use attach::{
+    Attached, attach, check, is_list, keep_waiting, of_messages, of_waiting, passed_on, waiting,
+};
 pub use cleaning::{clean, count_strangers};
 pub use depot::Depot;
 pub use downloads::download;

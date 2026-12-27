@@ -65,6 +65,7 @@ impl Diff<'_> {
         self.placed_tasks(screen, &restored);
         self.templates(screen);
         self.talk(screen);
+        self.own_things(screen);
         for step in std::mem::take(&mut self.gone_steps) {
             self.push(Command::DeleteStep { step });
         }
@@ -82,6 +83,12 @@ impl Diff<'_> {
             Command::DeleteMessage { message } => Some(RecordKey::Message { id: *message }),
             Command::DeleteComment { comment } => Some(RecordKey::Comment { id: *comment }),
             Command::DeleteTemplate { template } => Some(RecordKey::Template { id: *template }),
+            Command::DeleteTeam { team } => Some(RecordKey::Team { id: *team }),
+            Command::DeleteSection { section } => Some(RecordKey::Section { id: *section }),
+            Command::DeleteView { view } => Some(RecordKey::SavedView { id: *view }),
+            Command::DeleteScheduled { message } => {
+                Some(RecordKey::Scheduled { message: *message })
+            }
             _ => None,
         };
         if let Some(record) = deleted.and_then(|key| self.view.record(key)) {
@@ -351,6 +358,7 @@ impl Diff<'_> {
 fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
     let has_files = match command {
         Command::SendMessage(message) => !message.files.is_empty(),
+        Command::Schedule(new) => !new.message.files.is_empty(),
         Command::AddComment(comment) => !comment.files.is_empty(),
         Command::RemoveFile { .. }
         | Command::RestoreFile { .. }
@@ -379,10 +387,54 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
         Command::MarkThreadRead { .. } | Command::FollowThread { .. } => {
             (Some(Capability::Threads), None)
         }
-        _ => (work_needs(command), None),
+        Command::TakeOver(_) => (Some(Capability::OwnSidebar), Some(Capability::SavedViews)),
+        _ => (own_needs(command).or_else(|| work_needs(command)), None),
     };
     let third = has_files.then_some(Capability::Files);
     first.into_iter().chain(second).chain(third)
+}
+
+/// For teams, messages that wait, and what a member sets up for themselves.
+pub(super) fn own_needs(command: &Command) -> Option<Capability> {
+    Some(match command {
+        Command::Schedule(_)
+        | Command::EditScheduled { .. }
+        | Command::MoveScheduled { .. }
+        | Command::SendScheduled { .. }
+        | Command::DeleteScheduled { .. }
+        | Command::RestoreScheduled { .. } => Capability::ScheduledMessages,
+        Command::CreateTeam(_)
+        | Command::RenameTeam { .. }
+        | Command::SetTeamMember { .. }
+        | Command::DeleteTeam { .. }
+        | Command::RestoreTeam { .. } => Capability::Teams,
+        Command::SetStar { .. }
+        | Command::PutInSection { .. }
+        | Command::CreateSection { .. }
+        | Command::RenameSection { .. }
+        | Command::PlaceSection { .. }
+        | Command::DeleteSection { .. }
+        | Command::RestoreSection { .. }
+        | Command::OrderRows { .. }
+        | Command::SortShelf { .. }
+        | Command::TakeOver(_) => Capability::OwnSidebar,
+        Command::SaveView(_)
+        | Command::RenameView { .. }
+        | Command::ChangeView { .. }
+        | Command::DeleteView { .. }
+        | Command::RestoreView { .. } => Capability::SavedViews,
+        Command::SetAttention { .. }
+        | Command::AddKeyword { .. }
+        | Command::RemoveKeyword { .. }
+        | Command::SetQuiet { .. }
+        | Command::SetQuietHours { .. } => Capability::Quiet,
+        Command::SetDraft { .. } | Command::DropWords { .. } => Capability::SharedDrafts,
+        Command::ReadInbox { .. }
+        | Command::MarkInbox { .. }
+        | Command::ClearInbox { .. }
+        | Command::PutOff { .. } => Capability::Inbox,
+        _ => return None,
+    })
 }
 
 /// For everything about projects, tags, and the parts of tasks.

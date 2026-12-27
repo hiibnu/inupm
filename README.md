@@ -7,7 +7,7 @@ Team chat and project management in one native desktop app, with a virtual offic
 | [`client-desktop/`](client-desktop/README.md) | The desktop app in Rust and GPUI Kit, with its product and design documents |
 | [`backend/`](backend/AGENTS.md) | The server for shared workspaces in Rust and PostgreSQL, with its [architecture](backend/docs/ARCHITECTURE.md) |
 
-The backend is being built. Accounts, invitations, chat, and tasks work. Without a server the app runs on sample data on one computer.
+The backend is being built. Accounts, invitations, chat, tasks, the inbox, scheduled messages, and teams work, and drafts, stars, and saved views are the same on every device of a person. Without a server the app runs on sample data on one computer.
 
 ## Run the app
 

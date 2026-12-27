@@ -8,18 +8,20 @@ use std::{
 
 use inupm_protocol::{
     Access, Answer, Batch, Command, CommandId, ConversationId, Epoch, MemberId, Outcome, RecordKey,
-    Refusal, RefusalReason, Replaced, ReplacedTag, Scope, Seq, TagId, WorkspaceId,
+    Refusal, RefusalReason, Replaced, ReplacedSection, ReplacedTag, Scope, SectionId, Seq, TagId,
+    WorkspaceId,
 };
 use sqlx::{Connection, PgConnection, types::Json};
 use time::OffsetDateTime;
 
-use super::{emoji, managing, visible, word};
+use super::{Mint, emoji, held::Held as Bytes, managing, visible, word};
 use crate::{
     Error, Result,
     api::{App, Reader, Refused},
     chat,
+    limits::Limits,
+    own,
     sync::Events,
-    tasks,
 };
 
 /// How long one batch may keep everyone else in its workspace waiting. An
@@ -54,6 +56,22 @@ impl<E: Into<Error>> From<E> for Stop {
 
 pub type Step<T = ()> = Result<T, Stop>;
 
+/// What a change needs besides the database.
+#[derive(Clone, Copy)]
+pub struct Tools<'a> {
+    pub mint: &'a Mint,
+    pub limits: &'a Limits,
+}
+
+impl<'a> From<&'a App> for Tools<'a> {
+    fn from(app: &'a App) -> Self {
+        Self {
+            mint: &app.mint,
+            limits: &app.limits,
+        }
+    }
+}
+
 /// One batch while it runs, with the lock on its workspace held.
 pub struct Change<'a> {
     pub conn: &'a mut PgConnection,
@@ -66,11 +84,17 @@ pub struct Change<'a> {
     began: Instant,
     /// When the batch was accepted, the same for all of it.
     pub now: OffsetDateTime,
-    pub app: &'a App,
+    /// The number that this change gets if it has any event. What it writes can
+    /// be named by it.
+    pub next_seq: i64,
+    pub tools: Tools<'a>,
+    /// It wrote something that has to happen at a time.
+    is_timed: bool,
     /// Conversations that were there already under another ID.
     replaced: Vec<Replaced>,
     /// The same for tags.
     replaced_tags: Vec<ReplacedTag>,
+    replaced_sections: Vec<ReplacedSection>,
     /// How many conversations the batch made up to now.
     made: u32,
     events: Events,
@@ -79,13 +103,14 @@ pub struct Change<'a> {
 }
 
 impl<'a> Change<'a> {
-    /// The lock must be held.
+    /// The lock must be held. `seq` is the last number.
     pub fn begin(
         conn: &'a mut PgConnection,
         reader: Reader,
         access: Access,
         now: OffsetDateTime,
-        app: &'a App,
+        seq: i64,
+        tools: Tools<'a>,
     ) -> Self {
         Self {
             conn,
@@ -95,9 +120,12 @@ impl<'a> Change<'a> {
             has_left: false,
             began: Instant::now(),
             now,
-            app,
+            next_seq: seq + 1,
+            tools,
+            is_timed: false,
             replaced: Vec::new(),
             replaced_tags: Vec::new(),
+            replaced_sections: Vec::new(),
             made: 0,
             events: Events::default(),
             seen_before: BTreeMap::new(),
@@ -113,6 +141,13 @@ impl Change<'_> {
     /// The first parameter of every statement.
     pub fn workspace_id(&self) -> i64 {
         self.workspace.into()
+    }
+
+    pub fn reader(&self) -> Reader {
+        Reader {
+            workspace: self.workspace,
+            member: self.me,
+        }
     }
 
     pub fn created(&mut self, record: RecordKey, scope: Scope) {
@@ -144,6 +179,24 @@ impl Change<'_> {
         self.events.note(record, Some(owner), before, after);
     }
 
+    /// Something that belongs to whoever changes it and to no place.
+    pub fn own(&mut self, record: RecordKey, was_and_is: [bool; 2]) {
+        let [before, after] = was_and_is.map(|it| it.then_some(Scope::Own));
+        self.events.note(record, Some(self.me), before, after);
+    }
+
+    /// Something that everyone sees, but that changed only for one of them.
+    pub fn changed_for(&mut self, member: MemberId, record: RecordKey, scope: Scope) {
+        self.events
+            .note(record, Some(member), Some(scope), Some(scope));
+    }
+
+    /// Must be called by whoever writes something with a time, so that the
+    /// worker does not sleep past it.
+    pub fn has_time(&mut self) {
+        self.is_timed = true;
+    }
+
     /// The read mark of someone. Whether it existed is told for before and
     /// after.
     pub fn marked(&mut self, id: ConversationId, owner: MemberId, was_and_is: [bool; 2]) {
@@ -160,11 +213,8 @@ impl Change<'_> {
     /// Must be asked after every other check, before a conversation is made.
     pub fn may_make(&mut self) -> Step {
         self.made += 1;
-        let reader = Reader {
-            workspace: self.workspace,
-            member: self.me,
-        };
-        let limit = &self.app.limits.conversations;
+        let reader = self.reader();
+        let limit = &self.tools.limits.conversations;
         limit.look(&reader, self.made).map_err(Stop::TooMany)
     }
 
@@ -185,7 +235,17 @@ impl Change<'_> {
         known.map_or(id, |it| it.to)
     }
 
-    fn meant(&self, id: ConversationId) -> ConversationId {
+    pub fn replace_section(&mut self, from: SectionId, to: SectionId) {
+        self.replaced_sections.retain(|it| it.from != from);
+        self.replaced_sections.push(ReplacedSection { from, to });
+    }
+
+    pub fn meant_section(&self, id: SectionId) -> SectionId {
+        let known = self.replaced_sections.iter().find(|it| it.from == id);
+        known.map_or(id, |it| it.to)
+    }
+
+    pub fn meant(&self, id: ConversationId) -> ConversationId {
         let known = self.replaced.iter().find(|it| it.from == id);
         known.map_or(id, |it| it.to)
     }
@@ -288,8 +348,18 @@ impl Change<'_> {
             Command::AddEmoji { id, name, file } => emoji::add(self, *id, name, *file).await,
             Command::DeleteEmoji { emoji } => emoji::delete(self, *emoji).await,
             Command::RestoreEmoji { emoji } => emoji::restore(self, *emoji).await,
-            other => tasks::run(self, other).await,
+            other => own::run(self, other).await,
         }
+    }
+
+    /// Runs one command, unless it makes what the workspace holds too large.
+    async fn run_within(&mut self, command: &Command) -> Step {
+        if !Bytes::can_grow_with(command) {
+            return self.run(command).await;
+        }
+        let before = Bytes::read(self).await?;
+        self.run(command).await?;
+        Bytes::read(self).await?.fits(before, command)
     }
 
     async fn run_all(&mut self, commands: &[Command]) -> Result<Option<Refusal>, Refused> {
@@ -298,7 +368,7 @@ impl Change<'_> {
                 Err(Stop::UNAVAILABLE)
             } else {
                 match self.in_time() {
-                    Ok(()) => self.run(command).await,
+                    Ok(()) => self.run_within(command).await,
                     late => late,
                 }
             };
@@ -312,11 +382,18 @@ impl Change<'_> {
                 }
             }
         }
-        // What the database checks at the commit would be too late for an answer.
-        // The commands ask for all of it themselves, so an error here is a bug.
+        match self.settle().await {
+            Err(Stop::Failed(error)) => Err(error.into()),
+            _ => Ok(None),
+        }
+    }
+
+    /// What the database checks at the commit would be too late for an answer.
+    /// The commands ask for all of it themselves, so an error here is a bug.
+    pub async fn settle(&mut self) -> Step {
         let check = "SET CONSTRAINTS ALL IMMEDIATE";
         sqlx::query(check).execute(&mut *self.conn).await?;
-        Ok(None)
+        Ok(())
     }
 
     /// Everything that happened, with who gained or lost sight of what.
@@ -411,6 +488,7 @@ pub async fn accept(app: &App, reader: Reader, batch: &Batch) -> Result<Option<A
                       outcome,
                       replaced,
                       replaced_tags,
+                      replaced_sections,
                   }| {
         Ok(Some(Answer {
             id: batch.id,
@@ -419,6 +497,7 @@ pub async fn accept(app: &App, reader: Reader, batch: &Batch) -> Result<Option<A
             outcome,
             replaced,
             replaced_tags,
+            replaced_sections,
         }))
     };
     if let Some(stored) = answered(&mut tx, reader, batch.id).await? {
@@ -426,7 +505,8 @@ pub async fn accept(app: &App, reader: Reader, batch: &Batch) -> Result<Option<A
     }
 
     let mut trial = tx.begin().await?;
-    let mut change = Change::begin(&mut trial, reader, access, now, app);
+    let mut change = Change::begin(&mut trial, reader, access, now, seq, app.into());
+    let mut is_timed = false;
     let done = if let Some(refusal) = change.run_all(&batch.commands).await? {
         trial.rollback().await?;
         Stored {
@@ -434,10 +514,13 @@ pub async fn accept(app: &App, reader: Reader, batch: &Batch) -> Result<Option<A
             outcome: Outcome::Refused(refusal),
             replaced: Vec::new(),
             replaced_tags: Vec::new(),
+            replaced_sections: Vec::new(),
         }
     } else {
         let replaced = mem::take(&mut change.replaced);
         let replaced_tags = mem::take(&mut change.replaced_tags);
+        let replaced_sections = mem::take(&mut change.replaced_sections);
+        is_timed = change.is_timed;
         let made = change.made;
         let events = change.finish().await?;
         trial.commit().await?;
@@ -453,6 +536,7 @@ pub async fn accept(app: &App, reader: Reader, batch: &Batch) -> Result<Option<A
             outcome: Outcome::Accepted,
             replaced,
             replaced_tags,
+            replaced_sections,
         }
     };
 
@@ -463,16 +547,20 @@ pub async fn accept(app: &App, reader: Reader, batch: &Batch) -> Result<Option<A
     let store = "
         INSERT INTO commands
             (workspace_id, member_id, id, seq, refused_command, refused_reason, answered_at,
-                replaced, replaced_tags)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                replaced, replaced_tags, replaced_sections)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     ";
     let query = sqlx::query(store).bind(i64::from(workspace));
     let query = query.bind(i64::from(member)).bind(&batch.id.as_bytes()[..]);
     let query = query.bind(done.seq).bind(command).bind(reason).bind(now);
     let query = query.bind(some(&done.replaced));
     let query = query.bind(some(&done.replaced_tags));
+    let query = query.bind(some(&done.replaced_sections));
     query.execute(&mut *tx).await?;
     tx.commit().await?;
+    if is_timed {
+        app.alarm.notify_one();
+    }
     answer(done)
 }
 
@@ -482,6 +570,7 @@ struct Stored {
     outcome: Outcome,
     replaced: Vec<Replaced>,
     replaced_tags: Vec<ReplacedTag>,
+    replaced_sections: Vec<ReplacedSection>,
 }
 
 fn some<T>(list: &Vec<T>) -> Option<Json<&Vec<T>>> {
@@ -494,6 +583,7 @@ type StoredAnswer = (
     Option<String>,
     Option<Json<Vec<Replaced>>>,
     Option<Json<Vec<ReplacedTag>>>,
+    Option<Json<Vec<ReplacedSection>>>,
 );
 
 async fn answered(
@@ -502,7 +592,8 @@ async fn answered(
     id: CommandId,
 ) -> Result<Option<Stored>> {
     let stored = "
-        SELECT seq, refused_command, refused_reason, replaced, replaced_tags FROM commands
+        SELECT seq, refused_command, refused_reason, replaced, replaced_tags, replaced_sections
+        FROM commands
         WHERE workspace_id = $1 AND member_id = $2 AND id = $3
     ";
     let query = sqlx::query_as::<_, StoredAnswer>(stored);
@@ -511,7 +602,7 @@ async fn answered(
         .bind(i64::from(reader.member))
         .bind(&id.as_bytes()[..]);
     let found = query.fetch_optional(conn).await?;
-    let Some((seq, command, reason, replaced, replaced_tags)) = found else {
+    let Some((seq, command, reason, replaced, tags, sections)) = found else {
         return Ok(None);
     };
     let outcome = match (command, reason) {
@@ -525,7 +616,8 @@ async fn answered(
         seq,
         outcome,
         replaced: replaced.map_or_else(Vec::new, |Json(it)| it),
-        replaced_tags: replaced_tags.map_or_else(Vec::new, |Json(it)| it),
+        replaced_tags: tags.map_or_else(Vec::new, |Json(it)| it),
+        replaced_sections: sections.map_or_else(Vec::new, |Json(it)| it),
     }))
 }
 

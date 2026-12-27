@@ -10,6 +10,8 @@ use super::{
     talk::Loading,
     view::View,
     write_comments::write_comments,
+    write_inbox::write_inbox,
+    write_own::write_own,
     write_projects::{write_projects, write_tags},
     write_talk::write_chats,
     write_tasks::{write_order, write_tasks},
@@ -52,7 +54,9 @@ pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> boo
     is_changed |= write_tasks(screen, view, here.files);
     is_changed |= write_comments(screen, view, here);
     is_changed |= write_order(screen, view);
-    is_changed | write_chats(screen, view, here)
+    is_changed |= write_chats(screen, view, here);
+    is_changed |= write_own(screen, view, here);
+    is_changed | write_inbox(screen, view, here)
 }
 
 fn write_about(screen: &mut Workspace, view: &View) -> bool {
@@ -161,6 +165,9 @@ fn write_members(screen: &mut Workspace, view: &View, pictures: &Pictures) -> bo
             is_changed |= put(&mut shown.status, status);
             let contact = convert::contact(profile.contact.as_ref());
             is_changed |= put(&mut shown.contact, contact);
+            // The own one has a time, see `write_own.rs`.
+            let is_quiet = profile.is_quiet && shown.id != view.me;
+            is_changed |= put(&mut shown.is_quiet, is_quiet);
         }
     }
     is_changed
@@ -175,6 +182,7 @@ fn stranger(id: MemberId) -> Member {
         presence: Presence::Open,
         status: None,
         quiet_until: None,
+        is_quiet: false,
         look: convert::look(None, id),
         photo: None,
         contact: Contact::default(),

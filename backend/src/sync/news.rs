@@ -1,6 +1,9 @@
 //! What several readers must hear of a workspace, read once at one moment.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    mem,
+};
 
 use inupm_protocol::{
     ChatLine, ConversationId, Delivery, MemberId, Message, MessageContent, MessageId, Position,
@@ -12,7 +15,9 @@ use super::events::{self, Event, What};
 use crate::{
     Result,
     chat::{self, Of, Threads},
-    projects, tasks,
+    inbox::{self, About, Items},
+    own::{self, Asked},
+    projects, tasks, teams,
     workspaces::{self, Visible, visible},
 };
 
@@ -31,6 +36,14 @@ pub struct Wanted {
     /// The same for the latest threads in these conversations.
     pub threads_in: BTreeSet<ConversationId>,
     pub saved: BTreeSet<MessageId>,
+    /// What belongs to one person, of each reader who has it.
+    pub own: BTreeSet<RecordKey>,
+    /// Those who hear everything that belongs to them.
+    pub own_of: BTreeSet<MemberId>,
+    /// What items of the inbox can be about.
+    pub about: About,
+    /// Those whose numbers of the inbox can be different.
+    pub counted: BTreeSet<MemberId>,
 }
 
 /// What a reader gets of a conversation besides what everyone gets.
@@ -53,6 +66,7 @@ pub struct Records {
     personal: BTreeMap<(MemberId, RecordKey), Record>,
     /// Those that are out of sight together with what they are about.
     ended: BTreeSet<(MemberId, RecordKey)>,
+    items: Items,
 }
 
 fn ids<T: Copy + Into<i64>>(from: &BTreeSet<T>) -> Vec<i64> {
@@ -70,7 +84,7 @@ impl Records {
         let [mut people, mut conversations, mut messages] = [const { Vec::new() }; 3];
         let [mut project_ids, mut single_tasks, mut tags] = [const { Vec::new() }; 3];
         let [mut pins, mut emoji] = [const { Vec::new() }; 2];
-        let [mut comments, mut templates] = [const { Vec::new() }; 2];
+        let [mut comments, mut templates, mut teams] = [const { Vec::new() }; 3];
         let mut with_workspace = false;
         for key in keys {
             match *key {
@@ -85,10 +99,19 @@ impl Records {
                 RecordKey::Emoji { id } => emoji.push(id.into()),
                 RecordKey::Comment { id } => comments.push(id.into()),
                 RecordKey::Template { id } => templates.push(id.into()),
+                RecordKey::Team { id } => teams.push(id.into()),
                 // Personal ones are asked for in another way.
                 RecordKey::ReadMark { .. }
                 | RecordKey::ThreadMark { .. }
                 | RecordKey::Saved { .. }
+                | RecordKey::ChatChoice { .. }
+                | RecordKey::Settings
+                | RecordKey::Section { .. }
+                | RecordKey::SavedView { .. }
+                | RecordKey::Draft { .. }
+                | RecordKey::Scheduled { .. }
+                | RecordKey::InboxCounts
+                | RecordKey::InboxItem { .. }
                 | RecordKey::Unknown => {}
             }
         }
@@ -98,7 +121,7 @@ impl Records {
                 Scope::Workspace => with_workspace = true,
                 Scope::Conversation { id } => whole_conversations.push(id.into()),
                 Scope::Project { id } => whole_projects.push(id.into()),
-                Scope::Unknown => {}
+                Scope::Own | Scope::Unknown => {}
             }
         }
         conversations.extend(&whole_conversations);
@@ -106,10 +129,12 @@ impl Records {
         let is_single = !scopes.contains(&Scope::Workspace);
         let people = is_single.then_some(people);
         let emoji = is_single.then_some(emoji);
+        let teams = is_single.then_some(teams);
 
         let mut found =
             workspaces::load(conn, workspace, with_workspace, people.as_deref()).await?;
         found.extend(workspaces::load_emoji(conn, workspace, emoji.as_deref()).await?);
+        found.extend(teams::load(conn, workspace, teams.as_deref()).await?);
         let whole = &whole_projects;
         found.extend(projects::load(conn, workspace, &project_ids).await?);
         found.extend(projects::load_tags(conn, workspace, &tags, !is_single, whole).await?);
@@ -228,6 +253,25 @@ impl Records {
                 self.keep(member, Record::Saved(it));
             }
         }
+        let asked = Asked {
+            keys: wanted.own.clone(),
+            conversations: whole,
+            whole: ids(&wanted.own_of),
+        };
+        for (member, it) in own::load(conn, workspace, readers, &asked).await? {
+            self.keep(member, it);
+        }
+        self.items = Items::load(conn, workspace, readers, &wanted.about).await?;
+        for (member, item) in mem::take(&mut self.items.records) {
+            self.keep(member, Record::InboxItem(item));
+        }
+        let mut counted = self.items.readers();
+        counted.extend(&wanted.counted);
+        counted.extend(&wanted.own_of);
+        let counted: Vec<_> = counted.into_iter().collect();
+        for (member, counts) in inbox::load_counts(conn, workspace, &counted).await? {
+            self.keep(member, Record::InboxCounts(counts));
+        }
         Ok(())
     }
 
@@ -249,7 +293,9 @@ impl Records {
         let timelines = self.timelines.values().flat_map(|it| &it.messages);
         let all = self.single.values().chain(timelines);
         let all = all.chain(self.scopes.values().flat_map(BTreeMap::values));
-        all.flat_map(named_in).collect()
+        let items = self.personal.values().filter(|it| is_item(it));
+        let items = items.map(Record::scope);
+        all.flat_map(named_in).chain(items).collect()
     }
 
     /// Everything in a scope that this reader sees.
@@ -269,9 +315,13 @@ impl Records {
                 let messages = timeline.messages.iter();
                 records.extend(messages.map(|it| for_reader(it, reader, visible)));
             }
-            let personal = self.of(reader).filter(|it| it.scope() == scope);
-            records.extend(personal.cloned());
             from = Some(if is_read { timeline.from } else { timeline.end });
+        }
+        if matches!(scope, Scope::Conversation { .. } | Scope::Own) {
+            // Pages alone say which items there are.
+            let personal = self.of(reader);
+            let personal = personal.filter(|it| it.scope() == scope && !is_item(it));
+            records.extend(personal.cloned());
         }
         ScopeContent {
             scope,
@@ -279,6 +329,10 @@ impl Records {
             records,
         }
     }
+}
+
+fn is_item(record: &Record) -> bool {
+    matches!(record, Record::InboxItem(_))
 }
 
 /// The scopes that a record names besides its own.
@@ -317,7 +371,7 @@ fn source(message: &Message) -> Option<Scope> {
 }
 
 /// Leaves out what the reader does not see of the scopes in [`named_in`], which
-/// `visible` must know about.
+/// `visible` must know about, and what is only for someone else.
 pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Record {
     let mut record = record.clone();
     let hidden = |id| !visible.sees(reader, Scope::Project { id });
@@ -342,6 +396,7 @@ pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Recor
         Record::Task(it) => {
             it.details.former.retain(|it| !hidden(it.project));
             it.details.relations.retain(|it| !hidden(it.project));
+            it.details.only.take_if(|it| *it != reader);
         }
         _ => {}
     }
@@ -396,6 +451,7 @@ impl News {
                         wanted.read.extend(place);
                         wanted.threads.insert(id);
                     }
+                    wanted.about.add(key);
                 }
                 What::Personal(key, member) if readers.contains(&member) => match key {
                     RecordKey::ReadMark { conversation } => {
@@ -408,11 +464,28 @@ impl News {
                     RecordKey::Saved { message } => {
                         wanted.saved.insert(message);
                     }
-                    _ => {}
+                    RecordKey::Task { .. } => {
+                        wanted.keys.insert(key);
+                    }
+                    RecordKey::InboxItem { .. } => {
+                        wanted.about.add(key);
+                        wanted.read.extend(place);
+                        // Also for one that is gone for good.
+                        wanted.counted.insert(member);
+                    }
+                    key => {
+                        wanted.own.insert(key);
+                    }
                 },
                 What::Personal(..) => {}
                 What::Access(member) => {
+                    if readers.contains(&member) {
+                        wanted.counted.insert(member);
+                    }
                     let gained = event.after.filter(|scope| visible.sees(member, *scope));
+                    if gained == Some(Scope::Own) {
+                        wanted.own_of.insert(member);
+                    }
                     wanted.scopes.extend(gained);
                 }
             }
@@ -434,12 +507,16 @@ impl News {
         let mut gained = BTreeSet::new();
         // The scopes that the record was ever in and that the reader sees.
         let mut changed = BTreeMap::<RecordKey, BTreeSet<Scope>>::new();
+        // Rows of the inbox that something is said about.
+        let mut rows = HashSet::new();
+        let mut is_counted = false;
         for event in self.events.iter().filter(|it| it.seq > after) {
             let key = match event.what {
                 What::Access(member) if member == reader => {
                     if let Some(scope) = event.after {
                         let sees = self.visible.sees(reader, scope);
                         if sees { &mut gained } else { &mut lost }.insert(scope);
+                        is_counted = true;
                     }
                     continue;
                 }
@@ -452,6 +529,26 @@ impl News {
             for key in self.told_along(reader, event).into_iter().chain([key]) {
                 changed.entry(key).or_default().extend(seen.clone());
             }
+            // Nobody learns that something happened where they see nothing.
+            if seen.clone().next().is_none() {
+                continue;
+            }
+            is_counted |= matches!(key, RecordKey::InboxItem { .. });
+            for &(id, subject) in self.records.items.told(reader, key) {
+                let item = RecordKey::InboxItem { id };
+                changed.entry(item).or_default().extend(seen.clone());
+                rows.insert(subject);
+                is_counted = true;
+            }
+        }
+        for subject in rows {
+            for &id in self.records.items.beside(reader, subject) {
+                changed.entry(RecordKey::InboxItem { id }).or_default();
+            }
+        }
+        if is_counted && self.visible.is_active(reader) {
+            let counts = changed.entry(RecordKey::InboxCounts).or_default();
+            counts.insert(Scope::Own);
         }
 
         let mut records = Vec::new();
@@ -461,11 +558,11 @@ impl News {
             let record = record.filter(|it| self.visible.sees(reader, it.scope()));
             // No content of a scope has them, and a reader can hold those of a
             // task that came into what they gained from a place they saw.
-            let is_comment = matches!(key, RecordKey::Comment { .. });
+            let is_apart = matches!(key, RecordKey::Comment { .. } | RecordKey::InboxItem { .. });
             match record {
-                Some(it) if gained.contains(&it.scope()) && !is_comment => {}
+                Some(it) if gained.contains(&it.scope()) && !is_apart => {}
                 Some(it) => records.push(it),
-                None if is_comment && !seen.is_empty() => removed.push(key),
+                None if is_apart && !seen.is_empty() => removed.push(key),
                 // What was gained replaces all that they had of it, and that
                 // something was deleted before they came is not for them.
                 None if !seen.is_subset(&gained) => removed.push(key),
@@ -499,6 +596,12 @@ impl News {
                         || self.records.ended.contains(&theirs)
                 };
                 keys.filter(is_theirs).collect()
+            }
+            What::Personal(RecordKey::InboxItem { .. }, _) => {
+                let place = conversation(event.after.or(event.before));
+                let read = place.map(|conversation| RecordKey::ReadMark { conversation });
+                let is_theirs = |key: &_| self.records.personal.contains_key(&(reader, *key));
+                read.into_iter().filter(is_theirs).collect()
             }
             What::Personal(RecordKey::ReadMark { .. }, _) => {
                 let Some(id) = has_come(event) else {

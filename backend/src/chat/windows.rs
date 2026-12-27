@@ -235,7 +235,14 @@ pub async fn around(
     Ok(Some(Rows::new(lane, from, to, &rows)))
 }
 
-/// The end of the timeline of each of these conversations.
+fn size(rows: &[Row]) -> usize {
+    let sizes = rows.iter().filter_map(|it| it.bytes);
+    sizes.filter_map(|it| usize::try_from(it).ok()).sum()
+}
+
+/// The end of the timeline of each of these conversations, which share what a
+/// snapshot has room for. Counted as it goes over the wire: every message with a
+/// fixed size on top, and with the one that it answers, which comes along.
 pub async fn timelines(
     conn: &mut PgConnection,
     workspace: WorkspaceId,
@@ -247,7 +254,12 @@ pub async fn timelines(
     let last = concat!(
         "SELECT last.* FROM unnest($2::bigint[]) AS wanted (id), LATERAL (
             SELECT id, conversation_id, position, thread_id,
-                octet_length(body) + coalesce(octet_length(quote_body), 0) AS bytes
+                500 + coalesce(octet_length(to_json(body)::text), 0)
+                    + coalesce(octet_length(to_json(quote_body)::text), 0)
+                    + coalesce((
+                        SELECT 500 + octet_length(to_json(root.body)::text) FROM messages root
+                        WHERE root.workspace_id = $1 AND root.id = messages.thread_id
+                    ), 0) AS bytes
             FROM messages WHERE workspace_id = $1 AND conversation_id = wanted.id AND ",
         in_timeline!(),
         " ORDER BY position DESC LIMIT $3
@@ -260,18 +272,33 @@ pub async fn timelines(
     for row in query.fetch_all(conn).await? {
         found.entry(row.conversation_id).or_default().push(row);
     }
+    let share = limits::SNAPSHOT_MESSAGES / found.len().max(1);
+    let share = share.min(limits::PAGE_BYTES);
     let of_conversation = |id: &i64| {
         let rows = found.remove(id).unwrap_or_default();
-        let (rows, is_all) = cut(rows, limits::PAGE, limits::PAGE_BYTES);
-        let conversation = ConversationId::try_from(*id)?;
+        (*id, cut(rows, limits::PAGE, share))
+    };
+    let mut parts: Vec<_> = conversations.iter().map(of_conversation).collect();
+    let all: usize = parts.iter().map(|(_, (rows, _))| size(rows)).sum();
+    if all > limits::SNAPSHOT_MESSAGES {
+        // One message too much in each adds up. The last one is always there.
+        for (_, (rows, is_all)) in &mut parts {
+            if rows.len() > 1 && size(rows) > share {
+                rows.pop();
+                *is_all = false;
+            }
+        }
+    }
+    let parts = parts.into_iter().map(|(id, (rows, is_all))| {
+        let conversation = ConversationId::try_from(id)?;
         let lane = Lane {
             conversation,
             thread: None,
         };
         let rows = Rows::new(lane, begin(&rows, is_all)?, None, &rows);
         Ok((conversation, rows))
-    };
-    conversations.iter().map(of_conversation).collect()
+    });
+    parts.collect()
 }
 
 /// A page of the threads that someone follows, the last one replied to first,

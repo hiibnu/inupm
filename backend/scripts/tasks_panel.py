@@ -393,15 +393,16 @@ def finding(stage, rani, dewi):
     """Dewi looks for words in comments, which her computer has not loaded."""
     dewi.quit()
     dewi.begin()
-    expect(not dewi.holds("Kita tunggu dua lagi"), "comments are not in the copy")
+    # Only those that her inbox is about are. This one was before she took part.
+    expect(not dewi.holds("Penawaran pertama"), "other comments are not in the copy")
     dewi.do("key cmd-shift-f")
     dewi.rest(400)
     dewi.press("id:find-comments")
-    dewi.do("type tunggu dua")
+    dewi.do("type penawaran pertama")
     dewi.rest(900)
     dewi.picture("search-in-comments")
     # From here to a comment that is not on this computer.
     dewi.press("role:listboxoption")
-    dewi.until(f"id:comment-{comment(stage, 'Mahal. Kita tunggu dua lagi')}")
+    dewi.until(f"id:comment-{comment(stage, 'Penawaran pertama sudah masuk, Rp11 juta')}")
     dewi.rest(500)
     dewi.picture("found-comment-opened")

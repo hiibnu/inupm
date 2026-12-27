@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommentId, CommentStretch, ConversationId, MessageId, Position, ProjectId, Record, Seq,
-    TaskChange, TaskId, Timestamp,
+    CommentId, CommentStretch, ConversationId, InboxFilter, InboxPlace, InboxStretch, MessageId,
+    Position, ProjectId, Record, Seq, TaskChange, TaskId, Timestamp,
 };
 
 /// One row of messages: the timeline of a conversation, or the replies in a
@@ -83,6 +83,13 @@ pub enum Load {
     },
     /// Which tasks the messages of a conversation are about.
     TasksIn { conversation: ConversationId },
+    /// Rows of the inbox, at most [`limits::INBOX_ROWS`](crate::limits::INBOX_ROWS).
+    Inbox {
+        filter: InboxFilter,
+        /// [`InboxStretch::next`] of the page before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<InboxPlace>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -125,4 +132,8 @@ pub struct Page {
     /// means that many or more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
+    /// For [`Load::Inbox`]. `records` hold the items, and what the first of each
+    /// row is about: the message with the head of its thread, or the comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<InboxStretch>,
 }

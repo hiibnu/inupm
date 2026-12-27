@@ -2,12 +2,12 @@
 //! of histories, and single messages. See `backend/docs/ARCHITECTURE.md`,
 //! section 20. Also who writes and who is there, which no copy holds.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use inupm_protocol as wire;
 use wire::{
-    Capability, CommentId, ConversationId, Lane, Load, MemberId, MessageId, Page, Position,
-    ProjectId, TaskId, ThreadPlace, Timestamp, limits,
+    Capability, CommentId, ConversationId, InboxFilter, InboxPlace, Lane, Load, MemberId,
+    MessageId, Page, Position, ProjectId, TaskId, ThreadPlace, Timestamp, limits,
 };
 
 use super::{
@@ -47,6 +47,9 @@ pub(super) enum Need {
     LatestChanges(ProjectId),
     Talk(TaskId, Option<MessageId>),
     TasksIn(ConversationId),
+    /// After a row, or the first ones.
+    Inbox(InboxFilter, Option<InboxPlace>),
+    InboxPieces(Vec<CommentId>),
 }
 
 impl Need {
@@ -60,6 +63,7 @@ impl Need {
         }
     }
 
+    /// Whether it is of no use any more once something came into sight.
     fn is_about_tasks(&self) -> bool {
         matches!(
             self,
@@ -69,6 +73,8 @@ impl Need {
                 | Self::LatestChanges(_)
                 | Self::Talk(..)
                 | Self::TasksIn(_)
+                | Self::Inbox(..)
+                | Self::InboxPieces(_)
         )
     }
 
@@ -210,7 +216,12 @@ impl Asks {
             Need::Comments(task, _) => Some(task),
             _ => None,
         });
+        let inbox = waiting.clone().filter_map(|ask| match ask.need {
+            Need::Inbox(list, _) => Some(list),
+            _ => None,
+        });
         Loading {
+            inbox: inbox.collect(),
             lanes: lanes.collect(),
             comments: comments.collect(),
         }
@@ -280,11 +291,24 @@ impl Replica {
     pub(super) fn needed(&self) -> HashSet<MessageId> {
         let commands = self.queue.iter().flat_map(|entry| &entry.batch.commands);
         let mut needed: HashSet<_> = commands.flat_map(queue::messages_of).flatten().collect();
-        needed.extend(&self.asks.named);
+        needed.extend(self.threads_of_words());
         needed.extend(self.asks.pages.messages());
         let threads = self.asks.in_view.lanes.iter();
         needed.extend(threads.filter_map(|lane| lane.thread));
         needed
+    }
+
+    /// The first messages of threads in which this person has a draft or a
+    /// reply that waits. Without them their words would not be found.
+    fn threads_of_words(&self) -> impl Iterator<Item = MessageId> {
+        let own = &self.view.personal;
+        let waiting = own.scheduled.values().filter_map(|it| it.thread);
+        let drafts = own.drafts.keys().filter_map(|place| match place {
+            wire::DraftPlace::Thread { id } => Some(*id),
+            _ => None,
+        });
+        let named = self.asks.named.iter().copied();
+        named.chain(waiting).chain(drafts)
     }
 
     /// Takes in what is on screen, and what somebody asked for there. Returns
@@ -310,6 +334,7 @@ impl Replica {
                 OnScreen::History(id) => in_view.histories.extend(id.on_wire()),
                 OnScreen::Overview(id) => in_view.overviews.extend(id.on_wire()),
                 OnScreen::TasksIn(id) => in_view.tasks_in.extend(id.on_wire()),
+                OnScreen::Inbox(list) => _ = in_view.inbox.insert((*list).into()),
             }
         }
         let is_other = self.asks.in_view != in_view;
@@ -371,6 +396,12 @@ impl Replica {
                     self.asks.add(Need::History(task, Some(end)));
                 }
             }
+            Want::MoreInbox(list) => {
+                let list = InboxFilter::from(list);
+                if let Some(next) = self.base.inbox.next(list) {
+                    self.asks.add(Need::Inbox(list, Some(next)));
+                }
+            }
             Want::MoreTalk(task) => {
                 let task = task.on_wire();
                 let end = task.and_then(|it| Some((it, self.asks.pages.talk_end(it)?)));
@@ -428,11 +459,52 @@ impl Replica {
         if in_view.saved {
             single.extend(self.base.saved.keys());
         }
+        self.ask_for_inbox(&in_view.inbox, &mut single);
+        single.extend(self.threads_of_words());
         single.retain(|id| self.base.message(*id).is_none() && self.asks.tried.insert(*id));
         for messages in single.chunks(limits::PIECES) {
             self.asks.add(Need::Messages(messages.to_vec()));
         }
         self.ask_about_tasks(&in_view);
+    }
+
+    /// The beginning of the inbox and of what was put off is always here, for
+    /// whoever has no connection later.
+    fn ask_for_inbox(&mut self, in_view: &HashSet<InboxFilter>, single: &mut Vec<MessageId>) {
+        if !self.capabilities.contains(&Capability::Inbox) {
+            return;
+        }
+        let always = [InboxFilter::All, InboxFilter::Later];
+        for list in in_view.iter().copied().chain(always) {
+            if self.base.inbox.end(list).is_none() {
+                self.asks.need_once(Need::Inbox(list, None));
+            }
+        }
+        let has = |id| self.base.message(id).is_some();
+        let inbox = &self.base.inbox;
+        let (mut messages, mut comments) = inbox.unknown(self.telling.sources(), has);
+        for list in in_view {
+            let gaps = inbox.gaps(*list, has);
+            messages.extend(gaps.0);
+            comments.extend(gaps.1);
+        }
+        single.extend(messages);
+        for comments in comments.chunks(limits::PIECES) {
+            self.asks.need_once(Need::InboxPieces(comments.to_vec()));
+        }
+    }
+
+    /// Whether something that a notice is about is still on its way.
+    pub(super) fn waits_for_words(&self) -> bool {
+        let is_here = |id| self.base.message(id).is_some();
+        let sources = self.telling.sources();
+        let (messages, comments) = self.base.inbox.unknown(sources, is_here);
+        let mut asks = self.asks.all.iter().filter(|it| !it.is_void);
+        asks.any(|ask| match &ask.need {
+            Need::Messages(all) => all.iter().any(|it| messages.contains(it)),
+            Need::InboxPieces(all) => all.iter().any(|it| comments.contains(it)),
+            _ => false,
+        })
     }
 
     fn ask_about_tasks(&mut self, in_view: &InView) {
@@ -599,6 +671,12 @@ impl Replica {
                 }
                 (Need::CommentPieces(_), _) => this.base.comments.take_pieces(comments),
                 _ => {}
+            }
+            if let (Need::Inbox(list, before), Some(stretch)) = (&need, page.inbox)
+                && stretch.filter == *list
+            {
+                Arc::make_mut(&mut this.base.inbox).take(stretch, *before);
+                this.hear_first_page(*list);
             }
             this.asks.pages.trim(&this.asks.in_view, &this.base);
             if let Need::Around(lane, message) = need {

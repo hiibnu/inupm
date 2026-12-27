@@ -15,11 +15,7 @@ use inupm_domain::{Connection, Workspace};
 use inupm_protocol::limits;
 use inupm_ui::{TypeScale, notice, text, text_count, text_with};
 
-use super::{
-    Shell,
-    refused::{tell_refused, with_words},
-    workspaces::Cover,
-};
+use super::{Shell, workspaces::Cover};
 use crate::{
     APP_NAME,
     remote::{self, Remote, RemoteEvent, Stop},
@@ -47,7 +43,7 @@ impl Shell {
                     this.wait_for_server(window, cx);
                 }
                 RemoteEvent::Refused { refused, words } => {
-                    tell_refused(refused, words, remote, window, cx);
+                    this.tell_refused(refused, words, remote, window, cx);
                 }
                 RemoteEvent::TooMuch => {
                     let most = limits::TASKS_AT_ONCE.to_string();
@@ -200,9 +196,9 @@ impl Shell {
         }
         let count = words.len() as u64;
         let remote = remote.clone();
-        cx.defer_in(window, move |_, window, cx| {
+        cx.defer_in(window, move |shell, window, cx| {
             let title = move || text_count("server.one_unsent", "server.unsent", count);
-            window.push_notification(with_words(title, words, &remote), cx);
+            shell.tell_words(title, words, &remote, window, cx);
         });
     }
 
@@ -213,6 +209,9 @@ impl Shell {
         let is_offline = remote.is_some_and(|it| it.connection() == Connection::Offline);
         let words = match stopped {
             Some(stop) => stop_words(stop),
+            None if is_offline && remote.is_some_and(Remote::has_old_copy) => {
+                "server.needs_connection"
+            }
             None if is_offline => "server.unreachable",
             None => "server.connecting",
         };

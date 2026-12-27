@@ -110,7 +110,7 @@ impl Bin {
         self.items.retain(|(other, _)| *other != key);
     }
 
-    fn get(&self, key: RecordKey) -> Option<&Record> {
+    pub fn get(&self, key: RecordKey) -> Option<&Record> {
         let (_, record) = self.items.iter().find(|(other, _)| *other == key)?;
         record.as_ref()
     }

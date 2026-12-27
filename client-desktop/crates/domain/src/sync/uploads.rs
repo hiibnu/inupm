@@ -17,6 +17,7 @@ use wire::{
 
 use super::{
     Replica, Step, convert,
+    drafts::words_below,
     queue::{self, Entry, Progress, Refused, Unsent, UnsentPlace},
 };
 use crate::{
@@ -169,6 +170,7 @@ const MOST_PASTED: usize = 4096;
 pub(super) fn files_of(command: &Command) -> Vec<FileId> {
     match command {
         Command::SendMessage(message) => message.files.clone(),
+        Command::Schedule(new) => new.message.files.clone(),
         Command::AddEmoji { file, .. }
         | Command::ChangeProfile {
             to: ProfileField::Photo { file: Some(file) },
@@ -195,6 +197,8 @@ pub(super) fn apart(
         let files: Vec<_> = files.iter().filter_map(|id| offered.get(id)).collect();
         let files: Vec<_> = files.into_iter().cloned().collect();
         match all.last_mut() {
+            // The words of a message leave their place together with it.
+            Some((row, _)) if queue::is_draft(&command) => row.push(command),
             Some((row, uploads)) if uploads.is_empty() && files.is_empty() => row.push(command),
             _ => all.push((vec![command], files)),
         }
@@ -351,7 +355,8 @@ impl Replica {
     /// Takes an entry out with everything that makes no sense without it.
     pub(super) fn take_out(&mut self, ix: usize, reason: RefusalReason) -> Refused {
         let removed = queue::take_out(&mut self.queue, ix, self.revision);
-        self.unsent.extend(removed.iter().flat_map(Entry::texts));
+        self.unsent.extend(self.words_of(&removed));
+        self.keep_drafts(&removed, ix);
         for entry in &removed {
             self.dropped.extend(entry.files.iter().map(|it| it.id));
         }
@@ -372,6 +377,43 @@ impl Replica {
             reason,
             batches: removed.into_iter().map(|entry| entry.batch).collect(),
         }
+    }
+
+    /// Other words for a message that was sent already belong into the next one
+    /// there.
+    fn words_of(&self, removed: &[Entry]) -> Vec<Unsent> {
+        let mut words: Vec<_> = removed.iter().flat_map(Entry::texts).collect();
+        let commands = removed.iter().flat_map(|it| &it.batch.commands);
+        words.extend(words_below(removed));
+        for command in commands {
+            let Command::EditScheduled { message, .. } = command else {
+                continue;
+            };
+            let place = self.place_of_waiting(*message);
+            let edits = words.iter_mut();
+            for edit in edits.filter(|it| it.place == UnsentPlace::Edit { message: *message }) {
+                edit.place = place.unwrap_or(edit.place);
+            }
+        }
+        words
+    }
+
+    /// Where a message goes that waits, or was sent from there.
+    fn place_of_waiting(&self, id: wire::MessageId) -> Option<UnsentPlace> {
+        let waiting = self.base.personal.place_of(id);
+        let sent = || {
+            let sent = self.base.message(id)?;
+            Some((sent.conversation, sent.reply.map(|it| it.thread)))
+        };
+        let shown = || self.view.personal.place_of(id);
+        let (conversation, thread) = waiting.or_else(sent).or_else(shown)?;
+        Some(match thread {
+            Some(thread) => UnsentPlace::Reply {
+                conversation,
+                thread,
+            },
+            None => UnsentPlace::Message { conversation },
+        })
     }
 
     // What the person decides
@@ -569,8 +611,10 @@ impl Replica {
             return;
         };
         self.dropped.extend(first.files.iter().map(|it| it.id));
-        for words in first.texts().iter().filter(|_| to_draft) {
-            screen.go_on_with(words);
+        for words in first.texts().into_iter().filter(|_| to_draft) {
+            if !screen.go_on_with(&words) {
+                self.unsent.push(words);
+            }
         }
     }
 
@@ -727,6 +771,8 @@ impl Replica {
         let tasks = self.base.tasks.values().flat_map(|it| &it.details.files);
         named.extend(tasks.map(|it| it.file.id));
         named.extend(self.base.comments.files());
+        let waiting = self.base.personal.scheduled.values();
+        named.extend(waiting.flat_map(|it| &it.files).map(|it| it.id));
         named
     }
 
@@ -780,7 +826,7 @@ impl Replica {
 
 impl Workspace {
     /// Adds words and their files to what is being written in their place.
-    /// False for words of another kind.
+    /// False for words of another kind, and where nobody could see them.
     fn go_on_with(&mut self, words: &Unsent) -> bool {
         let place = match words.place {
             UnsentPlace::Message { conversation } => DraftPlace::Chat(conversation.into()),
@@ -795,14 +841,19 @@ impl Workspace {
             }
             _ => return false,
         };
+        if !self.is_in_reach(place) {
+            return false;
+        }
         let known = self.draft(place).map(|it| it.text.to_string());
         let text = match known.filter(|it| !it.trim().is_empty()) {
-            Some(known) if words.text.is_empty() => known,
+            // The draft from before may be back already.
+            Some(known) if words.text.is_empty() || known.trim() == words.text.trim() => known,
             Some(known) => format!("{known}\n{}", words.text),
             None => words.text.clone(),
         };
         let files = words.files.iter().map(Upload::to_new_file).collect();
         self.set_draft(place, &text);
+        self.leave_draft(place);
         // As new files, because the server knows the old ones otherwise.
         self.attach(place, files);
         true

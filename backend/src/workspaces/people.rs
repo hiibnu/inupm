@@ -20,6 +20,7 @@ struct MemberRow {
     availability: String,
     status: Option<String>,
     status_until: Option<OffsetDateTime>,
+    is_quiet: bool,
 }
 
 /// The workspace and its members: all of them, or only some.
@@ -45,7 +46,11 @@ pub async fn load(
     }
     let query = "
         SELECT id, name, job, access, is_active, look, photo_id, contact, availability, status,
-            status_until
+            status_until, EXISTS (
+                SELECT 1 FROM member_settings s
+                WHERE s.workspace_id = members.workspace_id AND s.member_id = members.id
+                    AND s.quiet_until IS NOT NULL
+            ) AS is_quiet
         FROM members
         WHERE workspace_id = $1 AND ($2::bigint[] IS NULL OR id = ANY($2))
     ";
@@ -65,6 +70,7 @@ pub async fn load(
                 status: row.status.map(|text| Status { text, until }),
                 look: row.look.map(|Json(it)| it),
                 photo: row.photo_id.map(TryInto::try_into).transpose()?,
+                is_quiet: row.is_quiet,
             },
         }));
     }

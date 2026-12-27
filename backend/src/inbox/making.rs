@@ -1,0 +1,320 @@
+//! Which event makes which item, for whom. The table of section 49, in the same
+//! change as what happened, after its own writes.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use inupm_protocol::{CommentId, ConversationId, MemberId, MessageId, ProjectId, Scope, TaskId};
+use sqlx::FromRow;
+
+use crate::{
+    Result,
+    teams::called,
+    workspaces::{Change, visible},
+};
+
+/// What someone said, or changed about what they said.
+#[derive(Clone, Copy)]
+pub struct Words<'a> {
+    pub body: &'a str,
+    /// They were there before. Then they can call someone, but answer nobody.
+    pub is_edit: bool,
+}
+
+/// What an item is about.
+#[derive(Clone, Copy)]
+enum Source {
+    Message(MessageId),
+    Task(TaskId),
+    Comment(TaskId, CommentId),
+}
+
+const MENTION: &str = "mention";
+
+/// Makes an item for each of these people, who must work here, with their
+/// reason. Whoever caused it gets none. Of the reasons for the same words only a
+/// mention wins over one that is there already. Everything else that happens
+/// again comes up again.
+async fn tell(
+    change: &mut Change<'_>,
+    people: &BTreeMap<i64, &'static str>,
+    source: Source,
+) -> Result<()> {
+    let me = i64::from(change.me);
+    let others = people.iter().filter(|(id, _)| **id != me);
+    let (who, why): (Vec<i64>, Vec<&str>) = others.unzip();
+    if who.is_empty() {
+        return Ok(());
+    }
+    let (message, task, comment) = match source {
+        Source::Message(id) => (Some(i64::from(id)), None, None),
+        Source::Task(id) => (None, Some(i64::from(id)), None),
+        Source::Comment(task, id) => (None, Some(i64::from(task)), Some(i64::from(id))),
+    };
+    let insert = "
+        INSERT INTO inbox_items AS known (workspace_id, member_id, reason, message_id, task_id,
+            comment_id, from_id, at, raised, shown_at)
+        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $8
+        FROM unnest($2::bigint[], $3::text[]) AS it (who, why)
+        ON CONFLICT ON CONSTRAINT one_item_for_one_thing DO UPDATE
+            SET reason = excluded.reason, from_id = excluded.from_id, at = excluded.at,
+                raised = excluded.raised, shown_at = excluded.shown_at, later_until = NULL,
+                is_read = false, is_cleared = false
+            WHERE known.class <> 'words'
+                OR known.reason <> 'mention' AND excluded.reason = 'mention'
+    ";
+    let query = sqlx::query(insert).bind(change.workspace_id());
+    let query = query.bind(who).bind(why);
+    let query = query.bind(message).bind(task).bind(comment);
+    let query = query.bind(me).bind(change.now).bind(change.next_seq);
+    query.execute(&mut *change.conn).await?;
+    Ok(())
+}
+
+/// Someone who can be called.
+#[derive(FromRow)]
+struct Person {
+    id: i64,
+    /// They said themselves that they are not there.
+    is_away: bool,
+}
+
+/// Who works here and is in the conversation.
+async fn people_in(change: &mut Change<'_>, id: ConversationId) -> Result<Vec<Person>> {
+    let people = "
+        SELECT m.id, m.availability = 'away' AS is_away FROM conversation_members i
+            JOIN members m ON m.workspace_id = i.workspace_id AND m.id = i.member_id
+        WHERE i.workspace_id = $1 AND i.conversation_id = $2 AND m.is_active
+    ";
+    let query = sqlx::query_as(people).bind(change.workspace_id());
+    Ok(query
+        .bind(i64::from(id))
+        .fetch_all(&mut *change.conn)
+        .await?)
+}
+
+/// Who works here and sees the project.
+async fn people_at(change: &mut Change<'_>, id: ProjectId) -> Result<Vec<Person>> {
+    let people = "
+        SELECT id, availability = 'away' AS is_away FROM members WHERE workspace_id = $1 AND is_active
+    ";
+    let query = sqlx::query_as::<_, Person>(people).bind(change.workspace_id());
+    let mut people = query.fetch_all(&mut *change.conn).await?;
+    let members = people.iter().map(|it| it.id.try_into());
+    let members = members.collect::<Result<Vec<MemberId>, _>>()?;
+    let scope = Scope::Project { id };
+    let visible = visible(
+        change.conn,
+        change.workspace,
+        &members,
+        Some(&[scope].into()),
+    )
+    .await?;
+    let seeing: HashSet<_> = members
+        .into_iter()
+        .filter(|it| visible.sees(*it, scope))
+        .collect();
+    people.retain(|it| MemberId::try_from(it.id).is_ok_and(|id| seeing.contains(&id)));
+    Ok(people)
+}
+
+/// Whether a text has a word, or a few in a row. Both are in small letters. The
+/// same as `has_word` in the domain, which folds both for each word.
+fn has_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// Which of these people a text calls: by name, with a team, with everyone, or
+/// with a keyword of theirs.
+async fn mentioned(
+    change: &mut Change<'_>,
+    body: &str,
+    people: &[Person],
+) -> Result<BTreeSet<i64>> {
+    if body.is_empty() || people.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let called = called(change, &[Some(body)]).await?;
+    let named: HashSet<_> = called.people.into_iter().map(i64::from).collect();
+    let mut reached: BTreeSet<_> = people
+        .iter()
+        .filter(|it| called.is_everyone || called.is_here && !it.is_away || named.contains(&it.id))
+        .map(|it| it.id)
+        .collect();
+    let keywords = "
+        SELECT word, array_agg(member_id) FROM keywords
+        WHERE workspace_id = $1 AND member_id = ANY($2) GROUP BY word
+    ";
+    let ids: Vec<_> = people.iter().map(|it| it.id).collect();
+    let query = sqlx::query_as::<_, (String, Vec<i64>)>(keywords).bind(change.workspace_id());
+    let keywords = query.bind(ids).fetch_all(&mut *change.conn).await?;
+    if !keywords.is_empty() {
+        let text = body.to_lowercase();
+        for (word, of) in keywords {
+            if has_word(&text, &word.to_lowercase()) {
+                reached.extend(of);
+            }
+        }
+    }
+    Ok(reached)
+}
+
+/// Someone wrote a message or a reply, or other words for it. Only the body
+/// counts: a quote was said elsewhere. Must follow what makes people follow the
+/// thread.
+pub async fn said(
+    change: &mut Change<'_>,
+    id: MessageId,
+    conversation: ConversationId,
+    thread: Option<MessageId>,
+    words: Words<'_>,
+) -> Result<()> {
+    let people = people_in(change, conversation).await?;
+    let mut reasons = BTreeMap::new();
+    if let Some(thread) = thread.filter(|_| !words.is_edit) {
+        let follow = "
+            SELECT member_id FROM thread_marks
+            WHERE workspace_id = $1 AND thread_id = $2 AND coalesce(choice, is_involved)
+        ";
+        let query = sqlx::query_scalar::<_, i64>(follow).bind(change.workspace_id());
+        let query = query.bind(i64::from(thread));
+        let follow: HashSet<_> = query
+            .fetch_all(&mut *change.conn)
+            .await?
+            .into_iter()
+            .collect();
+        let follow = people.iter().filter(|it| follow.contains(&it.id));
+        reasons.extend(follow.map(|it| (it.id, "reply")));
+    }
+    let mentioned = mentioned(change, words.body, &people).await?;
+    reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
+    tell(change, &reasons, Source::Message(id)).await
+}
+
+/// Someone wrote a comment, or other words for it. `answers` is the comment
+/// above it.
+pub async fn commented(
+    change: &mut Change<'_>,
+    id: CommentId,
+    (task, project): (TaskId, ProjectId),
+    answers: Option<CommentId>,
+    words: Words<'_>,
+) -> Result<()> {
+    let people = people_at(change, project).await?;
+    let mut reasons = BTreeMap::new();
+    if !words.is_edit {
+        let take_part = "
+            SELECT who, bool_or(is_answered) FROM (
+                SELECT unnest(ARRAY[owner_id, created_by]) AS who, false AS is_answered
+                FROM tasks WHERE workspace_id = $1 AND id = $2
+                UNION ALL SELECT member_id, false FROM task_helpers
+                WHERE workspace_id = $1 AND task_id = $2
+                UNION ALL SELECT author_id, id IS NOT DISTINCT FROM $3 FROM comments
+                WHERE workspace_id = $1 AND task_id = $2 AND deleted_at IS NULL
+            ) AS part GROUP BY who
+        ";
+        let query = sqlx::query_as::<_, (i64, bool)>(take_part).bind(change.workspace_id());
+        let query = query.bind(i64::from(task)).bind(answers.map(i64::from));
+        let take_part = query.fetch_all(&mut *change.conn).await?;
+        let seeing: HashSet<_> = people.iter().map(|it| it.id).collect();
+        for (who, is_answered) in take_part {
+            if seeing.contains(&who) {
+                reasons.insert(who, if is_answered { "reply" } else { "comment" });
+            }
+        }
+    }
+    let mentioned = mentioned(change, words.body, &people).await?;
+    reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
+    tell(change, &reasons, Source::Comment(task, id)).await
+}
+
+/// What someone reacted to.
+#[derive(Clone, Copy)]
+pub enum Felt {
+    Message(MessageId),
+    Comment(TaskId, CommentId),
+}
+
+/// Someone reacted to words of `author` in `scope`, or took that back.
+pub async fn reacted(
+    change: &mut Change<'_>,
+    to: Felt,
+    author: i64,
+    scope: Scope,
+    is_on: bool,
+) -> Result<()> {
+    if !is_on {
+        return speak_for_others(change, to).await;
+    }
+    let member = MemberId::try_from(author)?;
+    let scopes = [scope].into();
+    let visible = visible(change.conn, change.workspace, &[member], Some(&scopes)).await?;
+    if !visible.sees(member, scope) {
+        return Ok(());
+    }
+    let source = match to {
+        Felt::Message(id) => Source::Message(id),
+        Felt::Comment(task, id) => Source::Comment(task, id),
+    };
+    tell(change, &[(author, "reaction")].into(), source).await
+}
+
+/// The item names whoever is left and reacted last. With nobody left it is no
+/// record, and stays as it is.
+async fn speak_for_others(change: &mut Change<'_>, to: Felt) -> Result<()> {
+    let (update, id) = match to {
+        Felt::Message(id) => (
+            "
+                UPDATE inbox_items i SET from_id = last.member_id FROM (
+                    SELECT r.member_id FROM reactions r
+                        JOIN messages m ON m.workspace_id = r.workspace_id AND m.id = r.message_id
+                    WHERE r.workspace_id = $1 AND r.message_id = $2 AND r.member_id <> m.author_id
+                    ORDER BY r.at DESC, r.member_id DESC LIMIT 1
+                ) AS last
+                WHERE i.workspace_id = $1 AND i.message_id = $2 AND i.class = 'reaction'
+            ",
+            i64::from(id),
+        ),
+        Felt::Comment(_, id) => (
+            "
+                UPDATE inbox_items i SET from_id = last.member_id FROM (
+                    SELECT r.member_id, c.task_id FROM comment_reactions r
+                        JOIN comments c ON c.workspace_id = r.workspace_id AND c.id = r.comment_id
+                    WHERE r.workspace_id = $1 AND r.comment_id = $2 AND r.member_id <> c.author_id
+                    ORDER BY r.at DESC, r.member_id DESC LIMIT 1
+                ) AS last
+                WHERE i.workspace_id = $1 AND i.task_id = last.task_id AND i.comment_id = $2
+                    AND i.class = 'reaction'
+            ",
+            i64::from(id),
+        ),
+    };
+    let query = sqlx::query(update).bind(change.workspace_id()).bind(id);
+    query.execute(&mut *change.conn).await?;
+    Ok(())
+}
+
+/// A task belongs to someone else from now on, because whoever changes
+/// something decided so. Not for an undo.
+pub async fn assigned(change: &mut Change<'_>, task: TaskId, owner: MemberId) -> Result<()> {
+    let to = [(i64::from(owner), "assigned")].into();
+    tell(change, &to, Source::Task(task)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keyword_is_a_whole_word() {
+        assert!(has_word("tolong cek invoice.", "invoice"));
+        assert!(has_word("invoices, lalu invoice", "invoice"));
+        assert!(has_word("stok gudang utama habis", "gudang utama"));
+        assert!(!has_word("invoices", "invoice"));
+        assert!(!has_word("prainvoice", "invoice"));
+        assert!(!has_word("", "invoice"));
+    }
+}

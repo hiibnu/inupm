@@ -318,6 +318,23 @@ fn a_comment_reaches_the_other_and_counts_where_nobody_looks() {
 }
 
 #[test]
+fn a_task_that_somebody_else_reacted_on_is_not_private_where_nobody_looks() {
+    let (mut server, mut rani, mut dewi, task) = talking();
+    rani.act(|it| it.comment(task, "sudah"));
+    meet(&mut server, [&mut rani, &mut dewi]);
+    let mut other = Client::new(RANI, &server);
+    other.settle(&mut server);
+    assert!(other.root.can_be_private(task));
+
+    let comment = find(&dewi, task, "sudah");
+    let agree = ReactionKind::Agree;
+    assert!(dewi.act(|it| it.toggle_comment_reaction(task, comment, agree)));
+    meet(&mut server, [&mut dewi, &mut other]);
+    assert!(other.root.task(task).expect("it").is_missing_comments());
+    assert!(!other.root.can_be_private(task));
+}
+
+#[test]
 fn a_comment_on_a_task_that_goes_keeps_its_words() {
     for is_deleted_first in [true, false] {
         let (mut server, mut rani, mut dewi, task) = talking();

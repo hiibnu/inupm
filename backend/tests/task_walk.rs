@@ -633,4 +633,5 @@ async fn everyone_ends_with_the_same_tasks(pool: PgPool) {
     let twice = "SELECT count(*) FROM (SELECT 1 FROM task_keys
         GROUP BY workspace_id, project_id, number HAVING count(*) > 1) it";
     assert_eq!(world.number(twice).await, 0);
+    world.counts_every_byte().await;
 }

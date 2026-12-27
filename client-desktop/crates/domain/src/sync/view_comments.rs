@@ -1,11 +1,12 @@
 //! What commands about comments, files of tasks, and templates do in a view.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use inupm_protocol as wire;
 use wire::{Command, Timestamp, limits};
 
 use super::{
+    base::Base,
     bin::{Bin, Gone},
     comments::HeldComments,
     talk::{WAITING, react},
@@ -26,6 +27,21 @@ pub(super) struct Talk {
 }
 
 impl Talk {
+    /// Also of tasks that only something in the inbox is about.
+    pub fn all(base: &Base) -> HashMap<TaskId, Self> {
+        let tasks = base.comments.tasks.iter();
+        let tasks = tasks.map(|(id, held)| ((*id).into(), Self::of(held)));
+        let mut all: HashMap<TaskId, Self> = tasks.collect();
+        for comment in base.inbox.said.values() {
+            let talk = all.entry(comment.task.into()).or_default();
+            let mut here = talk.lines.iter().chain(&talk.pieces);
+            if here.all(|it| it.id != comment.id) {
+                talk.pieces.push(Arc::clone(comment));
+            }
+        }
+        all
+    }
+
     pub fn of(held: &HeldComments) -> Self {
         Self {
             from: held.from.map(|it| it.0),
@@ -42,7 +58,8 @@ impl View {
     }
 
     fn comment_mut(&mut self, id: wire::CommentId) -> Option<&mut wire::Comment> {
-        let mut lines = self.comments.values_mut().flat_map(|it| &mut it.lines);
+        let talks = self.comments.values_mut();
+        let mut lines = talks.flat_map(|it| it.lines.iter_mut().chain(&mut it.pieces));
         lines.find(|it| it.id == id).map(Arc::make_mut)
     }
 

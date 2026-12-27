@@ -10,9 +10,9 @@ use inupm_protocol::{
     FoundTaskFiles, Handoff, Happened, IdMint, KeyIn, Load, Message, MessageContent, MinuteOfDay,
     NewTemplate, Outcome, PROTOCOL, Page, PlannedDue, PlannedStep, Position, Priority, Project,
     RECORDS, Rank, Reaction, Record, RecordKey, Relation, RelationKind, Repeat, ReplacedTag,
-    SaidIn, Scope, Seq, Stage, StageKind, StageMark, Step, Tag, TagFate, Task, TaskChange,
-    TaskDetails, TaskField, TaskFile, TaskLink, TaskName, TaskPlan, Template, Timestamp, ValueIn,
-    limits, search,
+    SHOWN_FROM, SaidIn, Scope, Seq, Stage, StageKind, StageMark, Step, Tag, TagFate, Task,
+    TaskChange, TaskDetails, TaskField, TaskFile, TaskLink, TaskName, TaskPlan, Template,
+    Timestamp, ValueIn, limits, search,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_string, to_value};
@@ -142,6 +142,7 @@ fn details() -> TaskDetails {
             to: id(2),
             at: AT,
         }),
+        only: Some(id(1)),
     }
 }
 
@@ -547,6 +548,7 @@ fn an_answer_names_tags_that_were_there() {
         outcome: Outcome::Accepted,
         replaced: Vec::new(),
         replaced_tags,
+        replaced_sections: Vec::new(),
     };
     let replaced = answer(vec![ReplacedTag {
         from: id(22),
@@ -580,8 +582,10 @@ fn what_step_3_wrote_is_still_read() {
     });
     let read: Command = from_value(create.clone()).expect("it can be read");
     is_written(&read, &create);
-    // It loads everything again, and nobody is told to be outdated.
-    assert_eq!((PROTOCOL, RECORDS), (2, 3));
+    // Its copy stays readable until everything is loaded again, and nobody is told
+    // to be outdated.
+    assert!((SHOWN_FROM..RECORDS).contains(&3));
+    assert_eq!((PROTOCOL, RECORDS), (2, 4));
 }
 
 /// Newer servers say things that this application does not know.

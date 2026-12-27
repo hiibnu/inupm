@@ -6,7 +6,7 @@ use inupm_protocol::{RecordKey, Scope, WorkspaceId};
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 
-use crate::{Result, sync::Events};
+use crate::{Result, own, sync::Events};
 
 /// One step for one workspace, whose lock must be held. Returns whether there
 /// was anything.
@@ -84,6 +84,7 @@ async fn forget_tasks(
         let id = conversation.try_into()?;
         note(events, record, Scope::Conversation { id });
     }
+    own::forget_of_tasks(conn, workspace.try_into()?, &old, events).await?;
     let delete = "DELETE FROM tasks WHERE workspace_id = $1 AND id = ANY($2)";
     let query = sqlx::query(delete).bind(workspace).bind(&old);
     query.execute(conn).await?;

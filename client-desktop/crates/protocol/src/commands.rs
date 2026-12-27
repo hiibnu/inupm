@@ -3,11 +3,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Access, Availability, CommandId, CommentId, Contact, ConversationId, Emoji, EmojiId, Epoch,
-    FieldId, FieldTrait, FileId, LabelField, LinkIs, Look, MemberId, MessageId, NewComment,
-    NewField, NewOption, NewProject, NewStage, NewStep, NewTask, NewTemplate, OptionId, Position,
-    Posting, ProjectField, ProjectId, RelationIs, RelationKind, Seq, StageField, StageId, Status,
-    StepField, StepId, TagId, TaskField, TaskId, TemplateId,
+    Access, Attention, Availability, CommandId, CommentId, Contact, ConversationId, DraftPlace,
+    Emoji, EmojiId, Epoch, FieldId, FieldTrait, FileId, InboxItemId, InboxSubject, Kept,
+    LabelField, LinkIs, Look, MemberId, MessageId, NewComment, NewField, NewOption, NewProject,
+    NewScheduled, NewStage, NewStep, NewTask, NewTeam, NewTemplate, OptionId, Position, Posting,
+    ProjectField, ProjectId, QuietHours, RelationIs, RelationKind, RowOrder, SavedView, SectionId,
+    Seq, Shelf, StageField, StageId, Status, StepField, StepId, TagId, TaskField, TaskId, TeamId,
+    TemplateId, Timestamp, ViewId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -408,6 +410,193 @@ pub enum Command {
     RestoreTemplate {
         template: TemplateId,
     },
+
+    // The inbox. All of these leave alone what was raised after `up_to`, the
+    // cursor of the copy that the member looked at, and items that are not
+    // theirs or not there.
+    /// Marks everything about something as read.
+    ReadInbox {
+        about: InboxSubject,
+        up_to: Seq,
+    },
+    /// At most [`limits::INBOX_ITEMS`](crate::limits::INBOX_ITEMS), as in the
+    /// next two.
+    MarkInbox {
+        items: Vec<InboxItemId>,
+        is_read: bool,
+        up_to: Seq,
+    },
+    /// Takes items out of the inbox, or puts them back. They stay as read or
+    /// unread as they were.
+    ClearInbox {
+        items: Vec<InboxItemId>,
+        is_cleared: bool,
+        up_to: Seq,
+    },
+    /// Takes items away until a time, when they come back unread. One that has
+    /// passed means that they came back then. Without one they are back in
+    /// their first place, as read or unread as they are.
+    PutOff {
+        items: Vec<InboxItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<Timestamp>,
+        up_to: Seq,
+    },
+
+    // Messages that wait. Once one was sent, everything but `SendScheduled` is
+    // refused.
+    Schedule(NewScheduled),
+    EditScheduled {
+        message: MessageId,
+        body: String,
+    },
+    /// One that has passed means at once.
+    MoveScheduled {
+        message: MessageId,
+        at: Timestamp,
+    },
+    /// Sends it now. Without effect, but still accepted, if it was sent.
+    SendScheduled {
+        message: MessageId,
+    },
+    DeleteScheduled {
+        message: MessageId,
+    },
+    /// If its time has passed, it is sent at once.
+    RestoreScheduled {
+        message: MessageId,
+    },
+
+    // Teams
+    CreateTeam(NewTeam),
+    RenameTeam {
+        team: TeamId,
+        name: String,
+        /// As in [`Command::ChangeTask`]: the name it must have.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<String>,
+    },
+    SetTeamMember {
+        team: TeamId,
+        member: MemberId,
+        is_in: bool,
+    },
+    DeleteTeam {
+        team: TeamId,
+    },
+    RestoreTeam {
+        team: TeamId,
+    },
+
+    // What the member sets up for themselves
+    SetStar {
+        conversation: ConversationId,
+        is_starred: bool,
+    },
+    /// Without a section it stands with the others of its kind.
+    PutInSection {
+        conversation: ConversationId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<SectionId>,
+    },
+    SetAttention {
+        conversation: ConversationId,
+        to: Attention,
+        /// See [`ChatChoice::muted_until`](crate::ChatChoice::muted_until).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        muted_until: Option<Timestamp>,
+    },
+    /// The section with this name, whatever its capitals: the one that exists,
+    /// or a new one with this ID, below the others.
+    /// [`Answer::replaced_sections`] tells which. The rest of the batch may use
+    /// the ID either way.
+    CreateSection {
+        id: SectionId,
+        name: String,
+    },
+    RenameSection {
+        section: SectionId,
+        name: String,
+    },
+    /// Puts it right after another one, or first.
+    PlaceSection {
+        section: SectionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<SectionId>,
+    },
+    DeleteSection {
+        section: SectionId,
+    },
+    /// With the conversations that got no other section since. If its name is
+    /// taken, they join that one, and [`Answer::replaced_sections`] tells it.
+    RestoreSection {
+        section: SectionId,
+    },
+    /// All rows of one shelf in their order, see
+    /// [`arrange_rows`](crate::arrange_rows).
+    OrderRows {
+        rows: Vec<ConversationId>,
+    },
+    SortShelf {
+        #[serde(flatten)]
+        shelf: Shelf,
+        order: RowOrder,
+    },
+    /// Its name gets a number if it is taken.
+    SaveView(SavedView),
+    RenameView {
+        view: ViewId,
+        name: String,
+    },
+    ChangeView {
+        view: ViewId,
+        setup: String,
+    },
+    DeleteView {
+        view: ViewId,
+    },
+    RestoreView {
+        view: ViewId,
+    },
+    /// Without effect, but still accepted, if they have it already.
+    AddKeyword {
+        word: String,
+        /// Its place among the others, from 0 on. Last without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<u32>,
+    },
+    RemoveKeyword {
+        word: String,
+    },
+    /// Without a time it ends now, also for others.
+    SetQuiet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<Timestamp>,
+        /// The end of the weekly hours that end now as well.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skipped_until: Option<Timestamp>,
+    },
+    SetQuietHours {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hours: Option<QuietHours>,
+    },
+    /// Without a text the draft goes, but only if nobody wrote it since `over`.
+    SetDraft {
+        place: DraftPlace,
+        text: String,
+        written_at: Timestamp,
+        /// The version of the words that these replace, also of
+        /// [`OtherWords`](crate::OtherWords). Missing if there were none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<Seq>,
+    },
+    /// The member saw the words that lost, and has no use for them any more.
+    DropWords {
+        place: DraftPlace,
+        version: Seq,
+    },
+    /// Sent once by every device when a server can keep these.
+    TakeOver(Kept),
     #[serde(other)]
     Unknown,
 }
@@ -555,6 +744,9 @@ pub struct Answer {
     /// The same for tags.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaced_tags: Vec<ReplacedTag>,
+    /// The same for sections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced_sections: Vec<ReplacedSection>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -569,6 +761,14 @@ pub struct ReplacedTag {
     /// From [`Command::CreateTag`]. It names nothing on the server.
     pub from: TagId,
     pub to: TagId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ReplacedSection {
+    /// From [`Command::CreateSection`], [`Command::RestoreSection`], or
+    /// [`Command::TakeOver`].
+    pub from: SectionId,
+    pub to: SectionId,
 }
 
 /// Closed on purpose: a third outcome would need another

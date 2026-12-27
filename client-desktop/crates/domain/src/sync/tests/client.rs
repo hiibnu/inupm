@@ -31,6 +31,8 @@ pub struct Client {
     /// The file of the copy and the one of the workspace.
     pub disk: (Option<Vec<u8>>, Option<Vec<u8>>),
     pub refused: Vec<Refused>,
+    /// Keeps the devices of one person apart.
+    device: u128,
     starts: u128,
 }
 
@@ -45,6 +47,10 @@ pub const fn chat(id: u64) -> ConversationId {
 impl Client {
     /// One that never was here before, with a snapshot.
     pub fn new(me: u64, server: &Server) -> Self {
+        Self::device(me, 0, server)
+    }
+
+    pub fn device(me: u64, device: u128, server: &Server) -> Self {
         let company = wire::WorkspaceId::new(COMPANY).expect("an ID");
         let mut client = Self {
             me,
@@ -54,6 +60,7 @@ impl Client {
             wire: None,
             disk: (None, None),
             refused: Vec::new(),
+            device,
             starts: 0,
         };
         client.load(server);
@@ -64,7 +71,7 @@ impl Client {
     /// Other bits for each device and each start.
     fn random(&mut self) -> [u8; 16] {
         self.starts += 1;
-        let bits = (u128::from(self.me) << 64) + self.starts;
+        let bits = (self.device << 96) + (u128::from(self.me) << 64) + self.starts;
         bits.wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835)
             .to_be_bytes()
     }
@@ -184,6 +191,28 @@ impl Client {
             self.load(server);
         }
         self.wire = Some(VecDeque::new());
+    }
+
+    /// As the application does it: before a snapshot, whatever may have arrived
+    /// is settled.
+    pub fn reconnect(&mut self, server: &mut Server) {
+        let is_known = || {
+            let start = self.replica.start()?;
+            let wire::ClientFrame::Start { epoch, cursor, .. } = start else {
+                return None;
+            };
+            let hello = server.hello(self.me, epoch, cursor);
+            self.replica.clone().greet(&hello).ok()
+        };
+        if is_known().is_none()
+            && let Some(batch) = self.replica.in_doubt().cloned()
+        {
+            self.replica.leaves(batch.id);
+            let answer = server.take(self.me, &batch);
+            let step = self.replica.settle_doubt(&mut self.root, &answer);
+            self.refused.extend(step.refused);
+        }
+        self.connect(server);
     }
 
     fn show_first(&mut self) {

@@ -33,10 +33,10 @@ pub enum RowSpot {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Arrangement {
     /// Every conversation once. Only the order within one part matters.
-    rows: Vec<ConversationId>,
-    folded: Vec<Shelf>,
+    pub rows: Vec<ConversationId>,
+    pub folded: Vec<Shelf>,
     /// Parts with another order than their own.
-    orders: Vec<(Shelf, RowOrder)>,
+    pub orders: Vec<(Shelf, RowOrder)>,
     is_unread_only: bool,
 }
 

@@ -108,6 +108,10 @@ pub(super) struct Chat {
     pub seen: Option<u64>,
     /// What the server counted.
     counted: Option<wire::Unread>,
+    /// The same for unread mentions in the timeline.
+    pub mentions: u32,
+    /// The queue read all of them that are not here.
+    pub has_read_mentions: bool,
     /// Everything that is held, in its order.
     pub lines: Vec<Line>,
     pub timeline: Held,
@@ -123,6 +127,7 @@ pub(super) struct Loading {
     pub lanes: HashSet<wire::Lane>,
     /// The tasks whose comments are on their way.
     pub comments: HashSet<wire::TaskId>,
+    pub inbox: HashSet<wire::InboxFilter>,
 }
 
 /// Where each line stands on the screen. All of them are in here once, apart
@@ -172,6 +177,8 @@ impl Chat {
             about: about.clone(),
             seen: base.seen.map(|it| it.seen.0),
             counted: base.seen.and_then(|it| it.unread),
+            mentions: base.seen.map_or(0, |it| it.mentions),
+            has_read_mentions: false,
             lines: base.messages.values().cloned().map(Line::new).collect(),
             timeline: base.timeline,
             threads: base.threads.clone(),
@@ -185,6 +192,8 @@ impl Chat {
             about: Arc::new(about),
             seen: Some(0),
             counted: None,
+            mentions: 0,
+            has_read_mentions: false,
             lines: Vec::new(),
             timeline: Held::from(1),
             threads: BTreeMap::new(),
@@ -386,7 +395,7 @@ impl View {
         chats.find(|chat| chat.line(id.into()).is_some())
     }
 
-    fn line_mut(&mut self, id: wire::MessageId) -> Option<&mut Line> {
+    pub(super) fn line_mut(&mut self, id: wire::MessageId) -> Option<&mut Line> {
         let mut chats = self.chats.values_mut();
         chats.find_map(|chat| chat.line_mut(id.into()))
     }

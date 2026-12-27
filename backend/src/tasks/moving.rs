@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     Error, Result,
+    inbox::{self, Whose},
     projects::{StageRow, stages_of},
     workspaces::{Change, Step, Stop},
 };
@@ -63,13 +64,14 @@ pub async fn move_task(
     if here.keeper != there.keeper {
         part_private_from_shared(change, &ids).await?;
     }
+    inbox::settle(change, Whose::Tasks(&ids)).await?;
     note_related(change, &ids).await?;
     note_finished(change, &ids).await?;
     Ok(note_messages(change, &ids, there.keeper.is_some()).await?)
 }
 
 /// Whether nobody else had to do with these tasks, so that hiding them takes
-/// nothing away from anyone.
+/// nothing away from anyone. `details::PEOPLE` has the same conditions.
 async fn can_be_private(change: &mut Change<'_>, tasks: &[i64]) -> Result<bool> {
     let others = "
         SELECT NOT EXISTS (
@@ -88,6 +90,11 @@ async fn can_be_private(change: &mut Change<'_>, tasks: &[i64]) -> Result<bool> 
             SELECT 1 FROM comments
             WHERE workspace_id = $1 AND task_id = ANY($2) AND author_id <> $3
                 AND deleted_at IS NULL
+        ) AND NOT EXISTS (
+            SELECT 1 FROM comments c JOIN comment_reactions r
+                ON r.workspace_id = c.workspace_id AND r.comment_id = c.id
+            WHERE c.workspace_id = $1 AND c.task_id = ANY($2) AND r.member_id <> $3
+                AND c.deleted_at IS NULL
         ) AND NOT EXISTS (
             SELECT 1 FROM task_changes
             WHERE workspace_id = $1 AND task_id = ANY($2) AND changed_by <> $3

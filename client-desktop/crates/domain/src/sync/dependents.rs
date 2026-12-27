@@ -22,6 +22,9 @@ pub(super) struct Work {
     tags: HashSet<wire::TagId>,
     comments: HashSet<wire::CommentId>,
     templates: HashSet<wire::TemplateId>,
+    sections: HashSet<wire::SectionId>,
+    views: HashSet<wire::ViewId>,
+    teams: HashSet<wire::TeamId>,
     /// They never arrived.
     files: HashSet<wire::FileId>,
 }
@@ -48,6 +51,9 @@ impl Work {
                 self.options.extend(new.options.iter().map(|it| it.id));
             }
             Command::AddOption { option, .. } => _ = self.options.insert(option.id),
+            Command::CreateSection { id, .. } => _ = self.sections.insert(*id),
+            Command::SaveView(new) => _ = self.views.insert(new.id),
+            Command::CreateTeam(new) => _ = self.teams.insert(new.id),
             Command::CreateTag { id, .. } => _ = self.tags.insert(*id),
             Command::CreateTask(new) => self.add_task(new),
             Command::CreateTasks { tasks } => tasks.iter().for_each(|it| self.add_task(it)),
@@ -147,6 +153,43 @@ impl Work {
                 to.is_some_and(|it| task(&it)) || before.is_some_and(|it| task(&it))
             }
             Command::SendMessage(message) => message.shares.is_some_and(|it| task(&it)),
+            command => self.is_needed_by_own(command),
+        }
+    }
+
+    fn is_needed_by_own(&self, command: &Command) -> bool {
+        let section = |id: &wire::SectionId| self.sections.contains(id);
+        let view = |id: &wire::ViewId| self.views.contains(id);
+        let team = |id: &wire::TeamId| self.teams.contains(id);
+        match command {
+            Command::PutInSection { section: id, .. } => id.is_some_and(|it| section(&it)),
+            Command::RenameSection { section: id, .. }
+            | Command::DeleteSection { section: id }
+            | Command::RestoreSection { section: id }
+            | Command::SortShelf {
+                shelf: wire::Shelf::Section { id },
+                ..
+            } => section(id),
+            // The others stay in the order that the server knows.
+            Command::PlaceSection { section: id, after } => {
+                section(id) || after.is_some_and(|it| section(&it))
+            }
+            Command::SaveView(new) => match new.place {
+                wire::ViewPlace::Project { id } => self.projects.contains(&id),
+                _ => false,
+            },
+            Command::RenameView { view: id, .. }
+            | Command::ChangeView { view: id, .. }
+            | Command::DeleteView { view: id }
+            | Command::RestoreView { view: id } => view(id),
+            Command::RenameTeam { team: id, .. }
+            | Command::SetTeamMember { team: id, .. }
+            | Command::DeleteTeam { team: id }
+            | Command::RestoreTeam { team: id } => team(id),
+            Command::SetDraft {
+                place: wire::DraftPlace::Task { id },
+                ..
+            } => self.tasks.contains_key(id),
             _ => false,
         }
     }

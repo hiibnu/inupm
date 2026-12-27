@@ -19,6 +19,7 @@ pub async fn snapshot(pool: &PgPool, reader: Reader) -> Result<Option<Snapshot>>
     let scopes = visible.all();
     let wanted = Wanted {
         scopes: scopes.clone(),
+        own_of: [member].into(),
         ..Wanted::default()
     };
     let records = Records::load(&mut tx, workspace, &[member], &wanted).await?;

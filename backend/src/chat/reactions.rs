@@ -1,7 +1,10 @@
 use inupm_protocol::{Drawn, Emoji, MessageId, RecordKey, is_emoji, limits};
 
 use super::Head;
-use crate::workspaces::{Change, Step, Stop};
+use crate::{
+    inbox::{self, Felt},
+    workspaces::{Change, Step, Stop},
+};
 
 pub async fn react(change: &mut Change<'_>, id: MessageId, emoji: &Emoji, is_on: bool) -> Step {
     let (emoji, custom) = stored(emoji)?;
@@ -39,7 +42,9 @@ pub async fn react(change: &mut Change<'_>, id: MessageId, emoji: &Emoji, is_on:
         query.bind(&emoji).execute(&mut *change.conn).await?
     };
     if done.rows_affected() > 0 {
-        change.changed(RecordKey::Message { id }, head.scope()?);
+        let scope = head.scope()?;
+        change.changed(RecordKey::Message { id }, scope);
+        inbox::reacted(change, Felt::Message(id), head.author_id, scope, is_on).await?;
     }
     Ok(())
 }

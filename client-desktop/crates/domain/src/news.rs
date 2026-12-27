@@ -3,6 +3,8 @@
 
 use std::{cmp::Reverse, collections::HashMap};
 
+use inupm_protocol::InboxSubject as Subject;
+
 use crate::{
     Arrival, Attention, CommentId, ConversationId, DocCommentId, DocId, Due, Goal, GoalId,
     InboxGroup, InboxId, InboxItem, InboxReason, InboxSource, InboxSubject, MemberId, Message,
@@ -24,7 +26,8 @@ impl Workspace {
         from: MemberId,
         at: Moment,
     ) {
-        if from == self.me && !reason.is_date() {
+        // A server decides itself what concerns whom.
+        if self.is_on_server() || from == self.me && !reason.is_date() {
             return;
         }
         let is_known = |item: &InboxItem| (item.reason, item.source) == (reason, source);
@@ -44,6 +47,7 @@ impl Workspace {
             is_read: at.day() < self.now().day(),
             is_cleared: false,
             later: None,
+            shown: None,
         };
         let is_loud = !item.is_read && !self.is_muted(&item);
         self.put_news(item);
@@ -215,15 +219,7 @@ impl Workspace {
     /// Whether an item stays quiet: its conversation is muted, or it only tells
     /// of a reaction. Mentions count unless the conversation may say nothing.
     pub fn is_muted(&self, item: &InboxItem) -> bool {
-        if item.reason == InboxReason::Reaction {
-            return true;
-        }
-        let chat = item.source.path().and_then(|it| self.conversation(it.chat));
-        chat.is_some_and(|chat| match chat.attention() {
-            Attention::All => false,
-            Attention::Mentions => item.reason != InboxReason::Mention,
-            Attention::Nothing => true,
-        })
+        self.is_silent(item.reason, item.source)
     }
 
     /// What still waits in the inbox, newest first.
@@ -248,7 +244,11 @@ impl Workspace {
         let items = self.inbox.iter();
         let items = items.filter(|item| item.is_snoozed(now) && self.can_see_source(item));
         let mut items: Vec<_> = items.collect();
-        items.sort_by_key(|item| (item.later, Reverse(item.at)));
+        if self.is_on_server() {
+            items.sort_by_key(|item| (item.later, Reverse(item.id.0)));
+        } else {
+            items.sort_by_key(|item| (item.later, Reverse(item.at)));
+        }
         Self::together(items)
     }
 
@@ -281,6 +281,10 @@ impl Workspace {
 
     /// Whether an item is about something the current member may still read.
     fn can_see_source(&self, item: &InboxItem) -> bool {
+        // A server sends nothing else, and what was deleted here is left out.
+        if self.is_on_server() {
+            return true;
+        }
         let is_reaction = item.reason == InboxReason::Reaction;
         match item.source {
             InboxSource::Message { chat, .. } => {
@@ -327,6 +331,9 @@ impl Workspace {
     /// Unread mentions in a conversation itself. Those in its threads are not
     /// visible there, so they do not count.
     pub fn unread_mentions(&self, chat: ConversationId) -> usize {
+        if self.is_on_server() {
+            return self.told_mentions(chat).unwrap_or_default();
+        }
         let items = self.inbox.iter();
         items
             .filter(|item| item.is_unread() && is_mention_in(item, chat) && !self.is_muted(item))
@@ -334,12 +341,22 @@ impl Workspace {
     }
 
     pub fn set_inbox_read(&mut self, id: InboxId, is_read: bool) -> bool {
-        self.read_inbox(is_read, |item| item.id == id)
+        let is_changed = self.read_inbox(is_read, |item| item.id == id);
+        if is_changed {
+            self.wish_read(&[id], is_read);
+        }
+        is_changed
     }
 
     /// Marks everything about a task as read.
     pub fn read_task(&mut self, id: TaskId) -> bool {
-        self.read_inbox(true, |item| item.source.task() == Some(id))
+        let more = self.opens_task(id);
+        let is_changed = self.read_inbox(true, |item| item.source.task() == Some(id));
+        self.read_whole(
+            is_changed,
+            more,
+            id.on_wire().map(|task| Subject::Task { task }),
+        )
     }
 
     /// Marks everything about a goal as read.
@@ -355,11 +372,30 @@ impl Workspace {
     /// Marks everything in a thread as read, including its first message.
     pub fn read_thread(&mut self, chat: ConversationId, parent: MessageId) -> bool {
         let had_news = self.see_replies(chat, parent);
-        self.read_inbox(true, |item| item.source.thread() == Some((chat, parent))) || had_news
+        let more = self.opens_thread(parent);
+        let is_in = |item: &InboxItem| item.source.thread() == Some((chat, parent));
+        let is_changed = self.read_inbox(true, is_in);
+        let about = parent.on_wire().map(|message| Subject::Thread { message });
+        self.read_whole(is_changed, more, about) || had_news
+    }
+
+    /// Tells a server, also about what is not here.
+    fn read_whole(
+        &mut self,
+        is_changed: bool,
+        more: Option<Subject>,
+        about: Option<Subject>,
+    ) -> bool {
+        let about = about.filter(|_| is_changed && self.has_shared_inbox());
+        if let Some(about) = about.or(more) {
+            self.wish_opened(about);
+        }
+        is_changed || more.is_some()
     }
 
     pub(crate) fn read_mentions(&mut self, chat: ConversationId) {
         self.read_inbox(true, |item| is_mention_in(item, chat));
+        self.wish_mentions_read(chat);
     }
 
     pub(crate) fn read_inbox(
@@ -376,11 +412,14 @@ impl Workspace {
 
     /// Takes items out of the inbox, or puts them back as they were.
     pub fn set_inbox_cleared(&mut self, ids: &[InboxId], is_cleared: bool) -> bool {
-        let mut is_changed = false;
+        let mut changed = Vec::new();
         for item in self.inbox.iter_mut().filter(|item| ids.contains(&item.id)) {
-            is_changed |= std::mem::replace(&mut item.is_cleared, is_cleared) != is_cleared;
+            if std::mem::replace(&mut item.is_cleared, is_cleared) != is_cleared {
+                changed.push(item.id);
+            }
         }
-        is_changed
+        self.wish_cleared(&changed, is_cleared);
+        !changed.is_empty()
     }
 
     /// Puts items off until a time that is still to come, when they return as
@@ -394,6 +433,7 @@ impl Workspace {
             before.push(*item);
             (item.later, item.is_read) = (Some(until), false);
         }
+        self.wish_put_off(ids, Some(until));
         before
     }
 
@@ -402,8 +442,9 @@ impl Workspace {
         let mut before = Vec::new();
         for item in self.inbox.iter_mut().filter(|item| ids.contains(&item.id)) {
             before.push(*item);
-            item.later = None;
+            (item.later, item.shown) = (None, None);
         }
+        self.wish_put_off(ids, None);
         before
     }
 
@@ -411,6 +452,7 @@ impl Workspace {
     /// stays cleared.
     pub fn restore_news(&mut self, before: &[InboxItem]) -> bool {
         let mut is_changed = false;
+        self.wish_restored(before);
         for old in before {
             if let Some(item) = self.inbox.iter_mut().find(|item| item.id == old.id) {
                 let next = InboxItem {

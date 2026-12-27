@@ -9,7 +9,10 @@ use super::{
     stage::{forget_leaving, set_stage},
     values,
 };
-use crate::workspaces::{Change, Step, Stop, word};
+use crate::{
+    inbox::{self, Whose},
+    workspaces::{Change, Step, Stop, word},
+};
 
 pub async fn change(
     change: &mut Change<'_>,
@@ -23,6 +26,7 @@ pub async fn change(
     if is_itself || only_if.as_ref().is_some_and(|it| !it.is_same_field(&to)) {
         return Err(Stop::INVALID);
     }
+    let is_undo = only_if.is_some();
     let (task, project) = TaskRow::living(change, id).await?;
     let now = field_now(change, &task, &to).await?;
     // A whole that is deleted counts as none, but the record still names it.
@@ -101,8 +105,20 @@ pub async fn change(
         _ => return Err(Stop::UNSUPPORTED),
     };
     query.execute(&mut *change.conn).await?;
+    let new_owner = match what {
+        Happened::Owner { to, .. } if !is_undo => Some(to),
+        _ => None,
+    };
+    let can_be_due = matches!(what, Happened::Owner { .. } | Happened::Dates { .. });
     history::note(change, task.id, what).await?;
-    Ok(task.note(change)?)
+    task.note(change)?;
+    if let Some(owner) = new_owner {
+        inbox::assigned(change, id, owner).await?;
+    }
+    if can_be_due {
+        inbox::settle(change, Whose::Tasks(&[task.id])).await?;
+    }
+    Ok(())
 }
 
 pub async fn place(change: &mut Change<'_>, id: TaskId, after: Option<TaskId>) -> Step {
@@ -145,6 +161,7 @@ pub async fn restore(change: &mut Change<'_>, id: TaskId) -> Step {
     relations::settle(change, &task).await?;
     change.created(RecordKey::Task { id }, project.scope());
     repeating::settle(change, task.id).await?;
+    inbox::settle(change, Whose::Tasks(&[task.id])).await?;
     Ok(repeating::note_finished(change, &[task.id]).await?)
 }
 

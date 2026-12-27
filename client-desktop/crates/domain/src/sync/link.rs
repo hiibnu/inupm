@@ -20,6 +20,9 @@ pub(crate) struct Link {
     pub dice: u64,
     /// One bit for each thing that the server can do.
     pub offers: u64,
+    /// Whether the server keeps what the member sets up for themselves, and has
+    /// what this device kept until then.
+    pub has_own: bool,
 }
 
 /// The bits of what a server says that it can do.

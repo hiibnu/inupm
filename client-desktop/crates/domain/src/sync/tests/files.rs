@@ -71,6 +71,7 @@ impl Client {
             outcome,
             replaced: Vec::new(),
             replaced_tags: Vec::new(),
+            replaced_sections: Vec::new(),
             seq: self.replica.cursor,
         };
         let step = self.replica.answer(&mut self.root, &answer);

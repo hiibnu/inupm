@@ -54,6 +54,20 @@ impl Workspace {
     /// Whether nobody else had to do with a task and its parts, so that hiding
     /// it takes nothing away from them.
     pub fn can_be_private(&self, id: TaskId) -> bool {
+        // Most of this may not be here. Only the server knows all of it.
+        let is_told = |task: &Task| {
+            self.is_on_server()
+                .then(|| task.told.as_ref().is_some_and(|it| it.is_only_mine))
+        };
+        let is_untouched = |task: &Task| {
+            task.history.iter().all(|change| change.by == self.me)
+                && task.files.iter().all(|it| it.by == self.me)
+                && task.comments.iter().all(|it| {
+                    let mut reactions = it.reactions.iter().flat_map(|it| &it.by);
+                    it.author == self.me && reactions.all(|by| *by == self.me)
+                })
+                && !self.is_talked_about(task.id)
+        };
         let is_own = |task: &Task| {
             let mut people = [task.owner].into_iter().chain(task.helpers());
             people.all(|person| person == self.me)
@@ -61,11 +75,8 @@ impl Workspace {
                     let owner = step.owner;
                     owner.is_none_or(|owner| owner == self.me)
                 })
-                && task.history.iter().all(|change| change.by == self.me)
-                && task.files.iter().all(|it| it.by == self.me)
-                && task.comments.iter().all(|it| it.author == self.me)
+                && is_told(task).unwrap_or_else(|| is_untouched(task))
                 && self.relations(task.id).is_empty()
-                && !self.is_talked_about(task.id)
                 && self.approvals_on(task.id).is_empty()
         };
         self.task(id).is_some_and(is_own) && self.subtasks(id).all(is_own)
@@ -81,7 +92,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ConversationId, Destination, Query, Relation, TaskDraft, mock};
+    use crate::{ConversationId, Destination, Query, ReactionKind, Relation, TaskDraft, mock};
 
     const PERSONAL: ProjectId = ProjectId(4);
     const PORTAL: ProjectId = ProjectId(1);
@@ -180,6 +191,15 @@ mod tests {
         assert!(workspace.is_private_task(own));
         assert!(workspace.undo_place(&change));
         assert!(!workspace.is_private_task(own));
+
+        // Whoever reacts took part.
+        let liked = add(&mut workspace, PORTAL, me);
+        assert!(workspace.comment(liked, "sudah"));
+        let comment = workspace.task(liked).expect("it exists").comments[0].id;
+        assert!(workspace.toggle_comment_reaction(liked, comment, ReactionKind::Agree));
+        assert!(workspace.can_be_private(liked));
+        assert!(workspace.react_comment_by(liked, comment, ReactionKind::Agree, RANI));
+        assert!(!workspace.can_be_private(liked));
 
         // Someone else took part before the way back was used.
         let change = workspace

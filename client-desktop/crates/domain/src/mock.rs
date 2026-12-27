@@ -126,6 +126,7 @@ pub fn workspace() -> Workspace {
             presence,
             status: status(MemberId(id)),
             quiet_until: quiet_until(MemberId(id)),
+            is_quiet: false,
             contact: contact(id, name),
             look: Look {
                 skin: look.0,
@@ -716,6 +717,7 @@ fn inbox(workspace: &Workspace) -> Vec<InboxItem> {
             is_read: false,
             is_cleared: false,
             later: None,
+            shown: None,
         });
     };
     for chat in &workspace.conversations {

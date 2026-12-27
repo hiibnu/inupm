@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Capability, Conversation, InboxReason, Member, Presence, Workspace};
+use inupm_domain::{Capability, Conversation, InboxList, InboxReason, Member, Presence, Workspace};
 use inupm_settings::Section;
 use inupm_tasks::Scope;
 use inupm_ui::{
@@ -431,6 +431,15 @@ impl Shell {
 }
 
 pub(super) fn inbox_news(data: &Workspace, wanted: News) -> Option<Dot> {
+    if data.is_on_server() {
+        let has = |list| data.inbox_part(list).unread > 0;
+        let dot = if has(InboxList::Mentions) {
+            Some(Dot::Mention)
+        } else {
+            has(InboxList::All).then_some(Dot::Other)
+        };
+        return dot.filter(|dot| is_wanted(*dot, wanted));
+    }
     let unread = data
         .inbox()
         .filter(|item| item.is_unread() && !data.is_muted(item));

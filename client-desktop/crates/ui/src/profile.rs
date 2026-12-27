@@ -95,6 +95,8 @@ pub fn availability_label(member: &Member, data: &Workspace) -> SharedString {
     };
     match data.quiet_until(member.id) {
         Some(until) => text_with("quiet.until", "at", &end_label(until, data.now())),
+        // A server tells of others only that they rest.
+        None if data.is_quiet(member.id) => text("quiet.title"),
         None => presence_label(presence),
     }
 }
@@ -128,12 +130,15 @@ pub fn resting_line(
     person: &Member,
     cx: &App,
 ) -> Option<impl IntoElement + use<>> {
-    let until = data.quiet_until(person.id)?;
-    let until = end_label(until, data.now());
-    let words = text_with_all(
-        "person.is_quiet",
-        &[("name", person.first_name()), ("at", &until)],
-    );
+    let name = person.first_name();
+    let words = match data.quiet_until(person.id) {
+        Some(until) => {
+            let until = end_label(until, data.now());
+            text_with_all("person.is_quiet", &[("name", name), ("at", &until)])
+        }
+        None if data.is_quiet(person.id) => text_with("person.is_quiet_now", "name", name),
+        None => return None,
+    };
     Some(quiet_line("partner-quiet", words, cx))
 }
 

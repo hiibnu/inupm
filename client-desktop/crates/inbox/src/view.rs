@@ -14,11 +14,12 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems, uniform_list,
 };
-use inupm_domain::{InboxGroup, InboxId, InboxItem, InboxReason, TaskId, Workspace};
+pub use inupm_domain::InboxList as Filter;
+use inupm_domain::{InboxGroup, InboxId, InboxItem, TaskId, Workspace};
 use inupm_ui::{
     IconTile, Returns, Sight, StartRing, StatusGlyph, TypeScale, app_tokens, exact_list,
-    list_sight, plan_title, recount_list, return_list, switch_option, task_status_label, text,
-    text_with,
+    list_sight, more_button, plan_title, recount_list, rest_to_come_line, return_list,
+    switch_option, task_status_label, text, text_with,
 };
 
 use crate::{
@@ -29,6 +30,9 @@ use crate::{
 
 /// Every row has one height, so any number of them scrolls at the same cost.
 pub(crate) const ROW: f32 = 4.75;
+
+/// Below this, older rows come without being asked for.
+const FEW: usize = 10;
 
 /// What can be taken back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,35 +59,13 @@ pub enum InboxEvent {
     Later(InboxId, Point<Pixels>),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Filter {
-    #[default]
-    All,
-    Mentions,
-    /// Everything about tasks: given, due, late, or talked about.
-    Tasks,
-    /// What was put off and did not return yet.
-    Later,
-}
-
-impl Filter {
-    pub const ALL: [Self; 4] = [Self::All, Self::Mentions, Self::Tasks, Self::Later];
-
-    fn rows(self, data: &Workspace) -> Vec<InboxGroup> {
-        match self {
-            Self::All => data.inbox_rows(|_| true),
-            Self::Mentions => data.inbox_rows(|item| item.reason == InboxReason::Mention),
-            Self::Tasks => data.inbox_rows(|item| item.source.task().is_some()),
-            Self::Later => data.snoozed_rows(),
-        }
-    }
-}
-
 pub struct InboxView {
     pub(crate) workspace: Entity<Workspace>,
     pub(crate) filter: Filter,
     /// What passes the filter, newest first.
     pub(crate) rows: Vec<InboxGroup>,
+    /// A server has older ones, so the list ends with a button for them.
+    has_more: bool,
     pub(crate) selected: Option<InboxId>,
     /// What happened to rows here, latest last.
     pub(crate) undo: Vec<Step>,
@@ -128,6 +110,7 @@ impl InboxView {
             workspace,
             filter: Filter::default(),
             rows: Vec::new(),
+            has_more: false,
             selected: None,
             undo: Vec::new(),
             corner: Rc::default(),
@@ -173,9 +156,22 @@ impl InboxView {
 
     pub(crate) fn arrange(&mut self, cx: &mut Context<Self>) {
         let data = self.workspace.read(cx);
-        let rows = self.filter.rows(data);
+        let rows = data.inbox_list(self.filter);
+        let part = data.inbox_part(self.filter);
+        let has_more = part.is_known && !part.window.is_end;
+        // Clearing must not end at an empty page while more is waiting.
+        let is_short = has_more && rows.len() < FEW && data.can_load();
         let old_rows = std::mem::replace(&mut self.rows, rows);
-        recount_list(&self.scroll, old_rows.len(), self.rows.len());
+        let had_rest = std::mem::replace(&mut self.has_more, has_more);
+        recount_list(
+            &self.scroll,
+            old_rows.len() + usize::from(had_rest),
+            self.rows.len() + usize::from(has_more),
+        );
+        if is_short {
+            self.load_more(cx);
+        }
+        let data = self.workspace.read(cx);
         let Some(id) = self.selected else {
             cx.notify();
             return;
@@ -195,6 +191,15 @@ impl InboxView {
             Some(id).filter(|id| is_waiting(*id))
         };
         cx.notify();
+    }
+
+    /// Asks for the rows below those that are here.
+    fn load_more(&self, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |workspace, cx| {
+            if workspace.load_more_inbox(self.filter) {
+                cx.notify();
+            }
+        });
     }
 
     pub(crate) fn update(
@@ -273,6 +278,9 @@ impl InboxView {
         if let Some(id) = self.rows.get(next).map(|row| row.lead.id) {
             self.select(Some(id), cx);
         }
+        if next + 1 >= self.rows.len() {
+            self.load_more(cx);
+        }
     }
 
     fn click(&mut self, item: InboxId, window: &mut Window, cx: &mut Context<Self>) {
@@ -286,8 +294,15 @@ impl InboxView {
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let data = self.workspace.read(cx);
-        let unread = data.inbox().filter(|item| item.is_unread()).count();
-        let summary = if unread == 0 {
+        let part = data.inbox_part(Filter::All);
+        let unread = if data.is_on_server() {
+            part.unread
+        } else {
+            data.inbox().filter(|item| item.is_unread()).count()
+        };
+        let summary = if !part.is_known {
+            SharedString::default()
+        } else if unread == 0 {
             text("inbox.all_read")
         } else {
             text_with("inbox.unread", "count", &unread.to_string())
@@ -384,11 +399,13 @@ impl InboxView {
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = uniform_list(
             "inbox-rows",
-            self.rows.len(),
+            self.rows.len() + usize::from(self.has_more),
             cx.processor(|this, range: Range<usize>, _, cx| {
-                let rows = this.rows.get(range).unwrap_or_default().to_vec();
-                rows.into_iter()
-                    .map(|row| this.render_row(&row, cx))
+                range
+                    .map(|ix| match this.rows.get(ix).cloned() {
+                        Some(row) => this.render_row(&row, cx),
+                        None => this.render_more(cx),
+                    })
                     .collect::<Vec<_>>()
             }),
         )
@@ -400,6 +417,21 @@ impl InboxView {
             .relative()
             .child(exact_list(list, &self.scroll))
             .vertical_scrollbar(&self.scroll)
+    }
+
+    /// As high as a row, because all of them have to be.
+    fn render_more(&self, cx: &Context<Self>) -> AnyElement {
+        let data = self.workspace.read(cx);
+        let is_loading = data.inbox_part(self.filter).window.is_loading;
+        let more = more_button("more-inbox", text("inbox.more"), is_loading, data);
+        h_flex()
+            .h(rems(ROW))
+            .justify_center()
+            .child(more.on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.load_more(cx);
+            })))
+            .into_any_element()
     }
 
     fn render_row(&self, row: &InboxGroup, cx: &mut Context<Self>) -> AnyElement {
@@ -560,7 +592,13 @@ impl InboxView {
         ))
     }
 
-    fn render_empty(&self, cx: &App) -> impl IntoElement + use<> {
+    fn render_empty(&self, cx: &App) -> AnyElement {
+        let data = self.workspace.read(cx);
+        let part = data.inbox_part(self.filter);
+        if !part.is_known || self.has_more {
+            let line = rest_to_come_line(data, cx);
+            return div().p_6().child(line).into_any_element();
+        }
         let (title, hint) = match self.filter {
             Filter::All => ("inbox.empty", Some("inbox.empty_hint")),
             Filter::Mentions => ("inbox.no_mentions", None),
@@ -591,13 +629,14 @@ impl InboxView {
                             .child(text(hint))
                     })),
             )
+            .into_any_element()
     }
 }
 
 impl Render for InboxView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = if self.rows.is_empty() {
-            self.render_empty(cx).into_any_element()
+            self.render_empty(cx)
         } else {
             self.render_list(cx).into_any_element()
         };

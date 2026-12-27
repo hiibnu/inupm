@@ -4,6 +4,8 @@
 use crate::codec::stored;
 use std::sync::Arc;
 
+use inupm_protocol::limits;
+
 use crate::{Arrival, Conversation, ConversationId, MemberId, Moment, Weekdays, Workspace};
 
 const DAY: u32 = 24 * 60;
@@ -162,11 +164,17 @@ impl Workspace {
         if !word.contains(char::is_alphanumeric)
             || word.chars().count() > LONGEST_KEYWORD
             || self.quiet.keywords.iter().any(is_same)
+            || self.has_all_keywords()
         {
             return false;
         }
         self.quiet.keywords.push(word.into());
         true
+    }
+
+    /// Whether a server takes no more of them.
+    pub fn has_all_keywords(&self) -> bool {
+        self.is_on_server() && self.quiet.keywords.len() >= limits::KEYWORDS
     }
 
     /// Returns its place, so it can go back there.
@@ -178,8 +186,9 @@ impl Workspace {
 
     /// Takes back [`Self::remove_keyword`].
     pub fn restore_keyword(&mut self, ix: usize, word: Arc<str>) -> bool {
+        let is_full = self.has_all_keywords();
         let keywords = &mut self.quiet.keywords;
-        let is_new = !keywords.contains(&word);
+        let is_new = !keywords.contains(&word) && !is_full;
         if is_new {
             keywords.insert(ix.min(keywords.len()), word);
         }
@@ -204,6 +213,12 @@ impl Workspace {
         let hours = hours.and_then(|hours| hours.end_at(now));
         let hours = hours.filter(|end| self.quiet.skipped.is_none_or(|skipped| skipped < *end));
         chosen.max(hours)
+    }
+
+    /// Whether someone should not be disturbed now. Until when is only known
+    /// where [`Self::quiet_until`] says it.
+    pub fn is_quiet(&self, id: MemberId) -> bool {
+        self.member(id).is_some_and(|it| it.is_quiet) || self.quiet_until(id).is_some()
     }
 
     /// Asks everyone to leave the current member alone until a time.
@@ -269,7 +284,7 @@ impl Workspace {
 
     /// Whether there is something to tell.
     pub fn has_arrivals(&self) -> bool {
-        !self.arrivals.is_empty()
+        !self.arrivals.is_empty() || self.has_missed()
     }
 
     /// How much was held back so far.
@@ -277,8 +292,9 @@ impl Workspace {
         self.quiet.held.len()
     }
 
-    fn release_held(&mut self) {
-        if self.quiet_until(self.me).is_none() {
+    pub(crate) fn release_held(&mut self) {
+        if self.quiet_until(self.me).is_none() && !self.quiet.held.is_empty() {
+            self.note_late();
             self.arrivals.append(&mut self.quiet.held);
         }
     }
@@ -294,6 +310,8 @@ impl Workspace {
         }
         self.release_held();
         let last = self.quiet.looked.replace(now);
+        // A server says itself what comes back.
+        let last = last.filter(|_| !self.is_on_server());
         for news in last.map_or_default(|last| self.returned_since(last)) {
             self.arrive(news);
         }

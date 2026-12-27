@@ -97,6 +97,7 @@ fn member((id, name, role, access, presence, look): Person) -> Member {
         presence,
         status: None,
         quiet_until: None,
+        is_quiet: false,
         look: Look {
             skin: look.0,
             hair: look.1,

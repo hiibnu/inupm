@@ -16,7 +16,9 @@ use wire::{
 use super::{
     comments::Comments,
     files_with,
+    inbox::Inbox,
     lanes::{Held, KEPT_LINES, KEPT_MARKED, KEPT_THREADS, MOST_LINES},
+    personal::Personal,
     view::field_of,
 };
 
@@ -105,6 +107,7 @@ pub(super) struct InView {
     pub overviews: HashSet<ProjectId>,
     /// The tasks that the messages of a conversation are about.
     pub tasks_in: HashSet<ConversationId>,
+    pub inbox: HashSet<wire::InboxFilter>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -125,6 +128,8 @@ pub(super) struct Base {
     pub tags: BTreeMap<TagId, Arc<Tag>>,
     pub templates: BTreeMap<TemplateId, Arc<Template>>,
     pub comments: Comments,
+    pub personal: Personal,
+    pub inbox: Arc<Inbox>,
     /// Counts what was looked at.
     uses: u64,
 }
@@ -191,6 +196,8 @@ impl Base {
         all.extend(tasks.map(|it| Record::Task(wire::Task::clone(it))));
         let templates = self.templates.values();
         all.extend(templates.map(|it| Record::Template(Template::clone(it))));
+        all.extend(self.personal.records());
+        all.extend(self.inbox.records());
         all
     }
 
@@ -226,7 +233,7 @@ impl Base {
             match scope {
                 Scope::Conversation { id } => lost.push(id),
                 Scope::Project { id } => self.forget_project(id),
-                Scope::Workspace | Scope::Unknown => {}
+                Scope::Workspace | Scope::Own | Scope::Unknown => {}
             }
             self.lose(scope);
         }
@@ -250,6 +257,10 @@ impl Base {
             {
                 self.start_thread(reply.thread);
             }
+        }
+        // First, because what someone said is kept for them.
+        for record in &delivery.records {
+            self.put_item(record);
         }
         for record in delivery.records {
             self.put(record);
@@ -328,13 +339,19 @@ impl Base {
                 *chat.lane_mut(stretch.lane.thread) = held;
             }
         }
+        for record in &records {
+            self.put_item(record);
+        }
         for record in records {
             let is_known = match record.scope() {
                 Scope::Conversation { id } => self.chats.contains_key(&id),
                 _ => false,
             };
             match record {
-                Record::Comment(it) if self.tasks.contains_key(&it.task) => comments.push(it),
+                Record::Comment(it) if self.tasks.contains_key(&it.task) => {
+                    self.hear(&it);
+                    comments.push(it);
+                }
                 record if is_known => self.put(record),
                 _ => {}
             }
@@ -416,6 +433,7 @@ impl Base {
     /// The marks stay, and load their messages again.
     fn trim_marked(&mut self, needed: &HashSet<MessageId>) -> bool {
         let mut marked: Vec<_> = Vec::new();
+        let asked = self.inbox.messages();
         for chat in self.chats.values() {
             let mut roots: HashSet<_> = chat.threads.keys().copied().collect();
             roots.extend(
@@ -424,7 +442,8 @@ impl Base {
                     .filter_map(|it| Some(it.reply?.thread)),
             );
             let is_only_marked = |it: &&Arc<wire::Message>| {
-                !chat.is_in_lane(it) && !roots.contains(&it.id) && !needed.contains(&it.id)
+                let is_needed = needed.contains(&it.id) || asked.contains(&it.id);
+                !chat.is_in_lane(it) && !roots.contains(&it.id) && !is_needed
             };
             let messages = chat.messages.values().filter(is_only_marked);
             marked.extend(messages.map(|it| (it.at, it.id)));
@@ -438,10 +457,11 @@ impl Base {
     }
 
     /// Drops messages that are in no part of a lane, unless something needs
-    /// them: a reply that is here or its thread, a pin, a saved mark, or
+    /// them: a reply that is here or its thread, a pin, a saved mark, the inbox, or
     /// whatever `needed` stands for. Tells whether there were any.
     pub fn drop_loose(&mut self, needed: &HashSet<MessageId>) -> bool {
         let mut is_changed = false;
+        let asked = self.inbox.messages();
         for chat in self.chats.values_mut() {
             let is_held = |it: &wire::Message| {
                 // A change can bring a single reply without its thread. It is
@@ -452,7 +472,8 @@ impl Base {
                 });
                 let is_marked = chat.pins.contains_key(&it.id)
                     || self.saved.contains_key(&it.id)
-                    || needed.contains(&it.id);
+                    || needed.contains(&it.id)
+                    || asked.contains(&it.id);
                 chat.is_in_lane(it) || is_marked && has_root
             };
             let mut loose = Vec::new();
@@ -487,6 +508,11 @@ impl Base {
     }
 
     fn lose(&mut self, scope: Scope) {
+        self.personal.lose(scope);
+        let is_in = |it: &wire::InboxItem| it.source.scope() == scope;
+        if scope == Scope::Own || self.inbox.items.values().any(is_in) {
+            Arc::make_mut(&mut self.inbox).lose(scope);
+        }
         match scope {
             Scope::Workspace => {
                 self.workspace = None;
@@ -509,7 +535,7 @@ impl Base {
                 let tasks = &self.tasks;
                 self.comments.keep_only(|id| tasks.contains_key(&id));
             }
-            Scope::Unknown => {}
+            Scope::Own | Scope::Unknown => {}
         }
     }
 
@@ -553,7 +579,15 @@ impl Base {
             RecordKey::Tag { id } => _ = self.tags.remove(&id),
             RecordKey::Comment { id } => self.comments.remove(id),
             RecordKey::Template { id } => _ = self.templates.remove(&id),
-            RecordKey::Workspace | RecordKey::Unknown => {}
+            RecordKey::Team { .. }
+            | RecordKey::ChatChoice { .. }
+            | RecordKey::Settings
+            | RecordKey::Section { .. }
+            | RecordKey::SavedView { .. }
+            | RecordKey::Draft { .. }
+            | RecordKey::Scheduled { .. } => self.personal.remove(key),
+            RecordKey::InboxItem { id } => Arc::make_mut(&mut self.inbox).remove(id),
+            RecordKey::Workspace | RecordKey::InboxCounts | RecordKey::Unknown => {}
         }
     }
 
@@ -597,9 +631,26 @@ impl Base {
             Record::Saved(it) => _ = self.saved.insert(it.message, it),
             Record::Emoji(it) => _ = self.emoji.insert(it.id, it),
             Record::Tag(it) => _ = self.tags.insert(it.id, Arc::new(it)),
-            Record::Comment(it) => self.comments.put(it),
+            Record::Comment(it) => {
+                self.hear(&it);
+                self.comments.put(it);
+            }
             Record::Template(it) => _ = self.templates.insert(it.id, Arc::new(it)),
-            Record::Unknown => {}
+            Record::InboxCounts(it) => Arc::make_mut(&mut self.inbox).counts = Some(it),
+            Record::InboxItem(_) => self.put_item(&record),
+            other => _ = self.personal.put(other),
+        }
+    }
+
+    fn put_item(&mut self, record: &Record) {
+        if let Record::InboxItem(it) = record {
+            Arc::make_mut(&mut self.inbox).put(*it);
+        }
+    }
+
+    fn hear(&mut self, comment: &wire::Comment) {
+        if self.inbox.is_about(comment.id) {
+            Arc::make_mut(&mut self.inbox).hear(comment);
         }
     }
 }

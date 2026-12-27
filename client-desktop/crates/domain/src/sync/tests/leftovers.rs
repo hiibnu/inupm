@@ -166,6 +166,7 @@ fn a_refused_emoji_takes_along_what_names_it() {
         }),
         replaced: Vec::new(),
         replaced_tags: Vec::new(),
+        replaced_sections: Vec::new(),
         seq: rani.replica.cursor,
     };
     let step = rani.replica.answer(&mut rani.root, &answer).expect("fits");

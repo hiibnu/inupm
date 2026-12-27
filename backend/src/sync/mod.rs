@@ -23,7 +23,7 @@ pub use news::{for_reader, named_in};
 pub use snapshot::snapshot;
 
 /// All of what this server can do.
-const CAPABILITIES: &[Capability] = &Capability::STEP_4;
+const CAPABILITIES: &[Capability] = &Capability::STEP_5;
 
 /// Where a workspace stands.
 #[derive(Clone, Copy, FromRow)]

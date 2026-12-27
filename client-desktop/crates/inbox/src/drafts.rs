@@ -152,7 +152,11 @@ impl DraftsView {
     /// order of drafts changes without a notice.
     pub fn arrange(&mut self, cx: &mut Context<Self>) {
         let data = self.workspace.read(cx);
-        let drafts = data.drafts().map(|draft| Entry::Draft(draft.place));
+        // Words from another device may stand where this one has no draft.
+        let others = data.places_with_other_words().into_iter();
+        let others = others.filter(|place| data.draft(*place).is_none());
+        let drafts = data.drafts().map(|draft| draft.place);
+        let drafts = drafts.chain(others).map(Entry::Draft);
         let waiting = data.all_scheduled().into_iter();
         let waiting = waiting.map(|it| Entry::Waiting(it.id));
         let rows = drafts.chain(waiting).collect();
@@ -251,10 +255,20 @@ impl DraftsView {
             .id::<Discarded>()
             .action(move |_, _, cx| {
                 let (view, gone) = (view.clone(), gone.clone());
+                // Its time may pass while this is on screen.
+                let is_late = view
+                    .read_with(cx, |view, cx| view.goes_out_at_once(&gone, cx))
+                    // An error means the window closed.
+                    .unwrap_or(false);
+                let label = if is_late {
+                    "later.undo_and_send"
+                } else {
+                    "task.undo"
+                };
                 Button::new("undo-discard")
                     .outline()
                     .border_color(cx.theme().border)
-                    .label(text("task.undo"))
+                    .label(text(label))
                     .on_click(cx.listener(move |_, _, window, cx| {
                         let (view, gone) = (view.clone(), gone.clone());
                         // Undoing removes this notification, which must finish
@@ -267,6 +281,13 @@ impl DraftsView {
             })
             .autohide(true);
         window.push_notification(note, cx);
+    }
+
+    /// Whether a server sends it as soon as it is back.
+    fn goes_out_at_once(&self, gone: &Gone, cx: &App) -> bool {
+        let data = self.workspace.read(cx);
+        matches!(gone, Gone::Waiting(it)
+            if data.is_on_server() && it.problem.is_none() && it.at <= data.now())
     }
 
     /// Puts back what was discarded, unless that already happened.
@@ -367,10 +388,17 @@ impl DraftsView {
 
     fn render_row(&self, place: DraftPlace, cx: &Context<Self>) -> Option<AnyElement> {
         let data = self.workspace.read(cx);
-        let draft = data.draft(place)?;
+        let (words, time) = match data.draft(place) {
+            Some(draft) => (draft.words().to_string(), time_label(draft.at, data.now())),
+            None => (
+                data.other_words(place).next()?.text.to_string(),
+                SharedString::default(),
+            ),
+        };
+        let can_discard = data.draft(place).is_some();
+        let mark = draft_mark(data, place);
         let (name, detail) = describe(place, data)?;
-        let preview = SharedString::from(one_line(&draft.words()));
-        let time = time_label(draft.at, data.now());
+        let preview = SharedString::from(one_line(&words));
         let entry = Entry::Draft(place);
         let is_selected = self.selected == Some(entry);
         let is_start = self.selected.is_none() && self.rows.first() == Some(&entry);
@@ -400,11 +428,17 @@ impl DraftsView {
                         })),
                 )
                 .child(div().type_row().truncate().child(preview.clone()));
-        let label = [Some(name), detail, Some(preview), Some(time.clone())]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ");
+        let label = [
+            Some(name),
+            detail,
+            Some(preview),
+            mark.clone(),
+            Some(time.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
 
         Some(
             h_flex()
@@ -432,7 +466,16 @@ impl DraftsView {
                 .on_click(cx.listener(move |this, _, _, cx| this.open(entry, cx)))
                 .child(leading(place, data, cx)?)
                 .child(words)
-                .child(Self::render_end(place, time, is_selected, group, cx))
+                .children(
+                    mark.map(|mark| div().flex_none().type_meta().text_color(muted).child(mark)),
+                )
+                .child(Self::render_end(
+                    (place, can_discard),
+                    time,
+                    is_selected,
+                    group,
+                    cx,
+                ))
                 .children(is_start.then(|| StartRing::new(&self.focus, rems(0.75))))
                 .child(self.marks.note(entry.number(), &self.scroll))
                 .into_any_element(),
@@ -442,7 +485,7 @@ impl DraftsView {
     /// When it was changed. The command takes that place while the row is
     /// selected or under the pointer.
     fn render_end(
-        place: DraftPlace,
+        (place, can_discard): (DraftPlace, bool),
         time: SharedString,
         is_selected: bool,
         group: SharedString,
@@ -484,7 +527,7 @@ impl DraftsView {
                     .when(!is_selected, |actions| {
                         actions.invisible().group_hover(group, Styled::visible)
                     })
-                    .child(discard),
+                    .children(can_discard.then_some(discard)),
             )
     }
 }
@@ -527,6 +570,15 @@ fn describe(place: DraftPlace, data: &Workspace) -> Option<(SharedString, Option
             (SharedString::from(&task.title), Some(detail))
         }
     })
+}
+
+/// What a page says about the draft of a place, if it is unlike the others.
+fn draft_mark(data: &Workspace, place: DraftPlace) -> Option<SharedString> {
+    if data.is_draft_refused(place) {
+        return Some(text("drafts.only_here"));
+    }
+    let has_others = data.other_words(place).next().is_some();
+    has_others.then(|| text("drafts.has_others"))
 }
 
 /// The same picture that the sidebar shows for the place.
