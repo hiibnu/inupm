@@ -9,7 +9,11 @@ use gpui_kit::{
 use inupm_domain::{DraftPlace, Moment, SendPlace};
 use inupm_protocol::Capability;
 
-use super::{super::network::Network, screen::Seen, *};
+use super::{
+    super::network::Network,
+    screen::{Seen, TASK, gained},
+    *,
+};
 
 const TALK: DraftPlace = DraftPlace::Chat(GENERAL);
 
@@ -426,6 +430,46 @@ async fn refused_words_stand_below_each_other(cx: &mut TestAppContext) {
         let left: Vec<_> = left.iter().map(|it| it.text.as_str()).collect();
         assert_eq!(left, ["Usul kedua"]);
     });
+}
+
+/// The server only says that a place cannot be used. The device knows more.
+#[gpui_kit::test]
+async fn words_for_an_archived_place_say_so(cx: &mut TestAppContext) {
+    let seen = open(cx).await;
+    let heard = &seen.heard;
+    heard.hear(News::Frame(LINE, gained(6)), cx);
+    // Two changes, because one batch is refused as a whole.
+    change(heard, cx, |data| {
+        data.post(GENERAL, "Usul saya").expect("said");
+    });
+    assert!(change(heard, cx, |data| data.comment(TASK, "Sudah dihitung")));
+    let mut frame = serde_json::to_value(gained(7)).expect("JSON");
+    frame["gained"].as_array_mut().expect("scopes").remove(0);
+    frame["gained"][0]["records"][0]["is_archived"] = json!(true);
+    let mut channel = serde_json::to_value(all(6)).expect("JSON")["scopes"]
+        .as_array()
+        .expect("scopes")
+        .iter()
+        .find(|it| it["scope"] == "conversation")
+        .expect("the channel")
+        .clone();
+    channel["records"][0]["is_archived"] = json!(true);
+    frame["gained"]
+        .as_array_mut()
+        .expect("scopes")
+        .push(channel);
+    let frame = from_value(frame).expect("a delivery");
+    heard.hear(News::Frame(LINE, frame), cx);
+    Seen::draw(cx);
+    for _ in 0..2 {
+        refuse(heard, RefusalReason::Unavailable, cx);
+    }
+    assert_eq!(told(&seen, cx), ["Usul saya", "Sudah dihitung"]);
+    let titles = seen.shell.read_with(cx, crate::Shell::untaken_titles);
+    let reasons = ["channel.is_archived", "project.is_archived"].map(inupm_ui::text);
+    for (title, reason) in titles.iter().zip(&reasons) {
+        assert!(title.ends_with(reason.as_ref()), "{title}");
+    }
 }
 
 #[gpui_kit::test]

@@ -62,10 +62,13 @@ impl Shell {
             }
         }
         let is_own = first.is_some_and(|it| is_of_ones_own(it, self.workspace.read(cx)));
+        let archived = (reason == RefusalReason::Unavailable)
+            .then(|| archived_place(first, words, self.workspace.read(cx)))
+            .flatten();
         let first = first.cloned();
         let title = move || {
             let what = what(first.as_ref());
-            let why = why(first.as_ref(), reason, is_own);
+            let why = archived.map_or_else(|| why(first.as_ref(), reason, is_own), text);
             SharedString::from(format!("{what} {why}"))
         };
         if words.is_empty() {
@@ -131,6 +134,51 @@ impl Shell {
             let words = notice(|| text("drafts.not_taken")).autohide(true);
             window.push_notification(words, cx);
         }
+    }
+}
+
+/// What is said of the place it was for, if this device knows that the place was
+/// put away. The server only says that it cannot be used.
+fn archived_place(
+    command: Option<&Command>,
+    words: &[Unsent],
+    data: &Workspace,
+) -> Option<&'static str> {
+    let of_chat = |id: wire::ConversationId| {
+        let chat = data.conversation(ConversationId::from(id));
+        chat.is_some_and(|it| it.is_archived)
+            .then_some("channel.is_archived")
+    };
+    let of_project = |id: ProjectId| {
+        let project = data.project(id);
+        project
+            .is_some_and(|it| it.is_archived)
+            .then_some("project.is_archived")
+    };
+    let of_task = |id: TaskId| of_project(data.task(id)?.project);
+    match words.first().map(|it| it.place) {
+        Some(
+            UnsentPlace::Message { conversation }
+            | UnsentPlace::Reply { conversation, .. }
+            | UnsentPlace::Purpose { conversation },
+        ) => return of_chat(conversation),
+        Some(UnsentPlace::NewTask { project }) => return of_project(project.into()),
+        Some(
+            UnsentPlace::Title { task }
+            | UnsentPlace::Description { task }
+            | UnsentPlace::Step { task }
+            | UnsentPlace::Comment { task }
+            | UnsentPlace::TaskFiles { task },
+        ) => return of_task(task.into()),
+        _ => {}
+    }
+    match command? {
+        Command::ChangeTask { task, .. }
+        | Command::PlaceTask { task, .. }
+        | Command::DeleteTask { task }
+        | Command::TagTask { task, .. }
+        | Command::SetHelper { task, .. } => of_task(TaskId::from(*task)),
+        _ => None,
     }
 }
 

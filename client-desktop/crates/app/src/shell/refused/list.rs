@@ -63,6 +63,17 @@ impl Shell {
         rows.map(|row| row.words.clone()).collect()
     }
 
+    /// What is said above them.
+    #[cfg(test)]
+    pub(crate) fn untaken_titles(&self, cx: &App) -> Vec<SharedString> {
+        let list = self.live.untaken.as_ref();
+        let rows = list.map(|list| list.read(cx).rows.iter());
+        rows.into_iter()
+            .flatten()
+            .map(|row| (row.title)())
+            .collect()
+    }
+
     fn tell_untaken(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
         let shell = cx.weak_entity();
         let list = self.live.untaken.get_or_insert_with(|| {
