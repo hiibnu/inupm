@@ -181,6 +181,9 @@ pub enum Capability {
     Goals,
     Approvals,
     Meetings,
+    // An application of step 5 has only the simulation behind `calls`.
+    /// Calls with sound and picture. Offered only if the server has LiveKit.
+    #[serde(rename = "live_calls")]
     Calls,
     Automation,
     Apps,

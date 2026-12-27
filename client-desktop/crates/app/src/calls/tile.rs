@@ -1,5 +1,5 @@
-//! Everyone in a call, drawn. A camera that is on shows the whole figure, one
-//! that is off the portrait.
+//! Everyone in a call. A camera that is on shows its picture, and the whole
+//! figure in a call that is only played. One that is off shows the portrait.
 
 use gpui_kit::{
     AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
@@ -10,15 +10,21 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Call, Caller, MemberId, Workspace};
+use inupm_domain::{Call, Caller, Member, MemberId, Workspace};
+use inupm_media::{Line, Quality, TileKind};
 use inupm_ui::{
     Elevation, Figure, IconTile, PersonToken, ReactionGlyph, TokenSize, TypeScale, app_tokens,
     reaction_label, text, text_with,
 };
 
+use super::picture::Live;
+
 /// More people than this stand together on the last tile.
 const TILES: usize = 8;
 const CORNER: f32 = 1.25;
+/// Wide enough to cover the corners of a picture around the round ones: more than
+/// 0.42 of `CORNER`, and some for the soft edge.
+const FRAME: f32 = 0.75;
 
 /// How much room each tile has.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,20 +35,35 @@ enum Room {
     Small,
 }
 
-/// The tiles of everyone, in rows of the same height.
-pub fn tiles(call: &Call, speaker: Option<MemberId>, data: &Workspace, cx: &App) -> AnyElement {
+/// Everyone with a tile of their own.
+pub fn shown_people(call: &Call) -> &[Caller] {
     let count = call.people.len();
-    let shown = if count > TILES { TILES - 1 } else { count };
+    &call.people[..if count > TILES { TILES - 1 } else { count }]
+}
+
+/// The tiles of everyone, in rows of the same height. `speaker` is for a call
+/// that is only played.
+pub fn tiles(
+    call: &Call,
+    speaker: Option<MemberId>,
+    live: Option<Live<'_>>,
+    data: &Workspace,
+    cx: &App,
+) -> AnyElement {
+    let count = call.people.len();
+    let people = shown_people(call);
+    let shown = people.len();
     let room = match (call.sharing, shown) {
         (Some(_), _) => Room::Small,
         (None, ..=3) => Room::Large,
         _ => Room::Medium,
     };
-    let mut all: Vec<_> = call.people[..shown]
+    let mut all: Vec<_> = people
         .iter()
         .filter_map(|caller| {
-            let is_speaking = speaker == Some(caller.member);
-            tile(caller, is_speaking, room, data, cx)
+            let is_speaking =
+                speaker == Some(caller.member) || caller.is_speaking && !caller.is_muted;
+            tile(caller, is_speaking, room, live, data, cx)
         })
         .collect();
     if count > shown {
@@ -73,7 +94,7 @@ pub fn tiles(call: &Call, speaker: Option<MemberId>, data: &Workspace, cx: &App)
         Some(member) => v_flex()
             .size_full()
             .gap_4()
-            .child(screen(member.id == data.me(), member.first_name(), cx))
+            .child(screen(member, live, data, cx))
             .children(rows.into_iter().map(|row| row.flex_none().h(rems(6.5))))
             .into_any_element(),
         None => v_flex()
@@ -96,10 +117,41 @@ fn surface(cx: &App) -> Div {
         .bg(cx.theme().muted)
 }
 
+/// How someone is connected, if there is something to say about it.
+fn trouble(member: MemberId, live: Option<Live<'_>>) -> Option<(&'static str, AppIcon)> {
+    let stay = live?.stay;
+    if stay.line() != Line::Connected {
+        return None;
+    }
+    let quality = stay.person(member).map(|it| it.quality);
+    Some(match quality {
+        None => ("call.is_connecting", AppIcon::Ellipsis),
+        Some(Quality::Poor) => ("call.poor_connection", AppIcon::SignalLow),
+        Some(Quality::Lost) => ("call.lost_connection", AppIcon::WifiOff),
+        Some(Quality::Unknown | Quality::Good) => return None,
+    })
+}
+
+/// Nothing is known of the microphone of someone who is not connected yet.
+fn is_muted(caller: &Caller, trouble: Option<(&'static str, AppIcon)>) -> bool {
+    caller.is_muted && trouble.is_none_or(|(words, _)| words != "call.is_connecting")
+}
+
+/// A picture has square corners. This lies on them.
+fn round_corners(radius: f32, cx: &App) -> Div {
+    div()
+        .absolute()
+        .inset(rems(-FRAME))
+        .rounded(rems(radius + FRAME))
+        .border(rems(FRAME))
+        .border_color(cx.theme().background)
+}
+
 fn tile(
     caller: &Caller,
     is_speaking: bool,
     room: Room,
+    live: Option<Live<'_>>,
     data: &Workspace,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -115,7 +167,15 @@ fn tile(
         Room::Medium => 8.,
         Room::Small => 5.5,
     };
-    let person = if caller.has_camera {
+    let picture = live.filter(|_| caller.has_camera);
+    let picture = picture.and_then(|it| it.picture(member.id, TileKind::Camera, cx));
+    let trouble = trouble(member.id, live);
+    let has_picture = picture.is_some();
+    // Nobody is drawn in place of a real camera.
+    let is_drawn = caller.has_camera && live.is_none();
+    let person = if let Some(picture) = picture {
+        div().absolute().inset_0().child(picture).into_any_element()
+    } else if is_drawn {
         div()
             .absolute()
             .bottom(rems(-0.375))
@@ -156,12 +216,12 @@ fn tile(
             .id(("caller", member.id.0))
             .test_support()
             .role(Role::Group)
-            .aria_label(label(caller, &name, is_speaking, data))
+            .aria_label(label(caller, &name, is_speaking, trouble, data))
             .flex_1()
             .min_w_0()
             .h_full()
             .max_w(rems(if room == Room::Small { 12. } else { 34. }))
-            .when(caller.has_camera, |tile| {
+            .when(is_drawn, |tile| {
                 tile.bg(app_tokens(cx).person(member.id).opacity(
                     // A whole tile of the full tint would shout in the dark.
                     if theme.mode.is_dark() { 0.35 } else { 1. },
@@ -178,9 +238,22 @@ fn tile(
                 tile.justify_end().pr(rems(1.25))
             })
             .child(person)
+            .children(has_picture.then(|| round_corners(CORNER, cx)))
             .children(hand)
             .children(reaction)
-            .child(name_chip(name, caller, is_speaking, cx))
+            .child(
+                // As wide as the tile, so that a long name ends within it.
+                h_flex()
+                    .absolute()
+                    .bottom_2p5()
+                    .left_2p5()
+                    .right_2p5()
+                    .when(room == Room::Small, |it| it.left_1p5().right_1p5())
+                    .child(
+                        name_chip(name, caller, is_speaking, trouble, cx)
+                            .when(room == Room::Small, |chip| chip.px_1p5().gap_1()),
+                    ),
+            )
             .into_any_element(),
     )
 }
@@ -193,20 +266,25 @@ fn chip(cx: &App) -> Div {
         .raised(cx)
 }
 
-fn name_chip(name: SharedString, caller: &Caller, is_speaking: bool, cx: &App) -> Div {
+fn name_chip(
+    name: SharedString,
+    caller: &Caller,
+    is_speaking: bool,
+    trouble: Option<(&'static str, AppIcon)>,
+    cx: &App,
+) -> impl Styled + IntoElement + use<> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     chip(cx)
-        .absolute()
-        .bottom_2p5()
-        .left_2p5()
-        .max_w_full()
+        .id(("caller-name", caller.member.0))
+        .test_support()
+        .min_w_0()
         .h(rems(1.625))
         .px_2()
         .gap_1p5()
         .type_meta()
         .font_weight(FontWeight::MEDIUM)
-        .when(caller.is_muted, |chip| {
+        .when(is_muted(caller, trouble), |chip| {
             chip.child(Icon::new(AppIcon::MicOff).xsmall().text_color(muted))
         })
         .when(is_speaking, |chip| {
@@ -219,16 +297,24 @@ fn name_chip(name: SharedString, caller: &Caller, is_speaking: bool, cx: &App) -
             )
         })
         .child(div().min_w_0().truncate().child(name))
+        .children(trouble.map(|(_, icon)| Icon::new(icon).xsmall().text_color(muted)))
 }
 
-fn label(caller: &Caller, name: &str, is_speaking: bool, data: &Workspace) -> String {
+fn label(
+    caller: &Caller,
+    name: &str,
+    is_speaking: bool,
+    trouble: Option<(&'static str, AppIcon)>,
+    data: &Workspace,
+) -> String {
     let reaction = caller.reaction.as_ref();
     let facts = [
         is_speaking.then(|| text("office.speaking_now")),
-        caller.is_muted.then(|| text("call.is_muted")),
+        is_muted(caller, trouble).then(|| text("call.is_muted")),
         caller.has_camera.then(|| text("call.has_camera")),
         caller.has_hand_up.then(|| text("call.hand_is_up")),
         reaction.map(|kind| reaction_label(kind, data)),
+        trouble.map(|(words, _)| text(words)),
     ];
     let facts = facts.into_iter().flatten().map(|it| it.to_string());
     std::iter::once(name.to_owned())
@@ -240,26 +326,52 @@ fn label(caller: &Caller, name: &str, is_speaking: bool, data: &Workspace) -> St
 fn more_tile(count: usize, cx: &App) -> AnyElement {
     let words = text_with("call.more_people", "count", &count.to_string());
     surface(cx)
+        .id("more-callers")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(words.clone())
         .flex_1()
         .min_w_0()
         .h_full()
+        .px_2()
+        .text_center()
         .type_row()
         .text_color(cx.theme().muted_foreground)
-        .child(words)
+        .child(div().min_w_0().child(words))
         .into_any_element()
 }
 
-/// Stands where a shared screen will be. Nothing is recorded, and it says so.
-fn screen(is_mine: bool, name: &str, cx: &App) -> AnyElement {
+/// The shared screen of someone else. Before it comes, instead of one's own, and
+/// in a call that is only played, words stand there.
+fn screen(member: &Member, live: Option<Live<'_>>, data: &Workspace, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let (title, hint) = if is_mine {
-        (text("call.you_share"), text("call.you_share_hint"))
+    let is_mine = member.id == data.me();
+    let title = if is_mine {
+        text("call.you_share")
     } else {
-        (
-            text_with("call.shares", "name", name),
-            text("call.shares_hint"),
-        )
+        text_with("call.shares", "name", member.first_name())
     };
+    let picture = live.filter(|_| !is_mine);
+    let picture = picture.and_then(|it| it.picture(member.id, TileKind::Screen, cx));
+    if let Some(picture) = picture {
+        return surface(cx)
+            .id("shared-screen")
+            .test_support()
+            .role(Role::Image)
+            .aria_label(title)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(picture)
+            .child(round_corners(CORNER, cx))
+            .into_any_element();
+    }
+    let hint = text(match (is_mine, live.is_some()) {
+        (true, true) => "call.you_share_now",
+        (true, false) => "call.you_share_hint",
+        (false, true) => "call.shares_soon",
+        (false, false) => "call.shares_hint",
+    });
     surface(cx)
         .id("shared-screen")
         .test_support()

@@ -1,0 +1,55 @@
+[package]
+name = "inupm-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# The linker of a doc test would not hear of `build.rs`.
+doctest = false
+
+[dependencies]
+inupm-protocol.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+# Calls are only possible on macOS so far, and nothing else builds any of this.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+# LiveKit hands pictures over as its `Stream`, and has no other way.
+futures-util = { version = "0.3", default-features = false }
+# Without the default features, which bring another TLS.
+livekit = { version = "0.15", default-features = false, features = ["native", "rustls-tls-webpki-roots", "tokio"] }
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = [
+    "AVCaptureDevice",
+    "AVCaptureInput",
+    "AVCaptureOutput",
+    "AVCaptureOutputBase",
+    "AVCaptureSession",
+    "AVCaptureSessionPreset",
+    "AVCaptureVideoDataOutput",
+    "AVMediaFormat",
+    "AVVideoSettings",
+    "block2",
+    "dispatch2",
+    "objc2-core-media",
+    "std",
+] }
+objc2-core-foundation = "0.3"
+objc2-core-media = { version = "0.3", default-features = false, features = [
+    "CMFormatDescription",
+    "CMSampleBuffer",
+    "CMSync",
+    "CMTime",
+    "objc2-core-video",
+    "std",
+] }
+# The version that GPUI takes its surfaces from.
+objc2-core-video = "0.3"
+objc2-foundation = "0.3"
+
+[lints]
+workspace = true

@@ -150,7 +150,8 @@ impl Shell {
                     }),
             )
             .children((!self.is_at_call()).then(|| {
-                let bar = call_bar(self.workspace.read(cx), cx);
+                let line = self.call_line(cx);
+                let bar = call_bar(self.workspace.read(cx), line, cx);
                 h_flex()
                     .flex_1()
                     .min_w_0()

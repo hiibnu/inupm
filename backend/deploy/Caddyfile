@@ -29,6 +29,8 @@
 {$INUPM_DOMAIN} {
 	# Only for the container itself.
 	respond /healthz 404
+	# Only for the media server, which does not come this way.
+	respond /v1/media* 404
 
 	header {
 		Strict-Transport-Security max-age=31536000
@@ -40,6 +42,14 @@
 		?Referrer-Policy no-referrer
 		?Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 	}
+
+	# Where an application joins a call. Everything else of the media server, such
+	# as /twirp, has no way in. The server is asked first, because the media server
+	# lets in every token of the last minutes, also of someone who was removed.
+	forward_auth /rtc* server:8787 {
+		uri /v1/media/entry
+	}
+	reverse_proxy /rtc* livekit:7880
 
 	# Nothing is gathered first, in either direction. X-Forwarded-For is written
 	# anew: whatever a caller puts there is dropped.

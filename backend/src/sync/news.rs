@@ -13,7 +13,7 @@ use sqlx::PgConnection;
 
 use super::events::{self, Event, What};
 use crate::{
-    Result,
+    Result, calls,
     chat::{self, Of, Threads},
     inbox::{self, About, Items},
     own::{self, Asked},
@@ -85,6 +85,7 @@ impl Records {
         let [mut project_ids, mut single_tasks, mut tags] = [const { Vec::new() }; 3];
         let [mut pins, mut emoji] = [const { Vec::new() }; 2];
         let [mut comments, mut templates, mut teams] = [const { Vec::new() }; 3];
+        let mut calls = Vec::new();
         let mut with_workspace = false;
         for key in keys {
             match *key {
@@ -100,6 +101,7 @@ impl Records {
                 RecordKey::Comment { id } => comments.push(id.into()),
                 RecordKey::Template { id } => templates.push(id.into()),
                 RecordKey::Team { id } => teams.push(id.into()),
+                RecordKey::Call { id } => calls.push(id.into()),
                 // Personal ones are asked for in another way.
                 RecordKey::ReadMark { .. }
                 | RecordKey::ThreadMark { .. }
@@ -145,6 +147,7 @@ impl Records {
             let pins = chat::load_pins(conn, workspace, pins).await?;
             found.extend(pins.into_iter().map(Record::Pin));
         }
+        found.extend(calls::live(conn, workspace, &calls, &whole_conversations).await?);
         let conversations = chat::load(conn, workspace, &conversations).await?;
 
         let mut records = Self::default();

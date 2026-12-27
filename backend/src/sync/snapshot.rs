@@ -1,17 +1,20 @@
 use inupm_protocol::{Seq, Snapshot};
-use sqlx::PgPool;
 
 use super::{
-    CAPABILITIES, epoch, look,
+    epoch, look,
     news::{Records, Wanted},
 };
-use crate::{Result, api::Reader, workspaces::visible};
+use crate::{
+    Result,
+    api::{App, Reader},
+    workspaces::visible,
+};
 
 /// Everything that a reader sees at one moment. `None` if they are not in the
 /// workspace any more.
-pub async fn snapshot(pool: &PgPool, reader: Reader) -> Result<Option<Snapshot>> {
+pub async fn snapshot(app: &App, reader: Reader) -> Result<Option<Snapshot>> {
     let Reader { workspace, member } = reader;
-    let (mut tx, counter) = look(pool, workspace).await?;
+    let (mut tx, counter) = look(&app.pool, workspace).await?;
     let visible = visible(&mut tx, workspace, &[member], None).await?;
     if !visible.is_active(member) {
         return Ok(None);
@@ -30,7 +33,7 @@ pub async fn snapshot(pool: &PgPool, reader: Reader) -> Result<Option<Snapshot>>
         epoch,
         seq: Seq(counter.seq.try_into()?),
         me: member,
-        capabilities: CAPABILITIES.to_vec(),
+        capabilities: app.capabilities(),
         scopes: scopes.into_iter().map(content).collect(),
     }))
 }

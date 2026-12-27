@@ -102,7 +102,7 @@ pub use automation::{
     Condition, Deed, Effect, Failure, MOST_CONDITIONS, MOST_DEEDS, Outcome, Rehearsal, Rule,
     RuleHome, RulePlan, RuleProblem, RuleSubject, RuleWord, Run, Trigger,
 };
-pub use calls::{Call, CallEnd, CallState, Caller};
+pub use calls::{Call, CallEnd, CallState, Caller, CallerFacts};
 pub use channels::{ChannelDraft, NameProblem, channel_name};
 pub use chat_changes::{ChatChange, ChatLine};
 pub use clock::{Moment, Month, WorkClock, real_time};

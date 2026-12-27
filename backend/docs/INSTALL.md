@@ -15,6 +15,15 @@ Every command that begins with `./inupm` runs on the VPS, in the folder `inupm/b
 | A mail service | one that takes mails by SMTP with TLS. Codes for signing in go through it | many are free for few mails |
 | A place for backups | storage that speaks S3, or another server with SSH. **Not at the same company as the VPS** if you can: then one lost account does not take both | a little every month, by size |
 
+**Calls** need more than the rest, because the VPS sends the sound and picture of everyone to everyone else. Measured on faster processors than those of a small VPS, so take it as the best case:
+
+| VPS | Enough for |
+| --- | --- |
+| 2 processors, 4 GB | everything but calls, and one call at a time with sound, or with cameras for a handful of people. During a large call the app may become slow for all |
+| 4 processors, 8 GB | several calls at once, or a large one: up to 25 people, of whom 9 show their camera. Such a full call was not proven, so try it before you count on it |
+
+Traffic: a call of two with cameras is about 2 GB an hour, one of nine with cameras up to 40 GB. Look at what the company of the VPS includes.
+
 **Disk.** About 20 GB are for the system, the images, and building. The rest is for the database and files. Keep more than half of that free: a restore puts the backup beside the present data. Each workspace may hold 10 GB of files unless you change `INUPM_FILES_QUOTA_GB`, and below 2 GB of free disk the server takes no more files.
 
 Anyone who can reach the server and receive a mail can sign in and make a workspace of their own. Nobody sees a workspace without being invited.
@@ -57,7 +66,16 @@ Do this right after renting it.
 
    Some updates need a restart: `sudo reboot` when `/var/run/reboot-required` exists. The server comes back by itself.
 
-3. **Firewall.** In the panel of the company let in only TCP 22, 80, and 443. That one is the one that counts: a firewall on the VPS such as `ufw` does not stop what Docker opens. Docker opens only 80 and 443 here.
+3. **Firewall.** In the panel of the company let in only these. That one is the one that counts: a firewall on the VPS such as `ufw` does not stop what Docker opens, and Docker opens all of these but 22.
+
+   | Port | For |
+   | --- | --- |
+   | TCP 22 | you, by SSH |
+   | TCP 80 and 443 | the app, and the certificate |
+   | **UDP 7882** | sound and pictures of calls |
+   | TCP 7881 | the same for people whose network blocks UDP. Slower, but it works |
+
+   Without the last two everything works but calls. Outgoing traffic stays open.
 
 4. **Docker**, 25 or newer with Compose 2.24 or newer. Follow <https://docs.docker.com/engine/install/> for your system, "Install using the apt repository". Then:
 
@@ -100,7 +118,7 @@ cd inupm/backend/deploy
 nano .env               # Ctrl+O and Enter save, Ctrl+X leaves
 ```
 
-`init` makes `.env` with three secrets. Fill in what is empty under "Needed"; the file explains each line. After a later change of `.env`, `./inupm start` brings it into effect.
+`init` makes `.env` with four secrets. Fill in what is empty under "Needed"; the file explains each line. After a later change of `.env`, `./inupm start` brings it into effect.
 
 **Now copy `.env` to a safe place that is not the VPS**, such as a password manager, and again after each change. `cat .env` shows it. Two of its lines matter most:
 
@@ -184,6 +202,8 @@ The program is then `target/release/inupm`. It needs no variable any more, and e
 
 **First sign in.** Enter your address, take the code from the mail, and make a workspace. You own it. Invite others from the settings of the workspace. If no code comes: `./inupm logs server`.
 
+**First call.** Let two people call each other, one of them on another network, such as a phone's: only that shows that the firewall lets calls in. The app must be open to ring. A network that lets out nothing but web pages (TCP 443) cannot take part in calls; everything else works there.
+
 ## 7. Try a restore, before you need one
 
 A backup that was never restored is a hope. Do this once now, and once or twice a year:
@@ -227,14 +247,18 @@ If the update did not change the database, nothing is lost. Otherwise `back` say
 
 Old images and leftovers of builds take room. When no update is in doubt any more: `docker image prune` and `docker builder prune`. The next build is slow again after the second one. **Never** use `docker volume prune` or `docker compose down -v`: that deletes the data.
 
-PostgreSQL, Caddy, restic, and the system inside the images are pinned to exact versions, so their repairs arrive with updates of this repository.
+An update does not end calls that run: nobody can start or join one for some seconds, or come back whose connection broke just then. Only a new version of the media server cuts them off, for some seconds as well.
+
+**From a version without calls:** `./inupm update` adds the key for them to `.env` by itself. Open UDP 7882 and TCP 7881 in the firewall (step 2.3), look at the size of the VPS (step 1), and give everyone a new app (step 6).
+
+PostgreSQL, Caddy, LiveKit, restic, and the system inside the images are pinned to exact versions, so their repairs arrive with updates of this repository.
 
 ## 10. Another VPS, or a lost one
 
 1. If the old one still runs: `./inupm backup`, then `./inupm stop`, and do not start it again. Two servers must never back up to the same place.
 2. Step 2 on the new one, and `git clone` as in step 4. Then **the old `.env`** in place of `./inupm init`: `nano .env`, paste your copy, and `chmod 600 .env`. If you use SFTP, make the key as in step 4 again: `mkdir ssh` first.
 3. `./inupm restore` in place of `./inupm start`. It builds first.
-4. Change the A record. Caddy asks for the certificate again and again, with longer and longer pauses. Once `getent` of step 3 shows the new address, `docker compose restart caddy` makes it ask at once.
+4. Change the A record. Caddy asks for the certificate again and again, with longer and longer pauses. Once `getent` of step 3 shows the new address, `docker compose restart caddy` makes it ask at once, and `./inupm start` leads calls to the new address.
 5. `./inupm status`, and look into the app. Then stop paying for the old one, not before.
 
 If you did start with a new `.env` by mistake, nothing is lost, because its backups are refused at the old place: put the old one there and run `./inupm restore`. Only the password of the database must then stay the one of the new `.env`, because the database was made with it.
@@ -243,7 +267,7 @@ People stay signed in. The apps notice by themselves that the data is another on
 
 ## When something is wrong
 
-`./inupm status` first, then `./inupm logs`, or with `server`, `caddy`, `database`, or `backup` behind it.
+`./inupm status` first, then `./inupm logs`, or with `server`, `caddy`, `database`, `backup`, or `livekit` (calls) behind it.
 
 | What you see | What to do |
 | --- | --- |
@@ -251,6 +275,10 @@ People stay signed in. The apps notice by themselves that the data is another on
 | `... makes no sense`, `is no number`, `is no time ...`, `holds a $` | That line of `.env` has a wrong form. The file shows the right one. Until then the server goes on with the old one. Then `./inupm start` |
 | `port is already allocated`, `address already in use` | Another web server runs on the VPS. `sudo ss -ltnp` shows which. Remove it |
 | no certificate, or the browser warns | The A record is wrong or new, an AAAA record exists, or port 80 or 443 is closed in the firewall. Caddy tries again by itself |
+| `CALLS DO NOT WORK` at the start | The line above says why. `No address was found`: the A record of step 3 is missing. A port in use: `sudo ss -lntup` shows by what. Then `./inupm start` |
+| a call connects to nobody, or ends after some seconds | UDP 7882 and TCP 7881 are closed in the firewall of the company (step 2.3), or the address is wrong: `docker compose exec livekit printenv NODE_IP` must show the public address of the VPS. After a change of the A record: `./inupm start`. If the domain leads somewhere else on purpose, write the address into `INUPM_MEDIA_ADDRESS` |
+| calls work for some and not for others | Their network blocks both ports. Another network, such as that of a phone, shows it |
+| calls stutter for everyone | `docker stats` during the call: `livekit` near 100 % for each processor, or the network of the VPS is full. Fewer cameras, or a larger VPS: step 1 |
 | no mail arrives | `./inupm logs server`. "it was refused": wrong user, password, or sender. "cannot be reached": wrong host, or the company of the VPS blocks mail. Try port 587, or ask them |
 | the build was killed | Too little memory: step 2.5, or build on another computer |
 | `password authentication failed` for the database | `INUPM_DB_PASSWORD` was changed later. Put the old one back |

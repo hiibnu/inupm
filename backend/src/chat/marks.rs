@@ -63,7 +63,7 @@ async fn set_seen(
 /// The conversation of a thread that whoever changes something is in.
 async fn place_of(change: &mut Change<'_>, head: &Head) -> Step<ConversationId> {
     let id = head.conversation()?;
-    let is_thread = head.body.is_some() && head.thread_id.is_none();
+    let is_thread = (head.body.is_some() || head.is_call) && head.thread_id.is_none();
     if !is_thread || !Room::find(change, id).await?.is_in() {
         return Err(Stop::UNAVAILABLE);
     }

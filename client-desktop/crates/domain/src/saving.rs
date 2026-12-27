@@ -398,7 +398,11 @@ impl Workspace {
     }
 
     /// Ends the calls that did not last while nobody was here for some seconds.
+    /// A server does that itself.
     fn end_calls(&mut self, away: u64) {
+        if self.is_on_server() {
+            return;
+        }
         let calls = self.calls.iter().filter(|call| match call.state {
             CallState::Ringing | CallState::Coming => true,
             CallState::Running => away > LONGEST_CALL,

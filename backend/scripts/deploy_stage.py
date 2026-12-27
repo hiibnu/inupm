@@ -36,10 +36,18 @@ services:
   caddy:
     environment: {{ INUPM_DOMAIN: "{site}" }}
     ports: !override ["127.0.0.1:{http}:80", "127.0.0.1:{https}:443"]
+  # What is told to applications has to be the port that is open.
+  livekit:
+    command: ["--rtc.tcp_port={media_tcp}", "--udp-port={media_udp}"]
+    ports: !override
+      - "127.0.0.1:{media_tcp}:{media_tcp}"
+      - "127.0.0.1:{media_udp}:{media_udp}/udp"
   backup:
     build: {{ args: {{ JOBS: 4 }} }}
     volumes: ["place:/place"]
     ports: ["127.0.0.1:{backup_mail}:8025"]
+    # Where ./inupm asks for the address of the domain. Nobody has this one.
+    extra_hosts: ["inupm.test:192.0.2.7"]
   restore:
     volumes: ["place:/place"]
   # A mail server without TLS is only spoken to on the same computer, so each of
@@ -91,7 +99,8 @@ class Vps:
 
     def __init__(self, folder, project, place, doors=None, site="http://:80", more=""):
         self.folder, self.project, self.place = folder, project, place
-        self.doors = doors or dict(zip(("http", "https", "mail", "backup_mail"), ports(4)))
+        self.doors = doors or dict(zip(("http", "https", "mail", "backup_mail", "media_tcp", "media_udp"),
+                                    ports(6)))
         self.address = f"http://127.0.0.1:{self.doors['http']}"
         for name in SOURCES:
             source, target = BACKEND.parent / name, folder / name
@@ -164,12 +173,14 @@ class Vps:
     def secrets(self):
         text = (self.deploy / ".env").read_text()
         return [re.search(rf"(?m)^{name}='?([^'\n]+)", text)[1]
-                for name in ("INUPM_SECRET", "INUPM_DB_PASSWORD", "RESTIC_PASSWORD")]
+                for name in ("INUPM_SECRET", "INUPM_DB_PASSWORD", "RESTIC_PASSWORD",
+                             "INUPM_LIVEKIT_SECRET")]
 
     def fill_in(self, **more):
         self.set(INUPM_DOMAIN="inupm.test", INUPM_SMTP_URL="smtp://127.0.0.1:1025",
                  INUPM_MAIL_FROM="inupm <hello@inupm.test>",
-                 INUPM_ADMIN_MAIL="admin@inupm.test", RESTIC_REPOSITORY="/place/repo", **more)
+                 INUPM_ADMIN_MAIL="admin@inupm.test", RESTIC_REPOSITORY="/place/repo",
+                 INUPM_MEDIA_ADDRESS="127.0.0.1", **more)
 
     # Looking inside
 

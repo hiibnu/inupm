@@ -24,6 +24,7 @@ inupm-docs = { path = "crates/docs" }
 inupm-domain = { path = "crates/domain" }
 inupm-files = { path = "crates/files" }
 inupm-inbox = { path = "crates/inbox" }
+inupm-media = { path = "crates/media" }
 inupm-office = { path = "crates/office" }
 inupm-protocol = { path = "crates/protocol" }
 inupm-search = { path = "crates/search" }

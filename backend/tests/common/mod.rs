@@ -3,6 +3,7 @@
 
 #![allow(dead_code, reason = "every test file uses another part")]
 
+pub mod calls;
 pub mod copy;
 pub mod device;
 pub mod files;
@@ -139,6 +140,7 @@ pub struct World {
     pub folder: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     server: Option<Serving>,
+    changed: Vec<(String, String)>,
     pub rani: Person,
     pub dewi: Person,
     pub budi: Person,
@@ -201,6 +203,10 @@ impl World {
             folder,
             stop: Some(stop),
             server: Some(server),
+            changed: changed
+                .iter()
+                .map(|(a, b)| ((*a).into(), (*b).into()))
+                .collect(),
             rani,
             dewi,
             budi,
@@ -233,6 +239,11 @@ impl World {
         (address, stop, tokio::spawn(serving))
     }
 
+    /// Configures the next server differently. An empty value is none.
+    pub fn change(&mut self, name: &str, value: &str) {
+        self.changed.push((name.to_owned(), value.to_owned()));
+    }
+
     /// Another server on the same database. Everything in memory is gone.
     pub async fn restart(&mut self) {
         self.stop().await;
@@ -241,7 +252,8 @@ impl World {
 
     /// After `stop`.
     pub async fn server_again(&mut self) {
-        let (address, stop, server) = Self::begin(&self.pool, &self.folder, &[]).await;
+        let changed: Vec<_> = self.changed.iter().map(|(a, b)| (&**a, &**b)).collect();
+        let (address, stop, server) = Self::begin(&self.pool, &self.folder, &changed).await;
         (self.stop, self.server) = (Some(stop), Some(server));
         self.address = address;
         for person in [

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Anchor, AppContext, Context, Div, Entity, Focusable, InteractiveElement, IntoElement,
+    Anchor, App, AppContext, Context, Div, Entity, Focusable, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Task, Window,
     component::{
         ActiveTheme, WindowExt,
@@ -14,12 +14,16 @@ use gpui_kit::{
     },
 };
 use inupm_chat::OpenCall;
-use inupm_domain::{CallId, CallState, ConversationId, MemberId, Workspace};
+use inupm_domain::{CallId, CallState, Connection, ConversationId, MemberId, Workspace};
 use inupm_inbox::RowWords;
+use inupm_media::Line;
 use inupm_ui::{Chime, PersonToken, Preferences, notice, text, text_with};
 
 use super::{Mode, Place, Shell, news::notice_body, tasks::TaskSource};
-use crate::calls::{CallView, LeaveCall, ToggleMute};
+use crate::{
+    calls::{CallView, LeaveCall, ToggleMute},
+    remote::{self, CallNews, Remote, Stay},
+};
 
 /// Until a colleague picks up.
 const PICKS_UP: Duration = Duration::from_millis(2600);
@@ -34,6 +38,8 @@ const CALLS_BACK: Duration = Duration::from_millis(2500);
 
 /// Identifies the notice about a call that rings.
 struct Incoming;
+/// Identifies what is said about a call that did not begin or that ended.
+struct Told;
 
 /// What the calls wait for.
 #[derive(Default)]
@@ -67,9 +73,36 @@ impl Shell {
         self.mode == Mode::Work && self.place == Place::Call
     }
 
-    /// Lets people speak on the page of the call only while someone sees it.
+    /// The server that calls are asked of, unless they are played here.
+    fn call_server(&self, cx: &App) -> Option<Entity<Remote>> {
+        remote::current(cx).filter(|_| self.workspace.read(cx).is_on_server())
+    }
+
+    /// Whether the page of the call has something to show, also while the server
+    /// did not answer yet.
+    pub(super) fn has_call(&self, cx: &App) -> bool {
+        let server = self.call_server(cx);
+        self.workspace.read(cx).my_call().is_some()
+            || server.is_some_and(|it| it.read(cx).called_chat().is_some())
+    }
+
+    /// How the media of the call are connected, if it has any.
+    pub(super) fn call_line(&self, cx: &App) -> Option<Line> {
+        let server = self.call_server(cx)?;
+        server.read(cx).stay().map(Stay::line)
+    }
+
+    /// Lets people speak on the page of the call only while someone sees it. A
+    /// window behind another application can still be looked at, so pictures of
+    /// a server stop only once nothing of it is visible.
     pub(super) fn watch_call(&self, window: &Window, cx: &mut Context<Self>) {
-        let is_seen = self.is_at_call() && window.is_window_active();
+        let is_looked_at = if self.workspace.read(cx).is_on_server() {
+            // The driver draws windows that lie behind others.
+            window.is_visible() || cfg!(feature = "driver")
+        } else {
+            window.is_window_active()
+        };
+        let is_seen = self.is_at_call() && is_looked_at;
         if let Some(view) = self.call_view() {
             view.update(cx, |view, cx| view.set_seen(is_seen, cx));
         }
@@ -80,21 +113,74 @@ impl Shell {
     /// Goes to the call, or answers the one that rings.
     pub fn open_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.workspace.read(cx);
-        if data.incoming_call().is_some() {
+        let coming = data.incoming_call();
+        if let Some(server) = self.call_server(cx) {
+            let coming = coming.and_then(|call| Some((call.chat?, call.id)));
+            if let Some((chat, id)) = coming {
+                self.ask_for_call(&server, chat, Some(id), window, cx);
+                return;
+            }
+        } else if coming.is_some() {
             self.workspace.update(cx, |data, cx| {
                 data.accept_call();
                 cx.notify();
             });
         }
-        if self.workspace.read(cx).my_call().is_some() {
+        if self.has_call(cx) {
             self.go(Place::Call, window, cx);
         } else {
             cx.propagate();
         }
     }
 
+    /// Shows the page at once, and the call on it as soon as the server answers.
+    fn ask_for_call(
+        &mut self,
+        server: &Entity<Remote>,
+        chat: ConversationId,
+        call: Option<CallId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.remove_notification::<Told>(cx);
+        server.update(cx, |remote, cx| remote.call(chat, call, cx));
+        self.go(Place::Call, window, cx);
+        self.follow_calls(window, cx);
+    }
+
+    fn call_on_server(
+        &mut self,
+        server: &Entity<Remote>,
+        chat: ConversationId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.workspace.read(cx);
+        if data.my_call().is_some_and(|call| call.chat == Some(chat)) {
+            self.go(Place::Call, window, cx);
+            return;
+        }
+        let coming = data.incoming_call().filter(|it| it.chat == Some(chat));
+        let known = coming.or_else(|| data.call_in_chat(chat));
+        let known = known.map(|call| call.id);
+        if known.is_some_and(|id| data.can_join_call(id)) || data.can_call(chat) {
+            self.ask_for_call(server, chat, known, window, cx);
+        } else {
+            let why = if data.connection() == Connection::Online {
+                "call.not_here"
+            } else {
+                "call.cannot"
+            };
+            say(why, window, cx);
+        }
+    }
+
     /// Calls in a conversation, or joins who talks there.
     pub fn call_in(&mut self, chat: ConversationId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(server) = self.call_server(cx) {
+            self.call_on_server(&server, chat, window, cx);
+            return;
+        }
         let call = self.workspace.update(cx, |data, cx| {
             cx.notify();
             data.start_call(chat)
@@ -102,8 +188,7 @@ impl Shell {
         if call.is_some() {
             self.go(Place::Call, window, cx);
         } else {
-            let sorry = notice(|| text("call.cannot")).autohide(true);
-            window.push_notification(sorry, cx);
+            say("call.cannot", window, cx);
         }
     }
 
@@ -123,6 +208,18 @@ impl Shell {
 
     /// Leaves the call, or declines the one that rings.
     pub fn leave_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(server) = self.call_server(cx) {
+            let coming = self.workspace.read(cx).incoming_call().map(|it| it.id);
+            let coming = coming.filter(|id| !server.read(cx).is_answering(*id));
+            if let Some(id) = coming {
+                server.update(cx, |remote, cx| remote.decline_call(id, cx));
+            } else if server.update(cx, Remote::stop_calling) {
+                self.leave_call_page(window, cx);
+                // The one that was about to be answered rings on.
+                self.follow_calls(window, cx);
+                return;
+            }
+        }
         let is_changed = self.workspace.update(cx, |data, cx| {
             let is_changed = data.decline_call() || data.leave_call();
             if is_changed {
@@ -148,7 +245,7 @@ impl Shell {
     /// The page of a call that is over leads nowhere, so this goes back to where
     /// the call began.
     pub(super) fn leave_call_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workspace.read(cx).my_call().is_some() {
+        if self.has_call(cx) {
             return;
         }
         let is_there = |place: &Place| *place != Place::Call;
@@ -220,11 +317,13 @@ impl Shell {
     /// Follows every call: who picks up, who comes, and who gives up.
     pub(super) fn follow_calls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.update(cx, |data, _| data.take_lost_call()) {
-            let why = notice(|| text("call.lost")).autohide(true);
-            window.push_notification(why, cx);
+            say("call.lost", window, cx);
+        }
+        self.follow_coming(window, cx);
+        if self.workspace.read(cx).is_on_server() {
+            return;
         }
         self.follow_ring(cx);
-        self.follow_coming(window, cx);
         self.await_others(cx);
         self.await_callback(cx);
     }
@@ -268,7 +367,9 @@ impl Shell {
     /// Tells of a call from a colleague as long as it rings.
     fn follow_coming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let coming = self.workspace.read(cx).incoming_call().map(|call| call.id);
-        let Some(id) = coming else {
+        let server = self.call_server(cx);
+        let is_answered = |id| server.is_some_and(|it| it.read(cx).is_answering(id));
+        let Some(id) = coming.filter(|id| !is_answered(*id)) else {
             if self.live.calls.coming.take().is_some() {
                 window.remove_notification::<Incoming>(cx);
             }
@@ -340,6 +441,55 @@ impl Shell {
         }
     }
 
+    /// Says why a call did not begin, or ended without the person. The page of it
+    /// goes away, and what was about to be answered rings on.
+    pub(super) fn tell_call_news(
+        &mut self,
+        news: CallNews,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_call_page(window, cx);
+        self.follow_calls(window, cx);
+        let words = match news {
+            CallNews::Full => "call.full",
+            CallNews::Gone => "call.gone",
+            CallNews::NotHere => "call.not_here",
+            CallNews::TooMany => "call.too_many",
+            CallNews::Failing => "call.failing",
+            CallNews::Lost(_) => "call.cut_off",
+            CallNews::Elsewhere => "call.elsewhere",
+            CallNews::NoAccess => "call.no_access",
+            CallNews::Over => "call.over",
+            CallNews::Unanswered => "call.unanswered",
+            CallNews::Declined => "call.declined",
+        };
+        let CallNews::Lost(chat) = news else {
+            say(words, window, cx);
+            return;
+        };
+        let shell = cx.weak_entity();
+        let again = notice(move || text(words))
+            .id::<Told>()
+            .action(move |_, _, cx| {
+                let shell = shell.clone();
+                Button::new("call-reconnect")
+                    .outline()
+                    .border_color(cx.theme().border)
+                    .label(text("call.reconnect"))
+                    .on_click(move |_, window, cx| {
+                        let shell = shell.clone();
+                        // The notification goes away with this.
+                        window.defer(cx, move |window, cx| {
+                            // An error means the window closed.
+                            _ = shell.update(cx, |shell, cx| shell.call_in(chat, window, cx));
+                        });
+                    })
+            })
+            .autohide(false);
+        window.push_notification(again, cx);
+    }
+
     fn await_others(&mut self, cx: &mut Context<Self>) {
         if !self.workspace.read(cx).awaits_others() || !Self::colleagues_answer(cx) {
             self.live.calls.comes = None;
@@ -395,4 +545,9 @@ impl Shell {
             None => self.focus.focus(window, cx),
         }
     }
+}
+
+fn say(words: &'static str, window: &mut Window, cx: &mut App) {
+    let words = notice(move || text(words)).id::<Told>().autohide(true);
+    window.push_notification(words, cx);
 }

@@ -12,19 +12,20 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_domain::Workspace;
+use inupm_media::Line;
 use inupm_ui::{AvatarStack, Elevation, PersonToken, TokenSize, TypeScale, text};
 
-use super::{LeaveCall, ToggleMute, call_time};
+use super::{LeaveCall, ToggleMute, call_time, line_words};
 use crate::Shell;
 
 const FACES: usize = 3;
 
-pub fn call_bar(data: &Workspace, cx: &Context<Shell>) -> Option<AnyElement> {
+pub fn call_bar(data: &Workspace, line: Option<Line>, cx: &Context<Shell>) -> Option<AnyElement> {
     let call = data.my_call()?;
     let me = call.caller(data.me())?;
     let theme = cx.theme();
     let title: SharedString = data.call_title(call.id)?.into();
-    let time = call_time(call, data);
+    let time = line_words(line).unwrap_or_else(|| call_time(call, data));
     let others = call.people.iter().filter(|it| it.member != data.me());
     let others: Vec<_> = others.filter_map(|it| data.member(it.member)).collect();
     let faces: Vec<_> = others

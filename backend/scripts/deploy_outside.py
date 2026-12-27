@@ -77,7 +77,7 @@ def installed(it):
 
 
 def doors(it):
-    """Only Caddy has doors, the database has no way out, and only its neighbours
+    """Only Caddy and the media have doors, the database has no way out, and only its neighbours
     inside reach it."""
     vps = it.vps
     # As it is without the additions for tests.
@@ -85,9 +85,11 @@ def doors(it):
         ["docker", "compose", "-f", vps.deploy / "compose.yml", "--profile", "*", "config",
          "--format", "json"], env=vps.env(), capture_output=True, text=True, check=True)
     services = json.loads(whole.stdout)["services"]
-    open_ = {name: [(one["published"], one["target"]) for one in service["ports"]]
+    open_ = {name: [(one["published"], one["target"], one["protocol"]) for one in service["ports"]]
              for name, service in services.items() if service.get("ports")}
-    expect(open_ == {"caddy": [("80", 80), ("443", 443)]}, f"the doors: {open_}")
+    expect(open_ == {"caddy": [("80", 80, "tcp"), ("443", 443, "tcp")],
+                     "livekit": [("7881", 7881, "tcp"), ("7882", 7882, "udp")]},
+           f"the doors: {open_}")
     for name, service in services.items():
         expect(service["read_only"] and service["cap_drop"] == ["ALL"]
                and service["security_opt"] == ["no-new-privileges:true"]
@@ -100,7 +102,7 @@ def doors(it):
     out = vps.compose("exec", "-T", "database", "bash", "-c",
                       "timeout 5 bash -c '</dev/tcp/1.1.1.1/53' 2> /dev/null; echo $?")
     expect(out != "0", "and reaches nothing outside")
-    for service in ("server", "caddy", "database", "backup"):
+    for service in ("server", "caddy", "database", "backup", "livekit"):
         policy = docker("inspect", "-f", "{{.HostConfig.RestartPolicy.Name}}", vps.name(service))
         expect(policy == "unless-stopped", f"{service} comes back after a reboot")
 

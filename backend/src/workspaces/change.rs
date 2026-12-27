@@ -11,13 +11,14 @@ use inupm_protocol::{
     Refusal, RefusalReason, Replaced, ReplacedSection, ReplacedTag, Scope, SectionId, Seq, TagId,
     WorkspaceId,
 };
-use sqlx::{Connection, PgConnection, types::Json};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction, types::Json};
 use time::OffsetDateTime;
 
 use super::{Mint, emoji, held::Held as Bytes, managing, visible, word};
 use crate::{
     Error, Result,
     api::{App, Reader, Refused},
+    calls::{self, Watch},
     chat,
     limits::Limits,
     own,
@@ -61,6 +62,8 @@ pub type Step<T = ()> = Result<T, Stop>;
 pub struct Tools<'a> {
     pub mint: &'a Mint,
     pub limits: &'a Limits,
+    /// Hears of rooms where somebody may have to go.
+    pub calls: &'a Watch,
 }
 
 impl<'a> From<&'a App> for Tools<'a> {
@@ -68,6 +71,7 @@ impl<'a> From<&'a App> for Tools<'a> {
         Self {
             mint: &app.mint,
             limits: &app.limits,
+            calls: &app.calls,
         }
     }
 }
@@ -397,10 +401,12 @@ impl Change<'_> {
                 }
             }
         }
-        match self.settle().await {
-            Err(Stop::Failed(error)) => Err(error.into()),
-            _ => Ok(None),
+        for done in [calls::end_lost(self).await, self.settle().await] {
+            if let Err(Stop::Failed(error)) = done {
+                return Err(error.into());
+            }
         }
+        Ok(None)
     }
 
     /// What the database checks at the commit would be too late for an answer.
@@ -450,6 +456,58 @@ pub async fn access_of(conn: &mut PgConnection, reader: Reader) -> Result<Option
     let query = query.bind(i64::from(reader.member));
     let access = query.fetch_optional(conn).await?;
     access.map(|it| word(&it)).transpose()
+}
+
+/// One change that is no batch, with the lock on its workspace held. Nothing of
+/// it stays unless it is committed.
+pub struct Alone {
+    tx: Transaction<'static, Postgres>,
+    workspace: WorkspaceId,
+    seq: i64,
+    pub now: OffsetDateTime,
+}
+
+impl Alone {
+    /// `None` without such a workspace. Must be called with a turn.
+    pub async fn begin(pool: &PgPool, workspace: WorkspaceId) -> Result<Option<Self>> {
+        let mut tx = pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        let Some(seq) = lock(&mut tx, workspace).await? else {
+            return Ok(None);
+        };
+        let now = moment(&mut tx).await?;
+        Ok(Some(Self {
+            tx,
+            workspace,
+            seq,
+            now,
+        }))
+    }
+
+    pub fn conn(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+
+    /// In the name of a member.
+    pub fn change<'a>(
+        &'a mut self,
+        member: MemberId,
+        access: Access,
+        tools: Tools<'a>,
+    ) -> Change<'a> {
+        let workspace = self.workspace;
+        let reader = Reader { workspace, member };
+        Change::begin(&mut self.tx, reader, access, self.now, self.seq, tools)
+    }
+
+    /// With what `Change::finish` returned.
+    pub async fn commit(mut self, events: Events) -> Result<()> {
+        let stored = events.store(&mut self.tx, self.workspace, self.seq, self.now);
+        stored.await?;
+        self.tx.commit().await?;
+        Ok(())
+    }
 }
 
 /// Counts how long someone had the lock, however that ends. Otherwise one

@@ -25,6 +25,7 @@ use crate::{
     api::{App, Refused},
 };
 use id_token::Claims;
+pub use id_token::{base64url, from_base64url};
 
 const AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
@@ -155,7 +156,7 @@ pub async fn start(
         .append_pair("prompt", "select_account")
         .append_pair("state", &state.reveal())
         .append_pair("nonce", &derived(app, "nonce", &state))
-        .append_pair("code_challenge", &id_token::base64url(&challenge))
+        .append_pair("code_challenge", &base64url(&challenge))
         .append_pair("code_challenge_method", "S256");
     Ok(GoogleStarted { url: url.into() })
 }

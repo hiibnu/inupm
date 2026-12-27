@@ -19,7 +19,10 @@ use inupm_protocol::{
 };
 
 use super::{App, Refused, Supported, read};
-use crate::auth::{self, Caller, Returned, Session};
+use crate::{
+    auth::{self, Caller, Returned, Session},
+    calls,
+};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -107,6 +110,9 @@ async fn sign_out(State(app): State<Arc<App>>, session: Session) -> Result<Json<
     let work = app.clone();
     let ended = app.finish(async move {
         let ended = auth::end(&work.pool, session.id).await;
+        if let Err(error) = calls::signed_out(&work, session.id).await {
+            tracing::warn!(%error, "the sweep ends the call of a session");
+        }
         // Also after an error, which may hide a commit that went through. After
         // the commit, so that a workspace they joined just now is among them.
         match auth::workspaces_of(&work.pool, session.account).await {

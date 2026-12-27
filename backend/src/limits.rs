@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use inupm_protocol::ConversationId;
+
 use crate::{api::Reader, inbox::Felt};
 
 /// Below this many buckets nobody looks which of them are full again.
@@ -20,6 +22,10 @@ pub struct Limits {
     /// Files that someone asks room for.
     pub uploads: Buckets<Reader>,
     pub searches: Buckets<Reader>,
+    /// Calls that someone starts or joins.
+    pub calls: Buckets<Reader>,
+    /// Calls that ring for someone, for each direct conversation.
+    pub rings: Buckets<(Reader, ConversationId)>,
     /// Items in inboxes, by whoever caused them. For 500 people a hundred calls
     /// at once, and 72 more in each hour.
     pub items: Buckets<Reader>,
@@ -34,6 +40,8 @@ impl Default for Limits {
             conversations: Buckets::new(20, Duration::from_mins(3)),
             uploads: Buckets::new(100, Duration::from_secs(6)),
             searches: Buckets::new(20, Duration::from_millis(500)),
+            calls: Buckets::new(10, Duration::from_secs(6)),
+            rings: Buckets::new(10, Duration::from_mins(3)),
             items: Buckets::new(50_000, Duration::from_millis(100)),
             raises: Buckets::new(3, Duration::from_mins(20)),
         }

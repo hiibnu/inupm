@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use super::{
-    CAPABILITIES, epoch,
+    epoch,
     hub::{Hub, Outgoing, Seat},
     look,
 };
@@ -175,7 +175,7 @@ async fn hello(
         epoch,
         seq: Seq(counter.seq.try_into()?),
         me: reader.member,
-        capabilities: CAPABILITIES.to_vec(),
+        capabilities: app.capabilities(),
         resume,
     }))
 }

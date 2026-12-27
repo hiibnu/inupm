@@ -11,6 +11,7 @@ mod account;
 mod address;
 mod ask;
 mod cache;
+mod calls;
 mod find;
 mod invites;
 mod keys;
@@ -44,6 +45,7 @@ use pause::Pauses;
 
 pub use account::{Inside, Loss};
 pub use address::Address;
+pub use calls::{CallNews, REACTION, Stay};
 pub use network::Failure;
 pub use places::{LinkProblem, new_key, workspaces};
 
@@ -93,6 +95,8 @@ pub enum RemoteEvent {
     SignedOut {
         is_clean: bool,
     },
+    /// A call did not begin, or ended without the person.
+    Call(CallNews),
     /// The new workspace is there, but whoever was to come was not asked.
     NobodyInvited,
 }
@@ -169,6 +173,7 @@ pub struct Remote {
     uploads: uploads::Uploads,
     shelf: cache::Shelf,
     finding: find::Finding,
+    calls: calls::Calls,
 
     // The account
     asker: Asker,
@@ -321,6 +326,7 @@ impl Remote {
             }
         })
         .detach();
+        cx.on_app_quit(|this, _| this.leave_at_the_end()).detach();
         let folder = store::folder_in_use(cx).map(ToOwned::to_owned);
         Self {
             workspace,
@@ -342,6 +348,7 @@ impl Remote {
             uploads: uploads::Uploads::default(),
             shelf: cache::Shelf::default(),
             finding: find::Finding::default(),
+            calls: calls::Calls::default(),
             asker: Asker::new(address.clone()),
             keys: KeyRing::new(&address, folder),
             kept: None,

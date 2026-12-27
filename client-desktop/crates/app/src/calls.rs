@@ -1,12 +1,15 @@
 //! What a call looks like: its page, and the bar that stays while someone works
-//! elsewhere. No camera and no microphone is opened anywhere.
+//! elsewhere. Without a server a call is only played.
 
 mod bar;
+mod devices;
+mod picture;
 mod tile;
 mod view;
 
 use gpui_kit::{App, KeyBinding, SharedString, actions};
 use inupm_domain::{Call, CallState, Workspace};
+use inupm_media::Line;
 use inupm_ui::{length_label, text, text_with};
 
 pub use bar::call_bar;
@@ -48,6 +51,15 @@ pub fn call_time(call: &Call, data: &Workspace) -> SharedString {
         CallState::Ringing => text("call.ringing"),
         CallState::Running if call.minutes(data.now()) == 0 => text("call.just_began"),
         _ => length_label(call.minutes(data.now())),
+    }
+}
+
+/// How this device is connected, while it is not.
+pub fn line_words(line: Option<Line>) -> Option<SharedString> {
+    match line? {
+        Line::Connecting => Some(text("call.connecting")),
+        Line::Reconnecting => Some(text("call.reconnecting")),
+        Line::Connected | Line::Ended(_) => None,
     }
 }
 

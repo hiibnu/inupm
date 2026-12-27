@@ -262,6 +262,12 @@ impl Replica {
         (self.workspace, self.me) == (workspace, me)
     }
 
+    /// Whether the server has this conversation already.
+    pub fn has_conversation(&self, id: ConversationId) -> bool {
+        let id = id.on_wire();
+        id.is_some_and(|id| self.base.chats.contains_key(&id))
+    }
+
     /// The last change that the copy has.
     pub fn cursor(&self) -> Seq {
         self.cursor

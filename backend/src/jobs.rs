@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use crate::{
     Error, Result,
     api::App,
+    calls::Watch,
     inbox,
     limits::Limits,
     sync::Events,
@@ -22,7 +23,7 @@ use crate::{
 
 /// The kinds that this server does. One that is not here stays in the table, and
 /// nobody wakes up for it.
-const KINDS: &[&str] = &["send", "wake", "quiet", "dates"];
+const KINDS: &[&str] = &["send", "wake", "quiet", "dates", "ring"];
 /// Jobs that are looked at under one lock.
 const ROUND: i64 = 100;
 /// How long one round keeps the lock before it leaves the rest to the next one.
@@ -98,10 +99,11 @@ async fn work(app: &App, is_over: impl Fn() -> bool) -> Result<Duration> {
 /// Does everything that is due at `now`, for a test that wants to choose the
 /// time. The server itself does the same with the time of the database.
 pub async fn run_due(pool: &PgPool, now: OffsetDateTime) -> Result<()> {
-    let (mint, limits) = (Mint::default(), Limits::default());
+    let (mint, limits, calls) = (Mint::default(), Limits::default(), Watch::default());
     let tools = Tools {
         mint: &mint,
         limits: &limits,
+        calls: &calls,
     };
     let mut turns = Turns::default();
     while let Some(workspace) = turns.next(pool, now).await? {
@@ -227,6 +229,13 @@ async fn run(conn: &mut PgConnection, at: Moment<'_>, job: &Job) -> Step<Events>
         }
         "quiet" => by_itself(conn, at, job.about.try_into()?, Deed::EndQuiet).await,
         "dates" => Ok(inbox::morning(conn, at).await?),
+        "ring" => {
+            let whose = "SELECT begun_by FROM calls WHERE workspace_id = $1 AND id = $2";
+            let query = sqlx::query_scalar::<_, i64>(whose).bind(i64::from(at.workspace));
+            let member = query.bind(job.about).fetch_one(&mut *conn).await?;
+            let deed = Deed::StopRinging(job.about.try_into()?);
+            by_itself(conn, at, member.try_into()?, deed).await
+        }
         _ => Err(Error::Bug("a job that nobody does").into()),
     }
 }

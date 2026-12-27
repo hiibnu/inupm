@@ -112,7 +112,7 @@ pub async fn find_lane(
         WHERE c.workspace_id = $1 AND c.id = $2 AND ($3::bigint IS NULL OR EXISTS (
             SELECT 1 FROM messages m
             WHERE m.workspace_id = $1 AND m.id = $3 AND m.conversation_id = c.id
-                AND m.thread_id IS NULL AND m.line IS NULL
+                AND m.thread_id IS NULL AND (m.line IS NULL OR m.line ->> 'line' = 'call')
                 AND (m.deleted_at IS NULL OR m.reply_count > 0)
         ))
     ";

@@ -686,7 +686,7 @@ impl Remote {
     }
 
     fn finish_leaving(&mut self, cx: &mut Context<Self>) {
-        self.disconnect();
+        self.disconnect(cx);
         cx.emit(RemoteEvent::Leaving);
         let kept = self.kept.clone();
         let reading = kept.is_none().then(|| self.keys.read());
@@ -731,7 +731,8 @@ impl Remote {
         }));
     }
 
-    fn disconnect(&mut self) {
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.end_calls(cx);
         self.era += 1;
         self.network = None;
         self.news = Task::ready(());
@@ -745,7 +746,7 @@ impl Remote {
 
     /// Takes every workspace of the server off this computer.
     fn forget_everything(&mut self, cx: &mut Context<Self>) -> std::io::Result<()> {
-        self.disconnect();
+        self.disconnect(cx);
         inupm_ui::files::set_server_files(None, cx);
         inupm_ui::files::forget_pictures(cx);
         self.replica = None;

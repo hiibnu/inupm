@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ConversationId, Emoji, EmojiId, File, MemberId, MessageId, Position, Posting, ProjectId,
+    Call, ConversationId, Emoji, EmojiId, File, MemberId, MessageId, Position, Posting, ProjectId,
     TaskId, Timestamp,
 };
 
@@ -136,6 +136,11 @@ pub enum ChatLine {
     },
     Archived {
         is_archived: bool,
+    },
+    /// The only line that can be replied to, and the only one that changes. Its
+    /// ID is that of the message.
+    Call {
+        call: Call,
     },
     #[serde(other)]
     Unknown,

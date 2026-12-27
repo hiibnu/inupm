@@ -2,7 +2,8 @@
 # file holds what is different for each one.
 #
 # The name keeps it apart from the containers and volumes for development. The
-# limits of memory suit a VPS of 4 GB and leave room for the system.
+# limits of memory suit a VPS of 4 GB. Together they are a little more, but they
+# are never all reached at once: section 65 of docs/ARCHITECTURE.md.
 name: inupm-live
 
 x-safe: &safe
@@ -95,7 +96,10 @@ services:
       INUPM_MAIL_FROM: ${INUPM_MAIL_FROM:?write the sender of mails into .env}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      # Only Caddy reaches this container.
+      INUPM_LIVEKIT_URL: http://livekit:7880
+      INUPM_LIVEKIT_KEY: inupm
+      INUPM_LIVEKIT_SECRET: ${INUPM_LIVEKIT_SECRET:-}
+      # Only Caddy and the media server reach this container.
       INUPM_BEHIND_PROXY: "true"
       INUPM_DB_CONNECTIONS: ${INUPM_DB_CONNECTIONS:-}
       INUPM_FILES_QUOTA_GB: ${INUPM_FILES_QUOTA_GB:-}
@@ -108,6 +112,41 @@ services:
       timeout: 6s
       # As long as migrations may take.
       start_period: 30m
+      start_interval: 1s
+
+  # Passes on the sound and pictures of calls. Nothing waits for it and it waits
+  # for nothing: without it everything but calls goes on, and a new version of the
+  # server does not end a call.
+  livekit:
+    <<: *safe
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    user: "10002:10002"
+    # 420 MB were needed for 25 people with 9 cameras.
+    mem_limit: 768m
+    ulimits: { nofile: 65536 }
+    networks: [outside]
+    # Sound and pictures go here directly, by UDP or, where that is blocked, TCP.
+    # Port 7880 stays inside: Caddy passes on /rtc and nothing else of it.
+    ports: ["0.0.0.0:7881:7881", "0.0.0.0:7882:7882/udp"]
+    environment:
+      # What the applications send to. ./inupm finds it by the domain.
+      NODE_IP: ${INUPM_MEDIA_ADDRESS:-${INUPM_FOUND_ADDRESS:-}}
+      LIVEKIT_KEYS: "inupm: ${INUPM_LIVEKIT_SECRET:-}"
+      # Only errors: everything else names rooms and the addresses of people.
+      LIVEKIT_CONFIG: |
+        port: 7880
+        # Without the last one LiveKit has every application ask Google and Twilio for
+        # its own address, which nobody needs who calls a public one.
+        rtc: { tcp_port: 7881, udp_port: 7882, use_external_ip: false, stun_servers: ["127.0.0.1:9"] }
+        room: { auto_create: false }
+        webhook: { api_key: inupm, urls: ["http://server:8787/v1/media/events"] }
+        logging: { level: error }
+      GOMEMLIMIT: 640MiB
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:7880/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 1m
       start_interval: 1s
 
   caddy:

@@ -1,10 +1,10 @@
-//! The page of the call that the current member is in.
+//! The page of the call that the current member is in, or is about to be in.
 
-use std::time::Duration;
+use std::collections::HashMap;
 
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, WeakEntity, Window,
     assets::IconName as AppIcon,
     component::{
@@ -16,28 +16,43 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{Call, CallState, Caller, MemberId, ReactionKind, Workspace};
+use inupm_domain::{
+    Call, CallState, Caller, ConversationId, ConversationKind, MemberId, Message, ReactionKind,
+    Workspace,
+};
+use inupm_media::{Tile, TileKind, Trouble};
+use inupm_protocol::{CallSeat, limits};
 use inupm_ui::{
     IconTile, PersonToken, ReactionGlyph, Talk, TokenSize, TypeScale, app_tokens, reaction_label,
     text, text_count, text_with,
 };
 
 use super::{
-    CALL_CONTEXT, LeaveCall, RaiseHand, ToggleCamera, ToggleMute, call_room, call_time, tile::tiles,
+    CALL_CONTEXT, LeaveCall, RaiseHand, ToggleCamera, ToggleMute, call_room, call_time,
+    devices::device_menu,
+    line_words,
+    picture::{Live, Picture},
+    tile::{shown_people, tiles},
 };
-use crate::Shell;
-
-/// How long a reaction stays on a tile.
-const REACTION: Duration = Duration::from_secs(4);
+use crate::{
+    Shell,
+    remote::{self, REACTION, Remote, Stay},
+};
 
 pub struct CallView {
     workspace: Entity<Workspace>,
+    /// Holds the media, unless calls are only played.
+    remote: Option<Entity<Remote>>,
     shell: WeakEntity<Shell>,
     talk: Entity<Talk>,
     /// Takes the last reaction away.
     reaction: Task<()>,
+    is_seen: bool,
+    /// What the media were last asked to show, and for which stay.
+    looks_at: Option<(CallSeat, Vec<Tile>)>,
+    pictures: HashMap<Tile, Entity<Picture>>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Focusable for CallView {
@@ -53,22 +68,95 @@ impl CallView {
         cx: &mut Context<Self>,
     ) -> Self {
         let talk = cx.new(|cx| Talk::new(workspace.clone(), cx));
+        let remote = remote::current(cx);
+        let follow = |this: &mut Self, cx: &mut Context<Self>| {
+            this.follow_pictures(cx);
+            cx.notify();
+        };
+        let mut subscriptions = vec![
+            cx.observe(&workspace, move |this, _, cx| follow(this, cx)),
+            cx.observe(&talk, |_, _, cx| cx.notify()),
+        ];
+        subscriptions.extend(
+            remote
+                .as_ref()
+                .map(|remote| cx.observe(remote, move |this, _, cx| follow(this, cx))),
+        );
         Self {
-            _subscriptions: [
-                cx.observe(&workspace, |_, _, cx| cx.notify()),
-                cx.observe(&talk, |_, _, cx| cx.notify()),
-            ],
+            _subscriptions: subscriptions,
             workspace,
+            remote,
             shell,
             talk,
             reaction: Task::ready(()),
+            is_seen: false,
+            looks_at: None,
+            pictures: HashMap::new(),
             focus: cx.focus_handle(),
         }
     }
 
-    /// Nobody speaks while nobody could see it.
-    pub fn set_seen(&self, is_seen: bool, cx: &mut Context<Self>) {
-        self.talk.update(cx, |talk, cx| talk.set_heard(is_seen, cx));
+    /// Nobody speaks, and no picture comes, while nobody could see it.
+    pub fn set_seen(&mut self, is_seen: bool, cx: &mut Context<Self>) {
+        self.is_seen = is_seen;
+        let server = self.server(cx).cloned();
+        self.talk.update(cx, |talk, cx| {
+            talk.set_heard(is_seen && server.is_none(), cx);
+        });
+        if let Some(server) = server {
+            server.update(cx, |remote, cx| remote.see_call(is_seen, cx));
+        }
+        self.follow_pictures(cx);
+    }
+
+    /// What holds the media of the calls in the open workspace.
+    fn server(&self, cx: &App) -> Option<&Entity<Remote>> {
+        let server = self.remote.as_ref();
+        server.filter(|_| self.workspace.read(cx).is_on_server())
+    }
+
+    fn stay<'a>(&self, cx: &'a App) -> Option<&'a Stay> {
+        self.server(cx)?.read(cx).stay()
+    }
+
+    /// The tiles on the screen that have a picture.
+    fn tiles_in_sight(&self, stay: &Stay, cx: &App) -> Vec<Tile> {
+        let data = self.workspace.read(cx);
+        let Some(call) = data.my_call().filter(|_| self.is_seen) else {
+            return Vec::new();
+        };
+        let screen = call.sharing.filter(|it| *it != data.me());
+        let screen = screen.and_then(|it| stay.tile(it, TileKind::Screen));
+        let people = shown_people(call).iter().filter(|it| it.has_camera);
+        let cameras = people.filter_map(|it| stay.tile(it.member, TileKind::Camera));
+        let all = screen.into_iter().chain(cameras);
+        all.take(limits::CALL_PICTURES).collect()
+    }
+
+    /// Asks for the pictures that are on the screen now, and for no others.
+    fn follow_pictures(&mut self, cx: &mut Context<Self>) {
+        let look = self
+            .stay(cx)
+            .map(|stay| (stay.seat(), self.tiles_in_sight(stay, cx)));
+        if look == self.looks_at {
+            return;
+        }
+        let server = self.server(cx).cloned();
+        if let (Some((_, tiles)), Some(server)) = (&look, server) {
+            server.read(cx).look_at(tiles.clone());
+            self.pictures.retain(|tile, _| tiles.contains(tile));
+            for tile in tiles {
+                if !self.pictures.contains_key(tile)
+                    && let Some(frames) = server.read(cx).frames(*tile)
+                {
+                    let picture = cx.new(|cx| Picture::new(tile.kind, frames, cx));
+                    self.pictures.insert(*tile, picture);
+                }
+            }
+        } else {
+            self.pictures.clear();
+        }
+        self.looks_at = look;
     }
 
     pub fn speaker(&self, cx: &App) -> Option<MemberId> {
@@ -84,6 +172,10 @@ impl CallView {
     }
 
     fn react(&mut self, kind: ReactionKind, cx: &mut Context<Self>) {
+        if let Some(server) = self.server(cx) {
+            server.read(cx).react_in_call(&kind);
+            return;
+        }
         self.change(cx, |data| data.react_in_call(Some(kind)));
         self.reaction = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REACTION).await;
@@ -92,6 +184,13 @@ impl CallView {
                 this.change(cx, |data| data.react_in_call(None));
             });
         });
+    }
+
+    fn toggle_sharing(&self, cx: &mut Context<Self>) {
+        match self.server(cx) {
+            Some(server) => server.read(cx).toggle_sharing(),
+            None => self.change(cx, Workspace::toggle_sharing),
+        }
     }
 
     fn render_header(&self, call: &Call, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -108,7 +207,7 @@ impl CallView {
         let facts = facts.collect::<Vec<_>>().join(" · ");
         let path = call.path();
         let replies = path.and_then(|path| data.message_at(path));
-        let replies = replies.map_or(0, |line| line.replies.len());
+        let replies = replies.map_or(0, Message::reply_count);
         let chat_label = if replies == 0 {
             text("call.chat")
         } else {
@@ -176,6 +275,64 @@ impl CallView {
             }))
     }
 
+    /// Until the server answers.
+    fn render_asking(&self, chat: ConversationId, cx: &App) -> Option<AnyElement> {
+        let data = self.workspace.read(cx);
+        let chat = data.conversation(chat)?;
+        let member = match chat.kind {
+            ConversationKind::Direct(member) => data.member(member),
+            _ => None,
+        };
+        let face = match member {
+            Some(member) => PersonToken::new(member)
+                .size(TokenSize::Hero)
+                .into_any_element(),
+            None => IconTile::new(Icon::new(AppIcon::Phone), app_tokens(cx).pastel(1), 5.)
+                .into_any_element(),
+        };
+        let title = SharedString::from(chat.title().clone());
+        Some(
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_8()
+                .child(waiting(face, title, text("call.connecting"), cx))
+                .child(self.render_leave(false))
+                .into_any_element(),
+        )
+    }
+
+    /// How the call is connected and what it goes on without. A call that is only
+    /// played says so.
+    fn render_state(&self, cx: &App) -> impl IntoElement + use<> {
+        let words = match self.stay(cx) {
+            Some(stay) => {
+                let troubles = stay.troubles().iter().map(|it| text(trouble_words(*it)));
+                line_words(Some(stay.line()))
+                    .into_iter()
+                    .chain(troubles)
+                    .collect()
+            }
+            None => vec![text("call.no_sound_yet")],
+        };
+        v_flex()
+            .id("call-state")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(words.join(" "))
+            .flex_none()
+            // The tiles stay where they are when something is said.
+            .min_h(rems(2.))
+            .px_6()
+            .pb_3()
+            .items_center()
+            .text_center()
+            .type_meta()
+            .text_color(cx.theme().muted_foreground)
+            .children(words)
+    }
+
     /// Whoever is called, until they pick up.
     fn render_ringing(&self, cx: &App) -> Option<AnyElement> {
         let data = self.workspace.read(cx);
@@ -186,20 +343,14 @@ impl CallView {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .gap_5()
-                .child(PersonToken::new(member).size(TokenSize::Hero))
-                .child(
-                    v_flex()
-                        .items_center()
-                        .gap_1()
-                        .child(div().type_title().child(SharedString::from(&member.name)))
-                        .child(
-                            div()
-                                .type_message()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(words),
-                        ),
-                )
+                .child(waiting(
+                    PersonToken::new(member)
+                        .size(TokenSize::Hero)
+                        .into_any_element(),
+                    SharedString::from(&member.name),
+                    words,
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
@@ -259,9 +410,11 @@ impl CallView {
             .children(is_running.then(|| {
                 control("call-share", screen, share, is_sharing)
                     .tooltip(text(share))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.change(cx, Workspace::toggle_sharing);
-                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sharing(cx)))
+            }))
+            .children(self.server(cx).map(|server| {
+                let button = control("call-devices", AppIcon::Settings2, "call.devices", false);
+                device_menu(button, server)
             }))
             .child(self.render_leave(is_running))
     }
@@ -327,6 +480,48 @@ impl CallView {
     }
 }
 
+/// Someone or something that is waited for.
+fn waiting(
+    face: AnyElement,
+    title: SharedString,
+    words: SharedString,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    v_flex()
+        .id("call-waiting")
+        .test_support()
+        .role(Role::Status)
+        .aria_label(format!("{title}. {words}"))
+        .items_center()
+        .gap_5()
+        .child(face)
+        .child(
+            v_flex()
+                .items_center()
+                .gap_1()
+                .child(div().type_title().child(title))
+                .child(
+                    div()
+                        .type_message()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(words),
+                ),
+        )
+}
+
+fn trouble_words(trouble: Trouble) -> &'static str {
+    match trouble {
+        Trouble::MicrophoneRefused => "call.microphone_refused",
+        Trouble::CameraRefused => "call.camera_refused",
+        Trouble::ScreenRefused => "call.screen_refused",
+        Trouble::NoMicrophone => "call.no_microphone",
+        Trouble::NoSpeaker => "call.no_speaker",
+        Trouble::NoCamera => "call.no_camera",
+        Trouble::MicrophoneFailed => "call.microphone_failed",
+        Trouble::CameraFailed => "call.camera_failed",
+    }
+}
+
 fn is_ringing(call: &Call) -> bool {
     call.state == CallState::Ringing
 }
@@ -348,15 +543,23 @@ impl Render for CallView {
             .key_context(CALL_CONTEXT)
             .track_focus(&self.focus)
             .size_full();
+        let asked = self.server(cx).and_then(|it| it.read(cx).called_chat());
+        if let Some(asking) = asked.and_then(|chat| self.render_asking(chat, cx)) {
+            return page.child(asking);
+        }
         let data = self.workspace.read(cx);
         let call = data.my_call();
         let Some((call, me)) = call.and_then(|call| Some((call, call.caller(data.me())?))) else {
             return page;
         };
         let speaker = self.talk.read(cx).speaker();
+        let live = self.stay(cx).map(|stay| Live {
+            stay,
+            pictures: &self.pictures,
+        });
         let people = match self.render_ringing(cx) {
             Some(ringing) => ringing,
-            None => tiles(call, speaker, data, cx),
+            None => tiles(call, speaker, live, data, cx),
         };
         page.on_action(cx.listener(|this, _: &ToggleCamera, _, cx| {
             this.change(cx, Workspace::toggle_camera);
@@ -366,16 +569,7 @@ impl Render for CallView {
         }))
         .child(self.render_header(call, cx))
         .child(div().flex_1().min_h_0().px_6().pt_5().pb_3().child(people))
-        .child(
-            div()
-                .flex_none()
-                .px_6()
-                .pb_3()
-                .text_center()
-                .type_meta()
-                .text_color(cx.theme().muted_foreground)
-                .child(text("call.no_sound_yet")),
-        )
+        .child(self.render_state(cx))
         .child(self.render_controls(me, call, cx))
     }
 }

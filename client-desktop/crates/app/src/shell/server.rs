@@ -50,13 +50,15 @@ impl Shell {
                     let words = move || text_with("server.too_many_tasks", "count", &most);
                     window.push_notification(notice(words).autohide(false), cx);
                 }
+                RemoteEvent::Call(news) => this.tell_call_news(*news, window, cx),
                 RemoteEvent::Stopped(stop) => this.tell_stopped(*stop, remote, window, cx),
                 _ => {}
             },
         );
-        // Without anything to show, the page itself says how far it is.
+        // Without anything to show, the page itself says how far it is, and the
+        // bar of a call how its connection is.
         let progress = cx.observe(&remote, |this, _, cx| {
-            if this.waits_for_server() {
+            if this.waits_for_server() || this.has_call(cx) {
                 cx.notify();
             }
         });

@@ -161,11 +161,12 @@ class Stage:
     """One server with the people of one part of the script."""
 
     person_kind = Person
+    server_kind = Server
 
     def __init__(self, name, folder, admin, shots):
         self.name, self.folder, self.shots, self.count = name, folder / name, shots, 0
         self.folder.mkdir(parents=True)
-        self.server = Server(self.folder, admin)
+        self.server = self.server_kind(self.folder, admin)
         self.people = []
 
     def person(self, *about, **more):

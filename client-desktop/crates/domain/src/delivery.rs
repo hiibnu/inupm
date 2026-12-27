@@ -26,11 +26,17 @@ impl Workspace {
         self.connection
     }
 
-    /// Without a connection nobody talks, so the call of the current member
-    /// ends, and so does one that rings.
+    /// Without a connection nobody talks on this computer alone, so the call of
+    /// the current member ends, and so does one that rings.
     pub fn set_connection(&mut self, connection: Connection) -> bool {
         let is_changed = std::mem::replace(&mut self.connection, connection) != connection;
-        if is_changed && matches!(connection, Connection::Offline | Connection::Ended) {
+        // That of a server goes another way, and may outlast this one.
+        let ends_calls = match connection {
+            Connection::Offline => !self.is_on_server(),
+            Connection::Ended => true,
+            _ => false,
+        };
+        if is_changed && ends_calls {
             self.has_lost_call |= self.hang_up();
         }
         is_changed

@@ -1,6 +1,8 @@
 //! What a person can set about the application. One record, applied at once and
 //! written as plain `name=value` lines.
 
+use std::sync::Arc;
+
 use gpui_kit::{
     App, BorrowAppContext, Global, SharedString,
     base::{ReduceMotionPreference, set_reduce_motion_preference},
@@ -163,6 +165,10 @@ pub struct Preferences {
     pub start: Start,
     /// Enter sends a message. Otherwise it adds a line, and Cmd+Enter sends.
     pub enter_sends: bool,
+    /// For calls, by the IDs of the system. Without one the usual one is used.
+    pub microphone: Option<Arc<str>>,
+    pub speaker: Option<Arc<str>>,
+    pub camera: Option<Arc<str>>,
 }
 
 impl Default for Preferences {
@@ -181,6 +187,9 @@ impl Default for Preferences {
             answers: Answers::default(),
             start: Start::default(),
             enter_sends: true,
+            microphone: None,
+            speaker: None,
+            camera: None,
         }
     }
 }
@@ -262,6 +271,9 @@ impl Preferences {
                 "custom_frame" => found.custom.frame = parse(value).unwrap_or(found.custom.frame),
                 "tints_buttons" => found.tints_buttons = value == "true",
                 "enter_sends" => found.enter_sends = value != "false",
+                "microphone" => found.microphone = Some(value.into()),
+                "speaker" => found.speaker = Some(value.into()),
+                "camera" => found.camera = Some(value.into()),
                 _ => {}
             }
         }
@@ -269,7 +281,17 @@ impl Preferences {
     }
 
     pub fn encode(&self) -> String {
-        [
+        let devices = [
+            ("microphone", &self.microphone),
+            ("speaker", &self.speaker),
+            ("camera", &self.camera),
+        ];
+        // An ID with a line of its own would become another setting.
+        let devices = devices.into_iter().filter_map(|(name, id)| {
+            let id = id.as_ref().filter(|id| !id.contains(['\n', '\r']))?;
+            Some(format!("{name}={id}\n"))
+        });
+        let settings = [
             write(self.appearance),
             write(self.scheme),
             format!("custom_accent=#{:06X}", self.custom.accent),
@@ -284,8 +306,8 @@ impl Preferences {
             write(self.answers),
             write(self.start),
             format!("enter_sends={}\n", self.enter_sends),
-        ]
-        .join("\n")
+        ];
+        settings.join("\n") + &devices.collect::<String>()
     }
 }
 
@@ -324,6 +346,9 @@ mod tests {
             answers: Answers::Off,
             start: Start::Office,
             enter_sends: false,
+            microphone: Some("BuiltIn=Mic:1".into()),
+            speaker: None,
+            camera: Some("0x1".into()),
         };
         assert_eq!(Preferences::decode(&preferences.encode()), preferences);
     }

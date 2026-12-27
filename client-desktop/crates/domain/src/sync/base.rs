@@ -127,6 +127,8 @@ pub(super) struct Base {
     /// Also deleted and merged ones, because tasks still name them.
     pub tags: BTreeMap<TagId, Arc<Tag>>,
     pub templates: BTreeMap<TemplateId, Arc<Template>>,
+    /// Those that live.
+    pub calls: BTreeMap<MessageId, wire::Call>,
     pub comments: Comments,
     pub personal: Personal,
     pub inbox: Arc<Inbox>,
@@ -196,6 +198,7 @@ impl Base {
         all.extend(tasks.map(|it| Record::Task(wire::Task::clone(it))));
         let templates = self.templates.values();
         all.extend(templates.map(|it| Record::Template(Template::clone(it))));
+        all.extend(self.calls.values().cloned().map(Record::Call));
         all.extend(self.personal.records());
         all.extend(self.inbox.records());
         all
@@ -526,6 +529,7 @@ impl Base {
                     self.places.remove(&message.id);
                 }
                 self.saved.retain(|_, it| it.conversation != id);
+                self.calls.retain(|_, it| it.conversation != id);
             }
             Scope::Project { id } => {
                 self.projects.remove(&id);
@@ -579,6 +583,7 @@ impl Base {
             RecordKey::Tag { id } => _ = self.tags.remove(&id),
             RecordKey::Comment { id } => self.comments.remove(id),
             RecordKey::Template { id } => _ = self.templates.remove(&id),
+            RecordKey::Call { id } => _ = self.calls.remove(&id),
             RecordKey::Team { .. }
             | RecordKey::ChatChoice { .. }
             | RecordKey::Settings
@@ -636,6 +641,7 @@ impl Base {
                 self.comments.put(it);
             }
             Record::Template(it) => _ = self.templates.insert(it.id, Arc::new(it)),
+            Record::Call(it) => _ = self.calls.insert(it.id, it),
             Record::InboxCounts(it) => Arc::make_mut(&mut self.inbox).counts = Some(it),
             Record::InboxItem(_) => self.put_item(&record),
             other => _ = self.personal.put(other),

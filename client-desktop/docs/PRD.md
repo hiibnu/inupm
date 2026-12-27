@@ -434,7 +434,7 @@ Under the name of a channel stand **Pesan, File, Dokumen, Tugas**. Direct and gr
 
 ### 6.17 Calls
 
-Calls are an interface on mock data. No camera is opened, no microphone is used, and nothing of a screen is recorded. The page of a call says so in one line.
+In a workspace on this computer alone calls are only played: no camera is opened, no microphone is used, nothing of a screen is recorded, and the page of a call says so in one line. In a workspace on a server they are real, see the end of this section.
 
 - **Start:** a phone in the header of a conversation, **Panggil** in a profile, a meeting room of the office, or Cmd+K. A direct chat rings the other person. A channel or group gets a quick talk ("Obrolan cepat") that others may join; the header then offers **Ikut** with the number of people.
 - **One rule for calls and rooms:** whoever sits in a meeting room is in its call. A talk of a channel with a room of its own takes place there. Walking into a room joins, walking out leaves, and joining a call that has a room puts the character there. Nobody is in two calls.
@@ -444,6 +444,18 @@ Calls are an interface on mock data. No camera is opened, no microphone is used,
 - The chat of a call is the thread of its line in the conversation. Notes are a document of the conversation, and tasks from the call are named in its line.
 - **Afterwards:** the line says how long it took and who was there, with **Panggil lagi**. An unanswered call also offers to ask for a call back.
 - Status becomes "Sedang mengobrol" during a call, and returns to what it was.
+
+**In a workspace on a server**, on macOS, if the server offers calls:
+
+- Sound, cameras, and one shared screen are real, for up to 25 people. The server decides who is in a call, so the page opens at once, says "Menghubungkan…" with **Batalkan**, and goes away with one sentence if the call cannot begin.
+- The microphone is on from the start, the camera is off. macOS asks for each permission when it is first needed. One that was refused is named on the page, with the place in the system settings that allows it, and the call goes on without it.
+- Cameras fill their tiles. A shared screen of someone else is large, with everyone else in one row below. Only pictures on the screen are received, and none while the window or the page is hidden.
+- A menu beside the controls chooses the microphone, the speaker, and the camera. This device remembers it.
+- A direct call rings for 30 seconds, and only in an application that runs. A missed one is told by its line, not as unread or in the inbox.
+- Leaving never ends the call of a channel or a group for the others. A direct call ends with either of the two.
+- A person is in a call with one device. Joining with another one takes it over there, and the first one says so.
+- Losing the server does not end a call. Losing the call itself shows that it reconnects, on the page and in the title bar. If that fails, a notice offers **Sambungkan lagi**. Signing out or opening another workspace leaves the call.
+- Not there yet: notes and rooms of a call, planned meetings, and a status that says that someone is in a call.
 
 ### 6.18 Planned meetings
 

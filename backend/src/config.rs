@@ -13,6 +13,7 @@ use reqwest::Url;
 
 use crate::{
     auth::{Google, Keys},
+    calls::LiveKit,
     mail::Mailer,
 };
 
@@ -29,6 +30,12 @@ const BEHIND_PROXY: &str = "INUPM_BEHIND_PROXY";
 pub const FOLDER: &str = "INUPM_FILES";
 const QUOTA: &str = "INUPM_FILES_QUOTA_GB";
 const KEEP_FREE: &str = "INUPM_FILES_KEEP_FREE_GB";
+/// Where this server reaches LiveKit. Without it nobody is offered to call.
+const LIVEKIT_URL: &str = "INUPM_LIVEKIT_URL";
+/// Where applications do, if that is not `INUPM_PUBLIC_URL`.
+const LIVEKIT_PUBLIC_URL: &str = "INUPM_LIVEKIT_PUBLIC_URL";
+const LIVEKIT_KEY: &str = "INUPM_LIVEKIT_KEY";
+const LIVEKIT_SECRET: &str = "INUPM_LIVEKIT_SECRET";
 const GOOGLE_ID: &str = "GOOGLE_CLIENT_ID";
 const GOOGLE_SECRET: &str = "GOOGLE_CLIENT_SECRET";
 
@@ -133,6 +140,7 @@ pub struct Accounts {
     pub(crate) public_url: String,
     pub(crate) mailer: Mailer,
     pub(crate) google: Option<Google>,
+    pub(crate) livekit: Option<LiveKit>,
     /// Whether a proxy in front says who the caller is.
     pub(crate) is_behind_proxy: bool,
 }
@@ -172,6 +180,7 @@ impl Accounts {
                 Some(google.ok_or(ConfigError::Unclear(GOOGLE_ID))?)
             }
         };
+        let livekit = livekit(&value, &public_url)?;
         let is_behind_proxy = match value(BEHIND_PROXY).as_deref() {
             None | Some("false") => false,
             Some("true") => true,
@@ -182,9 +191,45 @@ impl Accounts {
             public_url,
             mailer,
             google,
+            livekit,
             is_behind_proxy,
         })
     }
+}
+
+/// All of it or nothing. Half of it is a mistake that someone should hear of.
+fn livekit(
+    value: &impl Fn(&'static str) -> Option<String>,
+    public_url: &str,
+) -> Result<Option<LiveKit>, ConfigError> {
+    let names = [LIVEKIT_URL, LIVEKIT_KEY, LIVEKIT_SECRET];
+    let values = names.map(value);
+    if values.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let missing = values.iter().position(Option::is_none);
+    let [Some(url), Some(key), Some(secret)] = values else {
+        return Err(ConfigError::Missing(names[missing.unwrap_or(0)]));
+    };
+    // Between two containers, so without TLS. The secret never goes this way.
+    let url = bare(&url).filter(|it| matches!(it.scheme(), "http" | "https"));
+    let url = url.ok_or(ConfigError::Unclear(LIVEKIT_URL))?;
+    let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '-' || it == '_';
+    if !key.chars().all(is_plain) {
+        return Err(ConfigError::Unclear(LIVEKIT_KEY));
+    }
+    if Keys::read(&secret).is_none() {
+        return Err(ConfigError::Weak(LIVEKIT_SECRET));
+    }
+    let public = match value(LIVEKIT_PUBLIC_URL) {
+        Some(it) => origin(&it).ok_or(ConfigError::Unclear(LIVEKIT_PUBLIC_URL))?,
+        None => public_url.to_owned(),
+    };
+    let url = url.origin().ascii_serialization();
+    // `https` becomes `wss`.
+    let public = public.replacen("http", "ws", 1);
+    let livekit = LiveKit::new(url, public, key, secret);
+    livekit.map(Some).ok_or(ConfigError::Unclear(LIVEKIT_URL))
 }
 
 /// How to write to whoever runs the server. It has no `Debug`, because it holds
@@ -227,6 +272,7 @@ impl Debug for Accounts {
         f.debug_struct("Accounts")
             .field("public_url", &self.public_url)
             .field("offers_google", &self.google.is_some())
+            .field("livekit", &self.livekit)
             .field("is_behind_proxy", &self.is_behind_proxy)
             .finish_non_exhaustive()
     }
@@ -235,14 +281,20 @@ impl Debug for Accounts {
 /// The address of a server without anything behind it, reached over TLS or on
 /// this computer.
 fn origin(text: &str) -> Option<String> {
+    let url = bare(text)?;
+    let is_safe = url.scheme() == "https" || url.scheme() == "http" && is_this_computer(&url);
+    is_safe.then(|| url.origin().ascii_serialization())
+}
+
+/// An address with nothing but a scheme, a host, and a port.
+fn bare(text: &str) -> Option<Url> {
     let url: Url = text.parse().ok()?;
-    let is_plain = url.path() == "/"
+    let is_bare = url.path() == "/"
         && url.query().is_none()
         && url.fragment().is_none()
         && url.username().is_empty()
         && url.password().is_none();
-    let is_safe = url.scheme() == "https" || url.scheme() == "http" && is_this_computer(&url);
-    (is_plain && is_safe).then(|| url.origin().ascii_serialization())
+    is_bare.then_some(url)
 }
 
 /// Codes and a password go this way, so it needs TLS that cannot be left out.
@@ -365,6 +417,41 @@ mod tests {
         assert_eq!(error(GOOGLE_SECRET, "a"), ConfigError::Missing(GOOGLE_ID));
         assert_eq!(error(BEHIND_PROXY, "1"), ConfigError::Unclear(BEHIND_PROXY));
         assert_eq!(error(MAIL_FROM, "x"), ConfigError::Unclear(MAIL_FROM));
+    }
+
+    #[test]
+    fn calls_need_all_of_their_settings() {
+        let secret = GOOD[0].1;
+        let all = [
+            (LIVEKIT_URL, "http://livekit:7880"),
+            (LIVEKIT_KEY, "inupm"),
+            (LIVEKIT_SECRET, secret),
+        ];
+        assert!(with(&[]).unwrap().livekit.is_none());
+        let accounts = with(&all).unwrap();
+        assert!(!format!("{accounts:?}").contains(secret));
+        let livekit = accounts.livekit.unwrap();
+        assert_eq!(livekit.url, "http://livekit:7880");
+        assert_eq!(livekit.public_url, "wss://inupm.example");
+        let changed = |name, value| {
+            let values = [&[(name, value)][..], &all].concat();
+            with(&values).map(|it| it.livekit.unwrap().public_url)
+        };
+        for (name, _) in all {
+            assert_eq!(changed(name, ""), Err(ConfigError::Missing(name)));
+        }
+        let other = changed(LIVEKIT_PUBLIC_URL, "http://127.0.0.1:7880");
+        assert_eq!(other.as_deref(), Ok("ws://127.0.0.1:7880"));
+        for (name, wrong) in [
+            (LIVEKIT_URL, "livekit:7880"),
+            (LIVEKIT_URL, "http://livekit/x"),
+            (LIVEKIT_PUBLIC_URL, "http://a.example"),
+            (LIVEKIT_KEY, "a: b"),
+        ] {
+            assert_eq!(changed(name, wrong), Err(ConfigError::Unclear(name)));
+        }
+        let weak = changed(LIVEKIT_SECRET, "hidden");
+        assert_eq!(weak, Err(ConfigError::Weak(LIVEKIT_SECRET)));
     }
 
     #[test]

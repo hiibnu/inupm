@@ -2,7 +2,7 @@
 
 The contract between `backend/` and `client-desktop/`. The types are in `client-desktop/crates/protocol`, the tables in `migrations/`. If the code and this document disagree, one of them has a bug: fix it in the same change.
 
-"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what. Sections 31 to 45 are the whole tasks of step 4, with 46 and 47 as 29 and 30. Sections 48 to 62 are step 5: what belongs to one member, from the inbox to drafts, with 63 and 64 as 29 and 30.
+"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what. Sections 31 to 45 are the whole tasks of step 4, with 46 and 47 as 29 and 30. Sections 48 to 62 are step 5: what belongs to one member, from the inbox to drafts, with 63 and 64 as 29 and 30. Sections 65 to 70 are the VPS, and 71 to 80 calls.
 
 ## 1. The model
 
@@ -2661,7 +2661,7 @@ For one person who runs one small VPS (2 processors, 4 GB) for several companies
 | File | Holds |
 | --- | --- |
 | `deploy/inupm` | every command: start, status, backup, restore, update, back. Bash, and nothing that Debian and Ubuntu do not bring |
-| `deploy/compose.yml` | the four containers. Project `inupm-live`, so it never meets the containers and volumes of `compose.yml` for development, which are `inupm` |
+| `deploy/compose.yml` | the five containers. Project `inupm-live`, so it never meets the containers and volumes of `compose.yml` for development, which are `inupm` |
 | `deploy/Caddyfile` | the proxy |
 | `deploy/backup.sh` | what the container of backups does |
 | `deploy/.env.example` | what is different for each VPS |
@@ -2671,8 +2671,9 @@ For one person who runs one small VPS (2 processors, 4 GB) for several companies
 | --- | --- | --- | --- |
 | `database` | nothing. Its network has no way out | 1280 MB | 384 MB of shared buffers, 40 connections |
 | `server` | the database, mail, Google | 1280 MB | the files |
-| `caddy` | the server, certificate authorities | 512 MB | the only one with ports. `nofile` in `compose.yml` bounds its connections: with all of them taken it needed 200 MB of swap besides, and new callers had to wait |
+| `caddy` | the server, the media server, certificate authorities | 512 MB | 80 and 443. `nofile` in `compose.yml` bounds its connections: with all of them taken it needed 200 MB of swap besides, and new callers had to wait |
 | `backup` | the database, mail, the place of the backups | 512 MB | reads the files and cannot write them |
+| `livekit` | the server (webhooks), whoever is in a call | 768 MB | 7881/tcp and 7882/udp. Not in the network of the database |
 
 All of them have a read-only system, no new privileges, no capability but `NET_BIND_SERVICE` for Caddy, a user without rights but for Caddy, and at most 50 MB of logs. The server may open 65,536 files and connections, because some versions of Docker allow only 1,024. The database logs neither the statement nor the details of an error, because both can hold what people wrote.
 
@@ -2682,6 +2683,23 @@ All of them have a read-only system, no new privileges, no capability but `NET_B
 
 **How much it carries.** `scripts/load.py` through Caddy against the release image, with all containers together on two processors of an Apple M-series Mac and within the memory of the table: 1,000 connections of 400 people and 20 messages a second reach 95 of 100 readers within 30 ms and the slowest within 60. Each container uses about a tenth of one processor. At 100 messages a second, 16,000 arrivals a second, both processors are nearly used up and 95 of 100 take 420 ms. A processor of a small VPS is slower.
 
+**Calls.** The media server alone, held to two processors of an Apple M-series Mac that was busy with other work besides:
+
+| One call | Processors | Memory at most | In | Out |
+| --- | --- | --- | --- | --- |
+| nobody | - | 28 MB | - | - |
+| 25 people, sound only, all of them speaking at once | 0.8 | 241 MB | 3 Mbit/s | 76 Mbit/s |
+| 9 people, all with a camera (720p, simulcast), each receiving the 8 others in the largest size that got through | 0.5 | 143 MB | 23 Mbit/s | 90 Mbit/s |
+| 25 people, 9 cameras, the smallest size for each | 1.65, at its limit now and then | 403 MB | 14 Mbit/s | 99 Mbit/s |
+
+In the last row the programs that played the 25 people could not keep up, and received only a part of the sound and pictures. So it shows what the container took then, and not that such a call is good on two processors. Real people do not speak all at once, and silence costs nearly nothing.
+
+`livekit` logs only errors: at `info` it names rooms, seats, and the addresses of people. Its API key is the fixed name `inupm`, and only the secret is made. An `.env` from before calls gets it by the next `./inupm start`, `update`, `restore`, or `back`.
+
+**Where media goes.** LiveKit tells the applications one address, `NODE_IP`. `./inupm` asks for the one of the domain, from inside a container, because `/etc/hosts` of a VPS may lead its own name to 127.0.1.1. `INUPM_MEDIA_ADDRESS` replaces that. The address that is in use stays while the domain still has it and also when nobody answers, because another one makes a new container and cuts off every call. No server of others is asked for it (`use_external_ip: false`). Nor does an application ask one for its own address: LiveKit would name those of Google and Twilio, so `stun_servers` names one that leads nowhere.
+
+**Calls stand in nobody's way.** `./inupm` starts `livekit` before the server and apart from the rest. If it does not come up, it says so and starts everything else without it. No container depends on it and it depends on none, so a new server, Caddy, or backup leaves it alone, and with it the calls that run.
+
 **Settings are read before anything stops.** `./inupm start`, `update`, and `restore` first ask both new containers whether what they read from `.env` makes sense. A wrong word ends the command with its name, and what runs goes on. The password of the database is tried before the server is replaced.
 
 **Migrations** run on a connection of their own without the 20 s of a request, because a large table may take longer.
@@ -2690,8 +2708,10 @@ All of them have a read-only system, no new privileges, no capability but `NET_B
 
 | What | How |
 | --- | --- |
-| who calls | Caddy drops every `X-Forwarded-For` that comes in and writes its own, and only Caddy reaches the server. So the last address is always the true one |
+| who calls | Caddy drops every `X-Forwarded-For` that comes in and writes its own, and only Caddy and the media server reach the server. So the last address is always the true one |
 | IPv4 only | the ports are bound to IPv4. Docker would pass on IPv6 from one inner address, so everyone there would share one set of limits. The domain must have no AAAA record |
+| the media server | only `/rtc*` goes there, and only after the server said yes at `/v1/media/entry` (section 74). `/twirp` and the rest reach our server, which does not know them: 404 |
+| webhooks | `/v1/media*` is 404 from outside. LiveKit reaches the server without Caddy |
 | slow senders | 10 s for the head of a request. The body may pause for 60 s and take 11 minutes, a little more than the 10 minutes of a part. Everything else that is slow is ended by the server after 50 s |
 | slow readers | 75 s without progress, as in section 12. A download may take as long as it moves |
 | unused connections to the server | kept for 60 s, less than the 75 s after which the server ends them |
@@ -2710,6 +2730,7 @@ What someone gets who takes over a container:
 | `caddy` | what passes through it, the certificates | the database, the files, the secrets of the others |
 | `server` | all of the database (its user is the owner of it), all files, the mail server | the place of the backups and its password, so the backups stay |
 | `database` | all of the database | a way out |
+| `livekit` | sound and pictures of the calls that run, which it passes on without encryption between the people; the key of its own API | the database, the files, names, every other secret |
 | `backup` | the database, the files to read, the backups **and the right to delete them**, the mail server | an open port. Nobody connects to it |
 
 ## 68. Backups
@@ -2770,3 +2791,246 @@ A version is the two images with one tag. `latest` is what a build or a file bro
 **One at a time.** `./inupm` takes a lock for `start`, `stop`, `restore`, `update`, and `back`, which ends with the script. The daily backup is stopped during a restore, and every backup takes the lock of section 68.
 
 **In the application** the seconds of an update are like a lost network: it says that it is offline, keeps what is written, tries again after 1 s and then less often, at most every 30 s, and sends the rest. The server tells its connections to end, and lets requests finish for up to 10 s.
+
+# Calls
+
+Sections 71 to 80 are calls with sound and picture. Tables: `migrations/0006_calls.sql`. Types: `calls.rs` in `protocol`. On this computer alone the simulation of PRD 6.17 stays as it is, and shares only the views.
+
+## 71. Who decides what
+
+| What | Who |
+| --- | --- |
+| whether there is a call, who is in it, since when, how it ended | this server, in PostgreSQL |
+| whether someone is really connected | LiveKit. This server asks, and believes nothing that a webhook only claims |
+| muted, camera, shared screen, who speaks, how well someone is connected | LiveKit, from one application to the others. Never on this server |
+| a raised hand, reactions | the applications, through LiveKit. Never stored |
+
+LiveKit is one more container. Only its media ports are public (7881/tcp, 7882/udp). Its signalling goes through Caddy on the domain of the server, only `/rtc*`, and Caddy asks this server about each token first (section 74). Its API (`/twirp`) and everything else are reached from inside alone. It knows numbers, no names, addresses, or words.
+
+**Words.** A *call* is named by its line: the ID of a call is that of the message. A *seat* is one stay of one member in one call, with a number of its own (`CallSeat`, text `member-stay`), and is the identity at LiveKit. A *room* is 16 random bytes in hex with `inupm-` in front, the name at LiveKit. It stands only in the token, so nobody passes it on by mistake.
+
+**One call each.** `one_call_each` allows one open seat of a member in a workspace. Whoever joins with another device or another call gets up from the first one in the same transaction. Two workspaces do not know of each other: there the application has one session at a time, and opening another workspace ends it.
+
+**Offered** as the capability `live_calls`, only if `INUPM_LIVEKIT_URL`, `INUPM_LIVEKIT_KEY`, and `INUPM_LIVEKIT_SECRET` are all set. An older application knows the name `calls` and has the simulation behind it, so it gets a name that it does not know. Without the settings every request about a call is `unavailable`, and calls that live from before end with the first sweep.
+
+## 72. States
+
+```
+            start, direct                     join by the other one
+(nothing) ----------------> ringing --------------------------------> running
+    |                          |                                         |
+    |                          | the other one declines -> declined      | direct: one of two is gone
+    |                          | 30 s, or the caller is gone,            | channel, group: nobody is left
+    |                          |   or access is lost -> unanswered       | 12 hours
+    |                          v                                         v
+    | start, channel or group  over                                    talked
+    +-----------------------------------------------------------------> running
+```
+
+- `started` is when it began to ring, and once it runs, when people could talk. `ended` is set when it is over, and nothing changes after that.
+- While it rings, only the caller is in it. The job `ring` (section 57) is there exactly while it rings.
+- A call lives exactly as long as somebody has an open seat in it. The trigger `keep_calls` refuses anything else at the end of a transaction.
+- Leaving a channel or a group never ends the call for others, also if whoever began it leaves. The simulation ends it then. This is on purpose: a lost connection would end the talk of everyone.
+- **The line** (`ChatLine::Call`) is written with the call, by whoever began it, and holds the whole call. Each change writes the call and the line in one transaction. It is the only line that can be replied to: that thread is the chat of the call. Everything else that a line refuses, it refuses too.
+- A call in a channel or group that nobody else ever came to takes its line away again, unless there are replies to it, or somebody follows that thread, has a draft there, or planned a message for it. A direct call always leaves its line.
+
+**Records and events.** `Record::Call` is in the scope of its conversation and there only while the call lives. Every change makes two events in one number: `message` (the line changed) and `call` (created, changed, or removed). So whoever loads a conversation finds a live call without its line being near, and an old one is told by its line alone. The record and the line are written from the same rows and are never different at one number. `RECORDS` is 5. An application of version 4 skips the record and shows nothing for the line.
+
+Not in this version: a missed call does not count as unread, and makes no item in the inbox.
+
+## 73. Requests
+
+`POST`, a session, bodies as in `protocol::calls`. They never wait in the queue of the application, and are never repeated by it without a person.
+
+| Path below `/v1/workspaces/{id}/calls/` | Body | Answer |
+| --- | --- | --- |
+| `start` | `StartCall { conversation }` | `CallAnswer`: `in` with a `CallPass`, or `full` |
+| `join` | `JoinCall { call }` | the same |
+| `leave` | `LeaveCall { call, seat }` | `Done` |
+| `decline` | `DeclineCall { call }` | `Done` |
+
+- **start** needs the right to post in the conversation, **join** the right to write in it, both one that is not archived. Otherwise `unavailable`. With another live call in the conversation start *is* join. If that one rings for this member, it is answered.
+- **join** of a call that is over is `unavailable`. Joining the call that one is in already gives a new seat and ends the old one, on the same device too: this is how an application comes back after LiveKit gave up.
+- **leave** ends that seat if it is still open, and says `Done` in any case. A late one from an old device does nothing to a newer seat. The member of the seat must be the reader, and the stay must be one of theirs: LiveKit tells everyone in a call the seats of the others.
+- **decline** does something only while it rings, and only for the one who is called. `Done` in any case, also if it is over. `unavailable` only if the conversation cannot be seen.
+- `full` at 25 people (`limits::CALL_PEOPLE`), counted without the own seat that ends.
+- `too_many`: 10 of `start` and `join` together per member in a minute. And 10 calls that ring in one direct conversation for whoever calls, with one more every 3 minutes, so that nobody rings someone without end. Joining a call that is there never counts as one.
+- `failed` if LiveKit does not answer. Then nothing is left behind, see below.
+
+**What start and join do:**
+
+1. One transaction with the lock of the workspace: rights, the live call or a new one, end the other open seats of this member with everything that follows, a new row in `call_people` or the old one with a new `stay`, line and events. Commit, wake the hub.
+2. `CreateRoom` at LiveKit, which does nothing if it is there. Seats that ended are removed there without waiting for it.
+3. If step 2 fails: end the seat again, in a transaction like leave. A call that nobody else came to goes away. Answer `failed`.
+4. Sign the token and answer.
+
+The commit comes before LiveKit, so no lock is held while anything outside is waited for, and nobody is at LiveKit whom the database does not know.
+
+## 74. Tokens and rights
+
+A JWT, HS256, made with `hmac` and `sha2`:
+
+```
+{ "iss": key, "sub": "member-stay", "nbf": now - 10 s, "exp": now + 10 min,
+  "video": { "roomJoin": true, "room": name, "canSubscribe": true, "canPublish": true,
+             "canPublishSources": ["microphone", "camera", "screen_share"],
+             "canPublishData": true, "canUpdateOwnMetadata": true } }
+```
+
+The last one is for the raised hand, which is an attribute. No `name`, no `metadata`, no right to list, create, or record. The token is only in the answer of join: not in a log, a record, a file, or an error (`CallPass` hides it in `Debug`).
+
+**A token cannot be taken back.** LiveKit sends every connected application a newer one right after joining and every 5 minutes, with the same rights, and the application of LiveKit keeps it for reconnecting. So nothing relies on a token having ended, and an application made for it could come back with ever newer ones for as long as the call runs. (`revoke_token_ts` of `RemoveParticipant` is only for LiveKit Cloud.) What counts is the seat, in two places. `stay` is new for each join, so an old token never fits a new seat.
+
+- **At the door.** Before Caddy passes on anything below `/rtc`, it asks `GET /v1/media/entry` with the headers of the request and its address in `X-Forwarded-Uri` (`forward_auth`). The answer is 200 only if every token in it, in `Authorization` and in `access_token`, is signed with our secret and for an open seat of an open session, and otherwise 401. Every one, because LiveKit may choose another than we would. While this server restarts nobody connects or connects again. Whoever is connected stays.
+- **Inside.** Whoever is at LiveKit without an open seat is removed, whenever that is seen (section 76). Without Caddy, as in development or with `INUPM_LIVEKIT_PUBLIC_URL`, this is all there is: then someone who comes back can hear for the moment until the webhook, or at most until the next sweep.
+
+Rooms are made only by this server (`room.auto_create: false`), so an old token does not open a room that is over: LiveKit answers 404.
+
+**This server at LiveKit** signs a token of its own for each request, for one minute and only with the right it needs: `roomCreate` for `CreateRoom` and `DeleteRoom`, `roomList` for `ListRooms`, `roomAdmin` with `room` for `ListParticipants` and `RemoveParticipant`. `POST /twirp/livekit.RoomService/{method}` with JSON, 5 s at most. Requests take `camelCase`, answers come in `snake_case`, numbers of 64 bits as texts. 404 with the code `not_found` is as good as done for removing and deleting. `ListParticipants` of a room that is not there answers an empty list, so whether a room is there says `ListRooms`.
+
+## 75. Losing access
+
+Whatever takes away the right to be in a call ends the seat in the same transaction:
+
+| What | Where it is noticed |
+| --- | --- |
+| left, removed from a conversation, or it was archived or deleted | after the commands of a batch, in `accept`: every open seat of the workspace whose member may not write there any more |
+| deactivated, or became a guest who does not see it | the same |
+| signed out, or a session ended by another device or by its age | the seat remembers its session. Signing out wakes the watcher, which ends seats without a session that is open. The sweep finds the others |
+| the workspace is deleted | its rows are gone, so its rooms belong to no live call and are deleted |
+
+One query does the first two for the whole batch, and only if there is an open seat at all (`one_call_each` finds that at once). After the commit the watcher removes them at LiveKit. If this server dies between the two, the sweep does it.
+
+## 76. Keeping both sides the same
+
+One function does all of it, **reconcile** of one call. It can run at any time, twice at once, and as often as one likes:
+
+1. Read the call and its open seats, without a lock.
+2. If it is over: `DeleteRoom`, done. This also ends the connection of everyone in it.
+3. `CreateRoom`, for a LiveKit that started again. `ListParticipants`.
+4. A transaction with the lock of the workspace. Read the seats **again**. For each open one:
+   - at LiveKit: note `heard_at` if it is the first time, and clear `missing_at`;
+   - not there, and never heard: end it 30 s after `came_at`;
+   - not there, but heard before: note `missing_at`, and end it 30 s after that. Meanwhile LiveKit may bring the person back.
+
+   `heard_at` and `missing_at` make no event. Ending does, with everything that follows for the call.
+5. Remove everyone from LiveKit who was in the list and has no open seat in what step 4 read. If the call is over now, delete the room.
+
+If LiveKit does not answer in step 3, everyone counts as not there. Then a LiveKit that is off ends every call after 30 s, and one that starts again within that time ends none.
+
+**Who starts it:** a webhook, for its room. A commit that ended a seat. And the sweep.
+
+**The sweep** runs every 10 s while there is a live call, and at the start of this server. It reconciles every live call, ends seats without an open session, ends calls older than 12 hours, and deletes every room with `inupm-` in front that belongs to no live call. For that it lists the rooms **first** and reads the database after: a room is made after its commit, so one that is in the list and not in the database is really a leftover. Without live calls it looks at the rooms once a minute.
+
+**Webhooks.** `POST /v1/media/events`, from inside only: Caddy answers 404 for `/v1/media*`. The body has the type `application/webhook+json`. `Authorization` holds a JWT **without `Bearer`**, HS256 with our secret: check the signature in constant time, `iss`, `exp`, `nbf`, and that its claim `sha256` is the SHA-256 of the raw body in standard base64. Only then read `event` and `room.name` (`camelCase`). `participant_joined`, `participant_left`, `participant_connection_aborted`, `room_finished` start a reconcile, everything else is answered with 200 and forgotten. The answer comes at once, and reconcile runs after it. LiveKit tries a failed one again a few times. One that is repeated, late, or in the wrong order does no harm, because nothing in it is believed but the name of the room.
+
+At most 16 rooms are looked at side by side. One whose workspace is busy holds up no other: the watcher goes on beside it.
+
+### Races, and why each ends well
+
+| What happens at once | Why it is right |
+| --- | --- |
+| two people call each other | both wait for the lock of the workspace. The second finds a live call and answers it. `one_live_call` would refuse a second one in any case |
+| the callee answers when the 30 s are over | the lock decides. The job finds no ringing call and does nothing, or join finds it over: `unavailable`, and the application says that it ended |
+| answer on one device, decline on another | the lock decides. Declining a call that runs does nothing. Answering one that was declined is `unavailable` |
+| two devices of a member answer | the second gets a new `stay` and ends the first seat. The first device is removed at LiveKit and shows that the call goes on elsewhere |
+| leave overtakes a new join of the same member | it names its seat, so it does nothing to the new one |
+| the caller gives up while start is still under way | the application has no seat to give up yet. It waits for the answer and leaves with it. If it is gone, the seat was never heard and ends after 30 s |
+| the last one leaves while another joins | the lock decides. The call goes on, or join finds it over and the person can call again |
+| reconcile listed the people before someone came | their seat is younger than the list and not heard yet: it has its 30 s. Step 5 removes only those whom the list held |
+| reconcile listed someone whose seat ended meanwhile | step 4 reads again, step 5 removes them |
+| someone was removed, and connects again with the old or a newer token | Caddy does not let them in, because the seat is over. Where there is no Caddy, `participant_joined` starts a reconcile, which finds no seat and removes them again. Without the webhook the sweep does |
+| an answer of join overtakes the record of the call | the application keeps the call of the answer until a record or the line says otherwise (section 78) |
+
+### Crashes
+
+| What stops | What follows |
+| --- | --- |
+| an application | LiveKit notices, which took 21 s after a kill, then `missing_at`, then 30 s and one sweep. In all about a minute |
+| this server | the call goes on: the applications talk to LiveKit alone. Webhooks are lost, and the first sweep after the start makes up for them. Nobody can join meanwhile, and whoever loses the connection to LiveKit gets it back only when this server runs again |
+| this server, between the commit and LiveKit | a seat that nobody gets a token for: ends after 30 s. Someone whose seat ended but who is still there: the sweep |
+| LiveKit | the applications try again for up to about a minute. The sweep makes the room again under the same name, so they find it. Who is not back after 30 s has lost the seat, and can join again |
+| PostgreSQL | requests fail. Whoever talks goes on talking. Nobody's seat ends until the sweep can write, and then `missing_at` begins only from there |
+| all of them, or the VPS | at the start the rooms are gone and the seats are open. The first sweep notes `missing_at`, and 30 s later the calls end, with the time at which that was seen |
+
+## 77. The media crate
+
+`client-desktop/crates/media` alone knows LiveKit, tokio, and devices. `gpui` and the domain are not known to it. Its public part is its documentation: `Media` (one, made for the first call), `Session` (one stay, dropped to leave), `Facts` (what happens, in order), `Frames` (the latest picture of one tile). Nothing in it waits, and nothing asks for a permission before it is used.
+
+- **LiveKit 0.15 without its default features.** WebRTC has Objective-C categories, so whatever links it needs `-ObjC`. This comes from `build.rs` of `media` **and** of `app`, and not from `.cargo/config.toml`, which is read only below its folder and is replaced by `RUSTFLAGS`. Any other package with a program or a test that links `media` needs the same `build.rs`. The first build downloads WebRTC (259 MB) into its target folder. `LK_CUSTOM_WEBRTC` with the unpacked folder avoids that.
+- **Hand:** the attribute `hand` of the own participant, `1` or not there. **Reactions:** data with the topic `reaction` and one word: `agree`, `love`, `done`, `seen`, `celebrate`, `funny`. Not reliable, at most 3 in a second sent and shown for each person, more than 16 bytes or an unknown word is dropped. Who sent it is the identity that LiveKit says, never something in the data.
+- **An identity** that is no `CallSeat` is ignored everywhere.
+- **Received** are only sound and the tiles of `look_at`, at most 9 (`limits::CALL_PICTURES`), in the size that is needed. `auto_subscribe` is off. A picture that goes out of sight is **paused** (`set_enabled`), and never unsubscribed from: LiveKit 0.15 does not say `TrackSubscribed` again when the same person comes back to the same place of the connection. Paused, nothing is sent.
+- **Two connections**, one for each way (`single_peer_connection` is off). With one, the own camera negotiates the pictures of the others again: about one time in six WebRTC lost the way to the screen ("not connected to a VideoSink"), and now and then LiveKit did not answer for 10 seconds. Look at both points again with every new version of LiveKit: `the_own_camera_does_not_stop_those_of_the_others` and `whoever_looks_away_and_back_sees_everyone_again` tell.
+- **During a call macOS is told so** (`awake.rs`). App Nap otherwise slows an application whose window lies behind others for half a minute, from 30 pictures a second to 6. The computer does not fall asleep by itself either.
+- **Elsewhere** than on macOS the crate builds without LiveKit and without anything of Apple, with the same public part. Every session ends at once there.
+- **Removal:** LiveKit ends the connection at once and does not try again (`End::Removed`). `Room::close` is called after that as well: without it the client was seen to panic in one of its own tasks while its threads ended. After it gave up by itself it is `End::Lost`.
+- `INUPM_MEDIA=made` in a debug build: a made tone, which is not played, and a moving pattern. Checked with `cfg!(debug_assertions)`, so a release does not even read it.
+
+## 78. The application
+
+Only macOS has calls so far: `Media::CAN_CALL` together with `offers(Capability::Calls)` says in one place whether anything is offered. The server says who is in a call, the media who is heard and seen, and the screen puts both together (`domain/src/calls/served.rs`). The views go on using `my_call`, `incoming_call`, `call_in_chat`, and the fields of `Call` and `Caller`.
+
+| In the domain | On a server |
+| --- | --- |
+| `my_call` | the call that **this device** has a seat in. In a call with another device it is `None`, and `call_in_chat` offers to come over |
+| `incoming_call` | a direct call that rings for the member, not while they want quiet, and not after `decline_call` here |
+| `start_call`, `join_call`, `accept_call` | change nothing: they return `None` or `false` unless this device is in it already. The application sends the request |
+| `joined_call(&pass)` | takes the seat, right after the answer. `false` if the conversation is gone: then leave at once |
+| `leave_call`, and what calls it (another workspace, signing out) | gives up the seat here. The application notices that `call_seat()` is not the seat of its `Session` any more, drops the session, and sends `leave` |
+| `call_seat` | the one rule for the session: it exists exactly while this is its seat |
+| `hear_callers`, `hear_speakers`, `show_reaction` | put facts of the media onto the people. Whoever is in the record and not in the facts is still connecting |
+| `toggle_mute` and the like | change the own part at once. The application passes the new value on to the `Session`, whose facts correct it |
+| `can_note_call`, rooms, planned meetings | hidden, until documents, the office, and meetings are on the server |
+
+**The connection to this server** may break without ending the call. `set_connection(Offline)` leaves it alone, joining and starting wait for `Online`. When the session itself ends (`Ended`) the call ends too.
+
+**The connection to LiveKit:** `Line::Reconnecting` is shown on the page and in the bar. `End::Lost` gives up the seat, sends `leave`, and offers to join again. `End::Removed` gives it up and says why, as the record tells it: over, elsewhere, or no access.
+
+**Leaving** hides the call at once and sends `leave`. If that fails, it is tried a few times while the application runs. After that the server notices by itself.
+
+**Ringing** needs an application that runs and is connected. A closed one cannot ring, and learns of the call from its line.
+
+**Nothing of it is stored:** after a start nobody is in a call. The own old seat ends by itself, or with the next join.
+
+## 79. Limits
+
+| What | How many |
+| --- | --- |
+| people in a call | 25, checked by this server, and `maxParticipants` 30 at LiveKit, because an old seat may still be there when the new one comes |
+| pictures received at once | 9 |
+| ringing | 30 s |
+| the longest call | 12 hours |
+| a token | 10 minutes to connect |
+| never connected, not connected any more | 30 s each, up to 10 s more |
+| `emptyTimeout`, `departureTimeout` of a room | 120 s, longer than ours: this server decides when a room goes |
+| start and join | 10 a minute for a member |
+| ringing the same person | 10 times, and once more every 3 minutes |
+
+## 80. Who builds what for calls
+
+Nobody changes a file of another list. `protocol`, `0006_calls.sql`, and these sections are there for all three. Whoever finds a mistake in them says so in the report and makes the smallest correction.
+
+| Part | Files |
+| --- | --- |
+| **Server** | `backend/src/calls/*` (also new `watch.rs`), `src/api/calls.rs`, `src/jobs.rs` (`ring`), `src/lib.rs` (starts the watcher), `src/api.rs`, `src/limits.rs`, `src/config.rs`, `src/workspaces/change.rs`, `src/auth/*` (wakes the watcher), `src/chat/*` (a thread below the line of a call, and the line without replies that goes away), `backend/tests/*` |
+| **Media** | `client-desktop/crates/media/*`, `crates/app/build.rs`, `crates/app/Info.plist` (new), `client-desktop/Cargo.lock` |
+| **App** | `client-desktop/crates/domain/*`, `crates/app/src/*`, `crates/chat/*`, `crates/ui/*`, `crates/settings/*`, `locales/*`, `docs/PRD.md` 6.17 |
+| **Deployment** | `backend/deploy/*`, `backend/Dockerfile`, `backend/.env.example`, `backend/compose.yml`, `backend/docs/INSTALL.md`, `backend/README.md`, sections 65 to 67 here |
+
+What each finds: every settled type and route, a server that answers `unavailable` to all of it, a `Media` that connects for real but opens no device and hears nobody, and the seams of section 78 with their tests.
+
+**Settings of the server:** `INUPM_LIVEKIT_URL` (from inside, `http://livekit:7880`), `INUPM_LIVEKIT_KEY`, `INUPM_LIVEKIT_SECRET` (32 random bytes in hex, not the same as `INUPM_SECRET`), and only if applications reach LiveKit elsewhere `INUPM_LIVEKIT_PUBLIC_URL` (`https://`, or `http://` on this computer; the scheme becomes `wss` or `ws`). **Of LiveKit:** `port: 7880`, `rtc.tcp_port: 7881`, `rtc.udp_port: 7882`, the public address of the VPS, `room.auto_create: false`, the same key and secret, `webhook.urls: [http://server:8787/v1/media/events]` with `webhook.api_key`, and a log without names of rooms if that can be had. **Of Caddy:** `/rtc*` to LiveKit, 404 for `/v1/media*`, and `forward_auth` to `/v1/media/entry` before `/rtc*`.
+
+**Must be proven.** Server, against a real LiveKit in a container and with `run_due` for the time:
+
+- each row of the two tables in section 76, and of the one in section 75;
+- a removed member who connects again with the old token is out again, with webhooks and with only the sweep;
+- a webhook with a wrong signature, another body, or an old time does nothing;
+- nobody who does not see the conversation gets the record, the line, or a token, or learns from an error that there is a call;
+- the token holds only what section 74 says, and neither it nor the secret is in any log;
+- after any walk of start, join, leave, decline, losing access, and time: a snapshot equals the copy that followed the events, and record and line agree.
+
+Media: two sessions with made tone and pattern hear and see each other through a real LiveKit; mute sends nothing; removal ends at once; `look_at` stops what is not seen; no thread and no device is left after the session. App: two applications call, answer, decline, move to another device, lose this server and come back; an idle call without a picture paints nothing. Deployment: `/twirp` and `/v1/media` are not reached from outside, and what the containers take with a full call.
+
+Only a person can prove a real microphone, camera, and screen, the questions of macOS, an echo, and a VPS behind real networks.

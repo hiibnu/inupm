@@ -9,6 +9,9 @@ impl Workspace {
     /// Lets a colleague call. Nobody calls someone who wants to be left alone,
     /// or while either of them talks already.
     pub fn ring_by(&mut self, member: MemberId) -> Option<CallId> {
+        if self.is_on_server() {
+            return None;
+        }
         let chat = self.direct_with(member)?;
         let is_free = self.quiet_until(self.me).is_none()
             && self.my_call().is_none()
@@ -22,15 +25,23 @@ impl Workspace {
         Some(id)
     }
 
+    /// On a server that is a request, and this does nothing.
     pub fn accept_call(&mut self) -> Option<CallId> {
+        if self.is_on_server() {
+            return None;
+        }
         let id = self.incoming_call()?.id;
         self.leave_call();
         self.run(id, self.me);
         Some(id)
     }
 
+    /// On a server it only stops to ring here, until everyone hears of it.
     pub fn decline_call(&mut self) -> bool {
         let id = self.incoming_call().map(|call| call.id);
+        if self.is_on_server() {
+            return id.map(|id| self.hush(id)).is_some();
+        }
         id.map(|id| self.end_call(id, CallEnd::Declined)).is_some()
     }
 
@@ -60,6 +71,9 @@ impl Workspace {
 
     /// Lets the other one pick up if they can.
     pub fn pick_up(&mut self) -> bool {
+        if self.is_on_server() {
+            return false;
+        }
         let Some(member) = self.callee() else {
             return false;
         };
@@ -78,6 +92,9 @@ impl Workspace {
 
     /// Ends a call that nobody picked up, in either direction.
     pub fn stop_ringing(&mut self, id: CallId) -> bool {
+        if self.is_on_server() {
+            return false;
+        }
         let Some(call) = self.call(id) else {
             return false;
         };

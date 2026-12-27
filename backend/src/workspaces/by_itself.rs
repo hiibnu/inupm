@@ -6,7 +6,7 @@ use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
 
 use super::{Change, Step, Tools, access_of};
-use crate::{api::Reader, chat, inbox, own, sync::Events};
+use crate::{api::Reader, calls, chat, inbox, own, sync::Events};
 
 /// One thing that is done as a whole or not at all, in the name of a member.
 #[derive(Clone, Copy)]
@@ -19,6 +19,8 @@ pub enum Deed {
     Wake(i64),
     /// Ends a pause that is over.
     EndQuiet,
+    /// Gives up a call that nobody answered.
+    StopRinging(MessageId),
 }
 
 /// The moment of a change, and what it needs.
@@ -53,6 +55,7 @@ pub async fn by_itself(
         Deed::SetAside(message) => chat::set_aside(&mut change, message).await,
         Deed::Wake(item) => inbox::wake(&mut change, item).await,
         Deed::EndQuiet => own::end_quiet(&mut change).await,
+        Deed::StopRinging(call) => calls::stop_ringing(&mut change, call).await,
     };
     let done = match done {
         Ok(()) => change.settle().await,

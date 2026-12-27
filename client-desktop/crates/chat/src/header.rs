@@ -221,6 +221,13 @@ impl ChatView {
             }
             _ => text("call.start"),
         };
+        let (has_calls, can_plan) = (
+            data.offers(Capability::Calls),
+            data.offers(Capability::Meetings),
+        );
+        if !has_calls && !can_plan {
+            return None;
+        }
         let (can_call, view) = (data.can_call(id), cx.weak_entity());
         Some(
             Button::new("chat-call")
@@ -235,14 +242,14 @@ impl ChatView {
                             .icon(icon)
                             .on_click(move |_, _, cx| emit(&view, ChatEvent::Ask(ask), cx))
                     };
-                    menu.item(
-                        entry(start.clone(), AppIcon::Phone, Ask::Call(id)).disabled(!can_call),
-                    )
-                    .item(entry(
-                        text("meeting.plan"),
-                        AppIcon::CalendarPlus,
-                        Ask::PlanMeeting(id),
-                    ))
+                    menu.when(has_calls, |menu| {
+                        let call = entry(start.clone(), AppIcon::Phone, Ask::Call(id));
+                        menu.item(call.disabled(!can_call))
+                    })
+                    .when(can_plan, |menu| {
+                        let plan = text("meeting.plan");
+                        menu.item(entry(plan, AppIcon::CalendarPlus, Ask::PlanMeeting(id)))
+                    })
                 })
                 .into_any_element(),
         )

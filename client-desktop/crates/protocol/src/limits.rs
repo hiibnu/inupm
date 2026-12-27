@@ -183,6 +183,13 @@ pub const SEARCH: usize = 200;
 /// What one page of a search holds.
 pub const FOUND: usize = 30;
 
+/// People in one call.
+pub const CALL_PEOPLE: usize = 25;
+/// Pictures that one application receives at once.
+pub const CALL_PICTURES: usize = 9;
+/// How long a call rings, in seconds.
+pub const CALL_RINGS: u64 = 30;
+
 /// Addresses in one [`Invite`](crate::Invite).
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.

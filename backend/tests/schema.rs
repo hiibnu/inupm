@@ -85,3 +85,83 @@ async fn a_database_has_one_epoch(pool: PgPool) -> sqlx::Result<()> {
     assert!(another.is_err());
     Ok(())
 }
+
+/// Rani calls in a channel with Budi, both of the first workspace.
+const A_CALL: &str = "
+    INSERT INTO accounts DEFAULT VALUES;
+    INSERT INTO members (workspace_id, account_id, name) VALUES (2147483648, 3, 'Budi');
+    INSERT INTO conversations (workspace_id, id, kind, name, is_private)
+        VALUES (2147483648, 5, 'channel', 'umum', false);
+    INSERT INTO messages (workspace_id, id, conversation_id, position, author_id, sent_at, line)
+        VALUES (2147483648, 9, 5, 1, 1, now(), '{\"line\": \"call\"}'),
+            (2147483648, 10, 5, 2, 1, now(), '{\"line\": \"call\"}'),
+            (2147483648, 11, 5, 3, 1, now(), '{\"line\": \"left\"}');
+";
+
+const BEGIN: &str = "
+    INSERT INTO calls (workspace_id, id, conversation_id, begun_by, room, state, begun_at,
+        running_at)
+    VALUES (2147483648, $1, 5, 1, decode(md5($1::text), 'hex'), $2, now(),
+        CASE WHEN $2 = 'running' THEN now() END)
+";
+
+const COME: &str = "
+    INSERT INTO call_people (workspace_id, call_id, member_id, stay, first_at, came_at)
+    VALUES (2147483648, $1, $2, $3, now(), now())
+";
+
+async fn call(pool: &PgPool, id: i64, state: &str, people: &[i64]) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    let query = sqlx::query(BEGIN).bind(id).bind(state);
+    query.execute(&mut *tx).await?;
+    for member in people {
+        let query = sqlx::query(COME).bind(id).bind(member);
+        query.bind(id * 10 + member).execute(&mut *tx).await?;
+    }
+    tx.commit().await
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_call_lives_as_long_as_somebody_is_in_it(pool: PgPool) -> sqlx::Result<()> {
+    sqlx::raw_sql(TWO_COMPANIES).execute(&pool).await?;
+    sqlx::raw_sql(A_CALL).execute(&pool).await?;
+    let refused = |done: sqlx::Result<()>, by: &str| {
+        let error = done.expect_err("it makes no sense");
+        let error = error.as_database_error().expect("the database refused");
+        assert_eq!(error.constraint(), Some(by), "{error}");
+    };
+    let act = async |sql: &'static str| sqlx::raw_sql(sql).execute(&pool).await.map(|_| ());
+
+    refused(call(&pool, 9, "running", &[]).await, "keep_calls");
+    call(&pool, 9, "ringing", &[1]).await?;
+    let jobs = "SELECT count(*) FROM jobs WHERE kind = 'ring' AND about = 9";
+    let rings = async || sqlx::query_scalar::<_, i64>(jobs).fetch_one(&pool).await;
+    assert_eq!(rings().await?, 1);
+    refused(call(&pool, 10, "ringing", &[3]).await, "one_live_call");
+
+    act("UPDATE calls SET state = 'running', running_at = now()").await?;
+    assert_eq!(rings().await?, 0);
+    let gone = act("UPDATE call_people SET left_at = now()").await;
+    refused(gone, "keep_calls");
+    let over = act("UPDATE calls SET state = 'talked', ended_at = now()").await;
+    refused(over, "keep_calls");
+    act("
+        BEGIN;
+        UPDATE call_people SET left_at = now();
+        UPDATE calls SET state = 'talked', ended_at = now();
+        COMMIT;
+    ")
+    .await?;
+    call(&pool, 10, "running", &[1, 3]).await?;
+
+    act(
+        "UPDATE messages SET reply_count = 1, last_reply_position = 4, last_reply_at = now()
+        WHERE id = 9",
+    )
+    .await?;
+    act("DELETE FROM messages WHERE id IN (9, 10)").await?;
+    let left = "SELECT (SELECT count(*) FROM calls) + (SELECT count(*) FROM call_people)";
+    let left = sqlx::query_scalar::<_, i64>(left).fetch_one(&pool).await?;
+    assert_eq!(left, 0);
+    Ok(())
+}

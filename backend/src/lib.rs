@@ -3,6 +3,7 @@
 
 mod api;
 mod auth;
+mod calls;
 mod chat;
 mod cleaning;
 mod config;
@@ -120,6 +121,7 @@ pub async fn serve(
     let app = App::new(pool, accounts, depot, is_stopping.clone());
     sync::start_forgetting(&app);
     jobs::start(&app);
+    calls::start_watching(&app);
     let mut told = is_stopping.clone();
     let router = api::router(app.clone()).into_make_service_with_connect_info::<Peer>();
     let server = axum::serve(Patient::new(listener), router)

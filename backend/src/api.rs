@@ -1,5 +1,6 @@
 //! The requests: who may ask, what is read, and what an error looks like.
 
+mod calls;
 mod files;
 mod search;
 mod sign_in;
@@ -27,8 +28,8 @@ use axum::{
     routing::{get, post},
 };
 use inupm_protocol::{
-    Answer, Batch, Command, ErrorBody, ErrorCode, MemberId, PROTOCOL, Secret, SessionInfo,
-    Snapshot, WorkspaceId,
+    Answer, Batch, Capability, Command, ErrorBody, ErrorCode, MemberId, PROTOCOL, Secret,
+    SessionInfo, Snapshot, WorkspaceId,
     http::{PROTOCOL_HEADER, SESSION},
     limits,
 };
@@ -39,6 +40,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, oneshot, watch};
 use crate::{
     Accounts, Error, Result,
     auth::{self, Caller, Google, Keys, Session},
+    calls::{LiveKit, Watch},
     door::{self, Door},
     files::{Depot, Traffic},
     limits::Limits,
@@ -80,6 +82,9 @@ pub struct App {
     pub mailer: Mailer,
     /// Without one, nobody is offered to sign in with Google.
     pub google: Option<Google>,
+    /// Without one, nobody is offered to call.
+    pub livekit: Option<LiveKit>,
+    pub calls: Watch,
     pub public_url: String,
     is_behind_proxy: bool,
     /// How many batches of one workspace may use the database, so that those who
@@ -114,6 +119,8 @@ impl App {
             keys: accounts.keys,
             mailer: accounts.mailer,
             google: accounts.google,
+            livekit: accounts.livekit,
+            calls: Watch::default(),
             public_url: accounts.public_url,
             is_behind_proxy: accounts.is_behind_proxy,
             turns: Shares::new(places(connections / 3)),
@@ -126,6 +133,12 @@ impl App {
             all_searches: Shares::new(places(connections / 2)),
             is_stopping,
         })
+    }
+
+    /// All of what this server can do.
+    pub fn capabilities(&self) -> Vec<Capability> {
+        let calls = self.livekit.is_some().then_some(Capability::Calls);
+        Capability::STEP_5.into_iter().chain(calls).collect()
     }
 
     /// Must be held by whoever is about to wait for the lock of a workspace.
@@ -158,6 +171,7 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/v1/workspaces/{workspace}/live", get(live))
         .route(HEALTH_PATH, get(health))
+        .merge(calls::routes())
         .merge(files::routes())
         .merge(search::routes())
         .merge(sign_in::routes())
@@ -393,7 +407,7 @@ async fn session(
 }
 
 async fn snapshot(State(app): State<Arc<App>>, reader: Reader) -> Result<Json<Snapshot>, Refused> {
-    let snapshot = sync::snapshot(&app.pool, reader).await?;
+    let snapshot = sync::snapshot(&app, reader).await?;
     snapshot.map(Json).ok_or(Refused::Unavailable)
 }
 

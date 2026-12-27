@@ -181,6 +181,7 @@ fn call_text(call: &Call, who: &str, data: &Workspace) -> SharedString {
     match end {
         CallEnd::Unanswered if call.by == data.me() => text("line.call_unanswered"),
         CallEnd::Unanswered => text_with("line.call_missed", "who", who),
+        CallEnd::Declined if call.by == data.me() => text("line.call_refused"),
         CallEnd::Declined => text_with("line.call_declined", "who", who),
         CallEnd::Talked => {
             let time = length_label(call.minutes(data.now()));

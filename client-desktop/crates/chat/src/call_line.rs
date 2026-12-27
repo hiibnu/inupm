@@ -53,11 +53,11 @@ pub fn event_actions<V: MessageHost>(
             button((choice.name, id), choice.label, choice.is_main).on_click(click)
         })
         .collect();
-    if let Some(open) = V::reply_action().filter(|_| !message.replies.is_empty()) {
+    if let Some(open) = V::reply_action().filter(|_| message.reply_count() > 0) {
         let label = text_count(
             "chat.one_reply",
             "chat.replies",
-            message.replies.len() as u64,
+            message.reply_count() as u64,
         );
         let view = view.clone();
         buttons.push(

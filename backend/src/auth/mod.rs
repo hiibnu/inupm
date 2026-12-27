@@ -18,8 +18,8 @@ use crate::{
 
 pub use codes::{check as check_code, send as send_code};
 pub use google::{
-    CALLBACK, Google, Returned, answered as google_answered, finish as finish_google,
-    start as start_google,
+    CALLBACK, Google, Returned, answered as google_answered, base64url, finish as finish_google,
+    from_base64url, start as start_google,
 };
 pub use keys::{Keys, hash, random_secret};
 pub use limits::{Caller, Limit, count as count_all, is_within, mailbox};

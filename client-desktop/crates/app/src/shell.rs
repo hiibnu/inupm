@@ -219,6 +219,9 @@ impl Shell {
                 this.see_fresh(window, cx);
                 this.watch_call(window, cx);
             }),
+            cx.observe_window_visibility(window, |this, _, window, cx| {
+                this.watch_call(window, cx);
+            }),
             cx.observe_window_appearance(window, |_, _, cx| {
                 if Preferences::get(cx).appearance == Appearance::System {
                     follow_system(cx);
@@ -316,6 +319,8 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "driver")]
+        crate::frames::begin();
         let frame = app_tokens(cx).frame;
         let backdrop = linear_gradient(
             135.,
@@ -411,6 +416,8 @@ impl Render for Shell {
             ));
         #[cfg(feature = "perf")]
         let root = root.child(crate::perf::marker());
+        #[cfg(feature = "driver")]
+        let root = root.children(crate::frames::meter());
         root.into_any_element()
     }
 }

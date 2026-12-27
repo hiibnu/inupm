@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Draft, DraftPlace, EmojiId,
+    Call, ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Draft, DraftPlace, EmojiId,
     InboxCounts, InboxItem, InboxItemId, Member, MemberId, Message, MessageId, Pin, Position,
     Project, ProjectId, ReadMark, Saved, SavedView, Scheduled, Section, SectionId, Settings, Tag,
     TagId, Task, TaskId, Team, TeamId, Template, TemplateId, ThreadMark, ViewId, WorkspaceId,
@@ -69,6 +69,8 @@ pub enum Record {
     Comment(Comment),
     Template(Template),
     Team(Team),
+    /// Only while it lives. After that its line says how it was.
+    Call(Call),
     /// Personal, like all that follow.
     ChatChoice(ChatChoice),
     Settings(Settings),
@@ -130,6 +132,9 @@ pub enum RecordKey {
     Team {
         id: TeamId,
     },
+    Call {
+        id: MessageId,
+    },
     ChatChoice {
         conversation: ConversationId,
     },
@@ -179,6 +184,7 @@ impl Record {
             Self::Comment(it) => RecordKey::Comment { id: it.id },
             Self::Template(it) => RecordKey::Template { id: it.id },
             Self::Team(it) => RecordKey::Team { id: it.id },
+            Self::Call(it) => RecordKey::Call { id: it.id },
             Self::ChatChoice(it) => RecordKey::ChatChoice {
                 conversation: it.conversation,
             },
@@ -208,6 +214,7 @@ impl Record {
             Self::ReadMark(it) => conversation(it.conversation),
             Self::ThreadMark(it) => conversation(it.conversation),
             Self::Pin(it) => conversation(it.conversation),
+            Self::Call(it) => conversation(it.conversation),
             Self::Saved(it) => conversation(it.conversation),
             Self::Project(it) => project(it.id),
             Self::Task(it) => project(it.project),

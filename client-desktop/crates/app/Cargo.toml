@@ -14,6 +14,7 @@ inupm-docs.workspace = true
 inupm-domain.workspace = true
 inupm-files.workspace = true
 inupm-inbox.workspace = true
+inupm-media.workspace = true
 inupm-office.workspace = true
 inupm-protocol.workspace = true
 inupm-search.workspace = true

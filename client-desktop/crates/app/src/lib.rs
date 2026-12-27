@@ -7,6 +7,8 @@ mod calls;
 mod conversation_panel;
 mod custom_emoji;
 mod data;
+#[cfg(feature = "driver")]
+mod frames;
 mod goals;
 mod heading;
 mod icons;

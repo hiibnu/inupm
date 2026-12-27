@@ -1,11 +1,15 @@
 //! Calls. There is one rule for all of them, whether they start in a
 //! conversation, at a planned meeting, or in a room of the office: a meeting
-//! room and the call in it are the same thing. No sound and no picture is
-//! involved in this mock.
+//! room and the call in it are the same thing. Here they are only played, without
+//! sound or picture. Those of a server are in `served.rs`.
 
 mod others;
+mod served;
 
 use inupm_protocol::Capability;
+
+pub use served::CallerFacts;
+pub(crate) use served::Served;
 
 use crate::codec::stored;
 use crate::{
@@ -55,12 +59,15 @@ pub enum CallState {
 }
 
 /// Someone in a call.
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 #[derive(Clone, Debug)]
 pub struct Caller {
     pub member: MemberId,
     pub is_muted: bool,
     pub has_camera: bool,
     pub has_hand_up: bool,
+    /// Only known on a server. See [`Workspace::speakers`].
+    pub is_speaking: bool,
     /// Shown for a moment.
     pub reaction: Option<ReactionKind>,
     /// What they told others before the call.
@@ -74,6 +81,7 @@ impl Caller {
             is_muted: false,
             has_camera: false,
             has_hand_up: false,
+            is_speaking: false,
             reaction: None,
             before: None,
         }
@@ -140,19 +148,24 @@ impl Workspace {
     }
 
     /// The call that the current member is in, or where they wait for an
-    /// answer.
+    /// answer. On a server only if they are in it with this device.
     pub fn my_call(&self) -> Option<&Call> {
         let mut calls = self.calls.iter().rev();
         calls.find(|call| {
             matches!(call.state, CallState::Ringing | CallState::Running)
                 && call.caller(self.me).is_some()
+                && (!self.is_on_server() || self.seated_call() == Some(call.id))
         })
     }
 
     /// The call that rings for the current member.
     pub fn incoming_call(&self) -> Option<&Call> {
         let mut calls = self.calls.iter().rev();
-        calls.find(|call| call.state == CallState::Coming)
+        // On a computer alone nobody calls someone who wants to be left alone, and
+        // without a connection nobody knows whether it still rings.
+        let can_ring =
+            !self.is_on_server() || self.can_reach_calls() && self.quiet_until(self.me).is_none();
+        calls.find(|call| can_ring && call.state == CallState::Coming && !self.is_hushed(call.id))
     }
 
     /// The call that runs in a conversation, one's own first.
@@ -182,25 +195,38 @@ impl Workspace {
         calls.any(|call| call.caller(member).is_some())
     }
 
+    fn can_reach_calls(&self) -> bool {
+        self.offers(Capability::Calls) && self.connection == Connection::Online
+    }
+
     /// Whether the current member could call everyone in a conversation.
     pub fn can_call(&self, chat: ConversationId) -> bool {
-        let is_offered = self.offers(Capability::Calls);
-        is_offered && self.connection == Connection::Online && self.can_post(chat)
+        self.can_reach_calls() && self.can_post(chat)
     }
 
     /// Whether the current member could join a call that runs.
     pub fn can_join_call(&self, id: CallId) -> bool {
-        self.connection != Connection::Offline
+        let is_connected = if self.is_on_server() {
+            self.can_reach_calls()
+        } else {
+            self.connection != Connection::Offline
+        };
+        is_connected
             && self.call(id).is_some_and(|call| {
                 call.is_running() && call.chat.is_none_or(|chat| self.can_write(chat))
             })
     }
 
     /// Calls the other person of a chat, or opens a talk that everyone in a
-    /// conversation can join. Joins the one that runs there already.
+    /// conversation can join. Joins the one that runs there already. On a server
+    /// that is a request, and this only tells of a call that is one's own
+    /// already.
     pub fn start_call(&mut self, chat: ConversationId) -> Option<CallId> {
         if let Some(call) = self.my_call().filter(|call| call.chat == Some(chat)) {
             return Some(call.id);
+        }
+        if self.is_on_server() {
+            return None;
         }
         if let Some(id) = self.call_in_chat(chat).map(|call| call.id) {
             return self.join_call(id).then_some(id);
@@ -352,6 +378,9 @@ impl Workspace {
         if self.my_call().is_some_and(|call| call.id == id) {
             return true;
         }
+        if self.is_on_server() {
+            return false;
+        }
         self.leave_call();
         self.come_in(id, self.me);
         true
@@ -393,8 +422,12 @@ impl Workspace {
     }
 
     /// Leaves the call, or stops calling. A talk between two is over then, and
-    /// so is one that the current member began. Any other goes on.
+    /// so is one that the current member began. Any other goes on. On a server
+    /// only this device gets up, see [`Workspace::call_seat`].
     pub fn leave_call(&mut self) -> bool {
+        if self.is_on_server() {
+            return self.give_up_seat();
+        }
         let Some(call) = self.my_call() else {
             return false;
         };
@@ -446,6 +479,9 @@ impl Workspace {
     /// the one that rings for them. Says whether there was any.
     pub(crate) fn hang_up(&mut self) -> bool {
         let has_left = self.leave_call();
+        if self.is_on_server() {
+            return has_left;
+        }
         let coming = self.incoming_call().map(|call| call.id);
         coming.is_some_and(|id| self.stop_ringing(id)) || has_left
     }
@@ -453,6 +489,9 @@ impl Workspace {
     /// Takes someone who no longer works here out of the call they are in, or
     /// ends the one that rings for them.
     pub(crate) fn drop_from_calls(&mut self, member: MemberId) {
+        if self.is_on_server() {
+            return;
+        }
         if self.callee() == Some(member) {
             self.leave_call();
         }
@@ -510,12 +549,13 @@ impl Workspace {
     }
 
     /// Everyone who could be heard right now, without the current member and
-    /// whoever is muted.
+    /// whoever is muted. On a server those who are heard.
     pub fn speakers(&self) -> Vec<MemberId> {
         let call = self.my_call().filter(|call| call.is_running());
         let people = call.map_or_default(|call| call.people.as_slice());
         let others = people.iter().filter(|it| it.member != self.me);
-        let others = others.filter(|it| !it.is_muted);
+        let is_heard = |it: &&Caller| !it.is_muted && (it.is_speaking || !self.is_on_server());
+        let others = others.filter(is_heard);
         others.map(|it| it.member).collect()
     }
 
@@ -572,6 +612,7 @@ impl Workspace {
     /// Whether the conversation of a call can hold its notes.
     pub fn can_note_call(&self, id: CallId) -> bool {
         let chat = self.call(id).and_then(|call| call.chat);
+        let chat = chat.filter(|_| !self.is_on_server());
         chat.is_some_and(|chat| self.can_write_docs(DocHome::Channel(chat)))
     }
 
@@ -595,8 +636,9 @@ impl Workspace {
     }
 
     pub fn note_call_task(&mut self, id: CallId, task: TaskId) {
-        // Nobody else would understand the line of a private task.
-        if self.is_private_task(task) {
+        // Nobody else would understand the line of a private task, and the line
+        // of a server holds no tasks.
+        if self.is_on_server() || self.is_private_task(task) {
             return;
         }
         if let Some(call) = self.call_mut(id) {
@@ -611,7 +653,9 @@ stored! {
         id, chat, room, meeting, by, state, started, ended, people, guests, line, sharing, notes,
         tasks, is_awaited,
     }
-    struct Caller { member, is_muted, has_camera, has_hand_up, reaction, before }
+    struct Caller {
+        member, is_muted, has_camera, has_hand_up, reaction, before,
+    } except { is_speaking = false }
 }
 
 stored! {

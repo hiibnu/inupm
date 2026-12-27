@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Linked into the program by build.rs, so that macOS also shows the reasons for `cargo run`.
+     It ends a program that asks for a microphone or camera without a reason. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>id</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>inupm</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Kamera dipakai saat Anda menyalakannya dalam panggilan, agar peserta lain bisa melihat Anda.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Mikrofon dipakai selama panggilan, agar peserta lain bisa mendengar Anda.</string>
+</dict>
+</plist>

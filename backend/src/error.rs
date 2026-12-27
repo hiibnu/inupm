@@ -30,6 +30,8 @@ pub enum Error {
     Mail(&'static str),
     #[error("Google was no help: {0}")]
     Google(&'static str),
+    #[error("LiveKit was no help: {0}")]
+    LiveKit(&'static str),
     #[error("the server is broken: {0}")]
     Bug(&'static str),
     #[error("the server is busy: {0}")]

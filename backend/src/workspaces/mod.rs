@@ -21,7 +21,7 @@ use time::OffsetDateTime;
 use crate::Result;
 
 pub use by_itself::{Deed, Moment, by_itself};
-pub use change::{Change, Step, Stop, Tools, accept, access_of, lock, moment};
+pub use change::{Alone, Change, Step, Stop, Tools, accept, access_of, lock, moment};
 pub use emoji::load as load_emoji;
 pub use founding::found;
 #[cfg(debug_assertions)]

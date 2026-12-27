@@ -96,7 +96,7 @@ pub fn base64url(bytes: &[u8]) -> String {
     text
 }
 
-fn from_base64url(text: &str) -> Option<Vec<u8>> {
+pub fn from_base64url(text: &str) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(text.len() / 4 * 3 + 2);
     for four in text.as_bytes().chunks(4) {
         let mut group = 0;

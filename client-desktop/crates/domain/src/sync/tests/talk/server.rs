@@ -18,7 +18,8 @@ use wire::{
 
 use super::super::server::COMPANY;
 
-pub const CAPABILITIES: [Capability; 16] = [
+pub const CAPABILITIES: [Capability; 17] = [
+    Capability::Calls,
     Capability::Messages,
     Capability::ChannelMembers,
     Capability::Tasks,
@@ -90,6 +91,16 @@ fn is_same(before: &Record, after: &Record) -> bool {
     before == *after
 }
 
+/// The call of a line, while it lives.
+fn live_call(line: &Message) -> Option<wire::Call> {
+    match &line.content {
+        MessageContent::Line {
+            line: wire::ChatLine::Call { call },
+        } if !call.state.is_over() => Some(call.clone()),
+        _ => None,
+    }
+}
+
 impl Server {
     pub fn new(names: &[(u64, &str)], page: usize) -> Self {
         let mut data = Data {
@@ -130,6 +141,37 @@ impl Server {
     pub fn set_clock(&mut self, next: i64) {
         let data = self.states.last_mut().expect("at least the first");
         Arc::make_mut(data).time = next - 1000;
+    }
+
+    /// What a request about a call does to the workspace.
+    pub fn tell_call(&mut self, call: &wire::Call) {
+        let mut data = self.now().clone();
+        let known = data.messages.get(&call.id).map(|it| it.it.position);
+        let position = known.unwrap_or_else(|| {
+            let last = data.last_positions.entry(call.conversation).or_default();
+            *last += 1;
+            Position(*last)
+        });
+        let line = wire::ChatLine::Call { call: call.clone() };
+        let content = MessageContent::Line { line };
+        let started = call.started;
+        let line = Message::new(
+            call.id,
+            call.conversation,
+            position,
+            call.by,
+            started,
+            content,
+        );
+        let is_deleted = false;
+        data.messages.insert(
+            call.id,
+            Kept {
+                it: line,
+                is_deleted,
+            },
+        );
+        self.states.push(Arc::new(data));
     }
 
     pub fn seq(&self) -> Seq {
@@ -522,6 +564,7 @@ impl Data {
         for (id, kept) in &self.messages {
             if self.sees_chat(me, kept.it.conversation) {
                 all.extend(self.shown(me, *id).map(Record::Message));
+                all.extend(live_call(&kept.it).map(Record::Call));
             }
         }
         all.extend(self.marks(me));
@@ -649,6 +692,8 @@ impl Data {
         let mut records = vec![Record::Conversation(chat.clone())];
         records.extend(self.read_mark(me, id).map(Record::ReadMark));
         records.extend(self.marks(me).into_iter().filter(is_in_scope));
+        let calls = self.records(me).into_values().filter(is_in_scope);
+        records.extend(calls.filter(|it| matches!(it, Record::Call(_))));
         let mut from = self.last_positions[&id] + 1;
         if chat.members.contains(&me) && !chat.is_archived {
             let lane = Lane {

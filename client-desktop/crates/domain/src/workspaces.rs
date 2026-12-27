@@ -7,7 +7,9 @@ use std::{collections::HashMap, sync::Arc};
 use crate::{
     Access, AuditKind, Conversation, ConversationKind, Floor, InviteDraft, InviteLink,
     InviteProblem, Member, MemberId, NameProblem, Project, ProjectId, Verified, WorkClock,
-    Workspace, WorkspaceId, channel_name,
+    Workspace, WorkspaceId,
+    calls::Served,
+    channel_name,
     chat_changes::ChatLog,
     colleagues::Company,
     delivery::Connection,
@@ -199,6 +201,7 @@ impl Workspace {
             utc_offset: WIB,
             link: None,
             wishes: Wishes::default(),
+            served: Served::default(),
             windows: Windows::default(),
             uploads: Uploads::default(),
             finds: Finds::default(),

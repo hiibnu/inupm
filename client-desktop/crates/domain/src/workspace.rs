@@ -8,6 +8,7 @@ use crate::{
     MemberId, Message, MessageId, MessagePath, Moment, OtherWords, Placement, Priority, Project,
     ProjectId, Relation, Saved, Scheduled, Section, SharedTask, Tag, Task, TaskDraft, TaskId,
     TaskStatus, Team, WorkClock, WorkspaceId,
+    calls::Served,
     chat_changes::ChatLog,
     colleagues::Company,
     finds::Finds,
@@ -156,6 +157,8 @@ pub struct Workspace {
     pub(crate) link: Option<Link>,
     /// What only a server decides, on its way there.
     pub(crate) wishes: Wishes,
+    /// What only this device knows about the calls of a server.
+    pub(crate) served: Served,
     /// What is on screen, and what is missing there.
     pub(crate) windows: Windows,
     /// Files on their way to the server.
@@ -662,6 +665,7 @@ stored! {
     } except {
         clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),
         has_lost_call = false, link = None, wishes = Wishes::default(),
+        served = Served::default(),
         windows = Windows::default(), uploads = Uploads::default(), finds = Finds::default(),
     }
 }

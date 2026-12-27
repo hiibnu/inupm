@@ -43,6 +43,8 @@ pub(super) struct View {
     pub order: Vec<TaskId>,
     pub tags: BTreeMap<wire::TagId, Arc<wire::Tag>>,
     pub templates: BTreeMap<wire::TemplateId, Arc<wire::Template>>,
+    /// Those that live.
+    pub calls: BTreeMap<wire::MessageId, wire::Call>,
     /// Of tasks that somebody looked at or commented on.
     pub comments: HashMap<TaskId, Talk>,
     pub aliases: Aliases,
@@ -91,6 +93,7 @@ impl View {
             order: order.iter().map(|task| task.id.into()).collect(),
             tags: base.tags.clone(),
             templates: base.templates.clone(),
+            calls: base.calls.clone(),
             comments: Talk::all(base),
             aliases,
             tag_aliases,

@@ -51,7 +51,7 @@ pub use windows::{Rows, around, earlier, end_of, find_lane, followed, later, tim
 
 /// A conversation as the one who changes something stands to it.
 #[derive(FromRow)]
-struct Room {
+pub struct Room {
     kind: String,
     posting: String,
     project_id: Option<i64>,
@@ -64,7 +64,7 @@ struct Room {
 }
 
 impl Room {
-    async fn find(change: &mut Change<'_>, id: ConversationId) -> Step<Self> {
+    pub async fn find(change: &mut Change<'_>, id: ConversationId) -> Step<Self> {
         let room = "
             SELECT c.kind, c.posting, c.project_id, c.is_private, c.is_archived,
                 c.kind = 'direct' AND EXISTS (
@@ -92,15 +92,19 @@ impl Room {
         self.leads == Some(true)
     }
 
+    pub fn is_direct(&self) -> bool {
+        self.kind == "direct"
+    }
+
     fn is_channel(&self) -> bool {
         self.kind == "channel"
     }
 
-    fn may_write(&self) -> bool {
+    pub fn may_write(&self) -> bool {
         self.is_in() && !self.is_archived && !self.is_abandoned
     }
 
-    fn may_post(&self) -> bool {
+    pub fn may_post(&self) -> bool {
         self.may_write() && (self.posting == "everyone" || self.is_manager())
     }
 
@@ -117,6 +121,7 @@ impl Room {
 
 /// A message as commands look at it.
 #[derive(FromRow)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a column of its own")]
 struct Head {
     conversation_id: i64,
     position: i64,
@@ -133,6 +138,8 @@ struct Head {
     task_id: Option<i64>,
     /// Whether it says something besides its body.
     has_more: bool,
+    /// The line of a call, whose thread is the chat of that call.
+    is_call: bool,
 }
 
 impl Head {
@@ -141,7 +148,8 @@ impl Head {
             SELECT conversation_id, position, author_id, body, thread_id, reply_count, deleted_at,
                 emptied_at, quote_author_id IS NOT NULL AS has_quote,
                 shares_task, task_id,
-                quote_author_id IS NOT NULL OR file_names <> '' OR shares_task AS has_more
+                quote_author_id IS NOT NULL OR file_names <> '' OR shares_task AS has_more,
+                coalesce(line ->> 'line' = 'call', false) AS is_call
             FROM messages WHERE workspace_id = $1 AND id = $2
         ";
         let query = sqlx::query_as(message).bind(i64::from(change.workspace));
@@ -180,7 +188,7 @@ impl Head {
 
     /// Whether replies can go on under it.
     fn is_root(&self) -> bool {
-        self.body.is_some()
+        (self.body.is_some() || self.is_call)
             && self.thread_id.is_none()
             && (self.deleted_at.is_none() || self.reply_count > 0)
     }
@@ -273,24 +281,41 @@ async fn tell(
     conversation: ConversationId,
     line: &ChatLine,
 ) -> Result<i64> {
+    let id = free_id(change).await?;
+    tell_as(change, id, author, conversation, line).await
+}
+
+/// For a message that the server itself writes.
+pub async fn free_id(change: &mut Change<'_>) -> Result<MessageId> {
     loop {
         let id = change.tools.mint.next(change.now)?.into();
         if is_free(change, id).await? {
-            let line = New {
-                id,
-                conversation,
-                author,
-                body: None,
-                line: Some(line),
-                thread: None,
-                echo: None,
-                quote: None,
-                file_names: "",
-                shares: None,
-            };
-            return append(change, line).await;
+            return Ok(id);
         }
     }
+}
+
+/// The same under an ID that is free.
+pub async fn tell_as(
+    change: &mut Change<'_>,
+    id: MessageId,
+    author: MemberId,
+    conversation: ConversationId,
+    line: &ChatLine,
+) -> Result<i64> {
+    let line = New {
+        id,
+        conversation,
+        author,
+        body: None,
+        line: Some(line),
+        thread: None,
+        echo: None,
+        quote: None,
+        file_names: "",
+        shares: None,
+    };
+    append(change, line).await
 }
 
 /// The conversation of a message that replies can go on under.

@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, BoxShadow, Context, Entity, FocusHandle, IntoElement, ParentElement, Rems, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window,
+    App, BoxShadow, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Rems, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    TestSupportExt, Window,
     component::{
         ActiveTheme,
         button::Button,
@@ -69,10 +70,14 @@ pub fn focus_ring(style: StyleRefinement, cx: &App) -> StyleRefinement {
 /// language.
 pub fn notice(words: impl Fn() -> SharedString + 'static) -> Notification {
     Notification::new().content(move |_, _, _| {
+        let words = words();
         div()
+            .id("notice")
+            .test_support()
+            .aria_label(words.clone())
             .text_sm()
             .line_height(rems(1.25))
-            .child(words())
+            .child(words)
             .into_any_element()
     })
 }

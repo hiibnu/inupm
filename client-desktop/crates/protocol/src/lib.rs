@@ -8,6 +8,7 @@
 //! can extend has an `Unknown` variant, and unknown fields are skipped. The
 //! server never sends `Unknown`, and refuses a command that holds one.
 
+pub mod calls;
 pub mod commands;
 pub mod emoji;
 pub mod files;
@@ -31,6 +32,10 @@ pub mod windows;
 pub mod work;
 pub mod workspaces;
 
+pub use calls::{
+    Call, CallAnswer, CallPass, CallSeat, CallState, DeclineCall, JoinCall, LeaveCall, NotASeat,
+    StartCall,
+};
 pub use commands::{
     Answer, Batch, ChannelField, Command, NewChannel, NewMessage, Outcome, ProfileField, Refusal,
     RefusalReason, Replaced, ReplacedSection, ReplacedTag,
@@ -96,13 +101,13 @@ pub use workspaces::{
 ///
 /// 2: a copy holds only a part of the messages, and replies are among them. An
 /// application that knows neither would show replies as messages, and take the
-/// part for everything. Still 2 with steps 4 and 5, whose records an older one can
-/// skip.
+/// part for everything. Still 2 with steps 4 and 5 and with calls, whose records an
+/// older one can skip.
 pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 4;
+pub const RECORDS: u32 = 5;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

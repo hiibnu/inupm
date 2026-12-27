@@ -11,7 +11,8 @@ usage() {
 ./inupm start           start everything, or bring a change of .env into effect
 ./inupm stop            stop everything. All data stays
 ./inupm status          what runs, the last good backup, and the disk
-./inupm logs [PART]     what was logged: server, caddy, database, or backup
+./inupm logs [PART]     what was logged: server, caddy, database, backup,
+                        or livekit for calls
 ./inupm backup          make a backup now
 ./inupm check-backup    read a part of the stored backups again
 ./inupm backups         list the backups
@@ -76,6 +77,16 @@ alone() {
     --filter label=com.docker.compose.service=restore | xargs docker rm -f > /dev/null 2>&1 || true
 }
 
+# Who installed before there were calls has no key for them yet. The last line of
+# a name counts, so one that is empty may stay.
+call_key() {
+  [ -f .env ] && ! grep -qE '^INUPM_LIVEKIT_SECRET=.*[[:alnum:]]' .env || return 0
+  printf '\n# For calls, made by ./inupm\nINUPM_LIVEKIT_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env ||
+    fail ".env cannot be written to"
+  say "New: calls. Their key was added to .env. They also need TCP 7881 and UDP 7882 open in the"
+  say "firewall of the company of the VPS: docs/INSTALL.md, step 2.3. Until then all else works"
+}
+
 # So that a wrong word in .env stops nothing that runs.
 settings() {
   once backup settings || fail "a value in .env is wrong. The line above names it. What runs was not changed"
@@ -121,12 +132,40 @@ database() {
   dc up -d --wait --wait-timeout 300 "$@" database || fail "the database does not start. ./inupm logs database says why"
 }
 
+# The address that applications send sound and pictures to, by the domain. One that
+# still holds stays, and so does the last one if there is no answer: another one
+# makes a new container, which cuts off every call.
+media_address() {
+  local all now
+  ! grep -qE "^INUPM_MEDIA_ADDRESS=['\"]?[0-9]" .env 2> /dev/null || return 0
+  now=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(dc ps -aq livekit)" 2> /dev/null |
+    sed -n 's/^NODE_IP=//p') || true
+  # Not on the VPS itself, whose /etc/hosts may lead the domain to 127.0.1.1.
+  all=$(once --entrypoint sh backup -c 'getent ahostsv4 "$INUPM_DOMAIN"' | awk '{ print $1 }') || true
+  [ -n "$all" ] && ! grep -qxF "$now" <<< "$all" && now=${all%%$'\n'*}
+  export INUPM_FOUND_ADDRESS=$now
+  [ -n "$now" ] || {
+    say "No address was found for the domain."
+    return 1
+  }
+}
+
+# Without calls everything else still runs.
+calls() {
+  without=
+  media_address && dc up -d --wait --wait-timeout 60 livekit && return
+  without="--scale livekit=0"
+  say "CALLS DO NOT WORK, all else does. The lines above say why. Then: ./inupm start"
+}
+
 up() {
   database
   # Ends an exchange of data that was cut off.
   tool turn || fail "the data could not be changed over. The lines above say why. Then: ./inupm start"
-  renew server caddy backup
-  dc up -d --wait --wait-timeout 1900 --remove-orphans && docker tag "$server:installed" "$server:works"
+  renew server caddy backup livekit
+  calls
+  # Two words on purpose.
+  dc up -d --wait --wait-timeout 1900 --remove-orphans $without && docker tag "$server:installed" "$server:works"
 }
 
 why() {
@@ -279,7 +318,7 @@ init() {
   umask 077
   while IFS= read -r line; do
     case $line in
-      INUPM_SECRET= | INUPM_DB_PASSWORD= | RESTIC_PASSWORD=) line+=$(openssl rand -hex 32) ;;
+      INUPM_SECRET= | INUPM_DB_PASSWORD= | RESTIC_PASSWORD= | INUPM_LIVEKIT_SECRET=) line+=$(openssl rand -hex 32) ;;
     esac
     printf '%s\n' "$line"
   done < .env.example > .env.new
@@ -293,7 +332,7 @@ command=${1:-help}
 [ $# = 0 ] || shift
 case $command in
   init) init ;;
-  start | restore | update | back) ready && alone && "$command" "$@" ;;
+  start | restore | update | back) ready && alone && call_key && "$command" "$@" ;;
   stop) ready && alone && dc stop ;;
   status) ready && status ;;
   logs) ready && dc logs --tail 200 "$@" ;;

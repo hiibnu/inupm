@@ -12,6 +12,7 @@ use inupm_protocol::{Answer, CommandId, GoodbyeReason, Hello, ServerFrame, Sessi
 
 use super::{
     Failure, Phase, Remote, RemoteEvent, Sending, Stop,
+    calls::leave_out,
     network::{News, Request},
     random,
 };
@@ -30,6 +31,7 @@ impl Remote {
         self.rest_drafts(cx);
         // An error is not possible, because nothing comes from the server.
         _ = self.step(cx, |replica, data| Ok(replica.notice(data)));
+        self.follow_call(cx);
     }
 
     /// Import and sample data can bring an older workspace of this server. It
@@ -95,6 +97,7 @@ impl Remote {
             step
         })?;
         for (from, to) in renamed {
+            self.calls.follow_move(from, to);
             cx.emit(RemoteEvent::Moved { from, to });
             // Observers hear of a change before what was emitted after it.
             self.workspace.update(cx, |_, cx| cx.notify());
@@ -370,7 +373,10 @@ impl Remote {
             }
             News::Session(Ok(session)) => self.learn_who(&session, cx),
             News::Session(Err(failure)) => self.fail(failure, cx),
-            News::Snapshot(whose, all) => {
+            News::Snapshot(whose, mut all) => {
+                if let Ok(all) = &mut all {
+                    leave_out(&mut all.capabilities);
+                }
                 let is_open = |it: &Replica| it.id_on_server() == whose;
                 match (self.replica.as_ref().is_some_and(is_open), all) {
                     (true, Ok(all)) => self.load(all, cx),
@@ -503,7 +509,10 @@ impl Remote {
             return;
         }
         match frame {
-            ServerFrame::Hello(hello) => self.greet(number, &hello, cx),
+            ServerFrame::Hello(mut hello) => {
+                leave_out(&mut hello.capabilities);
+                self.greet(number, &hello, cx);
+            }
             ServerFrame::Delivery(news) => {
                 let to = news.to.0;
                 let is_less = !news.lost.is_empty()

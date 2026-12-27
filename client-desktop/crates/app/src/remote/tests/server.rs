@@ -2,6 +2,7 @@
 //! sections 13 to 18, 20, and 23 to 26, describes one. It is strict about sessions, addresses,
 //! and invitations, and does everything else in the simplest way.
 
+mod calls;
 mod storage;
 mod wire;
 
@@ -20,6 +21,8 @@ use inupm_protocol::Secret;
 use serde_json::{Value, json};
 
 use super::super::Address;
+pub use calls::CALL;
+use calls::Talk;
 use storage::Storage;
 pub use storage::Stored;
 use wire::serve;
@@ -62,6 +65,7 @@ struct Live {
     socket: TcpStream,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "each is a choice of a test")]
 #[derive(Default)]
 pub struct World {
     companies: BTreeMap<u64, Company>,
@@ -85,6 +89,11 @@ pub struct World {
     /// Whether it has files, photos, emoji, and a search as well.
     pub has_files: bool,
     pub storage: Storage,
+    /// Whether it has LiveKit as well.
+    pub has_calls: bool,
+    talks: HashMap<u64, Talk>,
+    /// What was asked about calls, with the last word of the path.
+    pub asked: Vec<(String, Value)>,
     /// Workspaces whose channel nobody sees any more.
     closed: HashSet<u64>,
     pub online: Vec<u64>,
@@ -166,11 +175,15 @@ impl World {
     }
 
     fn tell(&mut self, workspace: u64, records: &Value) {
+        self.tell_all(workspace, records, &json!([]));
+    }
+
+    fn tell_all(&mut self, workspace: u64, records: &Value, removed: &Value) {
         let company = self.companies.get_mut(&workspace).expect("a workspace");
         let from = company.seq;
         company.seq += 1;
         let frame = json!({ "frame": "delivery", "from": from, "to": from + 1,
-            "records": records });
+            "records": records, "removed": removed });
         company.events.push((from, frame.clone()));
         for live in self.lives.iter().filter(|it| it.workspace == workspace) {
             // An error means that this one is gone.
@@ -539,6 +552,7 @@ impl World {
         let is_talking = self.is_talking;
         let company = self.companies.get_mut(&id).expect("a workspace");
         match rest {
+            ["calls", what] => self.answer_call(id, me, what, body),
             ["search", what] => self.search(id, what, body),
             ["snapshot"] => (200, snapshot(id, me, company, is_talking, &offers)),
             ["commands"] => {
@@ -699,6 +713,11 @@ fn epoch(workspace: u64) -> String {
 
 impl World {
     fn capabilities(&self) -> Value {
+        if self.has_calls {
+            let mut all = inupm_protocol::Capability::STEP_3.to_vec();
+            all.push(inupm_protocol::Capability::Calls);
+            return json!(all);
+        }
         if self.has_files {
             return json!(inupm_protocol::Capability::STEP_3);
         }

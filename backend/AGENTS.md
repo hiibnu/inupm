@@ -27,6 +27,7 @@ The server that several people share a workspace through. One Rust process with 
 | `src/chat/` | The commands and the records of conversations, and which task a message is about (`links.rs`, `about.rs`). `later.rs`: messages that wait for their time |
 | `src/own/` | What a member sets up for themselves, which nobody else ever hears of: `sidebar.rs`, `views.rs`, `drafts.rs`, `settings.rs`. `taking.rs` takes over what a device kept before, `cleaning.rs` removes what is about places out of sight |
 | `src/inbox/` | What waits for a member: `making.rs` which event makes which item for whom, `dates.rs` what the morning says about tasks, `reading.rs` what a member does with items, `records.rs` pages and deliveries, `counts.rs`. Whether an item is there at all is only in the view `known_items` |
+| `src/calls/` | Who is in a call, and LiveKit: tokens, requests, what it tells |
 | `src/teams.rs` | Teams, and who is called in a text |
 | `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |
 | `src/tasks/` | Tasks and all that hangs on them. `mod.rs` finds a task and the project it is in, and who may work there. `stage.rs` is the only place that changes a status, `history.rs` the only one that writes a history. `lists.rs`: the order of steps, fields, and tags. `repeating.rs` makes the next task of a series, `changes.rs` reads a history for one reader, `forget.rs` removes tasks and comments for good |
@@ -41,8 +42,9 @@ The server that several people share a workspace through. One Rust process with 
 | `scripts/chat.py` | The whole chat in three stages side by side: `talk`, `files`, and `past`, each with a server, a database, and applications of its own. A picture of every step. What the stages share is in `scripts/chat_stage.py` |
 | `scripts/tasks.py` | Projects and tasks in three stages side by side: `project`, `panel`, and `links`, with the classes of `chat.py`. What the stages share is in `scripts/tasks_stage.py` |
 | `scripts/inbox.py` | What is for one person, with three applications, two of them of one member, in three stages side by side: `news` (inbox, notices, muting, teams), `later` (planned messages, reminders, dates), and `own` (drafts, stars, sections, views, refusals). What the stages share is in `scripts/inbox_stage.py` |
+| `scripts/calls.py` | Calls with made sound and pictures, on macOS and with Docker, in three stages side by side, each with a LiveKit of its own: `direct` (ringing, two devices, everything inside of a call, what it costs), `channel` (three people, losing access, the line afterwards), and `breaks` (the server, LiveKit, and an application killed). What the stages share is in `scripts/calls_stage.py` |
 | `scripts/load.py` | A thousand open connections of several hundred people, how long a message takes to all of them, and all of them coming back at once. Only against a database to throw away |
-| `scripts/deploy.py` | The server as on a VPS, with nothing but the commands of `docs/INSTALL.md`, in five stages side by side: `life` (two applications, an update, the way back, a lost VPS), `trouble` (wrong settings, full disks, everything killed in the middle), `harm` (a second VPS, a wrong clock, a damaged place, a backup beside busy people, a kill before every command of `backup.sh`), `updates` (cut off at each step, there and back), and `outside` (what is reached, slow callers, HTTPS, secrets). What the stages share is in `scripts/deploy_stage.py`; `scripts/deploy_kills.sh` runs inside of a container |
+| `scripts/deploy.py` | The server as on a VPS, with nothing but the commands of `docs/INSTALL.md`, in six stages side by side: `life` (two applications, an update, the way back, a lost VPS), `trouble` (wrong settings, full disks, everything killed in the middle), `harm` (a second VPS, a wrong clock, a damaged place, a backup beside busy people, a kill before every command of `backup.sh`), `updates` (cut off at each step, there and back), `outside` (what is reached, slow callers, HTTPS, secrets), and `calls` (the media server: ways in, older installations, without it). What the stages share is in `scripts/deploy_stage.py`; `scripts/deploy_kills.sh` runs inside of a container |
 | `compose.yml` | PostgreSQL and a mailbox for development |
 | `Dockerfile` | The image of the server and that of the backups. Built from the root of the repository. `Dockerfile.dockerignore` names the only files that get in |
 | `deploy/` | The server on a VPS: `inupm` (every command), `compose.yml`, `Caddyfile`, `backup.sh`, `.env.example`. Sections 65 to 70 of `docs/ARCHITECTURE.md` say why |
@@ -82,6 +84,8 @@ May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules suc
 | `INUPM_BEHIND_PROXY` | `true` if a proxy in front tells who calls |
 | `INUPM_FILES` | The folder of the files. `files` here without it. Back it up after the database |
 | `INUPM_FILES_QUOTA_GB`, `INUPM_FILES_KEEP_FREE_GB` | GiB for each workspace, and GiB that stay free on the disk. 10 and 2 without them |
+| `INUPM_LIVEKIT_URL`, `INUPM_LIVEKIT_KEY`, `INUPM_LIVEKIT_SECRET` | The LiveKit of the calls. All or none: without them nobody calls |
+| `INUPM_LIVEKIT_PUBLIC_URL` | Where the applications reach it, if not through this server |
 
 `.env.example` explains each of them. `dev-seed` needs only the first. The exact rules are in sections 19 and 28 of `docs/ARCHITECTURE.md`.
 
@@ -101,7 +105,7 @@ A new version of a foreign image is a new tag and digest in `Dockerfile` and `de
 
 ## Checks
 
-`#[sqlx::test]` makes a database for each test on the server in `DATABASE_URL`, whose user must be allowed to create databases. Mails go to the mailbox of `compose.yml`, or to the one in `TEST_SMTP_URL` and `TEST_MAILBOX_URL`. Nothing reaches the real Google.
+`#[sqlx::test]` makes a database for each test on the server in `DATABASE_URL`, whose user must be allowed to create databases. Mails go to the mailbox of `compose.yml`, or to the one in `TEST_SMTP_URL` and `TEST_MAILBOX_URL`. Nothing reaches the real Google. `tests/calls.rs` and `tests/call_attacks.rs` need the LiveKit of `compose.yml`, or the one in `TEST_LIVEKIT_URL` with the same key. No server may use it meanwhile, because each deletes the rooms that it does not know.
 
 ```bash
 export DATABASE_URL=postgres://inupm:inupm@127.0.0.1:5432/inupm
@@ -127,6 +131,8 @@ scripts/accounts.py /tmp/accounts   # also needs the mailbox
 scripts/chat.py /tmp/chat           # or one stage: scripts/chat.py /tmp/chat past
 scripts/tasks.py /tmp/tasks         # or one stage: scripts/tasks.py /tmp/tasks panel
 scripts/inbox.py /tmp/inbox         # or one stage: scripts/inbox.py /tmp/inbox own
+# cargo test in client-desktop builds the application without the driver: build it again first
+scripts/calls.py /tmp/calls         # or one stage: scripts/calls.py /tmp/calls breaks
 ```
 
 After a change in `deploy/`, `Dockerfile`, or the migrations, the same as on a VPS. It takes about a quarter of an hour, needs Docker with `axllent/mailpit`, and has names, volumes, and an `.env` of its own:

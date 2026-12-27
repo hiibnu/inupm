@@ -2,7 +2,7 @@
 """The server as it runs on a VPS, end to end: installed, used, updated, lost,
 and brought back.
 
-Runs five stages side by side, each with a copy of the repository, an `.env`,
+Runs six stages side by side, each with a copy of the repository, an `.env`,
 containers, and volumes of its own, and uses nothing but the commands of
 `docs/INSTALL.md`. Nothing of a real installation or of the containers for
 development is touched.
@@ -19,6 +19,7 @@ development is touched.
 - `updates`: updates and ways back that fail or are cut off at each step.
 - `outside`: what can be reached, forged and slow callers, HTTPS, and where
   secrets could be seen.
+- `calls`: the media server, for new and for older installations, and without it.
 
 It needs Docker, the images of `Dockerfile` and `axllent/mailpit`, and about 4 GB
 of memory for Docker. The first time it builds the server. DEPLOY_NAME is what
@@ -34,6 +35,7 @@ import sys
 import time
 
 from chat import run_all
+from deploy_calls import calls
 from deploy_stage import Vps, docker, make_place, until
 from deploy_harm import UPDATES, harm
 from deploy_outside import outside
@@ -407,6 +409,7 @@ STAGES = {
     "harm": lambda folder, _: harm(folder, f"{NAME}-harm"),
     "updates": lambda folder, _: harm(folder, f"{NAME}-updates", UPDATES),
     "outside": lambda folder, _: outside(folder, f"{NAME}-outside"),
+    "calls": lambda folder, _: calls(folder, f"{NAME}-calls"),
 }
 
 

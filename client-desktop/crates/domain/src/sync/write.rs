@@ -55,8 +55,23 @@ pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> boo
     is_changed |= write_comments(screen, view, here);
     is_changed |= write_order(screen, view);
     is_changed |= write_chats(screen, view, here);
+    is_changed |= write_calls(screen, view);
     is_changed |= write_own(screen, view, here);
     is_changed | write_inbox(screen, view, here)
+}
+
+/// Calls that live, and those that a line here tells of.
+fn write_calls(screen: &mut Workspace, view: &View) -> bool {
+    let mut told = view.calls.clone();
+    let lines = view.chats.values().flat_map(|chat| &chat.lines);
+    for line in lines {
+        if let wire::MessageContent::Line { line } = &line.record.content
+            && let wire::ChatLine::Call { call } = line
+        {
+            told.entry(call.id).or_insert_with(|| call.clone());
+        }
+    }
+    screen.show_calls(told.into_values().collect())
 }
 
 fn write_about(screen: &mut Workspace, view: &View) -> bool {

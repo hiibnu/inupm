@@ -10,7 +10,7 @@ mod news;
 mod sender;
 mod snapshot;
 
-use inupm_protocol::{Capability, Epoch, WorkspaceId};
+use inupm_protocol::{Epoch, WorkspaceId};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
 use crate::Result;
@@ -21,9 +21,6 @@ pub use hub::Hub;
 pub use live::converse;
 pub use news::{for_reader, named_in};
 pub use snapshot::snapshot;
-
-/// All of what this server can do.
-const CAPABILITIES: &[Capability] = &Capability::STEP_5;
 
 /// Where a workspace stands.
 #[derive(Clone, Copy, FromRow)]
