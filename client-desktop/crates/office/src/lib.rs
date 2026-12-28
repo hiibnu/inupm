@@ -14,6 +14,7 @@ mod view;
 mod world;
 
 use gpui_kit::{App, KeyBinding, actions};
+use inupm_ui::cmd;
 
 pub use list::{door_icon, entry_action};
 pub use paint::{NAME_PLATE, Target};
@@ -36,8 +37,8 @@ actions!(
 pub fn init(cx: &mut App) {
     let context = Some("Office");
     cx.bind_keys([
-        KeyBinding::new("cmd-=", ZoomIn, context),
-        KeyBinding::new("cmd--", ZoomOut, context),
+        KeyBinding::new(cmd!("="), ZoomIn, context),
+        KeyBinding::new(cmd!("-"), ZoomOut, context),
         KeyBinding::new("h", GoToDesk, context),
         KeyBinding::new("e", WaveNearby, context),
         KeyBinding::new("k", KnockNearby, context),

@@ -31,7 +31,7 @@ cargo run --release
 | E, K | Wave at people near you, knock at a shut door |
 | M, L | Minimap, map or list |
 
-Settings has the full list.
+On Windows and Linux, Cmd is Ctrl and Option is Alt. Settings has the full list.
 
 ## Data
 

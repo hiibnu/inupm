@@ -8,6 +8,7 @@ mod new_channel;
 mod picker;
 
 use gpui_kit::{App, KeyBinding, actions};
+use inupm_ui::cmd;
 
 pub use browse::{ChannelsEvent, ChannelsView, Shown};
 pub use edit_channel::EditChannel;
@@ -46,10 +47,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("down", SelectNext, page),
         KeyBinding::new("up", SelectPrevious, page),
         KeyBinding::new("enter", OpenChannel, page),
-        KeyBinding::new("cmd-enter", JoinChannel, page),
+        KeyBinding::new(cmd!("enter"), JoinChannel, page),
         KeyBinding::new("escape", ClearSearch, page),
-        KeyBinding::new("cmd-f", Focus, page),
-        KeyBinding::new("cmd-f", Focus, Some(PAGE_CONTEXT)),
+        KeyBinding::new(cmd!("f"), Focus, page),
+        KeyBinding::new(cmd!("f"), Focus, Some(PAGE_CONTEXT)),
         KeyBinding::new("down", NextPerson, picker),
         KeyBinding::new("up", PreviousPerson, picker),
         KeyBinding::new("enter", PickPerson, picker),

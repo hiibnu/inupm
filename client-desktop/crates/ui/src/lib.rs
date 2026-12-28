@@ -8,6 +8,7 @@ mod character;
 mod choose;
 mod chosen;
 mod color;
+mod command_key;
 mod conversation;
 mod depth;
 mod dialog;
@@ -57,6 +58,7 @@ pub use character::{
 pub use choose::{Choices, FILTER_VALUE, choose, filter_button, people};
 pub use chosen::{Chosen, code_of, value_of};
 pub use color::{color, to_hex};
+pub use command_key::COMMAND_KEY;
 pub use conversation::{conversation_tile, member_count};
 pub use depth::Depth;
 pub use dialog::RoomyDialog;

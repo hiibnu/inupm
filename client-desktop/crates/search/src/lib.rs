@@ -5,6 +5,7 @@ mod row;
 mod view;
 
 use gpui_kit::{App, KeyBinding, actions};
+use inupm_ui::cmd;
 
 pub use view::{Edge, FoundRow, SearchEvent, SearchKind, SearchView};
 
@@ -27,7 +28,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("up", SelectPrevious, field),
         KeyBinding::new("enter", OpenResult, field),
         KeyBinding::new("escape", ClearSearch, field),
-        KeyBinding::new("cmd-f", Focus, field),
-        KeyBinding::new("cmd-f", Focus, Some(CONTEXT)),
+        KeyBinding::new(cmd!("f"), Focus, field),
+        KeyBinding::new(cmd!("f"), Focus, Some(CONTEXT)),
     ]);
 }

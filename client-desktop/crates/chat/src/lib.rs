@@ -30,6 +30,7 @@ mod timeline;
 mod waiting;
 
 use gpui_kit::{App, KeyBinding, actions};
+use inupm_ui::cmd;
 
 pub use approval_slip::approval_slip;
 pub use attach::AttachForm;
@@ -155,11 +156,11 @@ pub fn init(cx: &mut App) {
     // Registered last, so they win while names are offered.
     let names = Some("Mentioning > Input");
     cx.bind_keys([
-        KeyBinding::new("cmd-b", Bold, field),
-        KeyBinding::new("cmd-i", Italic, field),
-        KeyBinding::new("cmd-shift-x", Strikethrough, field),
-        KeyBinding::new("cmd-e", Code, field),
-        KeyBinding::new("cmd-shift-a", AttachFiles, Some("Writing")),
+        KeyBinding::new(cmd!("b"), Bold, field),
+        KeyBinding::new(cmd!("i"), Italic, field),
+        KeyBinding::new(cmd!("shift-x"), Strikethrough, field),
+        KeyBinding::new(cmd!("e"), Code, field),
+        KeyBinding::new(cmd!("shift-a"), AttachFiles, Some("Writing")),
         KeyBinding::new("escape", DropQuestion, Some("Asking > Input")),
         KeyBinding::new("down", NextPerson, names),
         KeyBinding::new("up", PreviousPerson, names),

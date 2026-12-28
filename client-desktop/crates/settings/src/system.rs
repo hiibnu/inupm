@@ -3,7 +3,7 @@ use gpui_kit::{
     component::{ActiveTheme, WindowExt, button::Button, h_flex, switch::Switch, v_flex},
 };
 use inupm_domain::{Connection, Workspace};
-use inupm_ui::{Preferences, notice, text, text_with};
+use inupm_ui::{COMMAND_KEY, Preferences, notice, text, text_with};
 
 use crate::{
     About,
@@ -22,6 +22,7 @@ pub fn render(
     let preferences = Preferences::get(cx);
     let label = |name: &str| text(&format!("settings.{name}"));
     let hint = |name: &str| Some(text(&format!("settings.{name}_hint")));
+    let enter_hint = text_with("settings.enter_sends_hint", "cmd", COMMAND_KEY);
     let enter = Switch::new("enter-sends")
         .checked(preferences.enter_sends)
         .accessibility_label(label("enter_sends"))
@@ -52,7 +53,7 @@ pub fn render(
                 choices(preferences.start, |preferences| &mut preferences.start, cx),
                 cx,
             ),
-            row(label("enter_sends"), hint("enter_sends"), enter, cx),
+            row(label("enter_sends"), Some(enter_hint), enter, cx),
             row(
                 label("motion"),
                 hint("motion"),

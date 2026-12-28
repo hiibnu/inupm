@@ -267,7 +267,7 @@ impl Shell {
             label,
             leading,
             cx.listener(move |this, event: &ClickEvent, window, cx| match place {
-                Place::Conversation(id) if event.modifiers().platform => {
+                Place::Conversation(id) if event.modifiers().secondary(cx) => {
                     this.open_beside(id, window, cx);
                 }
                 _ => this.go(place, window, cx),

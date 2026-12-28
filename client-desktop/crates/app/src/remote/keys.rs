@@ -1,7 +1,8 @@
 //! The sessions of this computer: the one that is in use, and those that the
-//! server still has to end. The Keychain of the system holds them, and nothing
-//! else ever writes one down. All of it runs on one thread of its own, because
-//! the Keychain may ask the person first.
+//! server still has to end. The Keychain of the system holds them (on Windows
+//! the Credential Manager, on Linux the Secret Service), and nothing else ever
+//! writes one down. All of it runs on one thread of its own, because the
+//! Keychain may ask the person first.
 
 use std::{
     path::PathBuf,
@@ -105,10 +106,6 @@ impl Place {
 }
 
 fn entry(server: &str) -> Result<keyring::Entry, Shut> {
-    if cfg!(not(target_os = "macos")) {
-        // There `keyring` was built without a store and would only pretend.
-        return Err(Shut);
-    }
     keyring::Entry::new(APP_NAME, server).map_err(|_| Shut)
 }
 

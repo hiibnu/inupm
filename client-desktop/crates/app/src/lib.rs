@@ -44,7 +44,7 @@ use gpui_kit::{
 };
 use inupm_chat::FindInChat;
 use inupm_domain::mock;
-use inupm_ui::{Preferences, text};
+use inupm_ui::{Preferences, cmd, text};
 
 pub use approvals::ApprovalsView;
 pub use apps::AppsView;
@@ -191,38 +191,38 @@ pub fn init(cx: &mut App) {
     let shell = Some("Shell");
     let row = Some(shell::ROW_CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-,", OpenSettings, shell),
-        KeyBinding::new("cmd-k", ToggleSwitcher, shell),
-        KeyBinding::new("cmd-k", ToggleSwitcher, Some(switcher::CONTEXT)),
-        KeyBinding::new("cmd-shift-f", SearchMessages, shell),
-        KeyBinding::new("cmd-n", NewChat, shell),
-        KeyBinding::new("cmd-shift-l", BrowseChannels, shell),
-        KeyBinding::new("cmd-shift-t", OpenThreads, shell),
-        KeyBinding::new("cmd-1", ShowMessages, shell),
-        KeyBinding::new("cmd-2", ShowFiles, shell),
-        KeyBinding::new("cmd-3", ShowDocs, shell),
-        KeyBinding::new("cmd-4", ShowTasks, shell),
-        KeyBinding::new("cmd-f", FindInChat, shell),
+        KeyBinding::new(cmd!("q"), Quit, None),
+        KeyBinding::new(cmd!(","), OpenSettings, shell),
+        KeyBinding::new(cmd!("k"), ToggleSwitcher, shell),
+        KeyBinding::new(cmd!("k"), ToggleSwitcher, Some(switcher::CONTEXT)),
+        KeyBinding::new(cmd!("shift-f"), SearchMessages, shell),
+        KeyBinding::new(cmd!("n"), NewChat, shell),
+        KeyBinding::new(cmd!("shift-l"), BrowseChannels, shell),
+        KeyBinding::new(cmd!("shift-t"), OpenThreads, shell),
+        KeyBinding::new(cmd!("1"), ShowMessages, shell),
+        KeyBinding::new(cmd!("2"), ShowFiles, shell),
+        KeyBinding::new(cmd!("3"), ShowDocs, shell),
+        KeyBinding::new(cmd!("4"), ShowTasks, shell),
+        KeyBinding::new(cmd!("f"), FindInChat, shell),
         // The kit searches inside the field with this, which matters only in code.
-        KeyBinding::new("cmd-f", FindInChat, Some("Shell > Input")),
-        KeyBinding::new("cmd-\\", ToggleSidebar, shell),
-        KeyBinding::new("cmd-shift-o", ToggleOffice, shell),
-        KeyBinding::new("cmd-[", GoBack, shell),
-        KeyBinding::new("cmd-]", GoForward, shell),
+        KeyBinding::new(cmd!("f"), FindInChat, Some("Shell > Input")),
+        KeyBinding::new(cmd!("\\"), ToggleSidebar, shell),
+        KeyBinding::new(cmd!("shift-o"), ToggleOffice, shell),
+        KeyBinding::new(cmd!("["), GoBack, shell),
+        KeyBinding::new(cmd!("]"), GoForward, shell),
         // The kit indents text with these, which matters only in code.
-        KeyBinding::new("cmd-[", GoBack, Some("Shell > Input")),
-        KeyBinding::new("cmd-]", GoForward, Some("Shell > Input")),
+        KeyBinding::new(cmd!("["), GoBack, Some("Shell > Input")),
+        KeyBinding::new(cmd!("]"), GoForward, Some("Shell > Input")),
         KeyBinding::new("alt-up", PreviousConversation, shell),
         KeyBinding::new("alt-down", NextConversation, shell),
         KeyBinding::new("escape", ClosePanel, shell),
-        KeyBinding::new("cmd-w", CloseView, shell),
-        KeyBinding::new("cmd-shift-u", ToggleUnreadOnly, shell),
-        KeyBinding::new("cmd-shift-i", OpenLatestNews, shell),
-        KeyBinding::new("cmd-shift-m", ToggleQuiet, shell),
-        KeyBinding::new("cmd-enter", OpenBeside, row),
+        KeyBinding::new(cmd!("w"), CloseView, shell),
+        KeyBinding::new(cmd!("shift-u"), ToggleUnreadOnly, shell),
+        KeyBinding::new(cmd!("shift-i"), OpenLatestNews, shell),
+        KeyBinding::new(cmd!("shift-m"), ToggleQuiet, shell),
+        KeyBinding::new(cmd!("enter"), OpenBeside, row),
         // More specific than the bindings of the field itself.
-        KeyBinding::new("cmd-enter", OpenBeside, Some("Switcher > Input")),
+        KeyBinding::new(cmd!("enter"), OpenBeside, Some("Switcher > Input")),
         KeyBinding::new("alt-shift-up", RowUp, row),
         KeyBinding::new("alt-shift-down", RowDown, row),
     ]);

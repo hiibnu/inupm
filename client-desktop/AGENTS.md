@@ -47,7 +47,8 @@ Native desktop app for team chat and project management, with a virtual office. 
 - Pictures from the server are kept in `cache/`, one folder for each server and account, up to a limit. Nothing else puts a file of the server on the disk by itself. Signing out empties it, and losing a workspace or a message removes what belonged to it.
 - A photo and an emoji are drawn anew before they leave (`Crop::cut`, `emoji_for_others`), so that no place and no time goes with them. Files in messages go as they are.
 - A search on a server shows what is here at once and adds what the server finds (`with_found_messages`, `with_found_files`, `with_found_comments`). It says when only the loaded part was searched. An answer to older words is dropped.
-- A session is in the Keychain, and in debug builds in `keys.json` (0600) in the data folder. It goes to its own server and nowhere else, and never into a log, a message, or `Debug`. No code, address, name, or text goes into a log either.
+- Shortcuts are written with `cmd!` of `ui`, never as `"cmd-…"`: Cmd on macOS, Ctrl elsewhere. Copy that names the key takes `COMMAND_KEY`.
+- A session is in the Keychain (Credential Manager on Windows, Secret Service on Linux), and in debug builds in `keys.json` (0600) in the data folder. It goes to its own server and nowhere else, and never into a log, a message, or `Debug`. No code, address, name, or text goes into a log either.
 - Every request to the server is a task that the view holds: leaving drops the answer. Only what has to end anyway (`run_errand`) goes on. An unwanted session that still arrives is ended. An answer counts only in the `era` of the account that asked for it.
 - Tests that need a server use `remote/tests/server.rs`, never a real one, and never the Keychain or a browser.
 - Depth comes from `raised`, `sheet`, or `floating` in `crates/ui/src/elevation.rs`, never from a shadow written in a view.

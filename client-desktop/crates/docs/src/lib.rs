@@ -9,6 +9,7 @@ mod page;
 mod reading;
 
 use gpui_kit::{App, KeyBinding, actions};
+use inupm_ui::cmd;
 
 pub use list::{DocsEvent, DocsView};
 pub use page::{DocEvent, DocView, Side};
@@ -59,10 +60,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("down", SelectNext, field),
         KeyBinding::new("up", SelectPrevious, field),
         KeyBinding::new("enter", OpenDoc, field),
-        KeyBinding::new("cmd-enter", NewDoc, field),
+        KeyBinding::new(cmd!("enter"), NewDoc, field),
         KeyBinding::new("escape", ClearSearch, field),
-        KeyBinding::new("cmd-f", Focus, field),
-        KeyBinding::new("cmd-f", Focus, Some(LIST_CONTEXT)),
+        KeyBinding::new(cmd!("f"), Focus, field),
+        KeyBinding::new(cmd!("f"), Focus, Some(LIST_CONTEXT)),
         KeyBinding::new("down", NextPart, parts),
         KeyBinding::new("up", PreviousPart, parts),
         KeyBinding::new("space", ToggleCheck, parts),
@@ -76,8 +77,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CloseSide, Some("DocPage && !PopupMenu")),
         KeyBinding::new("escape", CloseSide, Some(written)),
         KeyBinding::new("escape", FinishEdit, editor),
-        KeyBinding::new("cmd-enter", FinishEdit, editor),
-        KeyBinding::new("cmd-shift-h", Heading, editor),
-        KeyBinding::new("cmd-shift-k", Checklist, editor),
+        KeyBinding::new(cmd!("enter"), FinishEdit, editor),
+        KeyBinding::new(cmd!("shift-h"), Heading, editor),
+        KeyBinding::new(cmd!("shift-k"), Checklist, editor),
     ]);
 }

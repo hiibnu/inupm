@@ -8,6 +8,7 @@ mod steps;
 mod view;
 
 use gpui_kit::{App, KeyBinding, actions};
+use inupm_ui::cmd;
 
 pub use drafts::{DraftsEvent, DraftsView};
 pub use row::{RowWords, face};
@@ -51,23 +52,23 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("left", PreviousFilter, list),
         KeyBinding::new("enter", OpenItem, list),
         KeyBinding::new("space", PeekItem, list),
-        KeyBinding::new("cmd-enter", GoToSource, list),
+        KeyBinding::new(cmd!("enter"), GoToSource, list),
         KeyBinding::new("e", Clear, list),
         KeyBinding::new("u", ToggleRead, list),
         KeyBinding::new("h", PutOff, list),
-        KeyBinding::new("cmd-z", Undo, Some("Inbox")),
+        KeyBinding::new(cmd!("z"), Undo, Some("Inbox")),
         KeyBinding::new("down", SelectNext, saved),
         KeyBinding::new("up", SelectPrevious, saved),
         KeyBinding::new("enter", OpenItem, saved),
         KeyBinding::new("e", Clear, saved),
-        KeyBinding::new("cmd-z", Undo, Some("Saved")),
+        KeyBinding::new(cmd!("z"), Undo, Some("Saved")),
         KeyBinding::new("down", SelectNext, drafts),
         KeyBinding::new("up", SelectPrevious, drafts),
         KeyBinding::new("enter", OpenItem, drafts),
         KeyBinding::new("backspace", Clear, drafts),
         KeyBinding::new("delete", Clear, drafts),
-        KeyBinding::new("cmd-enter", SendNow, drafts),
+        KeyBinding::new(cmd!("enter"), SendNow, drafts),
         KeyBinding::new("d", Reschedule, drafts),
-        KeyBinding::new("cmd-z", Undo, Some("Drafts")),
+        KeyBinding::new(cmd!("z"), Undo, Some("Drafts")),
     ]);
 }

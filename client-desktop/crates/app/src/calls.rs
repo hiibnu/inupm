@@ -10,7 +10,7 @@ mod view;
 use gpui_kit::{App, KeyBinding, SharedString, actions};
 use inupm_domain::{Call, CallState, Workspace};
 use inupm_media::Line;
-use inupm_ui::{length_label, text, text_with};
+use inupm_ui::{cmd, length_label, text, text_with};
 
 pub use bar::call_bar;
 pub use view::CallView;
@@ -36,9 +36,9 @@ pub fn init(cx: &mut App) {
     let page = format!("{CALL_CONTEXT} && !PopupMenu && !PopoverContent");
     let page = Some(page.as_str());
     cx.bind_keys([
-        KeyBinding::new("cmd-shift-j", inupm_chat::OpenCall, shell),
-        KeyBinding::new("cmd-shift-y", ToggleMute, shell),
-        KeyBinding::new("cmd-shift-e", LeaveCall, shell),
+        KeyBinding::new(cmd!("shift-j"), inupm_chat::OpenCall, shell),
+        KeyBinding::new(cmd!("shift-y"), ToggleMute, shell),
+        KeyBinding::new(cmd!("shift-e"), LeaveCall, shell),
         KeyBinding::new("m", ToggleMute, page),
         KeyBinding::new("v", ToggleCamera, page),
         KeyBinding::new("h", RaiseHand, page),

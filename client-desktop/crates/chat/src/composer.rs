@@ -23,7 +23,7 @@ use inupm_domain::{
     Attachment, ConversationId, Draft, DraftPlace, FileId, FilePlace, Member, Moment, TalkPlace,
     Workspace, markup,
 };
-use inupm_ui::{Elevation, Preferences, TypeScale, text};
+use inupm_ui::{COMMAND_KEY, Elevation, Preferences, TypeScale, text, text_with};
 
 use crate::{
     AttachFiles, Bold, BulletedList, CancelEdit, CloseSuggestions, Code, DropQuestion, EditLast,
@@ -556,7 +556,7 @@ impl Composer {
                     .flex_none()
                     .h_full()
                     .whitespace_nowrap()
-                    .child(text(hint))
+                    .child(text_with(hint, "cmd", COMMAND_KEY))
             }))
     }
 }

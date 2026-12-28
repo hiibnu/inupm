@@ -27,6 +27,7 @@ mod view;
 mod weekdays;
 
 use gpui_kit::{App, KeyBinding, actions};
+use inupm_ui::cmd;
 
 use calendar::{CALENDAR_CONTEXT, DAYS_CONTEXT};
 use tags::TAGS_CONTEXT;
@@ -160,8 +161,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("h", ChooseHelpers, tasks),
         KeyBinding::new("r", RelateTask, tasks),
         KeyBinding::new("i", ToggleWhole, tasks),
-        KeyBinding::new("cmd-d", DuplicateTask, tasks),
-        KeyBinding::new("cmd-shift-d", DuplicateWithParts, tasks),
+        KeyBinding::new(cmd!("d"), DuplicateTask, tasks),
+        KeyBinding::new(cmd!("shift-d"), DuplicateWithParts, tasks),
         KeyBinding::new("f", ShareTask, tasks),
         KeyBinding::new("y", AskApproval, tasks),
         KeyBinding::new("backspace", DeleteTask, tasks),
@@ -178,15 +179,15 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("h", ChooseHelpers, details),
         KeyBinding::new("r", RelateTask, details),
         KeyBinding::new("i", ToggleWhole, details),
-        KeyBinding::new("cmd-d", DuplicateTask, details),
-        KeyBinding::new("cmd-shift-d", DuplicateWithParts, details),
+        KeyBinding::new(cmd!("d"), DuplicateTask, details),
+        KeyBinding::new(cmd!("shift-d"), DuplicateWithParts, details),
         KeyBinding::new("e", EditDescription, details),
         KeyBinding::new("f", ShareTask, details),
         KeyBinding::new("y", AskApproval, details),
         KeyBinding::new("backspace", DeleteTask, details),
         KeyBinding::new("delete", DeleteTask, details),
         KeyBinding::new("c", CreateTask, details),
-        KeyBinding::new("cmd-f", Find, Some("Tasks")),
+        KeyBinding::new(cmd!("f"), Find, Some("Tasks")),
         KeyBinding::new("right", NextDay, days),
         KeyBinding::new("left", PreviousDay, days),
         KeyBinding::new("down", NextWeek, days),

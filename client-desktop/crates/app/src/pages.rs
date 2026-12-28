@@ -7,7 +7,7 @@ use gpui_kit::{
     component::{ActiveTheme, Icon, h_flex, v_flex},
     div, rems,
 };
-use inupm_ui::{IconTile, Tint, TypeScale};
+use inupm_ui::{IconTile, Tint, TypeScale, cmd};
 
 actions!(
     pages,
@@ -69,7 +69,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CloseEntry, Some("SignIn")),
         KeyBinding::new("escape", CloseEntry, Some("SignIn > Input")),
         KeyBinding::new("enter", OpenEntry, Some(CODE_CONTEXT)),
-        KeyBinding::new("cmd-v", PasteCode, Some(CODE_CONTEXT)),
+        KeyBinding::new(cmd!("v"), PasteCode, Some(CODE_CONTEXT)),
         KeyBinding::new("shift-tab", LeaveCode, Some(CODE_CONTEXT)),
         KeyBinding::new("u", CheckIn, goals),
         KeyBinding::new("a", Approve, approvals),
@@ -78,7 +78,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("d", Decline, approval),
         KeyBinding::new("r", ReplyEntry, threads),
         KeyBinding::new("u", MarkRead, threads),
-        KeyBinding::new("cmd-z", UndoEntry, threads),
+        KeyBinding::new(cmd!("z"), UndoEntry, threads),
         KeyBinding::new("escape", CloseEntry, threads),
         KeyBinding::new("escape", CloseEntry, Some(written.as_str())),
     ];

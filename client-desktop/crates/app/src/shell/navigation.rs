@@ -274,7 +274,7 @@ impl Shell {
         let (this, own) = (cx.weak_entity(), window.window_handle());
         let shortcuts = cx.intercept_keystrokes(move |event, window, cx| {
             let keys = event.keystroke.modifiers;
-            if window.window_handle() != own || !(keys.platform || keys.alt) {
+            if window.window_handle() != own || !(keys.secondary(cx) || keys.alt) {
                 return;
             }
             let Some(shell) = this.upgrade().map(|this| this.read(cx).focus.clone()) else {

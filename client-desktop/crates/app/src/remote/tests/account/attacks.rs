@@ -208,6 +208,7 @@ async fn a_session_that_is_not_kept_is_told_where_someone_sees_it(cx: &mut TestA
     assert_eq!(run.notices(), 1, "leaving took it away");
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 async fn work_of_another_workspace_survives_a_disk_that_fails(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt as _;
