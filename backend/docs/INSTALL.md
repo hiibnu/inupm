@@ -191,7 +191,17 @@ Copy `inupm.tar` to the VPS. The first time: `docker load -i inupm.tar`, then `.
 
 ## 6. The app
 
-The app has the address of its server built in. Build it on each system that someone uses, with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository.
+The app has the address of its server built in, so it is built for your domain.
+
+**By GitHub**, for macOS (Apple silicon), Windows, and Linux at once. In the repository: Actions, "client-release", "Run workflow", then your address, such as `https://chat.example.com`. The files are at the end of the page of the finished run, for people who may see the repository. In a private repository this takes from the free minutes of the account, and a minute of macOS counts as several.
+
+| File | To start it |
+| --- | --- |
+| `inupm-macos-arm64` | unpack it, also the `inupm.zip` inside, and move `inupm.app` to Applications. The first time macOS refuses: System Settings, Privacy & Security, "Open Anyway" |
+| `inupm-windows-x64` | unpack it and open `inupm.exe`. If Windows warns: "More info", "Run anyway" |
+| `inupm-linux-x64` | unpack it, then `tar -xzf inupm.tar.gz && ./inupm`. Built on Ubuntu 24.04, so an older system may refuse it |
+
+**By yourself**, on each system that someone uses, with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository.
 
 On a Mac or on Linux:
 
@@ -199,6 +209,8 @@ On a Mac or on Linux:
 cd client-desktop
 INUPM_SERVER=https://chat.example.com cargo build --release
 ```
+
+On a Mac, `INUPM_SERVER=https://chat.example.com scripts/mac_app.sh --release` makes `target/inupm.app` instead. Only an app like this shows notifications of macOS.
 
 On Windows, in PowerShell:
 

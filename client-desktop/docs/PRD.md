@@ -374,7 +374,7 @@ A page of its own, reached from the gear, Cmd+, or Cmd+K. Every change applies a
 - Undoing a restore is offered until the next change, so it never takes back something newer.
 - Every set of options is one Tab stop; the arrow keys choose.
 - Appearance, notification dots, and system settings belong to this Mac. Profile, status, muting, stars, sections, pins, and saved messages belong to the workspace. Both stay after quitting (6.22).
-- While nobody works in the main window, the system tells of the same news, calls, and reminders: who, and one line of the words. Choosing it leads there. The same settings hold for it. macOS shows it only for a packaged app; `scripts/mac_app.sh` makes one for this Mac.
+- While nobody works in the main window, the system tells of the same news, calls, and reminders: who, and one line of the words. Choosing it leads there. The same settings hold for it. macOS shows it only for a packaged app; `scripts/mac_app.sh` makes one, with `--release` for other people.
 
 ### 6.11 Presence
 

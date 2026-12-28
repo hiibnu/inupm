@@ -491,3 +491,32 @@ fn reach(address: &Address) -> io::Result<TcpStream> {
     }
     Err(last)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{net::TcpListener, thread};
+
+    use super::*;
+
+    /// Without a chosen provider rustls panics, and nobody hears that the
+    /// connection never began.
+    #[test]
+    fn a_connection_with_tls_fails_without_a_panic() {
+        let server = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = server.local_addr().expect("its address").port();
+        thread::spawn(move || drop(server.accept()));
+        let place = Place {
+            address: Address::new(&format!("https://127.0.0.1:{port}")).expect("an address"),
+            session: "0".repeat(64).try_into().expect("a session"),
+        };
+        let join = Join {
+            number: 0,
+            workspace: WorkspaceId::new(1).expect("an ID"),
+            start: ClientFrame::Unknown,
+            frames: sync_channel(1).1,
+        };
+        let heard = Rc::new(Cell::new(Instant::now()));
+        let opened = open(&place, &join, &SharedLine::default(), &heard);
+        assert_eq!(opened.err(), Some(Failure::Unreachable));
+    }
+}

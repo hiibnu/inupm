@@ -11,4 +11,5 @@ One repository, one folder per part. Each part has its own `AGENTS.md` with its 
 - Code, comments, and docs are in English. UI copy is in Indonesian first, then English.
 - Nothing in `client-desktop/` may depend on a file outside that folder. `backend/` may depend on `client-desktop/crates/protocol` and `client-desktop/crates/domain`.
 - `.github/workflows/client-desktop.yml` runs the checks of the desktop app on macOS, Windows, and Linux.
+- `.github/workflows/client-release.yml` builds the app for people to use, for the server that is entered when it is started by hand.
 - How both sides stay the same: `backend/docs/ARCHITECTURE.md`. A change to it or to `protocol` concerns both folders.
