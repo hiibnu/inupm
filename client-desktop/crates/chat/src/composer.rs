@@ -20,8 +20,8 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    Attachment, ConversationId, Draft, DraftPlace, FileId, FilePlace, Member, Moment, TalkPlace,
-    Workspace, markup,
+    Attachment, ConversationId, Draft, DraftPlace, FileId, FilePlace, Moment, TalkPlace, Workspace,
+    markup,
 };
 use inupm_ui::{COMMAND_KEY, Elevation, Preferences, TypeScale, text, text_with};
 
@@ -94,7 +94,8 @@ pub struct Composer {
     /// The text of the message being changed.
     original: SharedString,
     workspace: Entity<Workspace>,
-    people: Rc<[Member]>,
+    /// Whether nobody else sees what is written here.
+    is_private: bool,
     /// The conversation it writes in, whose groups can be called.
     chat: Option<ConversationId>,
     suggestions: Option<Suggestions>,
@@ -174,7 +175,7 @@ impl Composer {
             placeholder: SharedString::default(),
             original: SharedString::default(),
             workspace,
-            people: Rc::from([]),
+            is_private: false,
             chat: None,
             suggestions: None,
             dismissed: None,
@@ -394,8 +395,8 @@ impl Composer {
         });
     }
 
-    pub fn can_mention(&self) -> bool {
-        !self.people.is_empty()
+    fn can_mention(&self, cx: &App) -> bool {
+        !self.is_private && self.workspace.read(cx).members().len() > 1
     }
 
     /// The conversation of a text that is not kept as a draft.
@@ -404,9 +405,13 @@ impl Composer {
         self
     }
 
-    /// Who can be mentioned.
-    pub fn set_people(&mut self, people: Vec<Member>) {
-        self.people = people.into();
+    /// Nobody can be mentioned where nobody else sees it.
+    pub fn set_private(&mut self, is_private: bool) {
+        self.is_private = is_private;
+    }
+
+    pub fn is_private(&self) -> bool {
+        self.is_private
     }
 
     fn format(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
@@ -564,7 +569,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = self.draft(cx).trim().is_empty() && self.files(cx).is_empty();
-        let mention = self.can_mention().then(|| Self::mention_button(cx));
+        let mention = self.can_mention(cx).then(|| Self::mention_button(cx));
         let emoji = self.emoji_button(cx);
         let attach = self.attach_button(cx);
         let format = self.formats_button(cx);

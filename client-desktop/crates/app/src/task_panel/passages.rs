@@ -9,7 +9,7 @@ use inupm_chat::{Composer, ComposerEvent};
 use inupm_domain::{CommentId, Workspace};
 use inupm_ui::text;
 
-use super::{TaskPanel, people_to_mention};
+use super::TaskPanel;
 
 /// A longer text of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,7 +58,8 @@ impl TaskPanel {
             let Some(body) = self.passage(passage, data) else {
                 return;
             };
-            let (body, people) = (SharedString::from(body), people_to_mention(self.task, data));
+            let body = SharedString::from(body);
+            let is_private = data.is_private_task(self.task);
             let workspace = self.workspace.clone();
             let composer = cx.new(|cx| {
                 let composer = Composer::new(workspace, window, cx);
@@ -67,7 +68,7 @@ impl TaskPanel {
                     Passage::Comment(_) => composer.editing(body, true, window, cx),
                 };
                 composer.set_placeholder(passage.hint(), window, cx);
-                composer.set_people(people);
+                composer.set_private(is_private);
                 composer
             });
             let events = cx.subscribe_in(&composer, window, move |this, _, event, window, cx| {

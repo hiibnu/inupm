@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_chat::{Composer, ComposerEvent, MessageText, mentionable};
+use inupm_chat::{Composer, ComposerEvent, MessageText};
 use inupm_domain::{
     DocComment, DocCommentId, DocId, MemberId, Moment, Passage, TalkPlace, Workspace,
     markup::plain_text,
@@ -44,18 +44,12 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Composer> {
-        let data = workspace.read(cx);
         // Nobody else sees a page of one's own.
-        let is_shared = !data.is_doc_mine(id);
-        let people = if is_shared {
-            mentionable(data)
-        } else {
-            Vec::new()
-        };
+        let is_private = workspace.read(cx).is_doc_mine(id);
         let workspace = workspace.clone();
         cx.new(|cx| {
             let mut composer = Composer::new(workspace, window, cx).compact();
-            composer.set_people(people);
+            composer.set_private(is_private);
             composer
         })
     }

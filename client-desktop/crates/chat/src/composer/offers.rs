@@ -25,6 +25,7 @@ use super::{Composer, closes_at};
 use crate::{
     slash::{self, SlashCommand},
     suggest,
+    timeline::mentionable,
 };
 
 /// More emoji than these are looked for in the panel.
@@ -142,11 +143,12 @@ impl Composer {
             let here = fit.filter(|it| self.chat.is_some_and(|chat| it.is_offered(chat, data)));
             return here.map(Offer::Command).collect();
         }
-        if self.people.is_empty() {
+        if !self.can_mention(cx) {
             return Vec::new();
         }
-        let people = suggest::matching(&self.people, letters).into_iter();
-        let people = people.map(|ix| Offer::Member(self.people[ix].id));
+        let everyone = mentionable(data);
+        let people = suggest::matching(&everyone, letters).into_iter();
+        let people = people.map(|ix| Offer::Member(everyone[ix].id));
         let groups = self.chat.map(|chat| data.mention_groups(chat));
         let groups = groups.unwrap_or_default().into_iter().filter(|group| {
             let names = group_names(*group, data);

@@ -35,10 +35,8 @@ use gpui_kit::{
     },
     div, point, px, rems,
 };
-use inupm_chat::{Composer, ComposerEvent, mentionable};
-use inupm_domain::{
-    Capability, CommentId, DraftPlace, Member, StepId, StepMove, Task, TaskId, Workspace,
-};
+use inupm_chat::{Composer, ComposerEvent};
+use inupm_domain::{Capability, CommentId, DraftPlace, StepId, StepMove, Task, TaskId, Workspace};
 use inupm_tasks::{
     Calendar, DateField, Spot, TagPicker, TaskAction,
     menus::{self, Floating, Property},
@@ -353,11 +351,10 @@ impl TaskPanel {
 
     /// The task may have become private, or no longer be.
     fn follow_people(&mut self, cx: &mut Context<Self>) {
-        let data = self.workspace.read(cx);
-        if self.comment.read(cx).can_mention() == data.is_private_task(self.task) {
-            let people = people_to_mention(self.task, data);
+        let is_private = self.workspace.read(cx).is_private_task(self.task);
+        if self.comment.read(cx).is_private() != is_private {
             self.comment.update(cx, |field, cx| {
-                field.set_people(people);
+                field.set_private(is_private);
                 cx.notify();
             });
         }
@@ -616,22 +613,13 @@ fn comment_field(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Composer> {
-    let people = people_to_mention(task, workspace.read(cx));
+    let is_private = workspace.read(cx).is_private_task(task);
     cx.new(|cx| {
         let mut composer = Composer::new(workspace.clone(), window, cx).compact();
-        composer.set_people(people);
+        composer.set_private(is_private);
         composer.write_to(DraftPlace::Task(task), window, cx);
         composer
     })
-}
-
-/// Nobody else sees a private task.
-fn people_to_mention(task: TaskId, data: &Workspace) -> Vec<Member> {
-    if data.is_private_task(task) {
-        Vec::new()
-    } else {
-        mentionable(data)
-    }
 }
 
 /// The menu of a step or comment, which appears under the pointer or with the

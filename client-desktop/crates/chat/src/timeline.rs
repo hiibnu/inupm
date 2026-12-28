@@ -144,9 +144,7 @@ impl ChatView {
         };
         this.ensure_scroller(cx);
         this.refresh_text(window, cx);
-        let people = mentionable(this.workspace.read(cx));
         this.composer.update(cx, |composer, cx| {
-            composer.set_people(people);
             composer.write_to(DraftPlace::Chat(conversation), window, cx);
         });
         this
@@ -552,7 +550,7 @@ fn measure(room: Room, cx: &Context<ChatView>) -> impl IntoElement + use<> {
 }
 
 /// Everyone who can be mentioned: all but the current member.
-pub fn mentionable(workspace: &Workspace) -> Vec<Member> {
+pub(crate) fn mentionable(workspace: &Workspace) -> Vec<Member> {
     let members = workspace.members().iter();
     members
         .filter(|member| member.id != workspace.me())

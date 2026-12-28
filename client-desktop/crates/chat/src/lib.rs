@@ -51,7 +51,7 @@ pub use slash::{SlashCommand, parse as parse_command};
 pub use task_finder::TaskFinder;
 pub use task_slip::TaskSlip;
 pub use thread::ThreadView;
-pub use timeline::{ChatEvent, ChatView, mentionable};
+pub use timeline::{ChatEvent, ChatView};
 
 actions!(
     chat,

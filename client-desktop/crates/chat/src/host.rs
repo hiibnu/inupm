@@ -28,7 +28,6 @@ use crate::{
     message_row::{Mark, MessageRow},
     reactions::{Reactable, ReactionPicker, TOOL, reaction_row},
     task_slip::{TaskSlip, gone_slip},
-    timeline::mentionable,
 };
 
 /// Identifies the notification about a deleted message.
@@ -138,15 +137,12 @@ pub trait MessageHost: Sized + 'static {
         };
         let body = SharedString::from(&message.body);
         let needs_no_words = message.brings_something();
-        let people = mentionable(data);
         let workspace = self.workspace().clone();
         let editor = cx.new(|cx| {
-            let mut editor = Composer::new(workspace, window, cx)
+            Composer::new(workspace, window, cx)
                 .in_chat(path.chat)
                 .editing(body, Self::IS_NARROW, window, cx)
-                .optional(needs_no_words);
-            editor.set_people(people);
-            editor
+                .optional(needs_no_words)
         });
         let events = cx.subscribe_in(&editor, window, move |this, _, event, window, cx| {
             match event {

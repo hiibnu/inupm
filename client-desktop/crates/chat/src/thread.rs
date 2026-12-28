@@ -30,7 +30,6 @@ use crate::{
     host::{Ask, Editors, Host, MessageHost, message_block, task_card},
     message_row::{Found, MessageRow},
     target::Target,
-    timeline::mentionable,
     waiting::waiting_line,
 };
 
@@ -77,11 +76,9 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let people = mentionable(workspace.read(cx));
         let composer = cx.new(|cx| Composer::new(workspace.clone(), window, cx).compact());
         composer.update(cx, |composer, cx| {
             composer.set_placeholder(text("chat.write_reply"), window, cx);
-            composer.set_people(people);
             composer.write_to(DraftPlace::Thread(conversation, parent), window, cx);
         });
         let subscriptions = [

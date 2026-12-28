@@ -20,7 +20,6 @@ use gpui_kit::{
 };
 use inupm_chat::{
     Ask, Composer, ComposerEvent, MessageRow, QuoteCard, SlashCommand, brought_card, event_line,
-    mentionable,
 };
 use inupm_domain::{
     Attachment, Connection, ConversationId, DraftPlace, FileId, FilePlace, Message, MessageId,
@@ -227,11 +226,9 @@ impl ThreadsView {
         }
         let (chat, parent) = thread;
         let workspace = self.workspace.clone();
-        let people = mentionable(workspace.read(cx));
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(workspace, window, cx).compact();
             composer.set_placeholder(text("chat.write_reply"), window, cx);
-            composer.set_people(people);
             composer.write_to(DraftPlace::Thread(chat, parent), window, cx);
             composer.focus(window, cx);
             composer

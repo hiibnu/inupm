@@ -211,3 +211,19 @@ async fn who_writes_and_who_is_there_end_by_themselves(cx: &mut TestAppContext) 
     assert_eq!(run.data(|data| data.typing_in(place)), None);
     assert_eq!(copies(&folder), before, "and no file ever knew");
 }
+
+/// Whoever makes a workspace is alone at first, with the field open already.
+#[gpui_kit::test]
+async fn whoever_comes_later_can_be_mentioned(cx: &mut TestAppContext) {
+    let (folder, server) = (Folder::new("mention"), FakeServer::start());
+    offices(&mut server.world());
+    let mut run = Run::open(cx, &folder, &server).await;
+    run.choose(RANI, TOKO);
+    run.live();
+    assert!(run.is_shown("composer") && !run.is_shown("mention"));
+    server.world().add_member(TOKO, DEWI, "Dewantari", "member");
+    run.until("the button is there", |run| run.is_shown("mention"));
+    run.act(|window, cx| window.click("mention", cx));
+    run.settle();
+    assert!(run.is_shown("suggestions"));
+}

@@ -272,15 +272,12 @@ impl Shell {
         };
         let (body, place) = (SharedString::from(&waiting.text), waiting.place);
         let has_files = !waiting.files.is_empty();
-        let people = inupm_chat::mentionable(data);
         let workspace = self.workspace.clone();
         let editor = cx.new(|cx| {
-            let mut editor = Composer::new(workspace, window, cx)
+            Composer::new(workspace, window, cx)
                 .in_chat(place.chat)
                 .editing(body, true, window, cx)
-                .optional(has_files);
-            editor.set_people(people);
-            editor
+                .optional(has_files)
         });
         cx.subscribe_in(&editor, window, move |shell, _, event, window, cx| {
             match event {
