@@ -1,0 +1,79 @@
+# Builds the app for people to use. Started by hand: Actions, client-release,
+# "Run workflow". The files are at the end of the page of the run.
+name: client-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      server:
+        description: The server that is built into the app, such as https://chat.example.com
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # The `rust-version` of client-desktop/Cargo.toml.
+  RUSTUP_TOOLCHAIN: "1.100"
+  # The TLS library otherwise needs NASM on Windows.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  INUPM_SERVER: ${{ inputs.server }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      # What fails on one system says nothing about the others.
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: inupm-macos-arm64, file: inupm.zip }
+          - { os: windows-2025, name: inupm-windows-x64, file: release/inupm.exe }
+          - { os: ubuntu-24.04, name: inupm-linux-x64, file: inupm.tar.gz }
+    defaults:
+      run:
+        shell: bash
+        working-directory: client-desktop
+    steps:
+      # The app would only say so once it starts.
+      - name: Check the address of the server
+        working-directory: .
+        run: |
+          [[ $INUPM_SERVER =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
+            { echo "::error::The server must look like https://chat.example.com, with nothing after it"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the libraries of GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev
+      - name: Install Rust
+        run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client-desktop
+      # An artifact forgets which files are programs, so those of macOS and Linux
+      # are packed first.
+      - name: Build for macOS
+        if: runner.os == 'macOS'
+        run: |
+          scripts/mac_app.sh --release
+          ditto -c -k --keepParent target/inupm.app target/inupm.zip
+      - name: Build for Windows
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked
+      - name: Build for Linux
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked
+          tar -czf target/inupm.tar.gz -C target/release inupm
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.name }}
+          path: client-desktop/target/${{ matrix.file }}
+          if-no-files-found: error
