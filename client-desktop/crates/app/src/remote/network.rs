@@ -460,6 +460,9 @@ fn open(
         stream,
         heard: Rc::clone(heard),
     };
+    // Two providers are linked, one of them by LiveKit, and rustls panics if nobody
+    // chooses. An error means that it is chosen already.
+    _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     match client_tls_with_config(request, wire, Some(limits), None) {
         Ok((socket, _)) => {
             // Both are the same socket.
