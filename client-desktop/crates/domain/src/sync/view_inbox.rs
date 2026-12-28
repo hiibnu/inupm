@@ -112,6 +112,7 @@ impl View {
                 let known = self.tasks.get(&task.into());
                 has_task(task) && (!is_date || known.is_none_or(is_open))
             }
+            InboxSource::Approval { approval } => self.has_approval(approval, item.reason),
             InboxSource::Unknown => false,
         }
     }

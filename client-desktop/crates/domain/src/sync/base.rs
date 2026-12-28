@@ -595,6 +595,7 @@ impl Base {
             | RecordKey::Section { .. }
             | RecordKey::SavedView { .. }
             | RecordKey::Draft { .. }
+            | RecordKey::Approval { .. }
             | RecordKey::Scheduled { .. } => self.personal.remove(key),
             RecordKey::InboxItem { id } => Arc::make_mut(&mut self.inbox).remove(id),
             RecordKey::Workspace | RecordKey::InboxCounts | RecordKey::Unknown => {}

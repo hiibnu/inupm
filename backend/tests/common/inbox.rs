@@ -36,6 +36,7 @@ pub fn subject(source: InboxSource) -> InboxSubject {
         InboxSource::Task { task, .. } | InboxSource::Comment { task, .. } => {
             InboxSubject::Task { task }
         }
+        InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }
@@ -44,7 +45,10 @@ fn fits(item: &InboxItem, filter: InboxFilter) -> bool {
     let is_wanted = match filter {
         InboxFilter::All => true,
         InboxFilter::Mentions => item.reason == InboxReason::Mention,
-        InboxFilter::Tasks => !matches!(item.source, InboxSource::Message { .. }),
+        InboxFilter::Tasks => matches!(
+            item.source,
+            InboxSource::Task { .. } | InboxSource::Comment { .. }
+        ),
         InboxFilter::Later => return item.later.is_some() && !item.is_cleared,
         InboxFilter::Unknown => false,
     };

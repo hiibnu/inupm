@@ -43,7 +43,7 @@ pub use later::{
 pub use links::link;
 pub use marks::{follow, mark_read, mark_thread_read, mark_unread};
 pub use members::{add, enter, leave_all, remove};
-pub use messages::{delete, edit, restore, send};
+pub use messages::{delete, edit, restore, send, send_card};
 pub use reactions::{check_custom as check_emoji, react, stored as stored_emoji};
 pub use records::{load, load_messages, reaction};
 pub use talks::{Talk, load_talk};
@@ -144,6 +144,7 @@ struct Head {
     has_quote: bool,
     /// It was sent to show a task, which may be gone.
     shares_task: bool,
+    asks_approval: bool,
     task_id: Option<i64>,
     /// Whether it says something besides its body.
     has_more: bool,
@@ -156,8 +157,9 @@ impl Head {
         let message = "
             SELECT conversation_id, position, author_id, body, thread_id, reply_count, deleted_at,
                 emptied_at, quote_author_id IS NOT NULL AS has_quote,
-                shares_task, task_id,
-                quote_author_id IS NOT NULL OR file_names <> '' OR shares_task AS has_more,
+                shares_task, asks_approval, task_id,
+                quote_author_id IS NOT NULL OR file_names <> '' OR shares_task OR asks_approval
+                    AS has_more,
                 coalesce(line ->> 'line' = 'call', false) AS is_call
             FROM messages WHERE workspace_id = $1 AND id = $2
         ";
@@ -192,7 +194,10 @@ impl Head {
     }
 
     fn says_more_than_files(&self) -> bool {
-        self.has_quote || self.shares_task || self.body.as_ref().is_some_and(|it| !it.is_empty())
+        self.has_quote
+            || self.shares_task
+            || self.asks_approval
+            || self.body.as_ref().is_some_and(|it| !it.is_empty())
     }
 
     /// Whether replies can go on under it.
@@ -218,6 +223,7 @@ struct New<'a> {
     file_names: &'a str,
     /// The task that it shows, as it is called now.
     shares: Option<&'a Named>,
+    asks_approval: bool,
 }
 
 /// Whether a message can have this ID, which is not the second name of a reply
@@ -248,9 +254,9 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
             (workspace_id, id, conversation_id, position, author_id, sent_at, body, line,
              thread_id, echo_id, quote_author_id, quote_sent_at, quote_body,
              source_conversation_id, source_message_id, source_thread_id, file_names,
-             shares_task, task_id, shared_key, shared_title)
+             shares_task, task_id, shared_key, shared_title, asks_approval)
         SELECT $1, $3, $2, last_position, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-            $16, $17::bigint IS NOT NULL, $17, $18, $19
+            $16, $17::bigint IS NOT NULL, $17, $18, $19, $20
         FROM place
         RETURNING position
     ";
@@ -274,6 +280,7 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
     let query = query.bind(new.shares.map(|it| it.id));
     let query = query.bind(new.shares.map(|it| it.key.as_str()));
     let query = query.bind(new.shares.map(|it| it.title.as_str()));
+    let query = query.bind(new.asks_approval);
     let position = query.fetch_one(&mut *change.conn).await?;
     let id = new.conversation;
     change.created(
@@ -323,6 +330,7 @@ pub async fn tell_as(
         quote: None,
         file_names: "",
         shares: None,
+        asks_approval: false,
     };
     append(change, line).await
 }

@@ -159,6 +159,12 @@ impl ApprovalForm {
             ApprovalProblem::NoAmount => {
                 self.amount.update(cx, |it, cx| it.focus(window, cx));
             }
+            ApprovalProblem::LongNote => {
+                self.note.update(cx, |it, cx| it.focus(window, cx));
+            }
+            ApprovalProblem::ManyApprovers => {
+                self.people.update(cx, |it, cx| it.focus(window, cx));
+            }
             ApprovalProblem::WrongDays => self.day_focus[LAST].focus(window, cx),
             ApprovalProblem::NoApprover => {
                 self.people.update(cx, |people, cx| {
@@ -332,11 +338,15 @@ fn next_work_day(now: Moment) -> u32 {
 
 impl Render for ApprovalForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let problem = match self.problem {
+        let of_title = match self.problem {
             Some(ApprovalProblem::NoTitle) => Some("approval.what_missing"),
             Some(ApprovalProblem::LongTitle) => Some("approval.what_long"),
             _ => None,
         };
+        let is_note_long = self.problem == Some(ApprovalProblem::LongNote);
+        let of_note = is_note_long.then_some("approval.note_long");
+        let are_many = self.problem == Some(ApprovalProblem::ManyApprovers);
+        let of_people = are_many.then_some("approval.many_approvers");
         let muted = cx.theme().muted_foreground;
         let has_order = self.people.read(cx).picked().len() > 1;
         let label: SharedString = text("approval.in_order");
@@ -354,10 +364,15 @@ impl Render for ApprovalForm {
                             .large()
                             .aria_label(text("approval.what")),
                     )
-                    .children(problem.map(|words| complaint(words, cx))),
+                    .children(of_title.map(|words| complaint(words, cx))),
             )
             .children(self.render_fields(cx))
-            .child(Textarea::new(&self.note).aria_label(text("approval.note")))
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(Textarea::new(&self.note).aria_label(text("approval.note")))
+                    .children(of_note.map(|words| complaint(words, cx))),
+            )
             .child(
                 v_flex()
                     .gap_2()
@@ -367,7 +382,8 @@ impl Render for ApprovalForm {
                             .text_color(muted)
                             .child(text("approval.approvers")),
                     )
-                    .child(self.people.clone()),
+                    .child(self.people.clone())
+                    .children(of_people.map(|words| complaint(words, cx))),
             )
             .when(has_order, |form| {
                 form.child(

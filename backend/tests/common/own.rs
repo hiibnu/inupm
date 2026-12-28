@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use inupm_protocol::{
-    ChatChoice, Command, ConversationId, Draft, DraftPlace, MemberId, MessageId, NewMessage,
-    NewScheduled, NewTeam, Record, RecordKey, SavedView, Scheduled, Section, SectionId, Seq,
-    Settings, Team, TeamId, Timestamp, ViewId, ViewPlace,
+    Approval, ApprovalId, ChatChoice, Command, ConversationId, Draft, DraftPlace, MemberId,
+    MessageId, NewMessage, NewScheduled, NewTeam, Record, RecordKey, SavedView, Scheduled, Section,
+    SectionId, Seq, Settings, Team, TeamId, Timestamp, ViewId, ViewPlace,
 };
 use inupm_server::run_due;
 use sqlx::PgPool;
@@ -122,6 +122,7 @@ impl Copy {
     of_copy!(section, id: SectionId, RecordKey::Section { id }, Section);
     of_copy!(view, id: ViewId, RecordKey::SavedView { id }, SavedView);
     of_copy!(team, id: TeamId, RecordKey::Team { id }, Team);
+    of_copy!(approval, id: ApprovalId, RecordKey::Approval { id }, Approval);
     of_copy!(draft, place: DraftPlace, RecordKey::Draft { place }, Draft);
     of_copy!(
         waiting,

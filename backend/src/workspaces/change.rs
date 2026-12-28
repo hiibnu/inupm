@@ -18,6 +18,7 @@ use super::{Mint, emoji, held::Held as Bytes, managing, visible, word};
 use crate::{
     Error, Result,
     api::{App, Reader, Refused},
+    approvals,
     calls::{self, Watch},
     chat,
     limits::Limits,
@@ -188,8 +189,13 @@ impl Change<'_> {
 
     /// Something that belongs to whoever changes it and to no place.
     pub fn own(&mut self, record: RecordKey, was_and_is: [bool; 2]) {
+        self.own_of(self.me, record, was_and_is);
+    }
+
+    /// The same of someone else.
+    pub fn own_of(&mut self, member: MemberId, record: RecordKey, was_and_is: [bool; 2]) {
         let [before, after] = was_and_is.map(|it| it.then_some(Scope::Own));
-        self.events.note(record, Some(self.me), before, after);
+        self.events.note(record, Some(member), before, after);
     }
 
     /// Something that everyone sees, but that changed only for one of them.
@@ -373,6 +379,18 @@ impl Change<'_> {
             }
             Command::CancelMeeting { meeting } => meetings::cancel(self, *meeting).await,
             Command::RestoreMeeting { meeting } => meetings::restore(self, *meeting).await,
+            Command::AskApproval(new) => approvals::ask(self, new).await,
+            Command::AnswerApproval {
+                approval,
+                is_yes,
+                reason,
+            } => approvals::answer(self, *approval, *is_yes, reason).await,
+            Command::TakeBackAnswer { approval } => approvals::take_back(self, *approval).await,
+            Command::WithdrawApproval {
+                approval,
+                is_withdrawn,
+            } => approvals::withdraw(self, *approval, *is_withdrawn).await,
+            Command::DeleteApproval { approval } => approvals::delete(self, *approval).await,
             other => own::run(self, other).await,
         }
     }

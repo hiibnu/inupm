@@ -11,9 +11,9 @@ use inupm_protocol::{
 
 use super::{Client, DEWI, GENERAL, MONEY, RANI, Server, chat, company};
 use crate::{
-    Capability, Delivery, DraftPlace, FilePlace, FileSource, FindState, Finder, Findings, LooksAt,
-    MessageFilter, MessagePath, NewFile, Picture, Query, Question, UploadChoice, UploadProblem,
-    Workspace, sync::Replica,
+    ApprovalDraft, ApprovalKind, Capability, Delivery, DraftPlace, FilePlace, FileSource,
+    FindState, Finder, Findings, LooksAt, MemberId, MessageFilter, MessagePath, NewFile, Picture,
+    Query, Question, SendPlace, UploadChoice, UploadProblem, Workspace, sync::Replica,
 };
 
 const PLACE: DraftPlace = DraftPlace::Chat(chat(GENERAL));
@@ -235,6 +235,50 @@ fn deleting_a_message_ends_the_upload_of_its_files() {
             Command::DeleteMessage { .. }
         ]
     ));
+}
+
+/// Nobody could read them again, because whoever wrote them has only the queue.
+#[test]
+fn deleting_a_message_keeps_what_was_asked_or_planned_below_it() {
+    let (_, mut rani) = owner();
+    let more = [Capability::ScheduledMessages, Capability::Approvals];
+    rani.replica.capabilities.extend(more);
+    rani.notice();
+    let path = rani.send_files("lihat", vec![report(20)]);
+    let draft = ApprovalDraft {
+        kind: ApprovalKind::Document,
+        title: "Kasbon".into(),
+        note: "Untuk sekolah".into(),
+        approvers: vec![MemberId(DEWI)],
+        is_in_order: false,
+        task: None,
+        chat: Some((path.chat, Some(path.id))),
+    };
+    let (id, _) = rani.act(|it| it.ask_approval(draft)).expect("complete");
+    rani.act(|it| it.delete_message(path)).expect("its own");
+    assert!(matches!(
+        rani.waiting()[..],
+        [
+            Command::SendMessage(_),
+            Command::AskApproval(_),
+            Command::DeleteMessage { .. }
+        ]
+    ));
+    assert!(rani.root.approval(id).is_some());
+
+    let path = rani.send_files("lihat lagi", vec![report(20)]);
+    let place = SendPlace {
+        parent: Some(path.id),
+        ..SendPlace::chat(path.chat)
+    };
+    let planned = rani.act(|it| {
+        let at = it.now().plus_minutes(60);
+        it.schedule(place, "nanti", at)
+    });
+    assert!(planned.is_some());
+    rani.act(|it| it.delete_message(path)).expect("its own");
+    let waiting = rani.waiting();
+    assert!(waiting.iter().any(|it| matches!(it, Command::Schedule(_))));
 }
 
 #[test]

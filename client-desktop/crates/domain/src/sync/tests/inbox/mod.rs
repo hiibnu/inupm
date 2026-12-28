@@ -1,6 +1,7 @@
 //! The inbox, being left alone, and what is said aloud, against a server that
 //! follows sections 49 to 55 of the contract.
 
+mod approvals;
 mod notices;
 mod quiet;
 mod races;
@@ -11,7 +12,7 @@ mod walk;
 use std::fmt::Write;
 
 use super::{
-    at,
+    asked, at,
     client::{Client, chat},
     draft, path,
     server::{BUDI, DEWI, GENERAL, MONEY, RANI, STORE, Server},
@@ -55,6 +56,9 @@ impl Client {
         }
         for it in &data.members {
             line(format!("{:?} {}", it.id, data.is_quiet(it.id)));
+        }
+        for it in asked::picture(data) {
+            line(it);
         }
         let quiet = (data.quiet_until(data.me), data.quiet_hours());
         line(format!("{:?} {quiet:?}", data.keywords()));

@@ -3,13 +3,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Access, Attention, Availability, CommandId, CommentId, Contact, ConversationId, DraftPlace,
-    Emoji, EmojiId, Epoch, FieldId, FieldTrait, FileId, InboxItemId, InboxSubject, Kept,
-    LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId, NewComment, NewField, NewMeeting,
-    NewOption, NewProject, NewScheduled, NewStage, NewStep, NewTask, NewTeam, NewTemplate,
-    OptionId, Position, Posting, ProjectField, ProjectId, QuietHours, RelationIs, RelationKind,
-    RowOrder, SavedView, SectionId, Seq, Shelf, StageField, StageId, Status, StepField, StepId,
-    TagId, TaskField, TaskId, TeamId, TemplateId, Timestamp, ViewId,
+    Access, ApprovalId, Attention, Availability, CommandId, CommentId, Contact, ConversationId,
+    DraftPlace, Emoji, EmojiId, Epoch, FieldId, FieldTrait, FileId, InboxItemId, InboxSubject,
+    Kept, LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId, NewApproval, NewComment,
+    NewField, NewMeeting, NewOption, NewProject, NewScheduled, NewStage, NewStep, NewTask, NewTeam,
+    NewTemplate, OptionId, Position, Posting, ProjectField, ProjectId, QuietHours, RelationIs,
+    RelationKind, RowOrder, SavedView, SectionId, Seq, Shelf, StageField, StageId, Status,
+    StepField, StepId, TagId, TaskField, TaskId, TeamId, TemplateId, Timestamp, ViewId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -482,6 +482,33 @@ pub enum Command {
     },
     RestoreMeeting {
         meeting: MessageId,
+    },
+
+    // Approvals. Only whoever asked and the approvers know of one.
+    /// With its card in the same step, if it has one.
+    AskApproval(NewApproval),
+    /// Of a member whose turn it is.
+    AnswerApproval {
+        approval: ApprovalId,
+        is_yes: bool,
+        /// A no needs one.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+    },
+    /// Until someone after them answered, if they answer in order.
+    TakeBackAnswer {
+        approval: ApprovalId,
+    },
+    /// Whoever asked needs no answer any more, or needs one after all. Only
+    /// while it waits.
+    WithdrawApproval {
+        approval: ApprovalId,
+        is_withdrawn: bool,
+    },
+    /// For good, and only until the first answer. The card is a message of its
+    /// own and stays.
+    DeleteApproval {
+        approval: ApprovalId,
     },
 
     // Teams

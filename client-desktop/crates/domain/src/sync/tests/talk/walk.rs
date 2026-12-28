@@ -3,11 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{device::Device, oracle, server::Server};
+use super::{super::asked, device::Device, oracle, server::Server};
 use crate::{
-    ChannelDraft, ChatChange, Conversation, ConversationId, DeletedMessage, Destination, Emoji,
-    MeetingId, MeetingPlan, MemberId, MessageId, MessagePath, OnScreen, ReactionKind, Workspace,
-    sync::tests::walk::Dice,
+    ApprovalDraft, ApprovalKind, ChannelDraft, ChatChange, Conversation, ConversationId,
+    DeletedMessage, Destination, Emoji, MeetingId, MeetingPlan, MemberId, MessageId, MessagePath,
+    OnScreen, ReactionKind, SetupChange, Workspace, sync::tests::walk::Dice,
 };
 
 const PEOPLE: [(u64, &str); 3] = [(1, "Rani"), (2, "Dewi"), (3, "Budi")];
@@ -18,12 +18,15 @@ struct Notices {
     messages: Vec<DeletedMessage>,
     chats: Vec<ChatChange>,
     meetings: Vec<(MeetingId, Option<MeetingPlan>)>,
+    approvals: Vec<SetupChange>,
 }
 
 struct Walk {
     dice: Dice,
     texts: u32,
     planned: usize,
+    asked: usize,
+    answered: usize,
     /// Whatever was said, and on which device.
     said: BTreeMap<String, usize>,
 }
@@ -49,6 +52,8 @@ impl Walk {
             dice: Dice(seed),
             texts: 0,
             planned: 0,
+            asked: 0,
+            answered: 0,
             said: BTreeMap::new(),
         }
     }
@@ -222,6 +227,53 @@ impl Walk {
         }
     }
 
+    fn approve(&mut self, data: &mut Workspace, notices: &mut Notices) {
+        let ids = |some: Vec<&crate::Approval>| some.iter().map(|it| it.id).collect::<Vec<_>>();
+        let mine = self.dice.pick(&ids(data.my_approvals()));
+        let asked = self.dice.pick(&ids(data.approvals_for_me()));
+        match (self.dice.roll(8), mine, asked) {
+            (0 | 1, ..) => {
+                self.texts += 1;
+                let others = [MemberId(1), MemberId(2), MemberId(3)];
+                let others = others.into_iter().filter(|it| *it != data.me());
+                let mut approvers: Vec<_> = others.collect();
+                if self.dice.roll(2) == 0 {
+                    approvers.reverse();
+                }
+                approvers.truncate(self.dice.roll(2) + 1);
+                let root = self.root(data).filter(|_| self.dice.roll(2) == 0);
+                let chat = root.map(|(chat, root)| (chat, Some(root)));
+                let draft = ApprovalDraft {
+                    kind: ApprovalKind::Other,
+                    title: format!("Rahasia-{}-", self.texts),
+                    note: String::new(),
+                    approvers,
+                    is_in_order: self.dice.roll(2) == 0,
+                    task: None,
+                    chat: chat.or(self.chat(data).map(|chat| (chat, None))),
+                };
+                let (_, change) = data.ask_approval(draft).expect("complete");
+                notices.approvals.extend(change);
+                self.asked += 1;
+            }
+            (2..=4, _, Some(id)) => {
+                let reason = self.text();
+                let is_yes = self.dice.roll(3) > 0;
+                notices
+                    .approvals
+                    .extend(data.answer_approval(id, is_yes, &reason));
+                self.answered += 1;
+            }
+            (5, Some(id), _) => notices.approvals.extend(data.withdraw_approval(id)),
+            (6, ..) => {
+                if let Some(change) = notices.approvals.pop() {
+                    data.undo_setup(change);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn people(&mut self, data: &mut Workspace, notices: &mut Notices) {
         let who = MemberId(self.dice.pick(&[1, 2, 3]).expect("one"));
         match self.dice.roll(9) {
@@ -386,6 +438,8 @@ struct Happened {
     moves: usize,
     missed: usize,
     meetings: usize,
+    asked: usize,
+    answered: usize,
     islands_of_threads: usize,
 }
 
@@ -425,17 +479,9 @@ fn check_plans(chat: ConversationId, fresh: &Workspace, known: &Workspace) {
     assert_eq!(plans(fresh), plans(known));
 }
 
-fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
-    let mut walk = Walk::new(seed);
-    let pages: &[usize] = if kind == Kind::Long {
-        &[50]
-    } else {
-        &[4, 6, 10]
-    };
-    let page = walk.dice.pick(pages).expect("one");
-    let mut server = Server::new(&PEOPLE, page);
-    // Everyone comes into a history that is much longer than a page.
-    let mut founder = Device::new(1, 1, &server);
+/// Everyone comes into a history that is much longer than a page.
+fn begin(server: &mut Server, kind: Kind) {
+    let mut founder = Device::new(1, 1, server);
     founder.act(|data| {
         for name in ["umum", "toko"] {
             let draft = ChannelDraft {
@@ -444,6 +490,17 @@ fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
                 ..ChannelDraft::default()
             };
             let chat = data.create_channel(&draft).expect("a free name");
+            // Few of those that are asked later reach anybody.
+            let asked = data.ask_approval(ApprovalDraft {
+                kind: ApprovalKind::Other,
+                title: format!("Rahasia-{name}-"),
+                note: String::new(),
+                approvers: vec![MemberId(2), MemberId(3)],
+                is_in_order: name == "umum",
+                task: None,
+                chat: Some((chat, None)),
+            });
+            assert!(asked.is_ok());
             let count = if kind == Kind::Long { 560 } else { 60 };
             for n in 0..count {
                 let message = data.post(chat, &format!("lama {n}")).expect("a message");
@@ -455,7 +512,19 @@ fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
             }
         }
     });
-    founder.settle(&mut server);
+    founder.settle(server);
+}
+
+fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
+    let mut walk = Walk::new(seed);
+    let pages: &[usize] = if kind == Kind::Long {
+        &[50]
+    } else {
+        &[4, 6, 10]
+    };
+    let page = walk.dice.pick(pages).expect("one");
+    let mut server = Server::new(&PEOPLE, page);
+    begin(&mut server, kind);
     // Dewi has two of them.
     let mut devices: Vec<_> = [(1, 5), (2, 2), (3, 3), (2, 4)]
         .into_iter()
@@ -509,6 +578,10 @@ fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
                 *device = device.anew(&server);
                 notices[ix] = Notices::default();
             }
+            28 => {
+                let notices = &mut notices[ix];
+                device.act(|data| walk.approve(data, notices));
+            }
             _ => _ = device.receive(),
         }
         oracle::check(&devices[ix], &server);
@@ -520,10 +593,15 @@ fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
             device.settle(&mut server);
             oracle::check(device, &server);
             oracle::check_screen(device, &server);
+            if kind != Kind::WithBackups {
+                oracle::check_secrets(device, &server);
+            }
         }
     }
     happened.count(&devices);
     happened.meetings += walk.planned;
+    happened.asked += walk.asked;
+    happened.answered += walk.answered;
     if kind != Kind::WithBackups {
         walk.count_words(&devices, &server);
     }
@@ -563,6 +641,7 @@ fn ends_the_same(devices: &mut [Device], server: &mut Server) {
         let mut fresh = Device::new(device.me.get(), seed, server);
         fresh.read_everything(server);
         device.read_everything(server);
+        assert_eq!(asked::picture(&fresh.root), asked::picture(&device.root));
         for chat in &fresh.root.conversations {
             let known = device.chat(chat.id);
             check_plans(chat.id, &fresh.root, &device.root);
@@ -619,9 +698,10 @@ fn many(few: u64) -> u64 {
 
 #[test]
 fn whatever_part_is_held_is_exactly_what_the_server_has() {
-    let happened = walks(0..many(4), Kind::Short);
+    let happened = walks(8..8 + many(4), Kind::Short);
     assert!(happened.islands > 0 && happened.islands_of_threads > 0);
     assert!(happened.loads > 0 && happened.refusals > 0 && happened.meetings > 0);
+    assert!(happened.asked > 0 && happened.answered > 0);
 }
 
 #[test]

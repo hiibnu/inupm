@@ -1,4 +1,6 @@
-use inupm_protocol::{ConversationId, MessageId, NewMessage, RecordKey, Scope, limits};
+use inupm_protocol::{
+    ApprovalCard, ConversationId, MessageId, NewMessage, RecordKey, Scope, limits,
+};
 use sqlx::FromRow;
 use time::{Duration, OffsetDateTime};
 
@@ -23,11 +25,12 @@ pub(super) struct Ready<'a> {
 }
 
 /// Everything that sending needs, without changing anything. `conversation` is
-/// what the one in the message means.
+/// what the one in the message means. The card of a request may say nothing.
 pub(super) async fn check<'a>(
     change: &mut Change<'_>,
     message: &'a NewMessage,
     conversation: ConversationId,
+    is_card: bool,
 ) -> Step<Ready<'a>> {
     let &NewMessage {
         id,
@@ -39,7 +42,8 @@ pub(super) async fn check<'a>(
     } = message;
     let body = limits::clean_text(&message.body);
     let is_body = is_text(body)
-        || body.is_empty() && (forwards.is_some() || shares.is_some() || !message.files.is_empty());
+        || body.is_empty()
+            && (is_card || forwards.is_some() || shares.is_some() || !message.files.is_empty());
     if !is_body
         || !files::is_list(&message.files)
         || echo.is_some() && thread.is_none()
@@ -99,13 +103,32 @@ pub async fn send(
     message: &NewMessage,
     conversation: ConversationId,
 ) -> Step {
+    post(change, message, conversation, false).await
+}
+
+/// Says that whoever changes something asks for approval, and nothing else.
+pub async fn send_card(change: &mut Change<'_>, card: ApprovalCard) -> Step {
+    let conversation = change.meant(card.conversation);
+    let message = NewMessage {
+        thread: card.thread,
+        ..NewMessage::text(card.id, conversation, String::new())
+    };
+    post(change, &message, conversation, true).await
+}
+
+async fn post(
+    change: &mut Change<'_>,
+    message: &NewMessage,
+    conversation: ConversationId,
+    is_card: bool,
+) -> Step {
     let Ready {
         body,
         root,
         quote,
         shares,
         files,
-    } = check(change, message, conversation).await?;
+    } = check(change, message, conversation, is_card).await?;
     let id = message.id;
     let new = New {
         id,
@@ -118,6 +141,7 @@ pub async fn send(
         quote: quote.as_ref(),
         file_names: &files.names,
         shares: shares.as_ref(),
+        asks_approval: is_card,
     };
     let position = append(change, new).await?;
     files::attach(change, id, &files).await?;

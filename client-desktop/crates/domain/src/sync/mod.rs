@@ -5,6 +5,7 @@
 //! The rules, and why each one is there, are in `backend/docs/ARCHITECTURE.md`,
 //! sections 6 to 10 and 20 to 23.
 
+mod approvals;
 mod asks;
 mod base;
 mod bin;

@@ -164,6 +164,8 @@ pub(super) fn inbox_reason(of: wire::InboxReason) -> Option<InboxReason> {
         wire::InboxReason::Assigned => InboxReason::Assigned,
         wire::InboxReason::Due => InboxReason::Due,
         wire::InboxReason::Overdue => InboxReason::Overdue,
+        wire::InboxReason::Approval => InboxReason::Approval,
+        wire::InboxReason::Answered => InboxReason::Answered,
         wire::InboxReason::Unknown => return None,
     })
 }
@@ -183,6 +185,7 @@ pub(super) fn inbox_source(of: wire::InboxSource) -> Option<InboxSource> {
         wire::InboxSource::Comment { task, comment, .. } => {
             InboxSource::Comment(task.into(), comment.into())
         }
+        wire::InboxSource::Approval { approval } => InboxSource::Approval(approval.into()),
         wire::InboxSource::Unknown => return None,
     })
 }

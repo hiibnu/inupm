@@ -402,6 +402,9 @@ People set their own state. The product has no idle timer, activity history, or 
 - The page lists what waits for you, what you asked for, and what you answered. The sidebar counts what waits for you.
 - Whoever asked can withdraw a request while it waits. Sending, answering, and withdrawing offer undo.
 - A private task cannot ask for approval, because nobody else sees it.
+- All of it also works in a workspace on a server, where only whoever asked and the approvers can read a request, not even the owner of the workspace. Everybody else in the chat sees a card that says "Permintaan persetujuan" and nothing about it: it opens nothing, and threads, pins, saved messages, and notices say the same words.
+- On a server an answer counts when the server takes it. A request that somebody answered can no longer be undone, and what the server refuses gives the typed words back.
+- A server brings every request that still waits, and those of the last 365 days.
 
 ### 6.14 Sides of a channel
 

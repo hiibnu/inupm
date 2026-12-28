@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use inupm_protocol as wire;
 use serde::{Deserialize, Serialize};
 use wire::{
-    Batch, Capability, ChannelField, Command, CommandId, CommentId, ConversationId, DraftPlace,
-    MessageId, RefusalReason, Seq, StepField, TaskField, TaskId, Timestamp, limits,
+    ApprovalId, Batch, Capability, ChannelField, Command, CommandId, CommentId, ConversationId,
+    DraftPlace, MessageId, RefusalReason, Seq, StepField, TaskField, TaskId, Timestamp, limits,
 };
 
 use super::{
@@ -16,6 +16,7 @@ use super::{
     facts::Fact,
     uploads::{Upload, files_of},
 };
+use crate::Amount;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -90,6 +91,7 @@ pub(super) fn brings(command: &Command) -> Option<wire::RecordKey> {
         Command::SendMessage(message) => wire::RecordKey::Message { id: message.id },
         Command::SendScheduled { message } => wire::RecordKey::Message { id: *message },
         Command::PlanMeeting(new) => wire::RecordKey::Message { id: new.id },
+        Command::AskApproval(new) => wire::RecordKey::Approval { id: new.id },
         Command::AddComment(comment) => wire::RecordKey::Comment { id: comment.id },
         Command::RestoreComment { comment } => wire::RecordKey::Comment { id: *comment },
         _ => return None,
@@ -182,8 +184,26 @@ pub enum UnsentPlace {
     TaskFiles {
         task: TaskId,
     },
+    /// A request for approval that no conversation shows.
+    Approval,
+    /// The reason of an answer to one.
+    Reason {
+        approval: ApprovalId,
+    },
     #[serde(other)]
     Unknown,
+}
+
+impl UnsentPlace {
+    pub(super) fn in_lane(conversation: ConversationId, thread: Option<MessageId>) -> Self {
+        match thread {
+            Some(thread) => Self::Reply {
+                conversation,
+                thread,
+            },
+            None => Self::Message { conversation },
+        }
+    }
 }
 
 impl Entry {
@@ -204,6 +224,7 @@ impl Entry {
 
     /// Everything that someone typed for it. What they changed about a meeting is
     /// in `Replica::words_about_meetings`, because only the rest tells what is new.
+    /// So it is with the reasons of answers.
     pub fn texts(&self) -> Vec<Unsent> {
         let mut texts = Vec::new();
         let mut keep_all = |place, text: &String, files: Vec<Upload>| {
@@ -224,13 +245,7 @@ impl Entry {
             };
             if let Some(message) = said {
                 let conversation = message.conversation;
-                let place = match message.thread {
-                    Some(thread) => UnsentPlace::Reply {
-                        conversation,
-                        thread,
-                    },
-                    None => UnsentPlace::Message { conversation },
-                };
+                let place = UnsentPlace::in_lane(conversation, message.thread);
                 keep_all(place, &message.body, self.files.clone());
                 continue;
             }
@@ -268,6 +283,21 @@ impl Entry {
                     let text = format!("{}\n{}", new.plan.title, new.plan.note);
                     let text = text.trim().to_owned();
                     keep(UnsentPlace::Message { conversation }, &text);
+                }
+                Command::AskApproval(new) => {
+                    let place = new.card.map_or(UnsentPlace::Approval, |it| {
+                        UnsentPlace::in_lane(it.conversation, it.thread)
+                    });
+                    let amount = match new.what {
+                        wire::ApprovalKind::Purchase { amount } => {
+                            // Without groups every language reads it the same.
+                            let label = Amount::thousandths(amount).label(',');
+                            format!("{}\n", label.replace('.', ""))
+                        }
+                        _ => String::new(),
+                    };
+                    let text = format!("{}\n{amount}{}", new.title, new.note);
+                    keep(place, &text.trim().to_owned());
                 }
                 Command::EditComment { comment, body } => {
                     keep(UnsentPlace::CommentText { comment: *comment }, body);
@@ -316,6 +346,7 @@ pub(super) fn chat_of(command: &mut Command) -> Option<&mut ConversationId> {
         Command::SendMessage(message) => Some(&mut message.conversation),
         Command::Schedule(new) => Some(&mut new.message.conversation),
         Command::PlanMeeting(new) => Some(&mut new.conversation),
+        Command::AskApproval(new) => new.card.as_mut().map(|it| &mut it.conversation),
         Command::SetDraft {
             place: DraftPlace::Conversation { id },
             ..
@@ -357,10 +388,23 @@ struct Held {
     comments: HashSet<CommentId>,
     files: HashSet<wire::FileId>,
     drafts: HashSet<DraftPlace>,
+    approvals: HashSet<ApprovalId>,
     /// What someone sets up for themselves keeps its order.
     has_setup: bool,
     /// The same kinds of everything else keep their order.
     others: Vec<std::mem::Discriminant<Command>>,
+}
+
+/// The request for approval that a command is about or makes.
+fn approval_of(command: &Command) -> Option<ApprovalId> {
+    match command {
+        Command::AskApproval(new) => Some(new.id),
+        Command::AnswerApproval { approval, .. }
+        | Command::TakeBackAnswer { approval }
+        | Command::WithdrawApproval { approval, .. }
+        | Command::DeleteApproval { approval } => Some(*approval),
+        _ => None,
+    }
 }
 
 /// The emoji that a command is about.
@@ -459,7 +503,11 @@ fn is_beside_tasks(command: &Command) -> bool {
 }
 
 fn shares_task(command: &Command) -> bool {
-    matches!(command, Command::SendMessage(message) if message.shares.is_some())
+    match command {
+        Command::SendMessage(message) => message.shares.is_some(),
+        Command::AskApproval(new) => new.task.is_some(),
+        _ => false,
+    }
 }
 
 /// The conversation that a command is about or makes.
@@ -469,6 +517,7 @@ fn any_chat_of(command: &Command) -> Option<ConversationId> {
         Command::SendMessage(message) => Some(message.conversation),
         Command::Schedule(new) => Some(new.message.conversation),
         Command::PlanMeeting(new) => Some(new.conversation),
+        Command::AskApproval(new) => new.card.map(|it| it.conversation),
         Command::StartChat { id, .. }
         | Command::SetDraft {
             place: DraftPlace::Conversation { id },
@@ -506,6 +555,7 @@ impl Held {
             || draft_of(command).is_some_and(|it| self.drafts.contains(&it))
             || messages.any(|it| self.messages.contains(&it))
             || emoji_of(command).is_some_and(|it| self.emoji.contains(&it))
+            || approval_of(command).is_some_and(|it| self.approvals.contains(&it))
             || self.has_tasks
                 && (is_for_tasks(command) || shares_task(command) || is_beside_tasks(command))
             || self.stops_talk(command)
@@ -530,6 +580,7 @@ impl Held {
         self.messages
             .extend(messages_of(command).into_iter().flatten());
         self.emoji.extend(emoji_of(command));
+        self.approvals.extend(approval_of(command));
         let comments = comments_of(command);
         self.comments.extend(comments.into_iter().flatten());
         self.talked_about.extend(talk_of(command));
@@ -546,7 +597,9 @@ impl Held {
             // Nothing that is said now waits for it.
             Command::Schedule(new) => _ = self.messages.insert(new.message.id),
             Command::PlanMeeting(new) => _ = self.messages.insert(new.id),
+            Command::AskApproval(new) => self.messages.extend(new.card.map(|it| it.id)),
             _ if draft_of(command).is_some() || is_setup(command) => {}
+            _ if approval_of(command).is_some() => {}
             Command::CreateChannel(_) | Command::StartChat { .. } => {
                 self.made.extend(any_chat_of(command));
             }
@@ -586,6 +639,7 @@ pub(super) fn messages_of(command: &Command) -> [Option<MessageId>; 2] {
     match command {
         Command::SendMessage(message) => [message.thread, message.forwards],
         Command::Schedule(new) => [new.message.thread, None],
+        Command::AskApproval(new) => [new.card.and_then(|it| it.thread), None],
         Command::SetDraft {
             place: DraftPlace::Thread { id },
             ..
@@ -625,6 +679,10 @@ pub(super) fn lane_of(command: &Command) -> Option<wire::Lane> {
             conversation: message.conversation,
             thread: message.thread,
         }),
+        Command::AskApproval(new) => new.card.map(|it| wire::Lane {
+            conversation: it.conversation,
+            thread: it.thread,
+        }),
         _ => None,
     }
 }
@@ -658,6 +716,10 @@ pub(super) fn take_out(queue: &mut Vec<Entry>, ix: usize, revision: u64) -> Vec<
                     Command::CreateChannel(new) => _ = chats.insert(new.id),
                     Command::StartChat { id, .. } => _ = chats.insert(*id),
                     Command::AddEmoji { id, .. } => _ = emoji.insert(*id),
+                    Command::AskApproval(new) => {
+                        messages.extend(new.card.map(|it| it.id));
+                        work.add(command);
+                    }
                     command => work.add(command),
                 }
             }

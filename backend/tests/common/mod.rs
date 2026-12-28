@@ -3,6 +3,7 @@
 
 #![allow(dead_code, reason = "every test file uses another part")]
 
+pub mod approvals;
 pub mod calls;
 pub mod copy;
 pub mod device;

@@ -3,13 +3,14 @@
 use gpui_kit::{
     App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    assets::IconName as AppIcon,
     component::{ActiveTheme, Icon, h_flex},
     div,
 };
-use inupm_domain::{Approval, ApprovalId, Workspace};
+use inupm_domain::{Approval, ApprovalId, MessageId, Workspace};
 use inupm_ui::{
     AvatarStack, IconTile, PersonToken, TokenSize, TypeScale, app_tokens, approval_detail,
-    approval_icon, approval_state_label, approval_tint,
+    approval_icon, approval_state_label, approval_tint, text,
 };
 
 use crate::task_slip::frame;
@@ -91,4 +92,40 @@ where
                 ),
         )
         .child(AvatarStack::new(faces, more, theme.popover))
+}
+
+/// What everyone sees of a request that only whoever asked and the approvers can
+/// read.
+pub(crate) fn unseen_slip(
+    message: MessageId,
+    is_target: bool,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let muted = cx.theme().muted_foreground;
+    frame(is_target, cx)
+        .id(("approval-unseen", message.0))
+        .test_support()
+        .child(IconTile::new(
+            Icon::new(AppIcon::Stamp),
+            app_tokens(cx).pastel(5),
+            2.75,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .type_row()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(text("approval.unseen")),
+                )
+                .child(
+                    div()
+                        .pt_1()
+                        .type_meta()
+                        .text_color(muted)
+                        .child(text("approval.unseen_hint")),
+                ),
+        )
 }

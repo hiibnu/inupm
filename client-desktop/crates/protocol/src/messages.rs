@@ -40,6 +40,11 @@ pub struct Message {
     /// It was sent to show a task, whether the reader sees that one or not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shares_task: bool,
+    /// It was sent to ask for approval, and has no words of its own unless its
+    /// author added some. What it asks for is only in the
+    /// [`Approval`](crate::Approval) that names it as its card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_approval: bool,
     /// In the order in which someone first gave each of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
@@ -68,6 +73,7 @@ impl Message {
             quote: None,
             task: None,
             shares_task: false,
+            asks_approval: false,
             reactions: Vec::new(),
         }
     }
@@ -83,7 +89,8 @@ impl Message {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MessageContent {
     Text {
-        /// Empty only if the message brings a file or a quote.
+        /// Empty only if the message brings a file, a quote, a task, or a
+        /// request for approval.
         body: String,
         /// Derived: whether the server ever changed the body.
         is_edited: bool,

@@ -30,7 +30,7 @@ pub struct Change<'a> {
 impl Change<'_> {
     pub fn run(&mut self, command: &Command) -> Outcomes {
         match command {
-            Command::SendMessage(new) => self.send(new),
+            Command::SendMessage(new) => self.send(new, false),
             Command::EditMessage { message, body } => self.edit(*message, body),
             Command::DeleteMessage { message } => self.set_deleted(*message, true),
             Command::RestoreMessage { message } => self.set_deleted(*message, false),
@@ -277,9 +277,34 @@ impl Change<'_> {
 
     // Messages
 
-    fn send(&mut self, new: &wire::NewMessage) -> Outcomes {
+    /// Section 86. The card has the rights of a message.
+    pub fn run_for_approval(&mut self, command: &Command) -> Outcomes {
+        let at = self.data.tick();
+        let Command::AskApproval(new) = command else {
+            self.is_changed = self.data.asked.run(self.by, at, command)?;
+            return Ok(());
+        };
+        let members = &self.data.members;
+        let is_active = |id| members.get(id).is_some_and(|it| it.is_active);
+        // This server has no tasks.
+        if !new.approvers.iter().all(is_active) || new.task.is_some() {
+            return Err(Unavailable);
+        }
+        self.data.asked.ask(self.by, at, new)?;
+        if let Some(card) = new.card {
+            let message = wire::NewMessage {
+                thread: card.thread,
+                ..wire::NewMessage::text(card.id, card.conversation, "")
+            };
+            self.send(&message, true)?;
+        }
+        self.is_changed = true;
+        Ok(())
+    }
+
+    fn send(&mut self, new: &wire::NewMessage, is_card: bool) -> Outcomes {
         let chat = self.name(new.conversation);
-        let is_blank = new.body.trim().is_empty() && new.forwards.is_none();
+        let is_blank = new.body.trim().is_empty() && new.forwards.is_none() && !is_card;
         if new.echo.is_some() && new.thread.is_none() || is_blank || new.echo == Some(new.id) {
             return Err(Invalid);
         }
@@ -298,7 +323,11 @@ impl Change<'_> {
         let quote = match new.forwards {
             Some(id) => {
                 self.living(id)?;
-                Some(self.quote(id))
+                let quote = self.quote(id);
+                if quote.body.is_empty() {
+                    return Err(Unavailable);
+                }
+                Some(quote)
             }
             None => None,
         };
@@ -310,6 +339,7 @@ impl Change<'_> {
         let at = self.data.tick();
         let mut message = Message::new(new.id, chat, position, self.by, at, content);
         message.quote = quote;
+        message.asks_approval = is_card;
         message.reply = new.thread.map(|thread| ReplyPlace {
             thread,
             echo: new.echo,
@@ -391,7 +421,7 @@ impl Change<'_> {
         if kept.it.author != self.by || kept.is_deleted {
             return Err(Unavailable);
         }
-        if body.trim().is_empty() && kept.it.quote.is_none() {
+        if body.trim().is_empty() && kept.it.quote.is_none() && !kept.it.asks_approval {
             return Err(Invalid);
         }
         let kept = self.data.messages.get_mut(&id).ok_or(Unavailable)?;

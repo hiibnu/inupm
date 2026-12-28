@@ -1,12 +1,13 @@
 //! Removes for good what was deleted long ago. Mostly without an event: nobody
 //! can restore it by then, and nothing shows a deleted emoji that a copy still
-//! has. Only of tasks and comments something still stands in other records.
+//! has. Only of tasks, comments, and
+//! cards something still stands in other records.
 
 use inupm_protocol::{MemberId, WorkspaceId};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
-use crate::{Result, inbox, own, sync::Events, tasks, workspaces::lock};
+use crate::{Result, approvals, inbox, own, sync::Events, tasks, workspaces::lock};
 
 /// Messages in one step, so that nobody waits long for the lock.
 const STEP: i64 = 500;
@@ -26,7 +27,8 @@ const EMPTY: &str = "
         UPDATE messages SET emptied_at = now(), body = '', file_names = '',
             quote_author_id = NULL, quote_sent_at = NULL, quote_body = NULL,
             source_conversation_id = NULL, source_message_id = NULL, source_thread_id = NULL,
-            task_id = NULL, shares_task = false, shared_key = NULL, shared_title = NULL
+            task_id = NULL, shares_task = false, shared_key = NULL, shared_title = NULL,
+            asks_approval = false
         WHERE workspace_id = $1 AND id IN (
             SELECT id FROM messages
             WHERE workspace_id = $1 AND emptied_at IS NULL
@@ -185,6 +187,8 @@ async fn forget_messages(pool: &PgPool, workspace: WorkspaceId) -> Result<bool> 
     }
     let mut events = Events::default();
     own::forget_of_threads(&mut tx, workspace, &old, &mut events).await?;
+    let cards = approvals::Gone::Cards(&old);
+    approvals::forget_of(&mut tx, workspace, cards, &mut events).await?;
     let delete = "DELETE FROM messages WHERE workspace_id = $1 AND id = ANY($2)";
     let query = sqlx::query(delete).bind(i64::from(workspace)).bind(old);
     query.execute(&mut *tx).await?;

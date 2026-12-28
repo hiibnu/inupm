@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use inupm_protocol::{CommentId, ConversationId, MemberId, MessageId, ProjectId, Scope, TaskId};
+use inupm_protocol::{
+    ApprovalId, CommentId, ConversationId, MemberId, MessageId, ProjectId, RecordKey, Scope, TaskId,
+};
 use sqlx::FromRow;
 
 use crate::{
@@ -26,12 +28,12 @@ enum Source {
     Message(MessageId),
     Task(TaskId),
     Comment(TaskId, CommentId),
+    Approval(ApprovalId),
 }
 
 const MENTION: &str = "mention";
 
-/// Makes an item for each of these people, who must work here, with their
-/// reason. Whoever caused it gets none. Of the reasons for the same words only a
+/// Makes an item for each of these people with their reason. Whoever caused it gets none. Of the reasons for the same words only a
 /// mention wins over one that is there already. Everything else that happens
 /// again comes up again.
 async fn tell(
@@ -39,22 +41,34 @@ async fn tell(
     people: &BTreeMap<i64, &'static str>,
     source: Source,
 ) -> Step {
-    let me = i64::from(change.me);
-    let others = people.iter().filter(|(id, _)| **id != me);
+    tell_from(change, change.me, people, source).await
+}
+
+/// The same in the name of `from`.
+async fn tell_from(
+    change: &mut Change<'_>,
+    from: MemberId,
+    people: &BTreeMap<i64, &'static str>,
+    source: Source,
+) -> Step {
+    let from = i64::from(from);
+    let others = people.iter().filter(|(id, _)| **id != from);
     let (who, why): (Vec<i64>, Vec<&str>) = others.unzip();
     if who.is_empty() {
         return Ok(());
     }
     change.may_tell()?;
-    let (message, task, comment) = match source {
-        Source::Message(id) => (Some(i64::from(id)), None, None),
-        Source::Task(id) => (None, Some(i64::from(id)), None),
-        Source::Comment(task, id) => (None, Some(i64::from(task)), Some(i64::from(id))),
-    };
+    let [mut message, mut task, mut comment, mut approval] = [None::<i64>; 4];
+    match source {
+        Source::Message(id) => message = Some(id.into()),
+        Source::Task(id) => task = Some(id.into()),
+        Source::Comment(on, id) => (task, comment) = (Some(on.into()), Some(id.into())),
+        Source::Approval(id) => approval = Some(id.into()),
+    }
     let insert = "
         INSERT INTO inbox_items AS known (workspace_id, member_id, reason, message_id, task_id,
-            comment_id, from_id, at, raised, shown_at)
-        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $8
+            comment_id, approval_id, from_id, at, raised, shown_at)
+        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $10, $9
         FROM unnest($2::bigint[], $3::text[]) AS it (who, why)
         ON CONFLICT ON CONSTRAINT one_item_for_one_thing DO UPDATE
             SET reason = excluded.reason, from_id = excluded.from_id, at = excluded.at,
@@ -66,7 +80,8 @@ async fn tell(
     let query = sqlx::query(insert).bind(change.workspace_id());
     let query = query.bind(who).bind(why);
     let query = query.bind(message).bind(task).bind(comment);
-    let query = query.bind(me).bind(change.now).bind(change.next_seq);
+    let query = query.bind(approval).bind(from);
+    let query = query.bind(change.now).bind(change.next_seq);
     let done = query.execute(&mut *change.conn).await?;
     // At once, so that a batch which is taken back costs as much.
     let told = u32::try_from(done.rows_affected())?;
@@ -315,6 +330,58 @@ async fn speak_last(change: &mut Change<'_>, to: Felt) -> Result<()> {
 pub async fn assigned(change: &mut Change<'_>, task: TaskId, owner: MemberId) -> Step {
     let to = [(i64::from(owner), "assigned")].into();
     tell(change, &to, Source::Task(task)).await
+}
+
+/// It is the turn of these people to answer what `by` asked.
+pub async fn asked(
+    change: &mut Change<'_>,
+    id: ApprovalId,
+    by: MemberId,
+    turn_of: &[MemberId],
+) -> Step {
+    let to = turn_of.iter().map(|it| (i64::from(*it), "approval"));
+    tell_from(change, by, &to.collect(), Source::Approval(id)).await
+}
+
+/// Whoever changes something answered what `by` asked.
+pub async fn answered(change: &mut Change<'_>, id: ApprovalId, by: MemberId) -> Step {
+    let to = [(i64::from(by), "answered")].into();
+    tell(change, &to, Source::Approval(id)).await
+}
+
+/// The item names whoever answered last. With no answer left it is no record,
+/// and stays as it is.
+pub async fn answer_taken_back(change: &mut Change<'_>, id: ApprovalId) -> Result<()> {
+    let update = "
+        UPDATE inbox_items i SET from_id = last.member_id FROM (
+            SELECT member_id FROM approval_people
+            WHERE workspace_id = $1 AND approval_id = $2 AND answered_at IS NOT NULL
+            ORDER BY answered_at DESC, place DESC LIMIT 1
+        ) AS last
+        WHERE i.workspace_id = $1 AND i.approval_id = $2 AND i.reason = 'answered'
+    ";
+    let query = sqlx::query(update).bind(change.workspace_id());
+    let query = query.bind(i64::from(id));
+    query.execute(&mut *change.conn).await?;
+    Ok(())
+}
+
+/// Before a request goes for good: everything about it goes along.
+pub async fn forget_approval(change: &mut Change<'_>, id: ApprovalId) -> Result<()> {
+    let delete = "
+        DELETE FROM inbox_items WHERE workspace_id = $1 AND approval_id = $2
+        RETURNING id, member_id, raised
+    ";
+    let query = sqlx::query_as::<_, (i64, i64, i64)>(delete).bind(change.workspace_id());
+    let gone = query.bind(i64::from(id)).fetch_all(&mut *change.conn);
+    for (id, member, raised) in gone.await? {
+        // Nobody heard of what this very batch made.
+        if raised < change.next_seq {
+            let record = RecordKey::InboxItem { id: id.try_into()? };
+            change.own_of(member.try_into()?, record, [true, false]);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

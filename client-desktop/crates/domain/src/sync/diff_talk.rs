@@ -268,7 +268,7 @@ impl Diff<'_> {
             let from = quote.through.or(quote.source())?;
             from.id.on_wire()
         });
-        // What else a message brings along has no server yet.
+        // A document has no server yet, and a card goes with its request.
         let is_bare = message.doc.is_none() && message.asked.is_none();
         let shares = message.task.filter(|_| message.shared.is_some());
         let shares = shares.and_then(TaskId::on_wire);
@@ -333,8 +333,10 @@ impl Diff<'_> {
         if is_own {
             self.compare_files(line, message, found);
         }
-        let is_empty =
-            message.body.is_empty() && line.record.quote.is_none() && message.files.is_empty();
+        let is_empty = message.body.is_empty()
+            && line.record.quote.is_none()
+            && !line.record.asks_approval
+            && message.files.is_empty();
         if is_own && *message.body != **body && !is_empty {
             let body = message.body.to_string();
             found.edits.push(Command::EditMessage { message: id, body });

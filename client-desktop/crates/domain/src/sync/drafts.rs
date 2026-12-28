@@ -351,6 +351,19 @@ pub(super) fn words_below(removed: &[Entry]) -> Vec<Unsent> {
                     thread: id,
                 })
             }
+            (Command::PlanMeeting(it), DraftPlace::Thread { id }) if it.id == id => {
+                Some(UnsentPlace::Reply {
+                    conversation: it.conversation,
+                    thread: id,
+                })
+            }
+            (Command::AskApproval(it), DraftPlace::Thread { id }) => {
+                let card = it.card.filter(|it| it.id == id)?;
+                Some(UnsentPlace::Reply {
+                    conversation: card.conversation,
+                    thread: id,
+                })
+            }
             (Command::CreateChannel(it), DraftPlace::Conversation { id }) if it.id == id => {
                 Some(UnsentPlace::Message { conversation: id })
             }

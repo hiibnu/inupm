@@ -11,7 +11,7 @@ use super::{commands::Change, server::Kept};
 use crate::clock::real_time;
 
 type Outcomes<T = ()> = Result<T, RefusalReason>;
-use RefusalReason::{Full, Invalid, Unavailable, Unsupported};
+use RefusalReason::{Full, Invalid, Unavailable};
 
 fn is_over(plan: &MeetingPlan) -> bool {
     let end = plan.at.unix_millis() + i64::from(plan.minutes) * 60_000;
@@ -85,7 +85,7 @@ impl Change<'_> {
             }
             Command::CancelMeeting { meeting } => self.set_cancelled(*meeting, true),
             Command::RestoreMeeting { meeting } => self.set_cancelled(*meeting, false),
-            _ => Err(Unsupported),
+            _ => self.run_for_approval(command),
         }
     }
 

@@ -144,6 +144,7 @@ impl Columns {
             Some(RecordKey::Section { id }) => ("section", Some(id.into())),
             Some(RecordKey::SavedView { id }) => ("saved_view", Some(id.into())),
             Some(RecordKey::Scheduled { message }) => ("scheduled", Some(message.into())),
+            Some(RecordKey::Approval { id }) => ("approval", Some(id.into())),
             Some(RecordKey::Draft { place }) => match place {
                 DraftPlace::Conversation { id } => ("chat_draft", Some(id.into())),
                 DraftPlace::Thread { id } => ("thread_draft", Some(id.into())),
@@ -289,6 +290,7 @@ fn own(kind: &str, id: i64) -> Result<RecordKey> {
         "scheduled" => RecordKey::Scheduled {
             message: id.try_into()?,
         },
+        "approval" => RecordKey::Approval { id: id.try_into()? },
         "inbox_item" => RecordKey::InboxItem { id: id.try_into()? },
         _ => return Err(Error::Bug("an event of an unknown kind")),
     })

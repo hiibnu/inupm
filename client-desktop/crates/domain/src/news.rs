@@ -380,7 +380,7 @@ impl Workspace {
     }
 
     /// Tells a server, also about what is not here.
-    fn read_whole(
+    pub(crate) fn read_whole(
         &mut self,
         is_changed: bool,
         more: Option<Subject>,

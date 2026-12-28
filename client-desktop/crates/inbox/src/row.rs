@@ -22,8 +22,8 @@ use inupm_domain::{
     markup::one_line,
 };
 use inupm_ui::{
-    Actor, IconTile, StatusGlyph, Tint, TokenSize, TypeScale, app_tokens, text, text_count,
-    text_with, text_with_all, when_label,
+    Actor, IconTile, StatusGlyph, Tint, TokenSize, TypeScale, app_tokens, message_words, text,
+    text_count, text_with, text_with_all, when_label,
 };
 
 /// What a row says, from left to right and top to bottom.
@@ -57,7 +57,7 @@ impl RowWords {
         Self {
             name: Actor::of(news.from, data).map_or_default(|from| from.name()),
             event: place.map_or_default(|it| text_with("notify.wrote_in", "place", &it.title())),
-            preview: message.map_or_default(|it| one_line(&it.text()).into()),
+            preview: message.map_or_default(|it| one_line(&message_words(it)).into()),
             more: None,
         }
     }
@@ -173,7 +173,7 @@ fn describe(
             let body = source.path().and_then(|path| data.message_at(path));
             (
                 text_with(key, "place", &place),
-                body.map_or_default(|message| one_line(&message.text()).into()),
+                body.map_or_default(|message| one_line(&message_words(message)).into()),
             )
         }
         InboxSource::Approval(id) => describe_approval(reason, from, id, data),
@@ -247,7 +247,9 @@ fn describe_approval(
     let answer = answer.and_then(|it| it.answer.as_ref());
     let key = match (reason, answer) {
         (InboxReason::Answered, Some(answer)) if answer.is_yes => "inbox.approved",
-        (InboxReason::Answered, _) => "inbox.declined",
+        (InboxReason::Answered, Some(_)) => "inbox.declined",
+        // A request that is older than what a server brings.
+        (InboxReason::Answered, None) => "inbox.answered",
         _ => "inbox.asks",
     };
     let title = approval.map_or_default(|it| (&it.title).into());

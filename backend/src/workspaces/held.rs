@@ -46,6 +46,11 @@ impl Held {
                 | Command::ChangeMeeting { .. }
                 | Command::CancelMeeting { .. }
                 | Command::RestoreMeeting { .. }
+                | Command::AskApproval(_)
+                | Command::AnswerApproval { .. }
+                | Command::TakeBackAnswer { .. }
+                | Command::WithdrawApproval { .. }
+                | Command::DeleteApproval { .. }
                 | Command::ReadInbox { .. }
                 | Command::MarkInbox { .. }
                 | Command::ClearInbox { .. }

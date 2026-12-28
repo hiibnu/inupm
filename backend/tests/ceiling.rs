@@ -6,12 +6,13 @@ mod common;
 
 use std::time::Instant;
 
-use common::{files::with_files, own::*, work::*, *};
+use common::{approvals::*, files::with_files, own::*, work::*, *};
 use inupm_protocol::{
-    Command, Dates, Day, Draft, DraftPlace, Due, FieldKind, FieldValue, File, Handoff, MinuteOfDay,
-    NewMessage, OtherWords, Outcome, PictureSize, Rank, Record, Relation, RelationKind, Repeat,
-    SavedView, Scheduled, SendProblem, Seq, StageKind, Step, StepField, Task, TaskDetails,
-    TaskField, TaskFile, Timestamp, ValueIn, ViewPlace, limits,
+    Approval, ApprovalAnswer, ApprovalId, ApprovalKind, Approver, Command, Dates, Day, Draft,
+    DraftPlace, Due, FieldKind, FieldValue, File, Handoff, MinuteOfDay, NewMessage, OtherWords,
+    Outcome, PictureSize, Rank, Record, Relation, RelationKind, Repeat, SavedView, Scheduled,
+    SendProblem, Seq, StageKind, Step, StepField, Task, TaskDetails, TaskField, TaskFile,
+    Timestamp, ValueIn, ViewPlace, limits,
 };
 use inupm_server::MIGRATOR;
 use serde::Serialize;
@@ -516,6 +517,88 @@ async fn a_full_workspace_still_fits_into_a_snapshot(pool: PgPool) {
         rani.act(Command::DeleteTask { task }).await;
     }
     rani.act(more).await;
+}
+
+/// Others decide how much is asked of someone, so no command can be refused for
+/// it. What is loaded has an end instead.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn what_others_ask_does_not_fill_a_snapshot(pool: PgPool) {
+    const MOST: i64 = 8 * 1024 * 1024;
+    let empty = Record::Approval(Approval {
+        id: last!(ApprovalId),
+        by: last!(MemberId),
+        at: LATE,
+        what: ApprovalKind::Purchase { amount: i64::MAX },
+        title: String::new(),
+        note: "a".to_owned(),
+        approvers: vec![],
+        is_in_order: true,
+        task: Some(last!(TaskId)),
+        card: Some(last!(MessageId)),
+        is_withdrawn: true,
+    });
+    assert!(length(&empty) <= 500, "{}", length(&empty));
+    let answered = Approver {
+        member: last!(MemberId),
+        answer: Some(ApprovalAnswer {
+            is_yes: false,
+            reason: "a".to_owned(),
+            at: LATE,
+        }),
+    };
+    assert!(length(&answered) <= 200, "{}", length(&answered));
+
+    let world = World::new(pool).await;
+    let (rani, dewi, budi) = (&world.rani, &world.dewi, &world.budi);
+    let waiting = dewi.asks(new_approval(&[rani.id, budi.id])).await;
+    let mut new = new_approval(&[rani.id, budi.id]);
+    new.note = format!("a{}a", "\u{1}".repeat(limits::APPROVAL_NOTE - 2));
+    let settled = dewi.asks(new).await;
+    for person in [rani, budi] {
+        let reason = format!("a{}a", "\u{1}".repeat(limits::APPROVAL_REASON - 2));
+        person
+            .act(Command::AnswerApproval {
+                approval: settled,
+                is_yes: true,
+                reason,
+            })
+            .await;
+    }
+    for copy in [
+        "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, kind, title, note,
+            is_in_order, is_waiting)
+        SELECT workspace_id, n, asked_by, asked_at - n * interval '1 minute', kind, title, note,
+            is_in_order, is_waiting
+        FROM approvals, generate_series(1, 999) AS n WHERE NOT is_waiting",
+        "INSERT INTO approval_people (workspace_id, approval_id, member_id, place, is_yes, reason,
+            answered_at)
+        SELECT workspace_id, n, member_id, place, is_yes, reason, answered_at
+        FROM approval_people, generate_series(1, 999) AS n WHERE is_yes",
+        "UPDATE approvals SET asked_at = asked_at - interval '2 days' WHERE is_waiting",
+    ] {
+        sqlx::query(copy).execute(&world.pool).await.unwrap();
+    }
+    for person in [rani, dewi] {
+        let snapshot = person.snapshot().await;
+        let all = snapshot.scopes.iter().flat_map(|it| &it.records);
+        let all = all.filter(|it| matches!(it, Record::Approval(_)));
+        let size: i64 = all.map(length).sum();
+        assert!((MOST * 9 / 10..=MOST).contains(&size), "{size}");
+    }
+    // First those that wait, then the newest.
+    let (mut copy, mut live) = rani.inbox().await;
+    let old = ApprovalId::new(999).unwrap();
+    assert!(copy.approval(waiting).is_some() && copy.approval(settled).is_some());
+    assert!(copy.approval(old).is_none());
+    // One that something happens to still comes.
+    budi.act(takes_back(old)).await;
+    let last = dewi.snapshot().await.seq;
+    copy.follow_to(&mut live, last).await;
+    assert_eq!(
+        answers(copy.approval(old).unwrap()),
+        [Some(true), None],
+        "the whole of it"
+    );
 }
 
 /// How long the longest questions to the database take for a snapshot with as

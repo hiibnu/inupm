@@ -18,13 +18,13 @@ use inupm_domain::{
     MeetingId, Message, MessageId, MessagePath, Moment, Pin, SendPlace, TalkPlace, TaskId,
     Workspace,
 };
-use inupm_ui::{files::FileGroup, notice, text, text_with};
+use inupm_ui::{files::FileGroup, message_words, notice, text, text_with};
 
 use crate::{
     AskApproval, AttachToTask, Composer, ComposerEvent, DeleteMessage, DocSlip, EditMessage,
     ForwardMessage, MESSAGE_CONTEXT, MakeTask, MarkUnread, PinMessage, QuoteCard, ReplyInThread,
     SaveMessage, SlashCommand,
-    approval_slip::approval_slip,
+    approval_slip::{approval_slip, unseen_slip},
     message_row::{Mark, MessageRow},
     reactions::{Reactable, ReactionPicker, TOOL, reaction_row},
     task_slip::{TaskSlip, gone_slip},
@@ -346,7 +346,7 @@ pub fn message_block<V: MessageHost>(
         host: view,
         path,
         body: if message.brings_something() {
-            message.text().into_owned().into()
+            message_words(message).into_owned().into()
         } else {
             (&message.body).into()
         },
@@ -363,6 +363,8 @@ pub fn message_block<V: MessageHost>(
         about: About::of(message, data),
         is_pinned: data.can_pin(path).then(|| data.pin_of(path).is_some()),
         is_saved: message.is_posted().then(|| data.is_saved(path)),
+        // On a server a card without words has nothing to pass on.
+        has_words_to_pass: message.asked.is_none() || data.quote_of(path).is_some(),
         offered: NEEDED.map(|what| data.offers(what).then_some(what)),
     };
     let menu = {
@@ -407,7 +409,7 @@ fn marks(message: &Message, path: MessagePath, data: &Workspace) -> Vec<Mark> {
     let forwarded = forwarded.map(|_| brought(AppIcon::Forward, "forward.mark"));
     let shared = message.shared.as_ref();
     let shared = shared.map(|_| brought(AppIcon::ListTodo, "share.mark"));
-    let asked = message.asked.as_ref();
+    let asked = message.asked.as_ref().filter(|it| !it.is_unseen());
     let asked = asked.map(|_| brought(AppIcon::Stamp, "approval.mark"));
     let doc = message.doc.as_ref();
     let doc = doc.map(|_| brought(AppIcon::NotebookText, "doc.mark"));
@@ -472,7 +474,9 @@ pub fn brought_card(
         return Some(slip.into_any_element());
     }
     if let Some(asked) = &message.asked {
-        let approval = data.approval(asked.id)?;
+        let Some(approval) = data.approval(asked.id) else {
+            return Some(unseen_slip(message.id, is_target, cx).into_any_element());
+        };
         let open = move |id, _: &mut Window, cx: &mut App| ask(Ask::OpenApproval(id), cx);
         return Some(approval_slip(approval, data, is_target, open, cx).into_any_element());
     }
@@ -529,6 +533,7 @@ struct Actions<V> {
     is_pinned: Option<bool>,
     /// `None` if it was not sent, so it cannot be passed on either.
     is_saved: Option<bool>,
+    has_words_to_pass: bool,
     /// Which of [`NEEDED`] the workspace knows, see [`Workspace::offers`].
     offered: [Option<Capability>; NEEDED.len()],
 }
@@ -585,7 +590,7 @@ impl<V: MessageHost> Actions<V> {
     }
 
     fn can_forward(&self) -> bool {
-        self.is_saved.is_some() && self.offers(Capability::Forwarding)
+        self.is_saved.is_some() && self.has_words_to_pass && self.offers(Capability::Forwarding)
     }
 
     fn reply_action(&self) -> Option<fn(&mut V, MessageId, &mut Context<V>)> {

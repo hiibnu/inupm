@@ -2,6 +2,7 @@
 //! to 5. It is written from the contract alone, and shares no code with the
 //! copy under test.
 
+mod approvals;
 mod commands;
 mod inbox;
 mod own;
@@ -23,6 +24,7 @@ use wire::{
     Snapshot, Stage, StageId, StageKind, Task, TaskField, TaskId, limits,
 };
 
+use super::asked::{Asked, is_waiting, was_turn};
 use crate::clock::real_time;
 
 pub const RANI: u64 = 1;
@@ -101,6 +103,7 @@ struct Data {
     said: said::Said,
     own: own::Own,
     post: inbox::Post,
+    asked: Asked,
     follows: BTreeMap<(MessageId, MemberId), threads::Mark>,
 }
 
@@ -496,6 +499,7 @@ impl Data {
                 if kept.is_deleted {
                     message.content = MessageContent::Deleted;
                     message.reactions.clear();
+                    message.asks_approval = false;
                 }
                 Record::Message(message)
             }
@@ -517,6 +521,7 @@ impl Data {
             RecordKey::Tag { id } => Record::Tag(self.tag_record(id)?),
             RecordKey::Comment { id } => Record::Comment(self.comment_record(id)?),
             RecordKey::Template { id } => Record::Template(self.template_record(id)?),
+            RecordKey::Approval { id } => self.approval_record(me, id)?,
             _ => return self.own_record(me, key),
         })
     }
@@ -546,7 +551,11 @@ impl Data {
                 keys.extend(self.tag_keys(scope));
                 keys.extend(self.template_keys(id));
             }
-            Scope::Own => keys.push(RecordKey::InboxCounts),
+            Scope::Own => {
+                keys.push(RecordKey::InboxCounts);
+                let approvals = self.asked.read_by(me);
+                keys.extend(approvals.map(|it| RecordKey::Approval { id: it.id }));
+            }
             Scope::Unknown => {}
         }
         keys.extend(self.own_keys(me, scope));

@@ -91,7 +91,22 @@ impl Replica {
                 from: it.from,
             })
             .collect();
+        // The message that shows a request says less than the request does.
+        let cards = found.iter().filter_map(|it| match (it.reason, it.source) {
+            (Some(InboxReason::Approval), InboxSource::Approval { approval }) => {
+                self.base.personal.approvals.get(&approval)?.card
+            }
+            _ => None,
+        });
+        let cards: Vec<_> = cards.collect();
+        found.retain(|it| match it.source {
+            InboxSource::Message { message, .. } => !cards.contains(&message),
+            _ => true,
+        });
         for message in messages {
+            if cards.contains(&message.id) {
+                continue;
+            }
             let source = InboxSource::Message {
                 conversation: message.conversation,
                 message: message.id,

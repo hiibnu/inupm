@@ -203,6 +203,19 @@ pub const MEETING_DAYS: i64 = 60;
 /// Minutes before it begins from when on people can go there.
 pub const MEETING_OPENS: u32 = 10;
 
+/// Of a request for approval, in characters.
+pub const APPROVAL_TITLE: usize = 120;
+/// In characters.
+pub const APPROVAL_NOTE: usize = 2_000;
+/// Of an answer to one, in characters.
+pub const APPROVAL_REASON: usize = 1_000;
+/// Of one request.
+pub const APPROVERS: usize = 20;
+/// Days after it was asked for until one that is settled is not loaded any more.
+pub const APPROVAL_DAYS: i64 = 365;
+/// Those of one person that are loaded, for them and for the approvers.
+pub const APPROVALS: usize = 1_000;
+
 /// Addresses in one [`Invite`](crate::Invite).
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.

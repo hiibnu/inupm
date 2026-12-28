@@ -70,6 +70,7 @@ impl Line {
         record.quote = None;
         record.task = None;
         record.shares_task = false;
+        record.asks_approval = false;
         record.files.clear();
         record.reactions.clear();
     }
@@ -718,6 +719,10 @@ impl View {
         let MessageContent::Text { body, .. } = &record.content else {
             return None;
         };
+        // What a card asks for does not go on.
+        if record.asks_approval && body.is_empty() && record.files.is_empty() {
+            return None;
+        }
         Some(wire::Quote {
             author: record.author,
             at: record.at,

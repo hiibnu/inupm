@@ -2,8 +2,8 @@
 //! the clock. Written from the contract alone.
 
 use inupm_protocol::{
-    CommentId, InboxCount, InboxCounts, InboxFilter, InboxItem, InboxItemId, InboxPlace,
-    InboxReason, InboxSource, InboxStretch, InboxSubject, Load, Page, Timestamp,
+    ApprovalId, CommentId, InboxCount, InboxCounts, InboxFilter, InboxItem, InboxItemId,
+    InboxPlace, InboxReason, InboxSource, InboxStretch, InboxSubject, Load, Page, Timestamp,
 };
 
 use super::*;
@@ -18,6 +18,8 @@ pub(super) enum Class {
     Reaction,
     Assigned,
     Date,
+    Asked,
+    Answered,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,6 +27,7 @@ pub(super) enum About {
     Message(MessageId),
     Task(TaskId),
     Comment(CommentId),
+    Approval(ApprovalId),
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +70,7 @@ fn subject(source: InboxSource) -> InboxSubject {
         InboxSource::Task { task, .. } | InboxSource::Comment { task, .. } => {
             InboxSubject::Task { task }
         }
+        InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::Unknown => unreachable!("the server makes none"),
     }
 }
@@ -125,6 +129,7 @@ impl Server {
             Capability::Inbox,
             Capability::Threads,
             Capability::Reactions,
+            Capability::Approvals,
         ]);
         self.data.post.is_on = true;
         self.data.post.told_on = last_morning(real_time()) - 1;
@@ -170,6 +175,7 @@ impl Server {
             About::Message(id) => id.get(),
             About::Task(id) => id.get(),
             About::Comment(id) => id.get(),
+            About::Approval(id) => id.get(),
         };
         all.filter(|it| (it.0, id(it.1)) == (member(of), about))
             .count()
@@ -197,8 +203,9 @@ impl Server {
                 RecordKey::Task { id } => match row.about {
                     About::Task(task) => task == id,
                     About::Comment(it) => data.comment_task(it) == id,
-                    About::Message(_) => false,
+                    About::Message(_) | About::Approval(_) => false,
                 },
+                RecordKey::Approval { id } => row.about == About::Approval(id),
                 RecordKey::InboxItem { id } => row.it.id == id,
                 _ => false,
             };
@@ -342,6 +349,7 @@ impl Data {
                     thread: it.reply.map(|it| it.thread),
                 }
             }
+            About::Approval(approval) => InboxSource::Approval { approval },
             About::Task(task) => InboxSource::Task {
                 task,
                 project: project(task),
@@ -370,6 +378,7 @@ impl Data {
         let is_there = match row.about {
             About::Message(id) => !self.messages[&id].is_deleted,
             About::Task(id) => !self.tasks[&id].is_deleted,
+            About::Approval(id) => self.asked.all.contains_key(&id),
             About::Comment(id) => {
                 !self.comment_row(id).is_deleted && !self.tasks[&self.comment_task(id)].is_deleted
             }
@@ -377,6 +386,13 @@ impl Data {
         let is_so = match (row.class, row.about) {
             (Class::Reaction, about) => self.reacted(about).iter().any(|it| *it != row.of),
             (Class::Date, About::Task(id)) => self.date_of(id) == (row.of, row.for_day, true),
+            (Class::Asked, About::Approval(id)) if is_there => {
+                was_turn(&self.asked.all[&id], row.of)
+            }
+            (Class::Answered, About::Approval(id)) if is_there => {
+                let mut people = self.asked.all[&id].approvers.iter();
+                people.any(|it| it.answer.is_some())
+            }
             _ => true,
         };
         is_there && is_so
@@ -386,7 +402,7 @@ impl Data {
         let reactions = match about {
             About::Message(id) => &self.messages[&id].it.reactions,
             About::Comment(id) => &self.comment_row(id).it.reactions,
-            About::Task(_) => return Vec::new(),
+            About::Task(_) | About::Approval(_) => return Vec::new(),
         };
         reactions.iter().flat_map(|it| it.by.clone()).collect()
     }
@@ -443,7 +459,7 @@ impl Data {
         self.note_for(Some(of), What::Record(key), scope, scope);
     }
 
-    fn raise(
+    pub(super) fn raise(
         &mut self,
         of: MemberId,
         (about, class): (About, Class),
@@ -600,7 +616,7 @@ impl Data {
                 let id2 = self.tasks[&self.comment_task(id)].it.project;
                 (self.comment_row(id).it.author, Scope::Project { id: id2 })
             }
-            About::Task(_) => return,
+            About::Task(_) | About::Approval(_) => return,
         };
         if author == by || !self.members[&author].is_active {
             return;
@@ -620,6 +636,18 @@ impl Data {
         if let (Some(last), Some(row)) = (last, rows.next())
             && !others.contains(&by)
         {
+            row.it.from = last;
+        }
+    }
+
+    /// After one was taken back it is another one.
+    pub(super) fn name_last_answer(&mut self, id: ApprovalId) {
+        let people = self.asked.all.get(&id).into_iter();
+        let people = people.flat_map(|it| &it.approvers);
+        let answered = people.filter_map(|it| Some((it.answer.as_ref()?.at, it.member)));
+        let mut rows = self.post.rows.iter_mut();
+        let row = rows.find(|it| (it.about, it.class) == (About::Approval(id), Class::Answered));
+        if let Some(((_, last), row)) = answered.max_by_key(|it| it.0).zip(row) {
             row.it.from = last;
         }
     }

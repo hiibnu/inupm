@@ -76,7 +76,7 @@ pub async fn schedule(change: &mut Change<'_>, new: &NewScheduled) -> Step {
     }
     let at = time_ahead(change, new.at)?;
     let conversation = change.meant(message.conversation);
-    let ready = check(change, message, conversation).await?;
+    let ready = check(change, message, conversation, false).await?;
     has_room(change).await?;
     let insert = "
         INSERT INTO scheduled_messages

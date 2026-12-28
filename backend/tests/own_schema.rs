@@ -435,6 +435,226 @@ async fn the_counters_follow_everything(pool: PgPool) {
     assert_eq!(words(&pool, COUNTED).await, [""]);
 }
 
+/// One of Dewi, for Rani, about a task and with a card.
+const ONE_APPROVAL: &str = "
+    INSERT INTO messages (workspace_id, id, conversation_id, position, author_id, sent_at, body,
+        asks_approval) VALUES (2147483648, 302, 5, 2, 2, now(), '', true);
+    INSERT INTO approvals (workspace_id, id, asked_by, asked_at, kind, title, note, is_in_order,
+        task_id, card_id)
+        VALUES (2147483648, 1, 2, now(), 'other', 'Rak', '', false, 101, 302);
+    INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
+        VALUES (2147483648, 1, 1, 1);
+    INSERT INTO inbox_items (workspace_id, member_id, reason, approval_id, from_id, at, raised,
+        shown_at) VALUES (2147483648, 1, 'approval', 1, 2, now(), 1, now());
+";
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_request_for_approval_makes_sense(pool: PgPool) {
+    pool.execute(ONE_COMPANY).await.unwrap();
+    pool.execute(ONE_APPROVAL).await.unwrap();
+    all_refused(
+        &pool,
+        &[
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind)
+                    VALUES (2147483648, 1, 2, now(), 'Rak', '', false, 'other')",
+                "approvals_pkey",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind)
+                    VALUES (2147483648, 0, 2, now(), 'Rak', '', false, 'other')",
+                "approvals_id_check",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind)
+                    VALUES (2147483648, 36028797018963968, 2, now(), 'Rak', '', false, 'other')",
+                "approvals_id_check",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind)
+                    VALUES (2147483648, 2, 99, now(), 'Rak', '', false, 'other')",
+                "approvals_workspace_id_asked_by_fkey",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'praise')",
+                "approvals_kind_check",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, from_day, to_day)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'leave', -1, 5)",
+                "approvals_from_day_check",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, from_day, to_day)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'leave', 5, 100001)",
+                "approvals_to_day_check",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, from_day, to_day)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'leave', 6, 5)",
+                "it_ends_after_it_starts",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, from_day)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'leave', 5)",
+                "a_kind_has_its_details",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, amount)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'purchase', 0)",
+                "approvals_amount_check",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'purchase')",
+                "a_kind_has_its_details",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, amount)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'other', 5)",
+                "a_kind_has_its_details",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, amount, from_day, to_day)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'purchase', 5, 5, 5)",
+                "a_kind_has_its_details",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, task_id)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'other', 999)",
+                "approvals_workspace_id_task_id_fkey",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, card_id)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'other', 999)",
+                "approvals_workspace_id_card_id_fkey",
+            ),
+            (
+                "INSERT INTO approvals (workspace_id, id, asked_by, asked_at, title, note, is_in_order, kind, card_id)
+                    VALUES (2147483648, 2, 2, now(), 'Rak', '', false, 'other', 302)",
+                "one_approval_of_a_card",
+            ),
+            (
+                "UPDATE approvals SET title = ''",
+                "approvals_title_check",
+            ),
+            (
+                "UPDATE approvals SET title = repeat('a', 121)",
+                "approvals_title_check",
+            ),
+            (
+                "UPDATE approvals SET note = repeat('a', 2001)",
+                "approvals_note_check",
+            ),
+            (
+                "UPDATE approvals SET is_withdrawn = true",
+                "a_withdrawn_one_does_not_wait",
+            ),
+            (
+                "INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
+                    VALUES (2147483648, 1, 1, 2)",
+                "approval_people_pkey",
+            ),
+            (
+                "INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
+                    VALUES (2147483648, 1, 2, 1)",
+                "approval_people_workspace_id_approval_id_place_key",
+            ),
+            (
+                "INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
+                    VALUES (2147483648, 1, 2, 0)",
+                "approval_people_place_check",
+            ),
+            (
+                "INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
+                    VALUES (2147483648, 9, 2, 2)",
+                "approval_people_workspace_id_approval_id_fkey",
+            ),
+            (
+                "INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
+                    VALUES (2147483648, 1, 99, 2)",
+                "approval_people_workspace_id_member_id_fkey",
+            ),
+            (
+                "UPDATE approval_people SET is_yes = true",
+                "an_answer_is_whole",
+            ),
+            (
+                "UPDATE approval_people SET is_yes = true, reason = ''",
+                "an_answer_is_whole",
+            ),
+            (
+                "UPDATE approval_people SET is_yes = false, reason = '', answered_at = now()",
+                "a_no_has_a_reason",
+            ),
+            (
+                "UPDATE approval_people SET is_yes = true, reason = repeat('a', 1001),
+                    answered_at = now()",
+                "approval_people_reason_check",
+            ),
+            (
+                "UPDATE messages SET asks_approval = false WHERE id = 302",
+                "a_message_says_something",
+            ),
+            (
+                "UPDATE messages SET deleted_at = now(), emptied_at = now() WHERE id = 302",
+                "an_empty_one_holds_nothing",
+            ),
+            (
+                "UPDATE messages SET body = NULL, line = '{}' WHERE id = 302",
+                "a_line_asks_nothing",
+            ),
+            (
+                "INSERT INTO inbox_items (workspace_id, member_id, reason, approval_id, from_id, at,
+                    raised, shown_at)
+                    VALUES (2147483648, 1, 'approval', 1, 2, now(), 1, now())",
+                "one_item_for_one_thing",
+            ),
+            (
+                "INSERT INTO inbox_items (workspace_id, member_id, reason, from_id, at, raised, shown_at)
+                    VALUES (2147483648, 1, 'approval', 2, now(), 1, now())",
+                "an_item_is_about_one_thing",
+            ),
+            (
+                "INSERT INTO inbox_items (workspace_id, member_id, reason, approval_id, task_id, from_id,
+                    at, raised, shown_at)
+                    VALUES (2147483648, 1, 'answered', 1, 101, 2, now(), 1, now())",
+                "an_item_is_about_one_thing",
+            ),
+            (
+                "INSERT INTO inbox_items (workspace_id, member_id, reason, approval_id, task_id, from_id,
+                    at, raised, shown_at)
+                    VALUES (2147483648, 1, 'assigned', 1, 101, 2, now(), 1, now())",
+                "an_item_is_about_one_thing",
+            ),
+            (
+                "INSERT INTO inbox_items (workspace_id, member_id, reason, approval_id, from_id, at,
+                    raised, shown_at)
+                    VALUES (2147483648, 1, 'answered', 9, 2, now(), 1, now())",
+                "inbox_items_workspace_id_approval_id_fkey",
+            ),
+            (
+                "INSERT INTO events (workspace_id, seq, ordinal, kind, record_id, after_kind, after_id,
+                    happened_at)
+                    VALUES (2147483648, 1, 0, 'approval', 1, 'workspace', 1, now())",
+                "only_personal_ones_name_a_member",
+            ),
+        ],
+    )
+    .await;
+    // What it names goes, and it stays. It goes with all that hangs on it.
+    pool.execute("DELETE FROM messages; DELETE FROM tasks")
+        .await
+        .unwrap();
+    let named = "SELECT num_nonnulls(task_id, card_id)::bigint FROM approvals";
+    assert_eq!(number(&pool, named).await, 0);
+    pool.execute("DELETE FROM approvals").await.unwrap();
+    let left = "SELECT (SELECT count(*) FROM approval_people)
+        + (SELECT count(*) FROM inbox_items)";
+    assert_eq!(number(&pool, left).await, 0);
+}
+
 /// A text never needs more on the wire than it is counted.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn a_text_is_counted_at_least_as_large_as_it_is_sent(pool: PgPool) {

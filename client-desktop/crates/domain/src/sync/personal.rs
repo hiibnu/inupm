@@ -1,11 +1,13 @@
-//! The records of teams, and of what a member sets up for themselves. The copy
-//! of the server and the view hold them in the same shape. See
-//! `backend/docs/ARCHITECTURE.md`, sections 56 and 58 to 61.
+//! The records of teams, of requests for approval, and of what a member sets up
+//! for themselves. The copy of the server and the view hold them in the same
+//! shape. See `backend/docs/ARCHITECTURE.md`, sections 56, 58 to 61, and 85.
 
 use std::collections::BTreeMap;
 
 use inupm_protocol as wire;
-use wire::{ConversationId, DraftPlace, MessageId, Record, RecordKey, Scope, TeamId, ViewId};
+use wire::{
+    ApprovalId, ConversationId, DraftPlace, MessageId, Record, RecordKey, Scope, TeamId, ViewId,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Personal {
@@ -18,6 +20,8 @@ pub(super) struct Personal {
     pub views: BTreeMap<ViewId, wire::SavedView>,
     pub drafts: BTreeMap<DraftPlace, wire::Draft>,
     pub scheduled: BTreeMap<MessageId, wire::Scheduled>,
+    /// Only those that this person asked for or answers.
+    pub approvals: BTreeMap<ApprovalId, wire::Approval>,
 }
 
 impl Personal {
@@ -39,6 +43,7 @@ impl Personal {
             Record::Draft(it) if it.place == DraftPlace::Unknown => {}
             Record::Draft(it) => _ = self.drafts.insert(it.place, it),
             Record::Scheduled(it) => _ = self.scheduled.insert(it.message, it),
+            Record::Approval(it) => _ = self.approvals.insert(it.id, it),
             other => return Some(other),
         }
         None
@@ -53,6 +58,7 @@ impl Personal {
             RecordKey::SavedView { id } => _ = self.views.remove(&id),
             RecordKey::Draft { place } => _ = self.drafts.remove(&place),
             RecordKey::Scheduled { message } => _ = self.scheduled.remove(&message),
+            RecordKey::Approval { id } => _ = self.approvals.remove(&id),
             _ => {}
         }
     }
@@ -68,6 +74,7 @@ impl Personal {
                 self.views.clear();
                 self.drafts.clear();
                 self.scheduled.clear();
+                self.approvals.clear();
             }
             Scope::Project { .. } | Scope::Unknown => {}
         }
@@ -82,7 +89,9 @@ impl Personal {
         let drafts = self.drafts.values().cloned().map(Record::Draft);
         let scheduled = self.scheduled.values().cloned().map(Record::Scheduled);
         let own = settings.chain(sections).chain(views).chain(drafts);
-        teams.chain(choices).chain(own).chain(scheduled)
+        let approvals = self.approvals.values().cloned().map(Record::Approval);
+        let own = own.chain(scheduled).chain(approvals);
+        teams.chain(choices).chain(own)
     }
 
     /// Where a message that waits will go.

@@ -70,6 +70,7 @@ impl Message {
             (Some(quote), ..) => quote.text(),
             (None, Some(task), _) if task.is_unseen() => return Cow::Borrowed(&self.body),
             (None, Some(task), _) => Cow::Owned(format!("{} {}", task.key, task.title)),
+            (None, None, Some(asked)) if asked.is_unseen() => return Cow::Borrowed(&self.body),
             (None, None, Some(asked)) => Cow::Borrowed(&*asked.title),
             (None, None, None) => match &self.doc {
                 Some(doc) => Cow::Borrowed(&*doc.title),
@@ -90,6 +91,13 @@ impl Workspace {
     pub fn quote_of(&self, path: MessagePath) -> Option<Quote> {
         let path = self.said_at(path);
         let message = self.readable(path)?;
+        // What a request asks for is for the approvers alone. Nothing of it goes
+        // on, only the own words of the message.
+        let is_card = self.is_on_server() && message.asked.is_some();
+        if is_card && message.quote.is_none() && message.body.is_empty() && message.files.is_empty()
+        {
+            return None;
+        }
         // Only a server is told which one it was.
         let through = self.is_on_server().then_some(path);
         Some(match &message.quote {
@@ -100,7 +108,7 @@ impl Workspace {
             None => Quote {
                 author: message.author,
                 at: message.at,
-                body: if message.files.is_empty() {
+                body: if message.files.is_empty() && !is_card {
                     message.text().into()
                 } else {
                     message.body.clone()

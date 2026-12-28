@@ -16,10 +16,11 @@ use wire::{
     Seq, Snapshot, Stretch, ThreadMark, ThreadPlace, Timestamp, Unread, limits,
 };
 
-use super::super::server::COMPANY;
+use super::super::{asked::Asked, server::COMPANY};
 use crate::clock::real_time;
 
-pub const CAPABILITIES: [Capability; 18] = [
+pub const CAPABILITIES: [Capability; 19] = [
+    Capability::Approvals,
     Capability::Meetings,
     Capability::Calls,
     Capability::Messages,
@@ -64,6 +65,7 @@ pub struct Data {
     pub follows: BTreeMap<(MessageId, MemberId), Follow>,
     pub pins: BTreeMap<MessageId, Pin>,
     pub saved: BTreeMap<(MemberId, MessageId), Saved>,
+    pub asked: Asked,
     /// Counts up, so that two marks never have the same time.
     pub time: i64,
 }
@@ -156,6 +158,14 @@ impl Server {
     pub fn set_clock(&mut self, next: i64) {
         let data = self.states.last_mut().expect("at least the first");
         Arc::make_mut(data).time = next - 1000;
+    }
+
+    /// They do not work here any more.
+    pub fn deactivate(&mut self, id: u64) {
+        let mut data = self.now().clone();
+        let member = data.members.get_mut(&MemberId::new(id).expect("small"));
+        member.expect("they are there").is_active = false;
+        self.states.push(Arc::new(data));
     }
 
     /// What a request about a call does to the workspace.
@@ -279,7 +289,7 @@ impl Server {
     pub fn snapshot(&self, me: MemberId) -> Snapshot {
         let data = self.now();
         let chats = data.chats.keys().map(|id| Scope::Conversation { id: *id });
-        let scopes = [Scope::Workspace].into_iter().chain(chats);
+        let scopes = [Scope::Workspace, Scope::Own].into_iter().chain(chats);
         let scopes = scopes.filter(|scope| data.sees(me, *scope));
         Snapshot {
             epoch: self.epoch,
@@ -500,12 +510,12 @@ impl Data {
 
     fn sees(&self, me: MemberId, scope: Scope) -> bool {
         match scope {
-            Scope::Workspace => true,
+            Scope::Workspace | Scope::Own => true,
             Scope::Conversation { id } => self
                 .chats
                 .get(&id)
                 .is_some_and(|chat| chat.members.contains(&me) || !chat.is_private),
-            Scope::Project { .. } | Scope::Own | Scope::Unknown => false,
+            Scope::Project { .. } | Scope::Unknown => false,
         }
     }
 
@@ -555,6 +565,7 @@ impl Data {
             message.replies.as_ref()?;
             message.content = MessageContent::Deleted;
             message.quote = None;
+            message.asks_approval = false;
             message.reactions.clear();
         }
         if let Some(quote) = &mut message.quote {
@@ -584,6 +595,7 @@ impl Data {
             }
         }
         all.extend(self.marks(me));
+        all.extend(self.asked.read_by(me).cloned().map(Record::Approval));
         all.into_iter().map(|it| (it.key(), it)).collect()
     }
 

@@ -7,7 +7,7 @@ use inupm_protocol::{
 };
 use sqlx::{FromRow, PgConnection};
 
-use crate::{Error, Result, workspaces::visible};
+use crate::{Result, workspaces::visible};
 
 /// Rows of one member in one place, and those with something unread. A row is
 /// never in two places, so they can be added up.
@@ -28,7 +28,8 @@ impl Counted {
         Ok(match (self.conversation_id, self.project_id) {
             (Some(id), _) => Scope::Conversation { id: id.try_into()? },
             (None, Some(id)) => Scope::Project { id: id.try_into()? },
-            (None, None) => return Err(Error::Bug("an item about nothing")),
+            // Requests for approval are in no place.
+            (None, None) => Scope::Own,
         })
     }
 }
@@ -72,7 +73,7 @@ pub async fn load(
             FROM known_items
             WHERE workspace_id = $1 AND member_id = ANY($2) AND NOT is_cleared AND is_living
             GROUP BY member_id, conversation_id, project_id,
-                coalesce(thread_id, message_id), task_id
+                coalesce(thread_id, message_id), task_id, approval_id
         ) AS row
         GROUP BY member_id, conversation_id, project_id
     ";

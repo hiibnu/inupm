@@ -37,6 +37,10 @@ impl Shell {
             );
             !is_mark
         });
+        // The undo of asking deletes the card first, but is about the request.
+        let undone = matches!(first, Some(Command::DeleteMessage { .. }))
+            .then(|| commands.find(|it| matches!(it, Command::DeleteApproval { .. })))
+            .flatten();
         let reason = refused.reason;
         if reason == RefusalReason::Unavailable {
             match first {
@@ -65,7 +69,7 @@ impl Shell {
         let archived = (reason == RefusalReason::Unavailable)
             .then(|| archived_place(first, words, self.workspace.read(cx)))
             .flatten();
-        let first = first.cloned();
+        let first = undone.or(first).cloned();
         let title = move || {
             let what = what(first.as_ref());
             let why = archived.map_or_else(|| why(first.as_ref(), reason, is_own), text);
@@ -311,7 +315,7 @@ fn what_of_work(command: &Command) -> SharedString {
     })
 }
 
-/// The same for messages that wait, meetings, teams, the sidebar, and saved views.
+/// The same for messages that wait, meetings, approvals, teams, the sidebar, and saved views.
 fn what_of_ones_own(command: &Command) -> SharedString {
     text(match command {
         Command::Schedule(_) => "server.refused_later",
@@ -326,6 +330,13 @@ fn what_of_ones_own(command: &Command) -> SharedString {
         Command::ChangeMeeting { .. }
         | Command::CancelMeeting { .. }
         | Command::RestoreMeeting { .. } => "server.refused_meeting_change",
+        Command::AskApproval(new) => {
+            return text_with("server.refused_approval", "title", &new.title);
+        }
+        Command::AnswerApproval { .. } | Command::TakeBackAnswer { .. } => "server.refused_answer",
+        Command::WithdrawApproval { .. } | Command::DeleteApproval { .. } => {
+            "server.refused_approval_change"
+        }
         Command::CreateTeam(new) => return text_with("server.refused_team", "name", &new.name),
         Command::RenameTeam { .. }
         | Command::SetTeamMember { .. }
@@ -397,6 +408,16 @@ fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> Shared
                 | Command::RestoreMeeting { .. },
             ),
         ) => "server.why_meeting",
+        (RefusalReason::Unavailable, Some(Command::AskApproval(_))) => "server.why_ask",
+        (
+            RefusalReason::Unavailable,
+            Some(
+                Command::AnswerApproval { .. }
+                | Command::TakeBackAnswer { .. }
+                | Command::WithdrawApproval { .. }
+                | Command::DeleteApproval { .. },
+            ),
+        ) => "server.why_approval",
         (RefusalReason::Unavailable, _) => "server.why_unavailable",
         // The form checked the rest. Only the time goes on while a plan waits.
         (RefusalReason::Invalid, Some(Command::PlanMeeting(_) | Command::ChangeMeeting { .. })) => {
@@ -416,6 +437,10 @@ fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> Shared
                 "count",
                 &limits::MEETINGS.to_string(),
             );
+        }
+        (RefusalReason::Full, Some(Command::AskApproval(_))) => {
+            let most = limits::APPROVALS.to_string();
+            return text_with("server.why_approvals", "count", &most);
         }
         (RefusalReason::Full, Some(Command::SaveTemplate(_))) => {
             return text_with(
@@ -586,6 +611,43 @@ mod tests {
             assert_eq!(what(Some(&command)), text("server.refused_meeting_change"));
             let gone = why(Some(&command), RefusalReason::Unavailable, false);
             assert_eq!(gone, text("server.why_meeting"));
+        }
+    }
+
+    #[test]
+    fn a_refused_request_says_which_and_why() {
+        let approval = 9_u64.try_into().expect("an ID");
+        let ask = Command::AskApproval(wire::NewApproval {
+            id: approval,
+            what: wire::ApprovalKind::Other,
+            title: "Akses gudang".into(),
+            note: String::new(),
+            approvers: Vec::new(),
+            is_in_order: false,
+            task: None,
+            card: None,
+        });
+        assert!(what(Some(&ask)).contains("Akses gudang"));
+        let gone = why(Some(&ask), RefusalReason::Unavailable, false);
+        assert_eq!(gone, text("server.why_ask"));
+        let full = why(Some(&ask), RefusalReason::Full, false);
+        assert!(full.contains(&limits::APPROVALS.to_string()), "{full}");
+        for command in [
+            Command::AnswerApproval {
+                approval,
+                is_yes: true,
+                reason: String::new(),
+            },
+            Command::TakeBackAnswer { approval },
+            Command::WithdrawApproval {
+                approval,
+                is_withdrawn: true,
+            },
+            Command::DeleteApproval { approval },
+        ] {
+            assert_ne!(what(Some(&command)), text("server.refused_change"));
+            let gone = why(Some(&command), RefusalReason::Unavailable, false);
+            assert_eq!(gone, text("server.why_approval"));
         }
     }
 

@@ -179,6 +179,8 @@ pub enum Capability {
     Inbox,
     Documents,
     Goals,
+    // An application of step 6 has only the simulation behind `approvals`.
+    #[serde(rename = "approval_requests")]
     Approvals,
     // An application of step 5 has only the simulation behind `meetings`.
     /// Planning meetings in a conversation. Joining one needs [`Self::Calls`].
@@ -346,4 +348,5 @@ impl Capability {
     ];
     /// What came after step 5. Calls are not in here, because they need LiveKit.
     pub const STEP_6: [Self; 1] = [Self::Meetings];
+    pub const STEP_7: [Self; 1] = [Self::Approvals];
 }

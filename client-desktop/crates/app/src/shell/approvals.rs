@@ -133,7 +133,9 @@ impl Shell {
         };
         let origin = Origin {
             title: title_from(&message.text()),
-            task: message.task.filter(|task| data.task(*task).is_some()),
+            task: message
+                .task
+                .filter(|task| data.task(*task).is_some() && !data.is_private_task(*task)),
             chat: Some((path.chat, path.parent)),
         };
         self.ask_approval(origin, window, cx);

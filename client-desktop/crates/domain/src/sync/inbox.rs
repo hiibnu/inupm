@@ -34,6 +34,7 @@ pub(super) fn subject_of(source: InboxSource) -> InboxSubject {
         InboxSource::Task { task, .. } | InboxSource::Comment { task, .. } => {
             InboxSubject::Task { task }
         }
+        InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }

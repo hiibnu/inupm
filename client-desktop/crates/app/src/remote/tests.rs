@@ -2,6 +2,7 @@
 //! threads and a real server are in `backend/scripts/two_apps.py`.
 
 mod account;
+mod approvals;
 mod inbox;
 mod own;
 mod screen;

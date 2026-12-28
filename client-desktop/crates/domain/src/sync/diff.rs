@@ -66,6 +66,7 @@ impl Diff<'_> {
         self.templates(screen);
         self.talk(screen);
         self.meetings(screen);
+        self.approvals(screen);
         self.own_things(screen);
         for step in std::mem::take(&mut self.gone_steps) {
             self.push(Command::DeleteStep { step });
@@ -396,8 +397,8 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
     first.into_iter().chain(second).chain(third)
 }
 
-/// For teams, messages that wait, meetings, and what a member sets up for
-/// themselves.
+/// For teams, messages that wait, meetings, requests for approval, and what a
+/// member sets up for themselves.
 pub(super) fn own_needs(command: &Command) -> Option<Capability> {
     Some(match command {
         Command::Schedule(_)
@@ -440,6 +441,11 @@ pub(super) fn own_needs(command: &Command) -> Option<Capability> {
         | Command::ChangeMeeting { .. }
         | Command::CancelMeeting { .. }
         | Command::RestoreMeeting { .. } => Capability::Meetings,
+        Command::AskApproval(_)
+        | Command::AnswerApproval { .. }
+        | Command::TakeBackAnswer { .. }
+        | Command::WithdrawApproval { .. }
+        | Command::DeleteApproval { .. } => Capability::Approvals,
         _ => return None,
     })
 }

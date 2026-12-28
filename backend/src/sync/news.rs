@@ -114,6 +114,7 @@ impl Records {
                 | RecordKey::SavedView { .. }
                 | RecordKey::Draft { .. }
                 | RecordKey::Scheduled { .. }
+                | RecordKey::Approval { .. }
                 | RecordKey::InboxCounts
                 | RecordKey::InboxItem { .. }
                 | RecordKey::Unknown => {}
@@ -480,6 +481,7 @@ impl News {
                         wanted.counted.insert(member);
                     }
                     key => {
+                        wanted.about.add(key);
                         wanted.own.insert(key);
                     }
                 },

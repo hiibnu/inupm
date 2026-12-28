@@ -17,9 +17,9 @@ use super::{
     write::{Here, put, put_text},
 };
 use crate::{
-    ChatLine, Conversation, ConversationId, ConversationKind, Delivery, Member, MemberId, Message,
-    MessageId, MessagePath, Moment, Pin, Reaction, Saved, SharedTask, TalkPlace, Thread, Window,
-    Workspace,
+    AskedFor, ChatLine, Conversation, ConversationId, ConversationKind, Delivery, Member, MemberId,
+    Message, MessageId, MessagePath, Moment, Pin, Reaction, Saved, SharedTask, TalkPlace, Thread,
+    Window, Workspace,
     chat_changes::{ChatLog, Fact, Value},
     threads::{ThreadMark, Told},
 };
@@ -177,7 +177,11 @@ fn write_unread(shown: &mut Conversation, chat: &Chat, me: MemberId) -> bool {
 
 /// Where a message is on the screen. Without the message nobody knows whether
 /// it is a reply.
-fn path_of(chat: ConversationId, id: wire::MessageId, line: Option<&Line>) -> MessagePath {
+pub(super) fn path_of(
+    chat: ConversationId,
+    id: wire::MessageId,
+    line: Option<&Line>,
+) -> MessagePath {
     MessagePath {
         chat,
         parent: line.and_then(Line::thread).map(Into::into),
@@ -378,7 +382,10 @@ impl Write<'_> {
         }
         is_changed |= write_reactions(&mut shown.reactions, &record.reactions);
         is_changed |= self.write_task(shown, record);
-        is_changed | self.write_thread(shown, chat, (line, place)) | strip(shown)
+        is_changed |= self.write_asked(shown, record);
+        // No server would tell the others of a document.
+        is_changed |= shown.doc.take().is_some();
+        is_changed | self.write_thread(shown, chat, (line, place))
     }
 
     /// The task that it is about. A card of one that is gone or out of sight
@@ -412,6 +419,25 @@ impl Write<'_> {
             return is_other;
         }
         shown.shared = Some(Arc::new(wanted));
+        true
+    }
+
+    /// What a card asks for comes from the request, which only whoever asked and
+    /// the approvers have.
+    fn write_asked(&self, shown: &mut Message, record: &wire::Message) -> bool {
+        if !record.asks_approval {
+            return shown.asked.take().is_some();
+        }
+        let mut approvals = self.view.personal.approvals.values();
+        let approval = approvals.find(|it| it.card == Some(record.id));
+        let id = approval.map_or(AskedFor::unseen().id, |it| it.id.into());
+        let title = approval.map_or("", |it| it.title.as_str());
+        let is_right = |it: &AskedFor| (it.id, &*it.title) == (id, title);
+        if shown.asked.as_deref().is_some_and(is_right) {
+            return false;
+        }
+        let title = title.into();
+        shown.asked = Some(Arc::new(AskedFor { id, title }));
         true
     }
 
@@ -475,14 +501,4 @@ pub(super) fn write_reactions(shown: &mut Vec<Reaction>, wanted: &[wire::Reactio
         })
     });
     put(shown, wanted.collect())
-}
-
-/// Takes away what no server would tell the others, so nobody believes that
-/// they see it.
-fn strip(shown: &mut Message) -> bool {
-    let is_plain = shown.doc.is_none() && shown.asked.is_none();
-    if !is_plain {
-        (shown.doc, shown.asked) = (None, None);
-    }
-    !is_plain
 }

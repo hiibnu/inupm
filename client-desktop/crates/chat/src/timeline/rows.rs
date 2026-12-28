@@ -18,8 +18,8 @@ use inupm_domain::{
     markup::one_line,
 };
 use inupm_ui::{
-    Actor, AvatarStack, Elevation, PersonToken, TokenSize, TypeScale, date_label, text, text_count,
-    text_with,
+    Actor, AvatarStack, Elevation, PersonToken, TokenSize, TypeScale, date_label, message_words,
+    text, text_count, text_with,
 };
 
 use super::{ChatEvent, ChatView, emit};
@@ -132,7 +132,7 @@ fn render_origin(
     let label = match first {
         Some(first) if first.is_deleted => text("thread.origin_deleted"),
         first => {
-            let first = first.map_or_default(|first| one_line(&first.text()));
+            let first = first.map_or_default(|first| one_line(&message_words(first)));
             text_with("thread.origin", "text", &first)
         }
     };

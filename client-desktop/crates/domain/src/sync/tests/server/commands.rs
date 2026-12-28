@@ -51,6 +51,9 @@ impl Data {
         if !self.post.is_on {
             return self.one(by, command);
         }
+        if let Some(done) = self.approve(by, command) {
+            return done;
+        }
         let (dates, events) = (self.dates(), self.events.len());
         match self.one(by, command) {
             Err(Unsupported) => self.talk(by, command)?,

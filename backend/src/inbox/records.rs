@@ -23,6 +23,7 @@ pub struct Row {
     message_id: Option<i64>,
     task_id: Option<i64>,
     comment_id: Option<i64>,
+    approval_id: Option<i64>,
     from_id: i64,
     at: OffsetDateTime,
     raised: i64,
@@ -44,6 +45,10 @@ impl Row {
                 message: message.try_into()?,
                 thread: self.thread_id.map(TryInto::try_into).transpose()?,
             });
+        }
+        if let Some(approval) = self.approval_id {
+            let approval = approval.try_into()?;
+            return Ok(InboxSource::Approval { approval });
         }
         let (Some(task), Some(project)) = (self.task_id, self.project_id) else {
             return Err(Error::Bug("an item about nothing"));
@@ -93,8 +98,30 @@ fn subject(source: InboxSource) -> InboxSubject {
         InboxSource::Task { task, .. } | InboxSource::Comment { task, .. } => {
             InboxSubject::Task { task }
         }
+        InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
+}
+
+/// The records whose change says something about an item.
+fn causes(row: &Row, id: InboxItemId, source: InboxSource) -> Vec<RecordKey> {
+    let mut causes = vec![RecordKey::InboxItem { id }];
+    match source {
+        InboxSource::Message { message, .. } => causes.push(RecordKey::Message { id: message }),
+        InboxSource::Task { task, .. } => causes.push(RecordKey::Task { id: task }),
+        InboxSource::Comment { task, comment, .. } => {
+            causes.push(RecordKey::Task { id: task });
+            causes.push(RecordKey::Comment { id: comment });
+        }
+        InboxSource::Approval { approval } => causes.push(RecordKey::Approval { id: approval }),
+        InboxSource::Unknown => {}
+    }
+    if row.for_day.is_some()
+        && let Scope::Project { id } = source.scope()
+    {
+        causes.push(RecordKey::Project { id });
+    }
+    causes
 }
 
 /// What happened that items can be about.
@@ -105,6 +132,7 @@ pub struct About {
     pub tasks: BTreeSet<i64>,
     /// Whether one is archived decides about the dates in it.
     pub projects: BTreeSet<i64>,
+    pub approvals: BTreeSet<i64>,
     pub items: BTreeSet<i64>,
 }
 
@@ -115,6 +143,7 @@ impl About {
             RecordKey::Comment { id } => self.comments.insert(id.into()),
             RecordKey::Task { id } => self.tasks.insert(id.into()),
             RecordKey::Project { id } => self.projects.insert(id.into()),
+            RecordKey::Approval { id } => self.approvals.insert(id.into()),
             RecordKey::InboxItem { id } => self.items.insert(id.into()),
             _ => false,
         };
@@ -148,6 +177,7 @@ impl Items {
             &about.comments,
             &about.tasks,
             &about.projects,
+            &about.approvals,
             &about.items,
         ];
         if is_none.iter().all(|it| it.is_empty()) {
@@ -169,14 +199,17 @@ impl Items {
                     AND i.member_id = ANY($2)
                 UNION SELECT id FROM inbox_items
                 WHERE workspace_id = $1 AND member_id = ANY($2) AND id = ANY($7)
+                UNION SELECT id FROM inbox_items
+                WHERE workspace_id = $1 AND member_id = ANY($2) AND approval_id = ANY($8)
             )
         ";
         let query = sqlx::query_as::<_, Row>(direct).bind(i64::from(workspace));
         let query = query.bind(&readers).bind(ids(&about.messages));
         let query = query.bind(ids(&about.comments)).bind(ids(&about.tasks));
         let query = query.bind(ids(&about.projects)).bind(ids(&about.items));
+        let query = query.bind(ids(&about.approvals));
         let direct = query.fetch_all(&mut *conn).await?;
-        let [mut threads, mut tasks] = [const { BTreeSet::new() }; 2];
+        let [mut threads, mut tasks, mut approvals] = [const { BTreeSet::new() }; 3];
         for row in &direct {
             let (member, id) = (row.member_id.try_into()?, row.id.try_into()?);
             let source = row.source()?;
@@ -184,26 +217,10 @@ impl Items {
             match subject {
                 InboxSubject::Thread { message } => threads.insert(i64::from(message)),
                 InboxSubject::Task { task } => tasks.insert(i64::from(task)),
+                InboxSubject::Approval { approval } => approvals.insert(i64::from(approval)),
                 InboxSubject::Unknown => false,
             };
-            let mut causes = vec![RecordKey::InboxItem { id }];
-            match source {
-                InboxSource::Message { message, .. } => {
-                    causes.push(RecordKey::Message { id: message });
-                }
-                InboxSource::Task { task, .. } => causes.push(RecordKey::Task { id: task }),
-                InboxSource::Comment { task, comment, .. } => {
-                    causes.push(RecordKey::Task { id: task });
-                    causes.push(RecordKey::Comment { id: comment });
-                }
-                InboxSource::Unknown => {}
-            }
-            if row.for_day.is_some()
-                && let Scope::Project { id } = source.scope()
-            {
-                causes.push(RecordKey::Project { id });
-            }
-            for cause in causes {
+            for cause in causes(row, id, source) {
                 let told = found.told.entry((member, cause)).or_default();
                 told.push((id, subject));
             }
@@ -222,10 +239,13 @@ impl Items {
                 WHERE m.workspace_id = $1 AND m.thread_id = ANY($3) AND i.member_id = ANY($2)
                 UNION SELECT id FROM inbox_items
                 WHERE workspace_id = $1 AND task_id = ANY($4) AND member_id = ANY($2)
+                UNION SELECT id FROM inbox_items
+                WHERE workspace_id = $1 AND approval_id = ANY($5) AND member_id = ANY($2)
             )
         ";
         let query = sqlx::query_as::<_, Row>(beside).bind(i64::from(workspace));
         let query = query.bind(&readers).bind(ids(&threads)).bind(ids(&tasks));
+        let query = query.bind(ids(&approvals));
         for row in query.fetch_all(conn).await? {
             let member = row.member_id.try_into()?;
             let item = row.item()?;
@@ -337,7 +357,7 @@ pub async fn page(
         match group.iter().find(is_said).unwrap_or(&group[0]).source {
             InboxSource::Message { message, .. } => listed.messages.push(message.into()),
             InboxSource::Comment { comment, .. } => listed.comments.push(comment.into()),
-            InboxSource::Task { .. } | InboxSource::Unknown => {}
+            InboxSource::Task { .. } | InboxSource::Approval { .. } | InboxSource::Unknown => {}
         }
         listed.items.extend(group);
     }

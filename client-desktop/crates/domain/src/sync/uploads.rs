@@ -387,6 +387,7 @@ impl Replica {
         let commands = removed.iter().flat_map(|it| &it.batch.commands);
         words.extend(words_below(removed));
         words.extend(self.words_about_meetings(removed));
+        words.extend(self.words_about_approvals(removed));
         for command in commands {
             let Command::EditScheduled { message, .. } = command else {
                 continue;
@@ -518,8 +519,15 @@ impl Replica {
             let entry = &self.queue[ix];
             let is_on_its_way =
                 entry.progress == Progress::Waiting && entry.files.iter().any(|it| !it.is_whole);
-            let mut others = self.queue.iter().filter_map(message_of);
-            if !is_on_its_way || others.any(|it| [it.thread, it.forwards].contains(&Some(id))) {
+            let others = self.queue.iter().flat_map(|it| &it.batch.commands);
+            // What only marks the message can go with it, but no words.
+            let mut others = others.filter(|it| {
+                matches!(
+                    it,
+                    Command::SendMessage(_) | Command::Schedule(_) | Command::AskApproval(_)
+                )
+            });
+            if !is_on_its_way || others.any(|it| queue::messages_of(it).contains(&Some(id))) {
                 continue;
             }
             let removed = queue::take_out(&mut self.queue, ix, self.revision);

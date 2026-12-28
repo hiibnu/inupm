@@ -8,6 +8,7 @@
 //! can extend has an `Unknown` variant, and unknown fields are skipped. The
 //! server never sends `Unknown`, and refuses a command that holds one.
 
+pub mod approvals;
 pub mod calls;
 pub mod commands;
 pub mod emoji;
@@ -33,6 +34,7 @@ pub mod windows;
 pub mod work;
 pub mod workspaces;
 
+pub use approvals::{Approval, ApprovalAnswer, ApprovalCard, ApprovalKind, Approver, NewApproval};
 pub use calls::{
     Call, CallAnswer, CallPass, CallSeat, CallState, DeclineCall, JoinCall, LeaveCall, NotASeat,
     StartCall,
@@ -46,9 +48,9 @@ pub use files::{File, FileKind, FilePurpose, FileState, NewFile, PictureSize};
 pub use frames::{Capability, ClientFrame, Delivery, GoodbyeReason, Hello, Resume, ServerFrame};
 pub use http::{AccountInfo, ErrorBody, ErrorCode, Membership, SessionInfo, Snapshot};
 pub use ids::{
-    CommandId, CommentId, ContentId, ConversationId, EmojiId, Epoch, FieldId, FileId, IdMint,
-    InboxItemId, InviteId, MemberId, MessageId, NotAnId, OptionId, ProjectId, ReturnTag, Secret,
-    SectionId, StageId, StepId, TagId, TaskId, TeamId, TemplateId, ViewId, WorkspaceId,
+    ApprovalId, CommandId, CommentId, ContentId, ConversationId, EmojiId, Epoch, FieldId, FileId,
+    IdMint, InboxItemId, InviteId, MemberId, MessageId, NotAnId, OptionId, ProjectId, ReturnTag,
+    Secret, SectionId, StageId, StepId, TagId, TaskId, TeamId, TemplateId, ViewId, WorkspaceId,
 };
 pub use inbox::{
     InboxCount, InboxCounts, InboxFilter, InboxItem, InboxPlace, InboxReason, InboxSource,
@@ -103,13 +105,13 @@ pub use workspaces::{
 ///
 /// 2: a copy holds only a part of the messages, and replies are among them. An
 /// application that knows neither would show replies as messages, and take the
-/// part for everything. Still 2 with steps 4 and 5 with calls, and with
-/// meetings, whose records an older one can skip.
+/// part for everything. Still 2 with steps 4 and 5, with calls,
+/// meetings, and approvals, whose records an older one can skip.
 pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 6;
+pub const RECORDS: u32 = 7;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

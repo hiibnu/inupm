@@ -5,11 +5,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Call, ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Draft, DraftPlace, EmojiId,
-    InboxCounts, InboxItem, InboxItemId, Meeting, Member, MemberId, Message, MessageId, Pin,
-    Position, Project, ProjectId, ReadMark, Saved, SavedView, Scheduled, Section, SectionId,
-    Settings, Tag, TagId, Task, TaskId, Team, TeamId, Template, TemplateId, ThreadMark, ViewId,
-    WorkspaceId,
+    Approval, ApprovalId, Call, ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Draft,
+    DraftPlace, EmojiId, InboxCounts, InboxItem, InboxItemId, Meeting, Member, MemberId, Message,
+    MessageId, Pin, Position, Project, ProjectId, ReadMark, Saved, SavedView, Scheduled, Section,
+    SectionId, Settings, Tag, TagId, Task, TaskId, Team, TeamId, Template, TemplateId, ThreadMark,
+    ViewId, WorkspaceId,
 };
 
 /// A part of the workspace that someone sees as a whole or not at all.
@@ -26,8 +26,8 @@ pub enum Scope {
     /// tasks. For a private one also the tags that only its keeper has.
     Project { id: ProjectId },
     /// What belongs to the reader alone and to no place, or outlives their sight
-    /// of it: settings, sections, views, drafts, messages that wait, and the
-    /// counts of the inbox. Everyone in the workspace sees their own.
+    /// of it: settings, sections, views, drafts, messages that wait, requests for
+    /// approval, and the counts of the inbox. Everyone in the workspace sees their own.
     Own,
     #[serde(other)]
     Unknown,
@@ -82,6 +82,9 @@ pub enum Record {
     SavedView(SavedView),
     Draft(Draft),
     Scheduled(Scheduled),
+    /// Every one that waits, and those asked for in the last
+    /// [`limits::APPROVAL_DAYS`](crate::limits::APPROVAL_DAYS).
+    Approval(Approval),
     InboxCounts(InboxCounts),
     /// Never part of a snapshot or of a gained scope, like a comment.
     InboxItem(InboxItem),
@@ -159,6 +162,9 @@ pub enum RecordKey {
     Scheduled {
         message: MessageId,
     },
+    Approval {
+        id: ApprovalId,
+    },
     InboxCounts,
     InboxItem {
         id: InboxItemId,
@@ -203,6 +209,7 @@ impl Record {
             Self::Scheduled(it) => RecordKey::Scheduled {
                 message: it.message,
             },
+            Self::Approval(it) => RecordKey::Approval { id: it.id },
             Self::InboxCounts(_) => RecordKey::InboxCounts,
             Self::InboxItem(it) => RecordKey::InboxItem { id: it.id },
             Self::Unknown => RecordKey::Unknown,
@@ -237,6 +244,7 @@ impl Record {
             | Self::SavedView(_)
             | Self::Draft(_)
             | Self::Scheduled(_)
+            | Self::Approval(_)
             | Self::InboxCounts(_) => Scope::Own,
             Self::Unknown => Scope::Unknown,
         }

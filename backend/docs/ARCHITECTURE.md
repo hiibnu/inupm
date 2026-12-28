@@ -29,7 +29,7 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 | conversation | R is in it, or it is not private and R is no guest. Direct conversations and groups are always private |
 | project with a keeper | R is the keeper |
 | project without a keeper | R is no guest, or R is in any conversation linked to it |
-| own | always, and nobody else ever does (section 48) |
+| own | always, and nobody else ever does (section 48). A request for approval is in that of several people (section 85) |
 
 A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43).
 
@@ -134,7 +134,7 @@ An event says that a record changed, and who could see it. It never holds conten
 - `thread_mark` and `saved`: `record_id` is the message, `member_id` the owner. Only the owner ever hears of it.
 - `pin` names the message, `emoji` the emoji. The scope of an emoji is the workspace.
 - Deleting a message also notes `pin` if it is pinned and `saved` for each person who saved it, all with `after` none, and restoring it notes them with `before` none. The rows stay.
-- `team` names the team, in the workspace. `chat_choice`, `settings`, `section`, `saved_view`, `chat_draft`, `thread_draft`, `task_draft`, `scheduled`, and `inbox_item` have the owner in `member_id`, and only the owner hears of them (section 48). `settings` has the member as its record. Counts have no events.
+- `team` names the team, in the workspace. `chat_choice`, `settings`, `section`, `saved_view`, `chat_draft`, `thread_draft`, `task_draft`, `scheduled`, and `inbox_item` have the owner in `member_id`, and only the owner hears of them (section 48). `approval` has one event for each person who may read it (section 85). `settings` has the member as its record. Counts have no events.
 - `tag`, `comment`, and `template` name what they say. A tag is in the workspace, or in the private project of its keeper; one that becomes shared moves from there to the workspace.
 - A comment that is added, deleted, or restored notes its task as changed, because the count in it did. Moving or deleting a task notes none of its comments (section 36).
 - What a task says about others changes with them: section 38 lists what a move notes, 37 what a relation does.
@@ -153,7 +153,7 @@ An event says that a record changed, and who could see it. It never holds conten
 | Command | Needs | Does | Events |
 | --- | --- | --- | --- |
 | `SendMessage` | see below. A text alone: post in C, the ID is free, body not blank | `position` = `last_position` + 1, author = R, `sent_at` = now | message |
-| `EditMessage` | write in its C, R is the author, it is a text, not deleted, body not blank unless the message has files or a quote | body, `is_edited`. The same body: nothing | message |
+| `EditMessage` | write in its C, R is the author, it is a text, not deleted, body not blank unless the message has files or a quote, shows a task, or asks for approval | body, `is_edited`. The same body: nothing | message |
 | `DeleteMessage` | write in its C, R is the author, it is a text | `deleted_at`. With living replies its place stays (section 22). Deleted already: nothing | message, its root, pin, saved |
 | `RestoreMessage` | as delete, and deleted at most 30 days ago and not emptied | clears `deleted_at`, keeps the position. Not deleted: nothing | message, its root, pin, saved |
 | `MarkRead` | R is in C, also if archived | `seen` = the higher one of the old and `min(seen, last_position)`. Not higher: nothing | read_mark |
@@ -198,6 +198,7 @@ An event says that a record changed, and who could see it. It never holds conten
 | `ReadInbox`, `MarkInbox`, `ClearInbox`, `PutOff` | section 50 | | inbox_item |
 | `Schedule` .. `RestoreScheduled` | section 56 | | scheduled, message |
 | `PlanMeeting` .. `RestoreMeeting` | section 82 | | meeting, message |
+| `AskApproval` .. `DeleteApproval` | section 86 | | approval, message, inbox_item |
 | teams | section 58 | | team |
 | `SetAttention`, keywords, do not disturb | section 54 | | chat_choice, settings, member |
 | `SetStar` .. `SortShelf` | section 59 | | chat_choice, section, settings |
@@ -269,7 +270,7 @@ One transaction, `REPEATABLE READ, READ ONLY`. Its first statement reads the cou
 3. **Counts.** For each conversation with a `message` event in `E` in which R is a member: the `ReadMark` of R, also without a `read_mark` event. For each message with one, if R has a row for the thread below it: the `ThreadMark` of R, or its key in `removed` if the message is gone. Every reply gives its root an event. After R came into a conversation (a `read_mark` event of R without `before`): the `ThreadMark`s of R there, chosen as in section 5. So no event is written for a hundred people because one of them wrote. Section 22. The items of R about whatever has an event, and the counts of the inbox, come along in the same way: sections 51 and 52.
 4. Send `Delivery { from: A, to: B, .. }`, **also if it is empty**.
 
-`Conversation.project`, `ChatLine::Project.project`, `Quote.source`, `Message.task`, and each entry of `TaskDetails.former` and `TaskDetails.relations` are only filled in if what they name is in `V`. A `comment` whose task is not there is not there either.
+`Conversation.project`, `ChatLine::Project.project`, `Quote.source`, `Message.task`, and each entry of `TaskDetails.former` and `TaskDetails.relations` are only filled in if what they name is in `V`. The one exception is `Approval.task` and `Approval.card` (section 85). A `comment` whose task is not there is not there either.
 
 ### Why
 
@@ -2098,9 +2099,10 @@ Sections 48 to 62 are step 5: the inbox, messages that go out later, teams, and 
 | Record | Scope | Told by |
 | --- | --- | --- |
 | `Settings`, `Section`, `SavedView`, `Draft`, `Scheduled` | own | a personal event each |
+| `Approval` | own, of whoever asked and of each approver | a personal event for each of them (section 85) |
 | `ChatChoice` | its conversation, so it goes and comes with the sight of it | a personal event |
 | `InboxCounts` | own | no event: derived, like `ReadMark.unread` (section 52) |
-| `InboxItem` | that of its source: the conversation, or the project where the task is now | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
+| `InboxItem` | that of its source: the conversation, the project where the task is now, or `own` for a request for approval | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
 | `Team` | workspace | an event for everyone |
 | `Profile.is_quiet` | the member, workspace | the event of the member |
 
@@ -2122,7 +2124,7 @@ A removal that takes away a record which the reader can hold notes a personal ev
 
 ## 49. Which event makes which item, for whom
 
-`src/inbox/` makes items in the transaction of the command that causes them, after its own writes, with one `INSERT .. SELECT` for all recipients. Only active members get any. Nobody gets one for what they did themselves (`nobody_tells_themselves`).
+`src/inbox/` makes items in the transaction of the command that causes them, after its own writes, with one `INSERT .. SELECT` for all recipients. Only active members get any, except about approvals (section 87). Nobody gets one for what they did themselves (`nobody_tells_themselves`).
 
 | Happened | Who | Reason | Domain |
 | --- | --- | --- | --- |
@@ -2136,6 +2138,8 @@ A removal that takes away a record which the reader can hold notes a personal ev
 | `CreateTask`, `CreateTasks` with another owner; `ChangeTask` with `Owner` and without `only_if` | the new owner | `assigned` | the notice of `handoff` |
 | 08:00 of the day of an open task | its owner | `due` | `note_due`, `due_reason` |
 | 08:00 of the day after it | its owner | `overdue` | the same |
+| a request for approval, or the yes before in one that goes in order | the approvers whose turn it is, from whoever asked (section 87) | `approval` | `ask_approval` |
+| an answer to one | whoever asked | `answered` | `answer_approval_by` |
 
 None of these makes an item: a line of the conversation, a quote (its words were said elsewhere), the card of a task, becoming a helper or the owner of a step, a relation, a move, a next task of a series, a template, bringing something back, and every undo (`only_if`).
 
@@ -2147,7 +2151,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 ### One item, although several reasons fit
 
-`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment), `reaction`, `assigned`, and `date` (due, overdue). In `words` the first reason wins in the order mention, reply, comment. So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
+`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, and `answered`. In `words` the first reason wins in the order mention, reply, comment. So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
 
 ### What later changes do
 
@@ -2178,7 +2182,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 ## 50. Reading, clearing, putting off
 
-A row of the inbox is an `InboxSubject`: a message with its replies, or a task with its comments. The four commands name items and not rows, because a row can get a new item at any time.
+A row of the inbox is an `InboxSubject`: a message with its replies, a task with its comments, or a request for approval. The four commands name items and not rows, because a row can get a new item at any time.
 
 **`up_to`** is the cursor of the copy on the screen when the person acted. Every command changes only items of R with `raised` <= `up_to`. Items that are not there, not of R, or out of sight are passed over without a word. If nothing is left: nothing.
 
@@ -2220,7 +2224,7 @@ A row of the inbox is an `InboxSubject`: a message with its replies, or a task w
 
 **`Load::Inbox { filter, before }`** answers at the cursor with `records` and `Page.inbox`. It counts as a load (section 27), and has its order from `InboxPlace`. With 981 items a page took 9 to 24 ms and about 12 KB.
 
-1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment. The words of the filter decide which items are in a row, as in `inbox_rows`.
+1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment, and not those about a request for approval. The words of the filter decide which items are in a row, as in `inbox_rows`.
 2. Rows by subject. The place of a row is that of its first item. At most `INBOX_ROWS`, each with all of its items. No page can hold more than `INBOX_KEPT`.
 3. For each row, the message or comment of its lead as records, and the root of its thread. The lead is the first item that is no reaction, or else the first. The rest is loaded as pieces when it is needed. Words are read here with the rights of now, never from the item.
 4. `next` is the place of the last row, if there are more.
@@ -2229,7 +2233,7 @@ A row of the inbox is an `InboxSubject`: a message with its replies, or a task w
 
 **What a delivery says about items.** One reader R, events `E`:
 
-- For each event of a message, comment, or task in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
+- For each event of a message, comment, task, or request for approval in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
 - `lost` takes all items in the scope along, without naming them.
 - `gained` brings none. The application throws its stretches away and asks for the first page again.
 - With each item that is told as a record, every other living item of R about the same subject. A row that stood below the end of the page comes up when something new happens in it, and the page never brought its older items. Without them the row would look shorter than it is until the next page.
@@ -2528,7 +2532,8 @@ Tasks and all that is in `own` come with every snapshot, so they need a ceiling.
 | each member alone | `OWN_BYTES`, 32 MiB | the same of their private project; drafts, waiting messages, views |
 | texts of messages | `SNAPSHOT_MESSAGES`, 64 MiB | each conversation gets an equal part, but not more than `PAGE_BYTES` |
 | above a ceiling by tasks that repeat | 4 MiB each | see the check below |
-| the rest | 24 MiB | people, conversations, tags, marks, settings, each with a limit of its own |
+| requests for approval | 8 MiB for each reader | what is loaded of them ends there (section 85). Others decide how much is asked of someone, so nothing is refused for it |
+| the rest | 16 MiB | people, conversations, tags, marks, settings, each with a limit of its own |
 
 - **`held_bytes`** has one row for the shared projects (`keeper_id` 0) and one for each member. Triggers change it by the difference, for each statement, so no command adds anything up. `wire_bytes` counts a text as at least what it needs in JSON, and every row with a fixed size on top. 100,000 short tasks are about 100 MiB.
 - Not in it: comments, history, and items, which are never in a snapshot. Those have their own numbers: `COMMENTS`, `INBOX_KEPT`.
@@ -3079,3 +3084,58 @@ The call of a meeting **never rings and does not end when one of two is left**, 
 - `MeetingId` is the number of the line on a server. `diff` finds what the person did to `Workspace::meetings` and says it with the four commands. `write` replaces them all with what the view and the lines tell. What only this device knows stays: whether it reminded already.
 - **Reminders** are made by each application by its own clock, 10 minutes before, for those who are asked. Nothing goes over the wire for that, and nobody is reminded while the application is closed. After a start it reminds once more of a meeting that is on. Whoever plans something that begins right away is not reminded of it, but the others are.
 - `Workspace::join_meeting` never makes a call on a server. The application asks for a seat with the meeting, as it does for a call.
+
+## 85. Requests for approval
+
+Sections 85 to 88. Tables: `migrations/0008_approvals.sql`. Types: `protocol/src/approvals.rs`.
+
+**Who may read one: whoever asked and the approvers, and nobody else.** Not the owner of the workspace, not who manages members, and not the others in the channel where the card stands. So `Record::Approval` is personal, in the scope `own`, although several people have the same one. Every change makes one personal event for each of them, and nobody else hears that something happened.
+
+**Offered** as the capability `approval_requests`, always. An older application knows the name `approvals` and has the simulation behind it. It skips the items about requests, but `InboxCounts.all` has them, so until it is updated its inbox can show a number without a row. `RECORDS` is 7.
+
+**The card** is a message without words with `asks_approval`. Everyone in the conversation sees that somebody asks for approval. Neither the message nor its events say what for, or from whom. Whoever has the record finds the card through `Approval.card`, and their application puts both together. It can be answered, reacted to, pinned, and deleted like any message, but not passed on, because without words there is nothing to pass on. A card does not come back with the record, and the record does not go with the card.
+
+**`Approval.task` and `Approval.card` are numbers only,** and are the one case where a record names something in another scope whether the reader sees that or not. A number says nothing without its record, which the server never gives to them. Leaving them out would need the request to be sent again whenever somebody gains a project or a conversation.
+
+**When its task or its card goes for good** (30 days after it was deleted), the number goes out of the request, and those who may read it hear so. A card with living replies keeps its place and its number.
+
+**What is loaded:** every request that waits, and those asked for in the last 365 days (`APPROVAL_DAYS`), but for one reader at most 8 MiB as they go over the wire: first those that wait, then the newest. `wire_size` in both tables counts them. One that is left out comes when something happens to it. The card of one that is not loaded looks to everyone as it does to the others.
+
+## 86. Commands about approvals
+
+Whoever may not read a request gets `unavailable` for all of them, the same as for one that is not there.
+
+| Command | Who | Notes |
+| --- | --- | --- |
+| `AskApproval` | every member | Makes the card in the same step |
+| `AnswerApproval` | an approver, while it waits and it is their turn | A no needs a reason. The same answer again is `unavailable`, because it is nobody's turn twice |
+| `TakeBackAnswer` | the approver who gave it | Not while it is withdrawn, and in order not once somebody after them answered. Without an answer it does nothing |
+| `WithdrawApproval` | whoever asked | While it waits, or to take the withdrawal back. Without a difference it does nothing |
+| `DeleteApproval` | whoever asked | The undo of asking. For good, and only until the first answer |
+
+**What is checked when asking:** the title as one clean line of 1 to 120 characters, the note of at most 2,000, a leave that does not end before it starts, an amount above 0, and 1 to 20 approvers, each once and not whoever asks: else `invalid`. All approvers must work here. If one does not any more, all of it is `unavailable`: leaving one out without a word could turn a yes of two people into a yes of one. The task must be in sight, not deleted, and not in a private project. For the card the rights are those of sending a message there. One person has at most 1,000 that are loaded (`full`).
+
+**Where one stands** follows from the answers: one no declines it, all yes approve it. In order, the turn is with the first who has not answered. `approvals.is_waiting` holds that for the queries, and only `src/approvals/` writes it.
+
+**When somebody leaves,** their answers stay. What waits for them can be withdrawn by whoever asked, who can ask somebody else. If whoever asked leaves, the approvers can still answer. Nobody can withdraw it for them, because whoever manages members may not read it.
+
+## 87. Approvals in the inbox
+
+| Happened | Who | Reason |
+| --- | --- | --- |
+| asked | the approvers whose turn it is | `approval` |
+| a yes, in order | the next one, from whoever asked | `approval` |
+| an answer | whoever asked | `answered` |
+
+`InboxSource::Approval` is in the scope `own`, and its subject is a row of its own. In `known_items` an `approval` is there as long as it was that person's turn: if the yes before them is taken back, it goes, and comes up again as new with the next yes. An `answered` is there as long as there is an answer, and names whoever answered last. `DeleteApproval` removes the items for good.
+
+Who does not work here at that moment gets the item as well, and finds it when they are restored. Nothing else would tell them that it is their turn.
+
+The card itself makes no item of its own that says more than any message without words does.
+
+## 88. Approvals in the application
+
+- `ApprovalId` is made by the application like the ID of a message. `diff` finds what the person did to `Workspace::setup.approvals` and says it with the five commands. `write` replaces what the screen has of them.
+- `Message.asked` comes from the record that names the message as its card. Without one, a message with `asks_approval` shows the neutral card.
+- On a server only whoever asked can withdraw, also for someone who manages members.
+- What somebody typed for a request or an answer that the server refuses is kept for them like every other text.

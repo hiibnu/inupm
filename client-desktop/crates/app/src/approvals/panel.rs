@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 use inupm_chat::TaskSlip;
 use inupm_domain::{Approval, ApprovalId, ApprovalState, Approver, Workspace};
+use inupm_protocol::limits;
 use inupm_ui::{
     Actor, IconTile, PersonToken, Reach, TokenSize, TypeScale, actor_name, app_tokens,
     approval_detail, approval_icon, approval_kind_label, approval_state_label, approval_tint,
@@ -29,12 +30,19 @@ use crate::{
     pages::{APPROVAL_CONTEXT, Approve, Decline, fact},
 };
 
+/// What is wrong with the reason.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flaw {
+    Missing,
+    Long,
+}
+
 pub struct ApprovalPanel {
     approval: ApprovalId,
     workspace: Entity<Workspace>,
     shell: WeakEntity<Shell>,
     reason: Entity<TextareaState>,
-    is_reason_missing: bool,
+    flaw: Option<Flaw>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     _subscriptions: [Subscription; 2],
@@ -63,7 +71,7 @@ impl ApprovalPanel {
             cx.observe(&workspace, |_, _, cx| cx.notify()),
             cx.subscribe(&reason, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.is_reason_missing = false;
+                    this.flaw = None;
                     cx.notify();
                 }
             }),
@@ -73,7 +81,7 @@ impl ApprovalPanel {
             workspace,
             shell,
             reason,
-            is_reason_missing: false,
+            flaw: None,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -90,10 +98,7 @@ impl ApprovalPanel {
 
     /// Whether closing this panel would lose something typed.
     pub fn has_unsent_text(&self, cx: &App) -> bool {
-        let data = self.workspace.read(cx);
-        let approval = data.approval(self.approval);
-        approval.is_some_and(|it| it.is_turn_of(data.me()))
-            && !self.reason.read(cx).value().trim().is_empty()
+        !self.reason.read(cx).value().trim().is_empty()
     }
 
     /// Updates text held outside `render`. Call after the language changes.
@@ -111,8 +116,15 @@ impl ApprovalPanel {
 
     pub fn answer(&mut self, is_yes: bool, window: &mut Window, cx: &mut Context<Self>) {
         let reason = self.reason.read(cx).value();
-        if !is_yes && reason.trim().is_empty() {
-            self.is_reason_missing = true;
+        let flaw = if !is_yes && reason.trim().is_empty() {
+            Some(Flaw::Missing)
+        } else if reason.trim().chars().count() > limits::APPROVAL_REASON {
+            Some(Flaw::Long)
+        } else {
+            None
+        };
+        if flaw.is_some() {
+            self.flaw = flaw;
             self.focus_reason(window, cx);
             cx.notify();
             return;
@@ -282,7 +294,11 @@ impl ApprovalPanel {
             .border_t_1()
             .border_color(theme.border)
             .child(Textarea::new(&self.reason).aria_label(text("approval.reason")))
-            .when(self.is_reason_missing, |reply| {
+            .when_some(self.flaw, |reply, flaw| {
+                let words = match flaw {
+                    Flaw::Missing => text_with("approval.reason_missing", "name", &name),
+                    Flaw::Long => text("approval.reason_long"),
+                };
                 reply.child(
                     div()
                         .id("approval-reason-missing")
@@ -290,7 +306,7 @@ impl ApprovalPanel {
                         .role(Role::Alert)
                         .type_meta()
                         .text_color(theme.danger)
-                        .child(text_with("approval.reason_missing", "name", &name)),
+                        .child(words),
                 )
             })
             .child(
@@ -316,6 +332,32 @@ impl ApprovalPanel {
                                 this.answer(true, window, cx);
                             })),
                     ),
+            )
+            .into_any_element()
+    }
+
+    /// Somebody else ended the request, or took back the yes before this person,
+    /// while they wrote. Their words stay until they remove them.
+    fn render_unsent(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        v_flex()
+            .id("approval-unsent")
+            .flex_none()
+            .px_6()
+            .pt_4()
+            .pb_6()
+            .gap_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(Textarea::new(&self.reason).aria_label(text("approval.reason")))
+            .child(
+                div()
+                    .id("approval-reason-unsent")
+                    .test_support()
+                    .role(Role::Status)
+                    .type_meta()
+                    .text_color(theme.muted_foreground)
+                    .child(text("approval.reason_unsent")),
             )
             .into_any_element()
     }
@@ -422,7 +464,7 @@ fn render_answer(
 }
 
 impl Render for ApprovalPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = v_flex()
             .id("approval-panel")
             .track_focus(&self.focus)
@@ -449,9 +491,13 @@ impl Render for ApprovalPanel {
             .children(self.render_task(&approval, data))
             .child(Self::render_answers(&approval, data, cx))
             .children(can_withdraw.then(|| self.render_withdraw(cx)));
-        let reply = approval
-            .is_turn_of(me)
-            .then(|| self.render_reply(&approval, cx));
+        let is_writing =
+            self.has_unsent_text(cx) || self.reason.focus_handle(cx).is_focused(window);
+        let reply = if approval.is_turn_of(me) {
+            Some(self.render_reply(&approval, cx))
+        } else {
+            is_writing.then(|| self.render_unsent(cx))
+        };
         root.child(
             div()
                 .id("approval-details")

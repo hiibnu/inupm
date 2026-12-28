@@ -25,6 +25,9 @@ pub(super) struct Work {
     sections: HashSet<wire::SectionId>,
     views: HashSet<wire::ViewId>,
     teams: HashSet<wire::TeamId>,
+    approvals: HashSet<wire::ApprovalId>,
+    /// Taking one back would hit an answer from another computer.
+    answers: HashSet<wire::ApprovalId>,
     /// They never arrived.
     files: HashSet<wire::FileId>,
 }
@@ -54,6 +57,9 @@ impl Work {
             Command::CreateSection { id, .. } => _ = self.sections.insert(*id),
             Command::SaveView(new) => _ = self.views.insert(new.id),
             Command::CreateTeam(new) => _ = self.teams.insert(new.id),
+            Command::AskApproval(new) => _ = self.approvals.insert(new.id),
+            Command::AnswerApproval { approval, .. } => _ = self.answers.insert(*approval),
+            Command::TakeBackAnswer { approval } => _ = self.answers.remove(approval),
             Command::CreateTag { id, .. } => _ = self.tags.insert(*id),
             Command::CreateTask(new) => self.add_task(new),
             Command::CreateTasks { tasks } => tasks.iter().for_each(|it| self.add_task(it)),
@@ -186,6 +192,13 @@ impl Work {
             | Command::SetTeamMember { team: id, .. }
             | Command::DeleteTeam { team: id }
             | Command::RestoreTeam { team: id } => team(id),
+            Command::AskApproval(new) => new.task.is_some_and(|it| self.tasks.contains_key(&it)),
+            Command::TakeBackAnswer { approval } => {
+                self.answers.contains(approval) || self.approvals.contains(approval)
+            }
+            Command::AnswerApproval { approval, .. }
+            | Command::WithdrawApproval { approval, .. }
+            | Command::DeleteApproval { approval } => self.approvals.contains(approval),
             Command::SetDraft {
                 place: wire::DraftPlace::Task { id },
                 ..

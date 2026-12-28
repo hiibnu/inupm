@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommentId, ConversationId, InboxItemId, MemberId, MessageId, ProjectId, Scope, Seq, TaskId,
-    Timestamp,
+    ApprovalId, CommentId, ConversationId, InboxItemId, MemberId, MessageId, ProjectId, Scope, Seq,
+    TaskId, Timestamp,
 };
 
 /// Why something is in the inbox. For the words of one message or one comment
@@ -23,6 +23,10 @@ pub enum InboxReason {
     Assigned,
     Due,
     Overdue,
+    /// Someone waits for the yes or no of the reader.
+    Approval,
+    /// Someone answered a request of the reader.
+    Answered,
     /// The application leaves out the item.
     #[serde(other)]
     Unknown,
@@ -49,6 +53,9 @@ pub enum InboxSource {
         project: ProjectId,
         comment: CommentId,
     },
+    Approval {
+        approval: ApprovalId,
+    },
     /// The application leaves out the item.
     #[serde(other)]
     Unknown,
@@ -61,6 +68,7 @@ impl InboxSource {
             Self::Task { project, .. } | Self::Comment { project, .. } => {
                 Scope::Project { id: project }
             }
+            Self::Approval { .. } => Scope::Own,
             Self::Unknown => Scope::Unknown,
         }
     }
@@ -99,9 +107,16 @@ pub struct InboxItem {
 pub enum InboxSubject {
     /// A message with everything that was replied to it. Also one without
     /// replies.
-    Thread { message: MessageId },
+    Thread {
+        message: MessageId,
+    },
     /// A task with its comments.
-    Task { task: TaskId },
+    Task {
+        task: TaskId,
+    },
+    Approval {
+        approval: ApprovalId,
+    },
     #[serde(other)]
     Unknown,
 }

@@ -7,8 +7,8 @@ use inupm_protocol::Epoch;
 
 use super::*;
 use crate::{
-    Attention, DeletedMessage, DeletedTask, Due, InboxItem, InboxSource, MemberId, MessagePath,
-    ReactionKind, TaskStatus,
+    ApprovalDraft, ApprovalKind, Attention, DeletedMessage, DeletedTask, Due, InboxItem,
+    InboxSource, MemberId, MessagePath, ReactionKind, SetupChange, TaskStatus,
     sync::tests::{client::Request, walk::Dice},
 };
 
@@ -18,6 +18,7 @@ struct Notices {
     tasks: Vec<DeletedTask>,
     moved: Vec<Vec<InboxItem>>,
     cleared: Vec<Vec<crate::InboxId>>,
+    approvals: Vec<SetupChange>,
     /// What was said aloud, by what it was about.
     told: BTreeMap<u64, usize>,
 }
@@ -57,11 +58,12 @@ impl Walk {
     }
 
     fn act(&mut self, data: &mut Workspace, notices: &mut Notices) {
-        match self.dice.roll(10) {
+        match self.dice.roll(13) {
             0..=2 => self.talk(data, notices),
             3 | 4 => self.work(data, notices),
             5..=7 => self.sort(data, notices),
             8 => self.read(data),
+            10..=12 => self.approve(data, notices),
             _ => self.hush(data),
         }
     }
@@ -83,6 +85,45 @@ impl Walk {
             _ => {
                 if let Some(gone) = notices.messages.pop() {
                     data.restore_message(&gone);
+                }
+            }
+        }
+    }
+
+    fn approve(&mut self, data: &mut Workspace, notices: &mut Notices) {
+        let ids = |some: Vec<&crate::Approval>| some.iter().map(|it| it.id).collect::<Vec<_>>();
+        let mine = self.dice.pick(&ids(data.my_approvals()));
+        let asked = self.dice.pick(&ids(data.approvals_for_me()));
+        match (self.dice.roll(7), mine, asked) {
+            (0 | 1, ..) => {
+                let others = [RANI, DEWI, BUDI].map(MemberId).into_iter();
+                let mut approvers: Vec<_> = others.filter(|it| *it != data.me()).collect();
+                if self.dice.roll(2) == 0 {
+                    approvers.reverse();
+                }
+                let tasks: Vec<_> = data.tasks().map(|it| it.id).collect();
+                let root = self.message(data).filter(|_| self.dice.roll(2) == 0);
+                let draft = ApprovalDraft {
+                    kind: ApprovalKind::Document,
+                    title: self.text(),
+                    note: String::new(),
+                    approvers,
+                    is_in_order: self.dice.roll(3) > 0,
+                    task: self.dice.pick(&tasks).filter(|_| self.dice.roll(3) == 0),
+                    chat: Some(root.map_or((chat_id(GENERAL), None), |it| (it.chat, Some(it.id)))),
+                };
+                let (_, change) = data.ask_approval(draft).expect("complete");
+                notices.approvals.extend(change);
+            }
+            (2..=4, _, Some(id)) => {
+                let is_yes = self.dice.roll(4) > 0;
+                let change = data.answer_approval(id, is_yes, "begitu");
+                notices.approvals.extend(change);
+            }
+            (5, Some(id), _) => notices.approvals.extend(data.withdraw_approval(id)),
+            _ => {
+                if let Some(change) = notices.approvals.pop() {
+                    data.undo_setup(change);
                 }
             }
         }
@@ -191,6 +232,7 @@ impl Notices {
                     InboxSource::Message { message, .. } => message.0,
                     InboxSource::Task(id) => id.0,
                     InboxSource::Comment(_, id) => id.0,
+                    InboxSource::Approval(id) => id.0,
                     other => panic!("no server has {other:?}"),
                 };
                 *self.told.entry(about).or_default() += 1;

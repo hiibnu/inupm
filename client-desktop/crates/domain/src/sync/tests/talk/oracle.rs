@@ -39,7 +39,23 @@ pub fn check(device: &Device, server: &Server) {
     let lines = lines.filter(|it| then.sees_chat(device.me, it.conversation));
     let meetings: Vec<_> = lines.filter_map(standing_meeting).collect();
     assert!(base.meetings.values().eq(&meetings), "meetings");
+    let approvals = then.asked.read_by(device.me);
+    assert!(base.personal.approvals.values().eq(approvals), "approvals");
     counts(device, &then);
+}
+
+/// What someone may not read is nowhere: not on the screen, and not in a file.
+pub fn check_secrets(device: &Device, server: &Server) {
+    let device_knows = |text: &str| {
+        let bytes = device.saved_files();
+        let mut parts = bytes.windows(text.len());
+        parts.any(|it| it == text.as_bytes()) || format!("{:?}", device.root).contains(text)
+    };
+    let asked = &server.now().asked;
+    let own: Vec<_> = asked.read_by(device.me).map(|it| it.id).collect();
+    for other in asked.all.values().filter(|it| !own.contains(&it.id)) {
+        assert!(!device_knows(&other.title), "{:?}", other.id);
+    }
 }
 
 fn lane(conversation: ConversationId, thread: Option<MessageId>) -> Lane {

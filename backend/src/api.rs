@@ -139,7 +139,7 @@ impl App {
     pub fn capabilities(&self) -> Vec<Capability> {
         let calls = self.livekit.is_some().then_some(Capability::Calls);
         let known = Capability::STEP_5.into_iter().chain(Capability::STEP_6);
-        known.chain(calls).collect()
+        known.chain(Capability::STEP_7).chain(calls).collect()
     }
 
     /// Must be held by whoever is about to wait for the lock of a workspace.

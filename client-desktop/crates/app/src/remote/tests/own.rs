@@ -18,7 +18,7 @@ use super::{
 const TALK: DraftPlace = DraftPlace::Chat(GENERAL);
 
 pub(super) fn offers() -> Vec<Capability> {
-    Capability::STEP_5.to_vec()
+    [&Capability::STEP_5[..], &Capability::STEP_7].concat()
 }
 
 pub(super) fn own(records: &[Value]) -> Value {
@@ -62,7 +62,7 @@ pub(super) fn greet(heard: &Heard, seq: u64, cx: &mut TestAppContext) {
     heard.hear(News::Frame(LINE, ServerFrame::Hello(hello)), cx);
 }
 
-fn next(heard: &Heard, cx: &mut TestAppContext) -> inupm_protocol::Batch {
+pub(super) fn next(heard: &Heard, cx: &mut TestAppContext) -> inupm_protocol::Batch {
     heard.remote.update(cx, |remote, _| {
         let replica = remote.replica.as_mut().expect("a copy");
         let batch = replica.next_batch().expect("it was saved").clone();
@@ -72,7 +72,7 @@ fn next(heard: &Heard, cx: &mut TestAppContext) -> inupm_protocol::Batch {
     })
 }
 
-fn answer(heard: &Heard, outcome: Outcome, seq: u64, cx: &mut TestAppContext) {
+pub(super) fn answer(heard: &Heard, outcome: Outcome, seq: u64, cx: &mut TestAppContext) {
     let id = next(heard, cx).id;
     let answer = Answer {
         id,
@@ -87,7 +87,7 @@ fn answer(heard: &Heard, outcome: Outcome, seq: u64, cx: &mut TestAppContext) {
     Seen::draw(cx);
 }
 
-fn refuse(heard: &Heard, reason: RefusalReason, cx: &mut TestAppContext) {
+pub(super) fn refuse(heard: &Heard, reason: RefusalReason, cx: &mut TestAppContext) {
     let refusal = Refusal { command: 0, reason };
     answer(heard, Outcome::Refused(refusal), 6, cx);
 }
@@ -105,7 +105,7 @@ pub(super) fn change<T>(
     done
 }
 
-fn told(seen: &Seen, cx: &mut TestAppContext) -> Vec<String> {
+pub(super) fn told(seen: &Seen, cx: &mut TestAppContext) -> Vec<String> {
     seen.shell.read_with(cx, crate::Shell::untaken_words)
 }
 
@@ -126,7 +126,7 @@ pub(super) fn click(seen: &Seen, id: &'static str, cx: &mut TestAppContext) {
     Seen::draw(cx);
 }
 
-fn press(
+pub(super) fn press(
     seen: &Seen,
     cx: &mut TestAppContext,
     act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),

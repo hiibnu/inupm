@@ -5,11 +5,11 @@ use std::{collections::HashMap, sync::Arc};
 use inupm_protocol as wire;
 
 use crate::{
-    Access, Attachment, CallId, ChatLine, Contact, ConversationId, ConversationKind, Dates, Due,
-    Emoji, EmojiId, FileId, FileSource, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId,
-    Message, MessageId, MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote,
-    ReactionKind, SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId,
-    WorkspaceId, Zone, forward::NOWHERE,
+    Access, Amount, ApprovalId, ApprovalKind, Attachment, CallId, ChatLine, Contact,
+    ConversationId, ConversationKind, Dates, Due, Emoji, EmojiId, FileId, FileSource, Hair,
+    InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId, MessagePath, Moment,
+    Posting, Presence, Priority, ProjectId, Quote, ReactionKind, SectionId, Stage, StageId, Status,
+    TaskId, TaskStatus, TeamId, ViewId, WorkspaceId, Zone, forward::NOWHERE,
 };
 
 /// Where the files are that did not arrive yet.
@@ -26,6 +26,7 @@ macro_rules! from_wire {
 }
 
 from_wire!(
+    ApprovalId,
     ConversationId,
     EmojiId,
     FileId,
@@ -53,6 +54,7 @@ macro_rules! on_wire {
 }
 
 on_wire!(
+    ApprovalId,
     ConversationId,
     EmojiId,
     FileId,
@@ -364,6 +366,35 @@ pub(super) fn status(of: wire::StageKind) -> TaskStatus {
 pub(super) fn stage(of: &wire::Stage, project: ProjectId) -> Stage {
     let name = of.name.as_deref().map(Arc::from);
     Stage::shared(project, of.id.into(), status(of.kind), name, of.color)
+}
+
+pub(crate) fn approval_kind(of: wire::ApprovalKind) -> ApprovalKind {
+    match of {
+        wire::ApprovalKind::Leave { from, to } => ApprovalKind::Leave {
+            from: day(from),
+            to: day(to),
+        },
+        wire::ApprovalKind::Purchase { amount } => ApprovalKind::Purchase {
+            amount: Amount::thousandths(amount),
+        },
+        wire::ApprovalKind::Document => ApprovalKind::Document,
+        wire::ApprovalKind::Other | wire::ApprovalKind::Unknown => ApprovalKind::Other,
+    }
+}
+
+/// Nothing if a day is beyond the calendar of the server.
+pub(super) fn wire_approval_kind(of: ApprovalKind) -> Option<wire::ApprovalKind> {
+    Some(match of {
+        ApprovalKind::Leave { from, to } => wire::ApprovalKind::Leave {
+            from: wire_day(from)?,
+            to: wire_day(to)?,
+        },
+        ApprovalKind::Purchase { amount } => wire::ApprovalKind::Purchase {
+            amount: amount.in_thousandths(),
+        },
+        ApprovalKind::Document => wire::ApprovalKind::Document,
+        ApprovalKind::Other => wire::ApprovalKind::Other,
+    })
 }
 
 /// The first day here is not the first one of the server.

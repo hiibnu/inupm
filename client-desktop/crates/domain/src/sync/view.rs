@@ -64,6 +64,7 @@ pub(super) struct View {
     pub(super) gone_tasks: HashMap<TaskId, Arc<wire::Task>>,
     pub(super) gone_comments: HashMap<wire::CommentId, Arc<wire::Comment>>,
     pub(super) gone_templates: HashMap<wire::TemplateId, Arc<wire::Template>>,
+    pub(super) gone_approvals: HashSet<wire::ApprovalId>,
     /// How many messages and comments the queue sent.
     pub(super) sent: u64,
 }
@@ -118,6 +119,7 @@ impl View {
             gone_tasks: HashMap::new(),
             gone_comments: HashMap::new(),
             gone_templates: HashMap::new(),
+            gone_approvals: HashSet::new(),
             sent: 0,
         }
     }
@@ -181,6 +183,7 @@ impl View {
             _ if self.apply_inbox(command, made) => {}
             _ if self.apply_own(command, made, bin) => {}
             _ if self.apply_meeting(command, made) => {}
+            _ if self.apply_approval(command, made, bin) => {}
             _ if self.apply_work(command, made, bin) => {}
             _ if self.apply_comments(command, made, bin) => {}
             _ => self.apply_talk(command, made, bin),

@@ -2,6 +2,7 @@
 //! `docs/ARCHITECTURE.md`.
 
 mod api;
+mod approvals;
 mod auth;
 mod calls;
 mod chat;

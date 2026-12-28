@@ -1,12 +1,15 @@
 //! Asking people to agree to something, and what they answered.
 
 use crate::codec::stored;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
+
+use inupm_protocol::{self as wire, InboxSubject as Subject, limits};
 
 use crate::{
     Amount, ApprovalId, ConversationId, Cue, InboxReason, InboxSource, MemberId, MessageId,
     MessagePath, Moment, NameProblem, Permission, SetupChange, TaskId, Workspace,
     setup::{Entry, check_name},
+    sync::convert::approval_kind,
 };
 
 /// In characters. It has to fit on two lines of a card.
@@ -80,6 +83,21 @@ pub struct AskedFor {
     pub title: Arc<str>,
 }
 
+impl AskedFor {
+    /// For a request that the current member cannot read. Only whoever asked and
+    /// the approvers can.
+    pub(crate) fn unseen() -> Self {
+        Self {
+            id: ApprovalId(0),
+            title: "".into(),
+        }
+    }
+
+    pub fn is_unseen(&self) -> bool {
+        self.id == ApprovalId(0)
+    }
+}
+
 /// A request that nobody has seen yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApprovalDraft {
@@ -102,6 +120,9 @@ pub enum ApprovalProblem {
     WrongDays,
     /// Nothing is bought for nothing.
     NoAmount,
+    /// More than a server takes.
+    LongNote,
+    ManyApprovers,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +130,14 @@ pub(crate) enum ApprovalTrait {
     Answer(MemberId, Option<Answer>),
     IsWithdrawn(bool),
     IsGone(bool),
+}
+
+const IS_GONE: u64 = 0;
+const IS_WITHDRAWN: u64 = 1;
+
+/// The aspect of what one approver said.
+const fn answer_of(member: MemberId) -> u64 {
+    2 + member.0
 }
 
 impl Entry for Approval {
@@ -121,9 +150,9 @@ impl Entry for Approval {
 
     fn aspect(of: &ApprovalTrait) -> u64 {
         match of {
-            ApprovalTrait::IsGone(_) => 0,
-            ApprovalTrait::IsWithdrawn(_) => 1,
-            ApprovalTrait::Answer(member, _) => 2 + member.0,
+            ApprovalTrait::IsGone(_) => IS_GONE,
+            ApprovalTrait::IsWithdrawn(_) => IS_WITHDRAWN,
+            ApprovalTrait::Answer(member, _) => answer_of(*member),
         }
     }
 
@@ -145,6 +174,32 @@ impl Entry for Approval {
 }
 
 impl Approval {
+    /// As a server tells it, without the place of its card.
+    fn told(it: &wire::Approval, offset: i64) -> Self {
+        let approvers = it.approvers.iter().map(|it| Approver {
+            member: it.member.into(),
+            answer: it.answer.as_ref().map(|answer| Answer {
+                is_yes: answer.is_yes,
+                reason: answer.reason.as_str().into(),
+                at: Moment::of(answer.at, offset),
+            }),
+        });
+        Self {
+            id: it.id.into(),
+            kind: approval_kind(it.what),
+            title: it.title.as_str().into(),
+            note: it.note.as_str().into(),
+            by: it.by.into(),
+            at: Moment::of(it.at, offset),
+            approvers: approvers.collect(),
+            is_in_order: it.is_in_order,
+            task: it.task.map(Into::into),
+            card: None,
+            is_withdrawn: it.is_withdrawn,
+            is_gone: false,
+        }
+    }
+
     pub fn state(&self) -> ApprovalState {
         let mut answers = self.approvers.iter().map(|it| it.answer.as_ref());
         if self.is_withdrawn {
@@ -170,6 +225,26 @@ impl Approval {
 
     pub fn is_turn_of(&self, member: MemberId) -> bool {
         self.waits_for().any(|other| other == member)
+    }
+
+    pub(crate) fn is_withdrawn(&self) -> bool {
+        self.is_withdrawn
+    }
+
+    pub(crate) fn is_gone(&self) -> bool {
+        self.is_gone
+    }
+
+    pub(crate) fn answer_by(&self, member: MemberId) -> Option<&Answer> {
+        let mut approvers = self.approvers.iter();
+        approvers.find(|it| it.member == member)?.answer.as_ref()
+    }
+
+    /// Whether a server lets this person take their answer back.
+    fn can_take_back(&self, member: MemberId) -> bool {
+        let is_after = |it: &&Approver| it.member != member;
+        let mut after = self.approvers.iter().skip_while(is_after).skip(1);
+        !(self.is_withdrawn || self.is_in_order && after.any(|it| it.answer.is_some()))
     }
 
     /// When something last happened to it.
@@ -202,11 +277,7 @@ impl Workspace {
 
     /// What the current member answered already, the newest first.
     pub fn approvals_answered(&self) -> Vec<&Approval> {
-        let mine = |approval: &Approval| {
-            let mut approvers = approval.approvers.iter();
-            let me = approvers.find(|it| it.member == self.me)?;
-            me.answer.as_ref().map(|answer| answer.at)
-        };
+        let mine = |approval: &Approval| approval.answer_by(self.me).map(|answer| answer.at);
         let answered = self.living_approvals();
         let mut answered: Vec<_> = answered.filter(|it| mine(it).is_some()).collect();
         answered.sort_by_key(|approval| std::cmp::Reverse(mine(approval)));
@@ -270,7 +341,8 @@ impl Workspace {
         (by, at): (MemberId, Moment),
         draft: ApprovalDraft,
     ) -> Result<ApprovalId, ApprovalProblem> {
-        let title = check_name(&draft.title, LONGEST_TITLE);
+        // No database can hold the character zero.
+        let title = check_name(&draft.title.replace('\0', ""), LONGEST_TITLE);
         let title: Arc<str> = title
             .map_err(|problem| match problem {
                 NameProblem::TooLong => ApprovalProblem::LongTitle,
@@ -286,10 +358,13 @@ impl Workspace {
             }
             _ => {}
         }
+        // A server refuses all of it when someone left. Without them, fewer
+        // people would decide than the ones who were named.
+        let is_there = |id| self.is_on_server() || self.is_active(id);
         let mut approvers: Vec<Approver> = Vec::new();
         for member in draft.approvers {
             let is_new = approvers.iter().all(|it| it.member != member);
-            if member != by && is_new && self.is_active(member) {
+            if member != by && is_new && is_there(member) {
                 approvers.push(Approver {
                     member,
                     answer: None,
@@ -299,7 +374,16 @@ impl Workspace {
         if approvers.is_empty() {
             return Err(ApprovalProblem::NoApprover);
         }
-        let id = ApprovalId(self.setup.approvals.next_id());
+        if approvers.len() > limits::APPROVERS {
+            return Err(ApprovalProblem::ManyApprovers);
+        }
+        let note = draft.note.replace('\0', "");
+        let note = limits::clean_text(&note);
+        if !limits::fits(note, limits::APPROVAL_NOTE) {
+            return Err(ApprovalProblem::LongNote);
+        }
+        let id = self.mint_id();
+        let id = ApprovalId(id.unwrap_or_else(|| self.setup.approvals.next_id()));
         let card = draft.chat.and_then(|(chat, parent)| {
             let asked = AskedFor {
                 id,
@@ -311,7 +395,7 @@ impl Workspace {
             id,
             kind: draft.kind,
             title,
-            note: draft.note.trim().into(),
+            note: note.into(),
             by,
             at,
             is_in_order: draft.is_in_order && approvers.len() > 1,
@@ -352,8 +436,9 @@ impl Workspace {
         Some(path)
     }
 
-    /// Answers for the current member. Whoever says no owes a reason, and
-    /// nobody answers before their turn.
+    /// Answers for the current member. Whoever says no owes a reason of at most
+    /// [`limits::APPROVAL_REASON`] characters, and nobody answers before their
+    /// turn.
     pub fn answer_approval(
         &mut self,
         id: ApprovalId,
@@ -374,10 +459,13 @@ impl Workspace {
         is_yes: bool,
         reason: &str,
     ) -> Option<SetupChange> {
-        let (reason, at) = (reason.trim(), self.now());
+        let reason = reason.replace('\0', "");
+        let (reason, at) = (limits::clean_text(&reason), self.now());
         let approval = self.approval(id)?;
         let (asker, was_my_turn) = (approval.by, approval.is_turn_of(self.me));
-        if !approval.is_turn_of(by) || reason.is_empty() && !is_yes {
+        let is_missing = reason.is_empty() && !is_yes;
+        if !approval.is_turn_of(by) || is_missing || !limits::fits(reason, limits::APPROVAL_REASON)
+        {
             return None;
         }
         let answer = Answer {
@@ -399,14 +487,14 @@ impl Workspace {
 
     /// Whether the current member may take back a request that still waits.
     /// Whoever manages members may, when it waits for someone who left, or
-    /// when whoever asked did.
+    /// when whoever asked did. On a server they cannot read it.
     pub fn can_withdraw(&self, approval: &Approval) -> bool {
         let is_stuck = || {
             let mut people = approval.waits_for().chain([approval.by]);
             people.any(|id| !self.is_active(id))
         };
         let is_waiting = approval.state() == ApprovalState::Waiting;
-        let may_help = || self.may(Permission::ManageMembers) && is_stuck();
+        let may_help = || !self.is_on_server() && self.may(Permission::ManageMembers) && is_stuck();
         is_waiting && (approval.by == self.me || may_help())
     }
 
@@ -422,11 +510,31 @@ impl Workspace {
 
     /// Marks everything about a request as read.
     pub fn read_approval(&mut self, id: ApprovalId) -> bool {
-        self.read_inbox(true, |item| item.source == InboxSource::Approval(id))
+        let more = self.opens_approval(id);
+        let is_changed = self.read_inbox(true, |item| item.source == InboxSource::Approval(id));
+        let about = id.on_wire().map(|approval| Subject::Approval { approval });
+        self.read_whole(is_changed, more, about)
+    }
+
+    /// Whether a change can still be taken back. A server deletes no request
+    /// that somebody answered, and keeps an answer that the next one relied on.
+    fn can_undo_approval(&self, ticket: usize) -> bool {
+        if !self.is_on_server() {
+            return true;
+        }
+        let change = self.setup.approvals.origin_aspect(ticket);
+        change.is_none_or(|(approval, aspect)| match aspect {
+            IS_GONE => approval.approvers.iter().all(|it| it.answer.is_none()),
+            IS_WITHDRAWN => true,
+            _ => approval.answer_by(self.me).is_none() || approval.can_take_back(self.me),
+        })
     }
 
     /// A request that is undone takes its message along.
     pub(crate) fn undo_approval(&mut self, ticket: usize) -> bool {
+        if !self.can_undo_approval(ticket) {
+            return false;
+        }
         let Some(id) = self.setup.approvals.undo(ticket) else {
             return false;
         };
@@ -437,6 +545,79 @@ impl Workspace {
             _ = self.delete_message(card);
         }
         true
+    }
+
+    /// Puts all requests on the screen that the server told of, and no others.
+    /// `path_of` tells where a card is, if it is here.
+    pub(crate) fn show_approvals(
+        &mut self,
+        told: &BTreeMap<wire::ApprovalId, wire::Approval>,
+        path_of: impl Fn(wire::MessageId) -> Option<MessagePath>,
+    ) -> bool {
+        let offset = self.utc_offset;
+        let approvals = &mut self.setup.approvals;
+        let mut told: Vec<_> = told.values().collect();
+        told.sort_by_key(|it| (it.at, it.id));
+        let ids = told.iter().map(|it| ApprovalId::from(it.id));
+        let mut is_changed = !approvals.items.iter().map(|it| it.id).eq(ids.clone());
+        if is_changed {
+            let known = approvals.items.drain(..).map(|it| (it.id, it));
+            let mut known: BTreeMap<_, _> = known.collect();
+            let new = told.iter().zip(ids).map(|(told, id)| {
+                let shown = known.remove(&id);
+                shown.unwrap_or_else(|| Approval::told(told, offset))
+            });
+            approvals.items = new.collect();
+        }
+        for (ix, told) in told.into_iter().enumerate() {
+            let card = told.card.and_then(&path_of);
+            let wanted = Approval {
+                card,
+                ..Approval::told(told, offset)
+            };
+            let shown = &mut approvals.items[ix];
+            if *shown == wanted {
+                continue;
+            }
+            is_changed = true;
+            let answers: Vec<_> = wanted
+                .approvers
+                .iter()
+                .map(|it| it.answer.clone())
+                .collect();
+            let is_same = |(one, other): (&Approver, &Approver)| one.member == other.member;
+            let are_known = shown.approvers.len() == wanted.approvers.len()
+                && shown.approvers.iter().zip(&wanted.approvers).all(is_same);
+            let approvers = if are_known {
+                std::mem::take(&mut shown.approvers)
+            } else {
+                wanted.approvers
+            };
+            let (was_withdrawn, was_gone) = (shown.is_withdrawn, shown.is_gone);
+            let id = wanted.id;
+            *shown = Approval {
+                approvers,
+                is_withdrawn: was_withdrawn,
+                is_gone: was_gone,
+                ..wanted
+            };
+            for (approver, wanted) in shown.approvers.iter_mut().zip(&answers) {
+                // Another time is no other answer that could be taken back.
+                if let (Some(shown), Some(wanted)) = (&mut approver.answer, wanted)
+                    && (shown.is_yes, &shown.reason) == (wanted.is_yes, &wanted.reason)
+                {
+                    shown.at = wanted.at;
+                }
+            }
+            let members: Vec<_> = shown.approvers.iter().map(|it| it.member).collect();
+            let answers = members.into_iter().zip(answers);
+            for (member, answer) in answers {
+                approvals.follow(id, ApprovalTrait::Answer(member, answer));
+            }
+            approvals.follow(id, ApprovalTrait::IsWithdrawn(told.is_withdrawn));
+            approvals.follow(id, ApprovalTrait::IsGone(false));
+        }
+        is_changed
     }
 
     /// Something that happened before the day began. Colleagues have answered

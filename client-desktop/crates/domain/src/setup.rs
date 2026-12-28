@@ -89,8 +89,13 @@ impl<T: Entry> Register<T> {
 
     /// The entry that a change was about.
     pub fn origin(&self, ticket: usize) -> Option<&T> {
-        let ((id, _), _) = self.log.origin(ticket)?;
-        self.get(id)
+        self.origin_aspect(ticket).map(|it| it.0)
+    }
+
+    /// The entry that a change was about, and which thing of it.
+    pub fn origin_aspect(&self, ticket: usize) -> Option<(&T, u64)> {
+        let ((id, aspect), _) = self.log.origin(ticket)?;
+        Some((self.get(id)?, aspect))
     }
 
     /// Takes a change back, once and in any order.

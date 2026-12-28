@@ -110,6 +110,7 @@ struct MessageRow {
     /// Where that one is.
     task_project_id: Option<i64>,
     shares_task: bool,
+    asks_approval: bool,
     shared_key: Option<String>,
     shared_title: Option<String>,
 }
@@ -130,7 +131,7 @@ pub async fn load_messages(
             m.last_reply_position, m.last_reply_at, m.quote_author_id, m.quote_sent_at,
             m.quote_body, m.source_conversation_id, m.source_message_id, m.source_thread_id,
             m.task_id, t.project_id AS task_project_id, m.shares_task, m.shared_key,
-            m.shared_title
+            m.shared_title, m.asks_approval
         FROM messages m LEFT JOIN tasks t ON t.workspace_id = m.workspace_id AND t.id = m.task_id
         WHERE m.workspace_id = $1 AND m.id = ANY($2)
             AND (m.deleted_at IS NULL OR m.reply_count > 0)
@@ -161,7 +162,7 @@ fn message(
     let is_deleted = row.deleted_at.is_some();
     let quote = quote(&row, quoted)?;
     let task = task(&row)?;
-    let shares_task = row.shares_task;
+    let (shares_task, asks_approval) = (row.shares_task, row.asks_approval);
     let content = match (row.body, row.line) {
         _ if is_deleted => MessageContent::Deleted,
         (Some(body), None) => MessageContent::Text {
@@ -198,6 +199,7 @@ fn message(
         message.quote = quote;
         message.task = task;
         message.shares_task = shares_task;
+        message.asks_approval = asks_approval;
         message.reactions = reactions;
     }
     Ok(message)

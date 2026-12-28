@@ -1,5 +1,6 @@
 //! What a member sets up for themselves, the same on all of their devices.
-//! Nobody else ever hears of any of it.
+//! Nobody else ever hears of any of it. Loading also has the requests for
+//! approval, which several people have.
 
 mod cleaning;
 mod drafts;
@@ -15,7 +16,7 @@ use sqlx::PgConnection;
 use time::{Duration, OffsetDateTime};
 
 use crate::{
-    Result, chat, inbox, tasks, teams,
+    Result, approvals, chat, inbox, tasks, teams,
     workspaces::{Change, Step, Stop},
 };
 
@@ -137,7 +138,7 @@ pub async fn load(
     let workspace = i64::from(workspace);
     let readers: Vec<_> = readers.iter().copied().map(i64::from).collect();
     let mut choices = asked.conversations.clone();
-    let [mut sections, mut views, mut waiting] = [const { Vec::new() }; 3];
+    let [mut sections, mut views, mut waiting, mut requests] = [const { Vec::new() }; 4];
     let mut places = drafts::Places::default();
     let mut with_settings = false;
     for key in &asked.keys {
@@ -146,6 +147,7 @@ pub async fn load(
             RecordKey::Section { id } => sections.push(id.into()),
             RecordKey::SavedView { id } => views.push(id.into()),
             RecordKey::Scheduled { message } => waiting.push(message.into()),
+            RecordKey::Approval { id } => requests.push(id.into()),
             RecordKey::Settings => with_settings = true,
             RecordKey::Draft { place } => match place {
                 DraftPlace::Conversation { id } => places.conversations.push(id.into()),
@@ -166,6 +168,7 @@ pub async fn load(
     found.extend(sidebar::load_sections(conn, workspace, which(&sections)).await?);
     found.extend(views::load(conn, workspace, which(&views)).await?);
     found.extend(chat::load_scheduled(conn, workspace, which(&waiting)).await?);
+    found.extend(approvals::load(conn, workspace, which(&requests)).await?);
     found.extend(drafts::load(conn, workspace, &readers, &places, &asked.whole).await?);
     let of = if with_settings {
         &readers
