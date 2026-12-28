@@ -65,6 +65,7 @@ impl Diff<'_> {
         self.placed_tasks(screen, &restored);
         self.templates(screen);
         self.talk(screen);
+        self.meetings(screen);
         self.own_things(screen);
         for step in std::mem::take(&mut self.gone_steps) {
             self.push(Command::DeleteStep { step });
@@ -89,6 +90,7 @@ impl Diff<'_> {
             Command::DeleteScheduled { message } => {
                 Some(RecordKey::Scheduled { message: *message })
             }
+            Command::CancelMeeting { meeting } => Some(RecordKey::Meeting { id: *meeting }),
             _ => None,
         };
         if let Some(record) = deleted.and_then(|key| self.view.record(key)) {
@@ -394,7 +396,8 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
     first.into_iter().chain(second).chain(third)
 }
 
-/// For teams, messages that wait, and what a member sets up for themselves.
+/// For teams, messages that wait, meetings, and what a member sets up for
+/// themselves.
 pub(super) fn own_needs(command: &Command) -> Option<Capability> {
     Some(match command {
         Command::Schedule(_)
@@ -433,6 +436,10 @@ pub(super) fn own_needs(command: &Command) -> Option<Capability> {
         | Command::MarkInbox { .. }
         | Command::ClearInbox { .. }
         | Command::PutOff { .. } => Capability::Inbox,
+        Command::PlanMeeting(_)
+        | Command::ChangeMeeting { .. }
+        | Command::CancelMeeting { .. }
+        | Command::RestoreMeeting { .. } => Capability::Meetings,
         _ => return None,
     })
 }

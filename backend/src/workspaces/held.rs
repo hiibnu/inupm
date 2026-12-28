@@ -42,6 +42,10 @@ impl Held {
                 | Command::MarkThreadRead { .. }
                 | Command::React { .. }
                 | Command::SendScheduled { .. }
+                | Command::PlanMeeting(_)
+                | Command::ChangeMeeting { .. }
+                | Command::CancelMeeting { .. }
+                | Command::RestoreMeeting { .. }
                 | Command::ReadInbox { .. }
                 | Command::MarkInbox { .. }
                 | Command::ClearInbox { .. }

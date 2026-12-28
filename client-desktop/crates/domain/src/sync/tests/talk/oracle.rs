@@ -8,7 +8,7 @@ use wire::{ConversationId, Lane, MessageId};
 
 use super::{
     device::Device,
-    server::{Data, Server},
+    server::{Data, Server, standing_meeting},
 };
 use crate::sync::{
     lanes::Held,
@@ -35,6 +35,10 @@ pub fn check(device: &Device, server: &Server) {
         lanes(device, &then, id);
         marks(device, &then, id);
     }
+    let lines = then.messages.values().map(|it| &it.it);
+    let lines = lines.filter(|it| then.sees_chat(device.me, it.conversation));
+    let meetings: Vec<_> = lines.filter_map(standing_meeting).collect();
+    assert!(base.meetings.values().eq(&meetings), "meetings");
     counts(device, &then);
 }
 

@@ -197,6 +197,7 @@ mod tests {
                 id: inupm_protocol::MessageId::new(9).expect("an ID"),
                 conversation: inupm_protocol::ConversationId::new(5).expect("an ID"),
                 by: member,
+                meeting: None,
                 state: CallState::Running,
                 started: Timestamp::from_unix_millis(0),
                 ended: None,

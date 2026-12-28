@@ -116,6 +116,11 @@ impl Moment {
         Self(self.0 + minutes)
     }
 
+    #[must_use]
+    pub const fn minus_minutes(self, minutes: u32) -> Self {
+        Self(self.0.saturating_sub(minutes))
+    }
+
     pub const fn minutes_since(self, earlier: Self) -> u32 {
         self.0.saturating_sub(earlier.0)
     }

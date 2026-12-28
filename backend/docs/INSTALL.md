@@ -191,14 +191,31 @@ Copy `inupm.tar` to the VPS. The first time: `docker load -i inupm.tar`, then `.
 
 ## 6. The app
 
-The app has the address of its server built in. On a Mac with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository:
+The app has the address of its server built in. Build it on each system that someone uses, with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository.
+
+On a Mac or on Linux:
 
 ```bash
 cd client-desktop
-INUPM_SERVER=https://chat.example.com cargo run --release
+INUPM_SERVER=https://chat.example.com cargo build --release
 ```
 
-The program is then `target/release/inupm`. It needs no variable any more, and everyone needs one that was built like this.
+On Windows, in PowerShell:
+
+```powershell
+cd client-desktop
+$env:INUPM_SERVER = "https://chat.example.com"
+$env:AWS_LC_SYS_PREBUILT_NASM = "1"
+cargo build --release
+```
+
+**Only macOS is proven.** The app was not built or started on Windows or Linux yet, so try it on one computer before you promise it to anyone.
+
+Ubuntu and Debian need these first: `sudo apt install build-essential libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev`. If something is missing, GPUI Kit has [a longer list](https://github.com/longbridge/gpui-kit/blob/main/website/docs/installation.md). Windows needs the "Desktop development with C++" of the Visual Studio Build Tools, which the installer of Rust offers.
+
+The program is then `target/release/inupm`, or `inupm.exe`. It needs no variable any more, and everyone needs one that was built like this. It is not signed, so another computer warns before it opens it the first time.
+
+**Calls work only in the app for macOS.** On Windows and Linux a meeting can be planned, but nothing there leads into its call.
 
 **First sign in.** Enter your address, take the code from the mail, and make a workspace. You own it. Invite others from the settings of the workspace. If no code comes: `./inupm logs server`.
 
@@ -248,6 +265,8 @@ If the update did not change the database, nothing is lost. Otherwise `back` say
 Old images and leftovers of builds take room. When no update is in doubt any more: `docker image prune` and `docker builder prune`. The next build is slow again after the second one. **Never** use `docker volume prune` or `docker compose down -v`: that deletes the data.
 
 An update does not end calls that run: nobody can start or join one for some seconds, or come back whose connection broke just then. Only a new version of the media server cuts them off, for some seconds as well.
+
+**From a version without planned meetings:** give everyone a new app (step 6). An older one goes on working, and does not show them.
 
 **From a version without calls:** `./inupm update` adds the key for them to `.env` by itself. Open UDP 7882 and TCP 7881 in the firewall (step 2.3), look at the size of the VPS (step 1), and give everyone a new app (step 6).
 

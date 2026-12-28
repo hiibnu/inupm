@@ -171,15 +171,23 @@ impl ChatView {
         !is_mine && running.is_some_and(|call| data.can_join_call(call.id))
     }
 
-    /// Leads to the call that runs here, or starts one. Gone where nobody can
-    /// talk.
+    /// Leads to the call that runs here, or starts one. Where nobody can talk it
+    /// only plans a meeting.
     fn call_button(&self, chat: &Conversation, cx: &Context<Self>) -> Option<AnyElement> {
         let data = self.workspace.read(cx);
-        if !data.offers(Capability::Calls) {
-            return None;
-        }
         let id = chat.id;
         let ask = |ask| cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::Ask(ask)));
+        if !data.offers(Capability::Calls) {
+            return data.can_plan(id).then(|| {
+                Button::new("chat-meeting")
+                    .ghost()
+                    .icon(AppIcon::CalendarPlus)
+                    .accessibility_label(text("meeting.plan"))
+                    .tooltip(text("meeting.plan"))
+                    .on_click(ask(Ask::PlanMeeting(id)))
+                    .into_any_element()
+            });
+        }
         let running = data.call_in_chat(id);
         let is_mine = data.my_call().is_some_and(|it| it.chat == Some(id));
         if is_mine {
@@ -207,7 +215,7 @@ impl ChatView {
                     })
                     .accessibility_label(label.clone())
                     .tooltip(label)
-                    .on_click(ask(Ask::Call(id)))
+                    .on_click(ask(Ask::JoinCall(call.id)))
                     .into_any_element(),
             );
         }
@@ -221,13 +229,7 @@ impl ChatView {
             }
             _ => text("call.start"),
         };
-        let (has_calls, can_plan) = (
-            data.offers(Capability::Calls),
-            data.offers(Capability::Meetings),
-        );
-        if !has_calls && !can_plan {
-            return None;
-        }
+        let can_plan = data.offers(Capability::Meetings);
         let (can_call, view) = (data.can_call(id), cx.weak_entity());
         Some(
             Button::new("chat-call")
@@ -242,11 +244,9 @@ impl ChatView {
                             .icon(icon)
                             .on_click(move |_, _, cx| emit(&view, ChatEvent::Ask(ask), cx))
                     };
-                    menu.when(has_calls, |menu| {
-                        let call = entry(start.clone(), AppIcon::Phone, Ask::Call(id));
-                        menu.item(call.disabled(!can_call))
-                    })
-                    .when(can_plan, |menu| {
+                    let call = entry(start.clone(), AppIcon::Phone, Ask::Call(id));
+                    let menu = menu.item(call.disabled(!can_call));
+                    menu.when(can_plan, |menu| {
                         let plan = text("meeting.plan");
                         menu.item(entry(plan, AppIcon::CalendarPlus, Ask::PlanMeeting(id)))
                     })

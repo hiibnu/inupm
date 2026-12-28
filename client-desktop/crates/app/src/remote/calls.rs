@@ -10,8 +10,8 @@ use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{Context, Task};
 use inupm_domain::{
-    Call, CallEnd, CallId, CallState, CallerFacts, ConversationId, MemberId, ReactionKind,
-    Workspace, sync::Replica,
+    Call, CallEnd, CallId, CallState, CallerFacts, ConversationId, Delivery, MeetingId, MemberId,
+    MessageId, ReactionKind, Workspace, sync::Replica,
 };
 use inupm_media::{
     DeviceChoice, Devices, End, Fact, Facts, Frames, Line, Media, Person, Reaction, Session, Tile,
@@ -44,15 +44,25 @@ pub enum CallNews {
     /// The one that someone wanted to join.
     Gone,
     NotHere,
+    /// The same two for a planned meeting.
+    MeetingFull,
+    MeetingShut,
     TooMany,
     Failing,
     /// The media gave up. The call may go on, and can be joined again.
-    Lost(ConversationId),
+    Lost(CallPlace),
     Elsewhere,
     NoAccess,
     Over,
     Unanswered,
     Declined,
+}
+
+/// Where people talk: in a conversation, or at a meeting that was planned there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallPlace {
+    pub chat: ConversationId,
+    pub meeting: Option<MeetingId>,
 }
 
 #[derive(Default)]
@@ -69,18 +79,19 @@ pub struct Calls {
 impl Calls {
     /// What was called or is called in goes on under another ID.
     pub(super) fn follow_move(&mut self, from: ConversationId, to: ConversationId) {
-        let asking = self.asking.iter_mut().map(|it| &mut it.chat);
-        let stay = self.stay.iter_mut().map(|it| &mut it.chat);
+        let asking = self.asking.iter_mut().map(|it| &mut it.place.chat);
+        let stay = self.stay.iter_mut().map(|it| &mut it.place.chat);
         for chat in asking.chain(stay).filter(|it| **it == from) {
             *chat = to;
         }
     }
 }
 
-/// What the server was asked for, or will be once it has the conversation.
+/// What the server was asked for, or will be once it has the conversation and the
+/// meeting.
 struct Asking {
     number: u64,
-    chat: ConversationId,
+    place: CallPlace,
     /// A known call is joined, and never started anew by mistake.
     call: Option<CallId>,
     office: wire::WorkspaceId,
@@ -119,7 +130,7 @@ pub struct Stay {
     seat: CallSeat,
     call: CallId,
     id: wire::MessageId,
-    chat: ConversationId,
+    place: CallPlace,
     /// Of the workspace, also after another one was opened.
     office: wire::WorkspaceId,
     token: Option<Secret>,
@@ -279,7 +290,7 @@ impl Stay {
     /// What to say after the record took the seat away. Whoever left by
     /// themselves knows.
     fn over(&self, data: &Workspace) -> Option<CallNews> {
-        if !data.can_write(self.chat) {
+        if !data.can_write(self.place.chat) {
             return Some(CallNews::NoAccess);
         }
         let call = data.call(self.call);
@@ -357,9 +368,9 @@ pub(super) fn leave_out(capabilities: &mut Vec<Capability>) {
 }
 
 impl Remote {
-    /// The conversation that someone calls in, until the server answers.
-    pub fn called_chat(&self) -> Option<ConversationId> {
-        self.calls.asking.as_ref().map(|it| it.chat)
+    /// Where someone calls, until the server answers.
+    pub fn called_place(&self) -> Option<CallPlace> {
+        self.calls.asking.as_ref().map(|it| it.place)
     }
 
     /// Whether this ringing call is being answered.
@@ -372,13 +383,13 @@ impl Remote {
         self.calls.stay.as_ref()
     }
 
-    /// Joins a call, or calls in a conversation. The answer comes as a change of
+    /// Joins a call, or calls in a conversation or at a meeting. The answer comes as a change of
     /// the workspace or as [`RemoteEvent::Call`].
-    pub fn call(&mut self, chat: ConversationId, call: Option<CallId>, cx: &mut Context<Self>) {
+    pub fn call(&mut self, place: CallPlace, call: Option<CallId>, cx: &mut Context<Self>) {
         let Some(office) = self.replica.as_ref().map(Replica::id_on_server) else {
             return;
         };
-        if self.called_chat() == Some(chat) {
+        if self.called_place() == Some(place) {
             return;
         }
         self.calls.count += 1;
@@ -395,7 +406,7 @@ impl Remote {
         });
         self.calls.asking = Some(Asking {
             number,
-            chat,
+            place,
             call,
             office,
             is_sent: false,
@@ -510,14 +521,17 @@ impl Remote {
             };
             (calls::join(office), Asked::Join(JoinCall { call }))
         } else {
-            let chat = asking.chat.on_wire();
-            let Some(conversation) = chat.filter(|_| replica.has_conversation(asking.chat)) else {
+            let CallPlace { chat, meeting } = asking.place;
+            let is_known = replica.has_conversation(chat)
+                && meeting.is_none_or(|it| !is_waiting(self.workspace.read(cx), chat, it));
+            let Some(conversation) = chat.on_wire().filter(|_| is_known) else {
                 return;
             };
-            (
-                calls::start(office),
-                Asked::Start(StartCall { conversation }),
-            )
+            let start = StartCall {
+                conversation,
+                meeting: meeting.and_then(|it| wire::MessageId::new(it.0)),
+            };
+            (calls::start(office), Asked::Start(start))
         };
         asking.is_sent = true;
         let number = asking.number;
@@ -542,6 +556,7 @@ impl Remote {
         let asking = self.calls.asking.as_ref();
         let asking = asking.filter(|it| it.number == number);
         let is_known = asking.map(|it| it.call.is_some());
+        let is_meeting = asking.is_some_and(|it| it.place.meeting.is_some());
         let why = match answer {
             Ok(CallAnswer::In(pass)) => {
                 if is_known.is_some() && self.sit_down(&pass, office, token, cx) {
@@ -554,8 +569,10 @@ impl Remote {
                 self.give_back(office, token, left, cx);
                 CallNews::Failing
             }
+            Ok(CallAnswer::Full) if is_meeting => CallNews::MeetingFull,
             Ok(CallAnswer::Full) => CallNews::Full,
             Err(Failure::Unavailable) if is_known == Some(true) => CallNews::Gone,
+            Err(Failure::Unavailable) if is_meeting => CallNews::MeetingShut,
             Err(Failure::Unavailable) => CallNews::NotHere,
             Err(Failure::TooMany(_)) => CallNews::TooMany,
             Ok(CallAnswer::Unknown) | Err(_) => CallNews::Failing,
@@ -612,7 +629,10 @@ impl Remote {
             seat,
             call: CallId(pass.call.id.get()),
             id: pass.call.id,
-            chat: pass.call.conversation.into(),
+            place: CallPlace {
+                chat: pass.call.conversation.into(),
+                meeting: pass.call.meeting.map(|it| MeetingId(it.get())),
+            },
             office,
             token,
             line: Line::Connecting,
@@ -733,11 +753,11 @@ impl Remote {
                 cx.notify();
             }
         });
-        let (call, chat, office) = (stay.call, stay.chat, stay.office);
+        let (call, place, office) = (stay.call, stay.place, stay.office);
         self.let_go_of(stay, cx);
         match end {
             End::Left => {}
-            End::Lost => cx.emit(RemoteEvent::Call(CallNews::Lost(chat))),
+            End::Lost => cx.emit(RemoteEvent::Call(CallNews::Lost(place))),
             End::Removed => self.run_errand(cx, async move |this, cx| {
                 cx.background_executor().timer(HEARS_WHY).await;
                 // An error means that the application ends.
@@ -745,7 +765,7 @@ impl Remote {
                     let open = this.replica.as_ref().map(Replica::id_on_server);
                     // Whoever is in a call again knows enough.
                     if open == Some(office) && this.calls.stay.is_none() {
-                        let news = why_removed(this.workspace.read(cx), call, chat);
+                        let news = why_removed(this.workspace.read(cx), call, place);
                         cx.emit(RemoteEvent::Call(news));
                     }
                 });
@@ -837,13 +857,19 @@ impl Remote {
     }
 }
 
+/// Whether the server does not have a meeting yet. Its line has the same ID.
+fn is_waiting(data: &Workspace, chat: ConversationId, meeting: MeetingId) -> bool {
+    let line = data.message(chat, MessageId(meeting.0));
+    line.is_some_and(|it| it.delivery == Delivery::Sending)
+}
+
 /// What the record says about a call that this device was taken out of.
-fn why_removed(data: &Workspace, call: CallId, chat: ConversationId) -> CallNews {
+fn why_removed(data: &Workspace, call: CallId, place: CallPlace) -> CallNews {
     match data.call(call) {
-        _ if !data.can_write(chat) => CallNews::NoAccess,
+        _ if !data.can_write(place.chat) => CallNews::NoAccess,
         Some(call) if !call.is_over() && call.caller(data.me()).is_some() => CallNews::Elsewhere,
         // The server gave up on a connection that LiveKit still had.
-        Some(call) if !call.is_over() => CallNews::Lost(chat),
+        Some(call) if !call.is_over() => CallNews::Lost(place),
         call => ended(call),
     }
 }

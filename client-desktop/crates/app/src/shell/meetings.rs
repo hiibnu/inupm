@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    Anchor, AppContext, Context, IntoElement, ParentElement, SharedString, Styled, Window,
+    Anchor, AppContext, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, WindowExt,
@@ -12,17 +12,24 @@ use gpui_kit::{
         notification::Notification,
     },
 };
-use inupm_domain::{ConversationId, MeetingId, MeetingPlan};
+use inupm_domain::{ConversationId, MeetingId, MeetingPlan, REMINDER};
 use inupm_inbox::RowWords;
-use inupm_ui::{
-    Chime, IconTile, Preferences, app_tokens, notice, plan_label, text, text_with, undo_button,
-};
+use inupm_ui::{IconTile, app_tokens, notice, plan_label, text, text_with, undo_button};
 
-use super::{Place, Shell, conversations::Form, news::notice_body};
+use super::{
+    Place, Shell,
+    conversations::Form,
+    news::{LeadsTo, notice_body, ring},
+};
 use crate::{
     meetings::{MeetingForm, meeting_time},
     panel::Panel,
+    remote::{CallPlace, Remote},
 };
+
+fn reminder_tag(id: MeetingId) -> SharedString {
+    format!("meeting-{}", id.0).into()
+}
 
 /// Identify the notifications that offer undo.
 struct Changed;
@@ -61,6 +68,10 @@ impl Shell {
 
     /// Goes into the call of a meeting.
     pub fn join_meeting(&mut self, id: MeetingId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(server) = self.call_server(cx) {
+            self.join_on_server(&server, id, window, cx);
+            return;
+        }
         let call = self.workspace.update(cx, |data, cx| {
             cx.notify();
             data.join_meeting(id)
@@ -70,6 +81,31 @@ impl Shell {
         } else {
             let sorry = notice(|| text("call.cannot")).autohide(true);
             window.push_notification(sorry, cx);
+        }
+    }
+
+    fn join_on_server(
+        &mut self,
+        server: &Entity<Remote>,
+        id: MeetingId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.workspace.read(cx);
+        let mine = data.my_call().filter(|call| call.meeting == Some(id));
+        if let Some(call) = mine.map(|call| call.id).or_else(|| data.meeting_call(id)) {
+            self.join_call(call, window, cx);
+            return;
+        }
+        let meeting = data.meeting(id).filter(|_| data.can_join_meeting(id));
+        if let Some(chat) = meeting.map(|it| it.chat) {
+            let place = CallPlace {
+                chat,
+                meeting: Some(id),
+            };
+            self.ask_for_call(server, place, None, window, cx);
+        } else {
+            self.say_no_call("meeting.shut", window, cx);
         }
     }
 
@@ -242,8 +278,8 @@ impl Shell {
             for id in &due {
                 shell.remind(*id, window, cx);
             }
-            if !due.is_empty() && Preferences::get(cx).chime == Chime::On {
-                window.play_system_bell();
+            if !due.is_empty() {
+                ring(cx);
             }
         });
     }
@@ -253,8 +289,9 @@ impl Shell {
     fn drop_reminders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.workspace.read(cx);
         let is_of_use = |id: &MeetingId| {
-            let meeting = data.meeting(*id);
-            meeting.is_some_and(|it| it.end() <= data.now()) || data.is_meeting_open(*id)
+            let soon = data.now().plus_minutes(REMINDER);
+            data.meeting(*id).is_some_and(|it| it.at <= soon)
+                && data.my_call().is_none_or(|call| call.meeting != Some(*id))
         };
         let (kept, gone) = std::mem::take(&mut self.live.reminders)
             .into_iter()
@@ -262,13 +299,22 @@ impl Shell {
         self.live.reminders = kept;
         for id in gone {
             window.remove_notification1::<Reminder>(("reminder", id.0), cx);
+            self.untell_system(&reminder_tag(id), cx);
         }
     }
 
-    fn remind(&self, id: MeetingId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workspace.read(cx).meeting(id).is_none() {
+    fn remind(&mut self, id: MeetingId, window: &mut Window, cx: &mut Context<Self>) {
+        let data = self.workspace.read(cx);
+        let Some(meeting) = data.meeting(id) else {
             return;
-        }
+        };
+        let words = RowWords {
+            name: SharedString::from(&meeting.title),
+            event: SharedString::default(),
+            preview: meeting_time(meeting, data.now()),
+            more: None,
+        };
+        self.tell_system(reminder_tag(id), &words, LeadsTo::Meeting(id), window, cx);
         let (shell, workspace) = (cx.weak_entity(), self.workspace.clone());
         let note = Notification::new()
             .id1::<Reminder>(("reminder", id.0))

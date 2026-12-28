@@ -15,6 +15,7 @@ use super::{
 use crate::{
     Error, Result,
     chat::{self, Room},
+    meetings,
     workspaces::{Change, Step, Stop, timestamp},
 };
 
@@ -23,6 +24,7 @@ struct Row {
     id: i64,
     conversation_id: i64,
     begun_by: i64,
+    meeting_id: Option<i64>,
     state: String,
     room: Vec<u8>,
 }
@@ -34,13 +36,19 @@ impl Row {
         Ok(query.fetch_optional(&mut *change.conn).await?)
     }
 
-    async fn living_in(change: &mut Change<'_>, id: ConversationId) -> Result<Option<Self>> {
+    /// The one of this meeting, or without one that of the conversation itself.
+    async fn living_in(
+        change: &mut Change<'_>,
+        id: ConversationId,
+        meeting: Option<MessageId>,
+    ) -> Result<Option<Self>> {
         let find = "
             SELECT * FROM calls
             WHERE workspace_id = $1 AND conversation_id = $2 AND ended_at IS NULL
+                AND meeting_id IS NOT DISTINCT FROM $3
         ";
         let query = sqlx::query_as(find).bind(change.workspace_id());
-        let query = query.bind(i64::from(id));
+        let query = query.bind(i64::from(id)).bind(meeting.map(i64::from));
         Ok(query.fetch_optional(&mut *change.conn).await?)
     }
 
@@ -67,8 +75,9 @@ pub fn room_name(room: &[u8]) -> String {
 /// Where someone wants to sit down.
 #[derive(Clone, Copy)]
 pub enum Wanted {
-    /// In the call of this conversation, whether it is there already or not.
-    In(ConversationId),
+    /// In the call of this conversation or of a meeting there, whether it is
+    /// there already or not.
+    In(ConversationId, Option<MessageId>),
     Call(MessageId),
 }
 
@@ -84,7 +93,7 @@ pub struct Seated {
 pub async fn take(change: &mut Change<'_>, session: i64, wanted: Wanted) -> Step<Option<Seated>> {
     let me = i64::from(change.me);
     let (conversation, live) = match wanted {
-        Wanted::In(id) => (id, Row::living_in(change, id).await?),
+        Wanted::In(id, meeting) => (id, Row::living_in(change, id, meeting).await?),
         Wanted::Call(id) => {
             let row = Row::find(change, id.into()).await?;
             let row = row.filter(Row::lives).ok_or(Stop::UNAVAILABLE)?;
@@ -94,11 +103,18 @@ pub async fn take(change: &mut Change<'_>, session: i64, wanted: Wanted) -> Step
     };
     let place = Room::find(change, conversation).await?;
     let may = match wanted {
-        Wanted::In(_) => place.may_post(),
+        Wanted::In(..) => place.may_post(),
         Wanted::Call(_) => place.may_write(),
     };
     if !may {
         return Err(Stop::UNAVAILABLE);
+    }
+    let meeting = match wanted {
+        Wanted::In(_, meeting) => meeting,
+        Wanted::Call(_) => None,
+    };
+    if let Some(meeting) = meeting {
+        meetings::check_way_in(change, meeting, conversation, live.is_some()).await?;
     }
     if let Some(live) = &live {
         let others = "
@@ -138,7 +154,7 @@ pub async fn take(change: &mut Change<'_>, session: i64, wanted: Wanted) -> Step
             let id = MessageId::try_from(live.id)?;
             (id, live.room)
         }
-        None => begin(change, conversation, place.is_direct()).await?,
+        None => begin(change, conversation, place.is_direct(), meeting).await?,
     };
     let stay = change.tools.mint.next(change.now)?;
     // Another device of the same member loses its seat here, without leaving.
@@ -173,8 +189,10 @@ async fn begin(
     change: &mut Change<'_>,
     conversation: ConversationId,
     is_direct: bool,
+    meeting: Option<MessageId>,
 ) -> Step<(MessageId, Vec<u8>)> {
-    let state = if is_direct {
+    let is_ringing = is_direct && meeting.is_none();
+    let state = if is_ringing {
         let rings = &change.tools.limits.rings;
         let is_within = rings.take((change.reader(), conversation), 1);
         is_within.map_err(Stop::TooMany)?;
@@ -188,6 +206,7 @@ async fn begin(
         id,
         conversation,
         by: change.me,
+        meeting,
         state,
         started: timestamp(change.now),
         ended: None,
@@ -206,14 +225,15 @@ async fn begin(
     getrandom::fill(&mut room)?;
     let insert = "
         INSERT INTO calls (workspace_id, id, conversation_id, begun_by, room, state, begun_at,
-            running_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $6 = 'running' THEN $7 END)
+            running_at, meeting_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $6 = 'running' THEN $7 END, $8)
     ";
     let query = sqlx::query(insert).bind(change.workspace_id());
     let query = query.bind(i64::from(id)).bind(i64::from(conversation));
     let query = query.bind(i64::from(change.me)).bind(&room);
-    let query = query.bind(if is_direct { "ringing" } else { "running" });
-    query.bind(change.now).execute(&mut *change.conn).await?;
+    let query = query.bind(if is_ringing { "ringing" } else { "running" });
+    let query = query.bind(change.now).bind(meeting.map(i64::from));
+    query.execute(&mut *change.conn).await?;
     change.created(key(id), Scope::Conversation { id: conversation });
     // It rings only for so long.
     change.has_time();
@@ -293,16 +313,22 @@ async fn get_up(change: &mut Change<'_>, stays: &[i64], is_undone: bool) -> Step
         ";
         let query = sqlx::query_scalar::<_, i64>(left).bind(change.workspace_id());
         let left = query.bind(id).fetch_one(&mut *change.conn).await?;
-        let conversation = call.conversation_id.try_into()?;
-        let is_direct = Room::find(change, conversation).await?.is_direct();
+        let is_pair = is_between_two(change, &call).await?;
         // Two people talk, or nobody does.
-        if left == 0 || is_direct && left == 1 {
-            finish(change, &call, over(&call), is_direct && !is_undone).await?;
+        if left == 0 || is_pair && left == 1 {
+            finish(change, &call, over(&call), is_pair && !is_undone).await?;
         } else {
             write_down(change, id).await?;
         }
     }
     Ok(())
+}
+
+/// Whether one calls the other. In a meeting the first one waits instead.
+async fn is_between_two(change: &mut Change<'_>, call: &Row) -> Step<bool> {
+    let conversation = call.conversation_id.try_into()?;
+    let is_direct = Room::find(change, conversation).await?.is_direct();
+    Ok(is_direct && call.meeting_id.is_none())
 }
 
 /// How a call ends that nobody declined.
@@ -392,9 +418,8 @@ pub async fn stop(change: &mut Change<'_>, id: i64) -> Step {
     let Some(call) = Row::find(change, id).await?.filter(Row::lives) else {
         return Ok(());
     };
-    let conversation = call.conversation_id.try_into()?;
-    let is_direct = Room::find(change, conversation).await?.is_direct();
-    finish(change, &call, over(&call), is_direct).await
+    let must_tell = is_between_two(change, &call).await?;
+    finish(change, &call, over(&call), must_tell).await
 }
 
 /// Gets everyone up who may not write any more where they talk. Must run after

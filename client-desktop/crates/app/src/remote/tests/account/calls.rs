@@ -1,6 +1,8 @@
 //! Calls, as far as this device decides about them: the media are put in by
 //! hand, because no test may open a microphone.
 
+mod meetings;
+
 use std::{cell::RefCell, rc::Rc};
 
 use inupm_domain::{CallState, MemberId};
@@ -8,9 +10,13 @@ use inupm_media::{End, Fact, Line, Person, Quality, Trouble};
 use inupm_protocol::{CallSeat, CallState as Wire};
 
 use super::{super::server::CALL, *};
-use crate::remote::{CallNews, RemoteEvent};
+use crate::remote::{CallNews, CallPlace, RemoteEvent};
 
 const DEWI_HERE: u64 = 2;
+const HERE: CallPlace = CallPlace {
+    chat: GENERAL,
+    meeting: None,
+};
 
 type News = Rc<RefCell<Vec<CallNews>>>;
 
@@ -230,7 +236,7 @@ async fn a_call_goes_on_with_another_device(cx: &mut TestAppContext) {
     let seat = run.talk();
     news.borrow_mut().clear();
     run.hear(seat, Fact::Line(Line::Ended(End::Lost)));
-    assert_eq!(*news.borrow(), [CallNews::Lost(GENERAL)]);
+    assert_eq!(*news.borrow(), [CallNews::Lost(HERE)]);
     run.settle();
     assert!(run.is_shown("call-reconnect"));
     run.click("call-reconnect");

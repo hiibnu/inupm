@@ -18,7 +18,7 @@ use inupm_office::{Entry, Layout as OfficeLayout, NAME_PLATE, OfficeView, Target
 use inupm_search::SearchView;
 use inupm_settings::Section;
 use inupm_tasks::{Layout, Scope, TasksView};
-use inupm_ui::{Appearance, News, Preferences, Scheme, Seeds, Start, TextSize, app_tokens};
+use inupm_ui::{Appearance, News, Preferences, Scheme, Seeds, Start, TextSize, app_tokens, cmd};
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -158,7 +158,7 @@ impl<'a> TestApp<'a> {
 
     /// Opens the quick switcher and types into it.
     fn look_up(&mut self, query: &str) {
-        self.press("cmd-k");
+        self.press(cmd!("k"));
         self.step(|window, cx| window.input(query, cx));
     }
 
@@ -208,7 +208,7 @@ impl<'a> TestApp<'a> {
     }
 
     fn open_office(&mut self) {
-        self.press("cmd-shift-o");
+        self.press(cmd!("shift-o"));
         assert_eq!(self.shell(|shell, _| shell.mode()), Mode::Office);
     }
 
@@ -320,7 +320,7 @@ impl<'a> TestApp<'a> {
     /// Whether application shortcuts still reach the window.
     fn assert_shortcuts_work(&mut self) {
         let before = self.shell(|shell, _| shell.mode());
-        self.step(|window, cx| window.press("cmd-shift-o", cx));
+        self.step(|window, cx| window.press(cmd!("shift-o"), cx));
         assert_ne!(self.shell(|shell, _| shell.mode()), before);
     }
 
@@ -378,10 +378,10 @@ async fn visiting_the_office_keeps_the_draft(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1360., cx).await;
 
     app.step(|window, cx| window.input("belum selesai", cx));
-    app.step(|window, cx| window.press("cmd-shift-o", cx));
+    app.step(|window, cx| window.press(cmd!("shift-o"), cx));
     assert_eq!(app.shell(|shell, _| shell.mode()), Mode::Office);
 
-    app.step(|window, cx| window.press("cmd-shift-o", cx));
+    app.step(|window, cx| window.press(cmd!("shift-o"), cx));
     assert_eq!(app.shell(|shell, _| shell.mode()), Mode::Work);
     assert_eq!(app.draft(), "belum selesai");
 }
@@ -390,7 +390,7 @@ async fn visiting_the_office_keeps_the_draft(cx: &mut TestAppContext) {
 async fn an_office_where_nobody_moves_asks_for_no_frames(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1360., cx).await;
 
-    app.step(|window, cx| window.press("cmd-shift-o", cx));
+    app.step(|window, cx| window.press(cmd!("shift-o"), cx));
 
     let is_animating = app.shell(|shell, cx| {
         let office = shell.office().expect("the office was opened");
@@ -444,7 +444,7 @@ async fn a_narrow_window_hides_the_sidebar_until_asked(cx: &mut TestAppContext) 
         |window: &mut Window, _: &mut App| window.try_find(row).is_some_and(|row| row.visible());
     assert!(!app.step(is_shown));
 
-    app.step(|window, cx| window.press("cmd-\\", cx));
+    app.step(|window, cx| window.press(cmd!("\\"), cx));
 
     assert!(app.step(is_shown));
 }
@@ -461,7 +461,7 @@ async fn leaving_a_conversation_marks_it_read(cx: &mut TestAppContext) {
     app.step(|window, cx| window.click(("conversation", OPERATIONS.0), cx));
     assert!(mentions(&mut app) > 0, "the divider stays while it is open");
 
-    app.step(|window, cx| window.press("cmd-shift-o", cx));
+    app.step(|window, cx| window.press(cmd!("shift-o"), cx));
     assert_eq!(mentions(&mut app), 0);
 }
 
@@ -470,9 +470,9 @@ async fn shortcuts_work_on_pages_without_a_composer(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1360., cx).await;
     app.step(|window, cx| window.click("inbox", cx));
     app.step(|window, cx| window.press("alt-down", cx));
-    app.step(|window, cx| window.press("cmd-[", cx));
+    app.step(|window, cx| window.press(cmd!("["), cx));
 
-    app.step(|window, cx| window.press("cmd-shift-o", cx));
+    app.step(|window, cx| window.press(cmd!("shift-o"), cx));
 
     assert_eq!(app.shell(|shell, _| shell.mode()), Mode::Office);
 }
@@ -632,7 +632,7 @@ async fn searching_types_text_and_keeps_the_selection(cx: &mut TestAppContext) {
     app.step(|window, cx| window.press("down", cx));
     let selected = app.tasks(|tasks, _| tasks.selected());
 
-    app.step(|window, cx| window.press("cmd-f", cx));
+    app.step(|window, cx| window.press(cmd!("f"), cx));
     app.step(|window, cx| window.input("scanner", cx));
 
     let shown = app.tasks(|tasks, _| tasks.shown());
@@ -764,7 +764,7 @@ async fn moving_down_past_a_hidden_task_keeps_it_close(cx: &mut TestAppContext) 
         })
     };
     let before = order(&mut app);
-    app.step(|window, cx| window.press("cmd-f", cx));
+    app.step(|window, cx| window.press(cmd!("f"), cx));
     app.step(|window, cx| window.input("layar", cx));
     app.step(|window, cx| window.press("enter", cx));
     // The word hides the cards before the first match and after the second.
@@ -851,7 +851,7 @@ async fn the_inbox_clears_and_returns_by_keyboard_alone(cx: &mut TestAppContext)
     assert!(!app.item(all[0]).is_read, "cleared is not read");
 
     for _ in &all {
-        app.press("cmd-z");
+        app.press(cmd!("z"));
     }
     assert_eq!(app.inbox(|inbox, _| inbox.shown()), all);
     app.assert_shortcuts_work();
@@ -998,7 +998,7 @@ async fn an_item_leads_to_its_conversation_and_back(cx: &mut TestAppContext) {
     let first = app.inbox(|inbox, _| inbox.selected()).expect("a selection");
     let (chat, _) = app.item(first).source.thread().expect("a message");
 
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     assert_eq!(
         app.shell(|shell, cx| shell.chat().read(cx).conversation()),
         chat
@@ -1006,7 +1006,7 @@ async fn an_item_leads_to_its_conversation_and_back(cx: &mut TestAppContext) {
     app.step(|window, cx| window.input("baik", cx));
     assert_eq!(app.draft(), "baik");
 
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.press("down");
     assert_ne!(app.inbox(|inbox, _| inbox.selected()), Some(first));
 }
@@ -1040,7 +1040,7 @@ async fn undo_with_an_open_panel_keeps_the_item_unread(cx: &mut TestAppContext) 
     app.press("e");
     assert_ne!(app.inbox(|inbox, _| inbox.selected()), Some(first));
 
-    app.press("cmd-z");
+    app.press(cmd!("z"));
 
     let item = app.item(first);
     assert!(!item.is_read && !item.is_cleared);
@@ -1168,14 +1168,14 @@ async fn closing_the_switcher_gives_the_keyboard_back_at_once(cx: &mut TestAppCo
     let mut app = TestApp::open(1440., cx).await;
     app.step(|window, cx| window.input("a", cx));
 
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.press("escape");
     app.step(|window, cx| window.input("b", cx));
     assert_eq!(app.draft(), "ab");
     assert!(!app.is_switcher_open());
 
-    app.press("cmd-k");
-    app.press("cmd-k");
+    app.press(cmd!("k"));
+    app.press(cmd!("k"));
     app.step(|window, cx| window.input("c", cx));
     assert_eq!(app.draft(), "abc");
     assert!(!app.is_switcher_open());
@@ -1184,7 +1184,7 @@ async fn closing_the_switcher_gives_the_keyboard_back_at_once(cx: &mut TestAppCo
 #[gpui_kit::test]
 async fn escape_clears_the_query_before_it_closes_the_switcher(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     let suggestions = app.choices();
     app.step(|window, cx| window.input("tidak akan ada", cx));
     assert_eq!(app.choices(), []);
@@ -1219,7 +1219,7 @@ async fn enter_on_an_empty_switcher_goes_back_to_the_previous_place(cx: &mut Tes
     app.step(|window, cx| window.click(("conversation", DESIGN.0), cx));
 
     for expected in [LAUNCH, DESIGN] {
-        app.press("cmd-k");
+        app.press(cmd!("k"));
         app.press("enter");
         assert_eq!(shown(&mut app), expected);
     }
@@ -1287,13 +1287,13 @@ async fn the_previous_place_comes_first_after_going_back_and_in_the_office(
 ) {
     let mut app = TestApp::open(1440., cx).await;
     app.step(|window, cx| window.click(("conversation", DESIGN.0), cx));
-    app.press("cmd-[");
-    app.press("cmd-k");
+    app.press(cmd!("["));
+    app.press(cmd!("k"));
     assert_eq!(app.choices()[0], Choice::Go(Hit::Channel(DESIGN)));
     app.press("enter");
 
-    app.press("cmd-shift-o");
-    app.press("cmd-k");
+    app.press(cmd!("shift-o"));
+    app.press(cmd!("k"));
     let latest = [DESIGN, LAUNCH].map(|id| Choice::Go(Hit::Channel(id)));
     assert_eq!(app.choices()[..2], latest);
     app.press("enter");
@@ -1312,7 +1312,7 @@ async fn the_switcher_closes_an_open_menu(cx: &mut TestAppContext) {
     app.settle();
     assert!(has_menu(&mut app));
 
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     assert!(app.is_switcher_open());
     assert!(!has_menu(&mut app));
@@ -1327,7 +1327,7 @@ async fn the_switcher_closes_an_open_menu(cx: &mut TestAppContext) {
     app.press("s");
     app.settle();
     assert!(has_menu(&mut app));
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     assert!(app.is_switcher_open());
     assert!(!has_menu(&mut app));
@@ -1381,7 +1381,7 @@ async fn the_menu_of_a_task_closes_from_the_keyboard(cx: &mut TestAppContext) {
         |app: &mut TestApp| app.step(|window, _| window.try_find("popup-menu").is_some());
     app.open_project(Layout::Board);
 
-    for key in ["escape", "cmd-k"] {
+    for key in ["escape", cmd!("k")] {
         app.step(|window, cx| {
             let options = ClickOptions::new().with_button(MouseButton::Right);
             window.click_with_options(("card", NOT_STARTED.0), options, cx);
@@ -1445,7 +1445,7 @@ async fn people_speak_in_turn_only_while_someone_can_see_them(cx: &mut TestAppCo
     assert!(has_passed_on);
     assert!(!app.office(|office, _| office.is_animating()));
 
-    app.press("cmd-shift-o");
+    app.press(cmd!("shift-o"));
     assert_eq!(app.office(OfficeView::speaker), None);
 }
 
@@ -1544,7 +1544,7 @@ async fn a_hidden_office_stands_still(cx: &mut TestAppContext) {
     app.step(|window, cx| window.click(("visit", RANI.0), cx));
     assert!(app.office(|office, _| office.is_animating()));
 
-    app.press("cmd-shift-o");
+    app.press(cmd!("shift-o"));
     app.play_office(16);
     let stopped = app.office(|office, _| office.world().me().position);
     app.play_office(500);
@@ -1554,7 +1554,7 @@ async fn a_hidden_office_stands_still(cx: &mut TestAppContext) {
     );
     assert!(!app.office(|office, _| office.is_animating()));
 
-    app.press("cmd-shift-o");
+    app.press(cmd!("shift-o"));
     app.wait_for_office();
     assert_ne!(
         app.office(|office, _| office.world().me().position),
@@ -1577,7 +1577,7 @@ fn preferences(app: &mut TestApp) -> Preferences {
 #[gpui_kit::test]
 async fn settings_are_a_page_with_a_way_back(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    app.press("cmd-,");
+    app.press(cmd!(","));
     app.settle();
     let section = |app: &mut TestApp| {
         app.shell(|shell, cx| shell.settings().map(|page| page.read(cx).section()))
@@ -1586,12 +1586,12 @@ async fn settings_are_a_page_with_a_way_back(cx: &mut TestAppContext) {
     app.step(|window, cx| window.click("settings-system", cx));
     assert_eq!(section(&mut app), Some(Section::System));
 
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     app.step(|window, cx| window.input("halo", cx));
     assert_eq!(app.draft(), "halo");
 
-    app.press("cmd-,");
+    app.press(cmd!(","));
     app.settle();
     assert_eq!(section(&mut app), Some(Section::System));
 }
@@ -1654,10 +1654,10 @@ async fn a_new_name_shows_everywhere_but_never_empty(cx: &mut TestAppContext) {
     app.settle();
     open_settings(&mut app, Section::Profile);
     app.step(|window, cx| window.click("settings-name", cx));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.step(|window, cx| window.input("Bimo Adi", cx));
     assert_eq!(name(&mut app), "Bimo Adi");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.press("backspace");
     assert_eq!(name(&mut app), "Bimo Adi");
     app.step(|window, _| assert!(window.try_find("name-missing").is_some()));
@@ -1667,12 +1667,12 @@ async fn a_new_name_shows_everywhere_but_never_empty(cx: &mut TestAppContext) {
     app.settle();
     app.step(|window, _| assert!(window.try_find("name-missing").is_none()));
     app.step(|window, cx| window.click("settings-name", cx));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.press("backspace");
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     app.step(|window, _| assert!(window.try_find("settings-name").is_none()));
-    app.press("cmd-,");
+    app.press(cmd!(","));
     app.settle();
     app.step(|window, _| assert!(window.try_find("name-missing").is_none()));
 }
@@ -1708,7 +1708,7 @@ async fn enter_can_add_a_line_instead_of_sending(cx: &mut TestAppContext) {
     app.step(|window, cx| window.input("dua", cx));
     assert_eq!(app.draft(), "satu\ndua");
     assert_eq!(count(&mut app), before);
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     assert_eq!(count(&mut app), before + 1);
 
     app.step(|_, cx| Preferences::change(cx, |change| change.enter_sends = true));
@@ -1801,7 +1801,7 @@ async fn labels_of_rooms_never_overlap(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
     app.open_office();
     for _ in 0..4 {
-        app.press("cmd--");
+        app.press(cmd!("-"));
         app.step(|_, _| ());
         let targets = app.office(|office, _| office.targets());
         let rooms: Vec<_> = targets
@@ -1980,7 +1980,7 @@ fn presence_stands_out_on_the_plate_of_a_name(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn shortcuts_close_an_open_menu(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    for key in ["cmd-,", "cmd-[", "cmd-shift-o", "alt-down"] {
+    for key in [cmd!(","), cmd!("["), cmd!("shift-o"), "alt-down"] {
         app.step(|window, cx| window.click("my-status", cx));
         app.settle();
         app.step(|window, _| assert!(window.try_find("popup-menu").is_some()));
@@ -1993,15 +1993,15 @@ async fn shortcuts_close_an_open_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_settings_never_share_the_page_with_a_panel(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    app.press("cmd-,");
-    app.press("cmd-[");
+    app.press(cmd!(","));
+    app.press(cmd!("["));
     let task = app.workspace.read_with(app.cx, |workspace, _| {
         workspace.tasks().next().expect("a task").id
     });
     let shell = app.shell.clone();
     app.step(|window, cx| shell.update(cx, |shell, cx| shell.open_task(task, false, window, cx)));
     assert!(app.shell(|shell, _| shell.is_panel_open()));
-    app.press("cmd-]");
+    app.press(cmd!("]"));
     app.settle();
     assert!(!app.shell(|shell, _| shell.is_panel_open()));
 }
@@ -2302,7 +2302,7 @@ async fn an_open_reaction_picker_keeps_its_keys(cx: &mut TestAppContext) {
 
     app.step(|window, cx| window.click(("add-reaction", id.0), cx));
     assert!(is_open(&mut app));
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     assert!(!is_open(&mut app));
     assert!(app.is_switcher_open());
 }
@@ -2501,23 +2501,23 @@ async fn names_can_be_clicked(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn text_gets_formats_by_keyboard_and_menu(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    app.press("cmd-b");
+    app.press(cmd!("b"));
     app.step(|window, cx| window.input("Penting", cx));
-    app.press("cmd-b");
+    app.press(cmd!("b"));
     app.step(|window, cx| window.input(" ya", cx));
     app.settle();
     assert_eq!(app.draft(), "*Penting* ya");
-    app.press("cmd-a");
-    app.press("cmd-shift-x");
+    app.press(cmd!("a"));
+    app.press(cmd!("shift-x"));
     app.settle();
     assert_eq!(app.draft(), "~*Penting* ya~");
-    app.press("cmd-shift-x");
-    app.press("cmd-e");
-    app.press("cmd-e");
-    app.press("cmd-i");
+    app.press(cmd!("shift-x"));
+    app.press(cmd!("e"));
+    app.press(cmd!("e"));
+    app.press(cmd!("i"));
     app.settle();
     assert_eq!(app.draft(), "_*Penting* ya_");
-    app.press("cmd-z");
+    app.press(cmd!("z"));
     app.settle();
     assert_eq!(app.draft(), "*Penting* ya");
 
@@ -2552,7 +2552,7 @@ async fn names_are_offered_while_changing_a_message(cx: &mut TestAppContext) {
     app.press("enter");
     app.settle();
     assert!(app.is_shown("message-editor"));
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     assert_eq!(
         message(&mut app, id, |item| item.body.to_string()),
@@ -2571,7 +2571,7 @@ async fn names_and_formats_work_in_a_thread(cx: &mut TestAppContext) {
         });
     });
     app.settle();
-    app.press("cmd-b");
+    app.press(cmd!("b"));
     app.step(|window, cx| window.input("@agu", cx));
     assert!(suggested(&mut app));
     app.press("tab");
@@ -2626,7 +2626,7 @@ async fn undoing_a_name_or_a_format_brings_back_the_caret(cx: &mut TestAppContex
     app.step(|window, cx| window.input("Halo @dew", cx));
     app.settle();
     app.press("enter");
-    app.press("cmd-z");
+    app.press(cmd!("z"));
     app.settle();
     app.step(|window, cx| window.input("i", cx));
     app.settle();
@@ -2642,7 +2642,7 @@ async fn undoing_a_name_or_a_format_brings_back_the_caret(cx: &mut TestAppContex
     app.press("enter");
     app.settle();
     assert_eq!(app.draft(), "- Halo @dewi semua");
-    app.press("cmd-z");
+    app.press(cmd!("z"));
     app.step(|window, cx| window.input("!", cx));
     assert_eq!(app.draft(), "Halo @dewi semua!");
 }
@@ -2658,7 +2658,7 @@ async fn a_name_fits_into_the_middle_of_a_sentence(cx: &mut TestAppContext) {
     app.step(|window, cx| window.input("dan", cx));
     assert_eq!(app.draft(), "Halo @Dewi danya");
 
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.step(|window, cx| window.input(", ya", cx));
     step_back(&mut app, 4);
     app.step(|window, cx| window.input("@de", cx));
@@ -2674,13 +2674,13 @@ async fn a_new_at_sign_always_offers_names(cx: &mut TestAppContext) {
     app.step(|window, cx| window.input("@r", cx));
     assert!(suggested(&mut app));
     app.press("escape");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.step(|window, cx| window.input("@", cx));
     assert!(suggested(&mut app));
 
     // The button also works right after a name, known or not.
     for name in ["@Dewi", "@bukansiapa"] {
-        app.press("cmd-a");
+        app.press(cmd!("a"));
         app.step(|window, cx| window.input(name, cx));
         assert!(!suggested(&mut app));
         app.step(|window, cx| window.click("mention", cx));
@@ -2731,9 +2731,9 @@ async fn a_chosen_name_keeps_the_words_around_it(cx: &mut TestAppContext) {
         ("*penting* ya", "@Dewi *penting* ya"),
         (", halo", "@Dewi, halo"),
     ] {
-        app.press("cmd-a");
+        app.press(cmd!("a"));
         app.step(|window, cx| window.input(before, cx));
-        app.press("cmd-left");
+        app.press("home");
         app.step(|window, cx| window.input("@de", cx));
         assert!(suggested(&mut app), "{before}");
         app.press("enter");
@@ -2751,7 +2751,7 @@ async fn the_mention_button_keeps_formats_and_selected_words(cx: &mut TestAppCon
         ("(", "(@"),
         ("*", "*@"),
     ] {
-        app.press("cmd-a");
+        app.press(cmd!("a"));
         app.step(|window, cx| window.input(before, cx));
         app.settle();
         app.step(|window, cx| window.click("mention", cx));
@@ -2760,10 +2760,10 @@ async fn the_mention_button_keeps_formats_and_selected_words(cx: &mut TestAppCon
         app.press("escape");
     }
 
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.step(|window, cx| window.input("dua", cx));
-    app.press("cmd-a");
-    app.press("cmd-b");
+    app.press(cmd!("a"));
+    app.press(cmd!("b"));
     app.settle();
     app.step(|window, cx| window.click("mention", cx));
     assert!(suggested(&mut app));
@@ -2771,11 +2771,11 @@ async fn the_mention_button_keeps_formats_and_selected_words(cx: &mut TestAppCon
 
     // A bare sign typed again offers names again.
     app.press("escape");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.step(|window, cx| window.input("@", cx));
     assert!(suggested(&mut app));
     app.press("escape");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.step(|window, cx| window.input("@", cx));
     assert!(suggested(&mut app));
 }
@@ -2824,7 +2824,7 @@ async fn a_search_goes_to_a_reply_and_back_to_the_results(cx: &mut TestAppContex
     let reply = app.add_reply("Palet zebra ada di rak 7");
     app.step(|window, cx| window.click(("conversation", DESIGN.0), cx));
 
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.step(|window, cx| window.input("zebra", cx));
     assert_eq!(app.search(|search, _| search.found()), [reply]);
     assert!(app.is_shown(("found", reply.id.0)));
@@ -2836,7 +2836,7 @@ async fn a_search_goes_to_a_reply_and_back_to_the_results(cx: &mut TestAppContex
     app.step(|window, cx| window.input("halo", cx));
     assert_eq!(app.draft(), "halo");
 
-    app.press("cmd-[");
+    app.press(cmd!("["));
     assert!(app.is_shown(("found", reply.id.0)));
     app.step(|window, cx| window.input("xyzzy", cx));
     assert!(app.search(|search, _| search.found().is_empty()));
@@ -2845,7 +2845,7 @@ async fn a_search_goes_to_a_reply_and_back_to_the_results(cx: &mut TestAppContex
 #[gpui_kit::test]
 async fn search_filters_apply_and_leave_the_keyboard_in_the_field(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     assert!(app.search(|search, _| search.found().is_empty()));
 
     // The first person after "everyone" is the current member.
@@ -2888,7 +2888,7 @@ async fn search_filters_apply_and_leave_the_keyboard_in_the_field(cx: &mut TestA
 async fn results_follow_changes_to_messages(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
     let reply = app.add_reply("zebra satu");
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.step(|window, cx| window.input("zebra", cx));
     assert_eq!(app.search(|search, _| search.selected()), Some(reply));
 
@@ -2936,7 +2936,7 @@ async fn find_steps_through_the_open_conversation(cx: &mut TestAppContext) {
         app.launch(|chat| chat.messages.iter().rev().take(3).map(|m| m.id).collect());
     let current = |app: &mut TestApp| app.find_bar(FindBar::current).flatten();
 
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     app.step(|window, cx| window.input("zebra", cx));
     assert_eq!(
         app.find_bar(|bar| bar.found().to_vec()),
@@ -2970,7 +2970,7 @@ async fn find_steps_through_the_open_conversation(cx: &mut TestAppContext) {
 async fn find_closes_with_its_conversation_and_goes_on_in_threads(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
     let reply = app.add_reply("zebra di utas");
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     app.step(|window, cx| window.input("zebra", cx));
     assert_eq!(app.find_bar(|bar| bar.found().len()), Some(0));
 
@@ -3000,22 +3000,22 @@ async fn the_find_shortcut_works_where_it_means_something(cx: &mut TestAppContex
         });
     });
     app.settle();
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     assert!(app.find_bar(|_| ()).is_some());
     app.press("escape");
 
     app.open_project(Layout::List);
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     app.step(|window, cx| window.input("label", cx));
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     assert!(app.find_bar(|_| ()).is_none());
 
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.step(|window, cx| window.input("zebra", cx));
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     app.step(|window, cx| window.input("oke", cx));
     assert!(app.search(|search, _| search.found().len()) > 100);
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     assert!(app.is_switcher_open());
 }
 
@@ -3036,7 +3036,7 @@ async fn the_find_bar_fits_beside_a_panel(cx: &mut TestAppContext) {
     for width in [960., 1240., 1300., 1440.] {
         let mut app = TestApp::open(width, cx).await;
         open_first_thread(&mut app);
-        app.press("cmd-f");
+        app.press(cmd!("f"));
         app.step(|window, cx| window.input("a", cx));
         app.settle();
 
@@ -3063,11 +3063,11 @@ async fn the_search_page_has_no_panel_and_keeps_its_tools_inside(cx: &mut TestAp
     for width in [960., 1100., 1240., 1440.] {
         let mut app = TestApp::open(width, cx).await;
         app.add_reply("zebra");
-        app.press("cmd-shift-f");
+        app.press(cmd!("shift-f"));
         app.step(|window, cx| window.input("zebra", cx));
         app.press("enter");
         assert!(app.shell(Shell::shown_thread).is_some());
-        app.press("cmd-[");
+        app.press(cmd!("["));
         app.settle();
 
         assert!(app.shell(Shell::shown_thread).is_none(), "{width}");
@@ -3083,7 +3083,7 @@ async fn the_search_page_has_no_panel_and_keeps_its_tools_inside(cx: &mut TestAp
 #[gpui_kit::test]
 async fn a_click_beside_the_controls_leaves_the_keyboard_in_the_field(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.step(|window, cx| window.input("forklift", cx));
     let second = app.search(|search, _| search.found()[1]);
     app.step(|window, cx| window.click("search-summary", cx));
@@ -3091,7 +3091,7 @@ async fn a_click_beside_the_controls_leaves_the_keyboard_in_the_field(cx: &mut T
     assert_eq!(app.search(|search, _| search.selected()), Some(second));
 
     app.step(|window, cx| window.click(("conversation", OPERATIONS.0), cx));
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     app.step(|window, cx| window.input("forklift", cx));
     app.step(|window, cx| window.click("find-bar", cx));
     app.press("escape");
@@ -3104,7 +3104,7 @@ async fn find_keeps_its_place_when_the_message_goes_away(cx: &mut TestAppContext
     for body in ["zebra satu", "zebra dua", "zebra tiga", "zebra empat"] {
         app.say(body);
     }
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     app.step(|window, cx| window.input("zebra", cx));
     app.press("enter");
     let found = app.find_bar(|bar| bar.found().to_vec()).expect("the bar");
@@ -3127,7 +3127,7 @@ async fn find_keeps_its_place_when_the_message_goes_away(cx: &mut TestAppContext
 #[gpui_kit::test]
 async fn new_results_do_not_move_a_reader_who_scrolled(cx: &mut TestAppContext) {
     let mut app = TestApp::open(1440., cx).await;
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.step(|window, cx| window.input("forklift", cx));
     let newest = app.search(|search, _| search.found()[0]);
     let add = |app: &mut TestApp| {
@@ -3192,7 +3192,7 @@ impl TestApp<'_> {
 
     fn retitle(&mut self, title: &str) {
         self.step(|window, cx| window.click("task-title", cx));
-        self.press("cmd-a");
+        self.press(cmd!("a"));
         self.step(|window, cx| window.input(title, cx));
     }
 
@@ -3284,7 +3284,7 @@ async fn a_description_is_written_changed_and_removed(cx: &mut TestAppContext) {
     // Enter starts a new line here, whatever it does in the chat.
     app.press("enter");
     app.step(|window, cx| window.input("Dua", cx));
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     assert_eq!(app.description(NOT_STARTED), "Satu\nDua");
     assert!(!app.is_shown("message-editor"));
 
@@ -3295,7 +3295,7 @@ async fn a_description_is_written_changed_and_removed(cx: &mut TestAppContext) {
     assert!(app.shell(|shell, _| shell.is_panel_open()));
 
     app.press("e");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.press("backspace");
     // The page brings the field into view.
     app.settle();
@@ -3529,7 +3529,7 @@ async fn the_calendar_closes_when_the_keyboard_goes_elsewhere(cx: &mut TestAppCo
     app.press("enter");
     assert!(app.is_shown("calendar"));
 
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
 
     assert!(app.is_switcher_open());
@@ -3595,7 +3595,7 @@ async fn undoing_a_delete_on_another_page_opens_nothing(cx: &mut TestAppContext)
     app.open_details(IN_PROGRESS);
     app.press("backspace");
     app.settle();
-    app.press("cmd-,");
+    app.press(cmd!(","));
 
     app.step(|window, cx| window.click("undo-delete-task", cx));
     app.settle();
@@ -3650,7 +3650,7 @@ async fn a_title_goes_on_after_the_switcher_closes(cx: &mut TestAppContext) {
     app.activate();
     app.open_details(IN_PROGRESS);
     app.retitle("Cari rak ");
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     app.press("escape");
     app.settle();

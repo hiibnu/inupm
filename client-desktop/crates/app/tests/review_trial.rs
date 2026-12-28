@@ -12,7 +12,7 @@ use inupm::{Shell, Subject};
 use inupm_chat::ComposerEvent;
 use inupm_domain::{ConversationId, DocHome, DocId, MemberId, ProjectId, TaskStatus, Workspace};
 use inupm_tasks::Scope;
-use inupm_ui::{Preferences, TextSize};
+use inupm_ui::{Preferences, TextSize, cmd};
 
 const LAUNCH: ConversationId = ConversationId(1);
 const PORTAL: ProjectId = ProjectId(1);
@@ -121,7 +121,7 @@ async fn the_shortcuts_work_from_a_notice(cx: &mut TestAppContext) {
         }
         panic!("the keyboard never left the shell");
     });
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     assert!(app.is_shown("switcher"));
 }
@@ -132,7 +132,7 @@ async fn the_sides_of_a_channel_open_from_its_call(cx: &mut TestAppContext) {
     app.visit(LAUNCH);
     app.click("chat-call");
     assert!(app.is_shown("call-page"));
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
     assert!(!app.is_shown("call-page"));
     let list = app.shell.read_with(app.cx, |shell, _| {
@@ -200,7 +200,7 @@ async fn a_blank_document_stays_while_a_window_shows_it(cx: &mut TestAppContext)
     app.settle();
     assert!(app.has_doc(doc));
     // The last one takes it along.
-    app.press("cmd-w");
+    app.press(cmd!("w"));
     app.window = main;
     app.settle();
     assert!(!app.has_doc(doc));

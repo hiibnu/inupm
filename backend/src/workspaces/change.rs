@@ -21,7 +21,7 @@ use crate::{
     calls::{self, Watch},
     chat,
     limits::Limits,
-    own,
+    meetings, own,
     sync::Events,
 };
 
@@ -367,6 +367,12 @@ impl Change<'_> {
             Command::AddEmoji { id, name, file } => emoji::add(self, *id, name, *file).await,
             Command::DeleteEmoji { emoji } => emoji::delete(self, *emoji).await,
             Command::RestoreEmoji { emoji } => emoji::restore(self, *emoji).await,
+            Command::PlanMeeting(new) => meetings::plan(self, new).await,
+            Command::ChangeMeeting { meeting, plan } => {
+                meetings::change(self, *meeting, plan).await
+            }
+            Command::CancelMeeting { meeting } => meetings::cancel(self, *meeting).await,
+            Command::RestoreMeeting { meeting } => meetings::restore(self, *meeting).await,
             other => own::run(self, other).await,
         }
     }

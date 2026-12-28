@@ -7,6 +7,7 @@ use gpui_kit::{
 use inupm::Shell;
 use inupm_domain::{Concern, Layout, ProjectId, Scope, TaskStatus, Workspace, mock};
 use inupm_tasks::TasksView;
+use inupm_ui::cmd;
 
 struct TestApp<'a> {
     window: AnyWindowHandle,
@@ -157,7 +158,7 @@ async fn the_overview_works_from_the_keyboard(cx: &mut TestAppContext) {
     // The first thing on the page is the first concern.
     assert_eq!(app.tasks(TasksView::layout), Layout::List);
     app.open_overview(PROJECT);
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     assert_eq!(app.tasks(TasksView::layout), Layout::List);
 }
 

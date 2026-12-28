@@ -17,8 +17,10 @@ use wire::{
 };
 
 use super::super::server::COMPANY;
+use crate::clock::real_time;
 
-pub const CAPABILITIES: [Capability; 17] = [
+pub const CAPABILITIES: [Capability; 18] = [
+    Capability::Meetings,
     Capability::Calls,
     Capability::Messages,
     Capability::ChannelMembers,
@@ -99,6 +101,19 @@ fn live_call(line: &Message) -> Option<wire::Call> {
         } if !call.state.is_over() => Some(call.clone()),
         _ => None,
     }
+}
+
+/// The meeting of a line, while it stands and is not long over.
+pub fn standing_meeting(line: &Message) -> Option<wire::Meeting> {
+    let MessageContent::Line {
+        line: wire::ChatLine::Meeting { meeting },
+    } = &line.content
+    else {
+        return None;
+    };
+    let kept = i64::from(meeting.plan.minutes) + limits::MEETING_DAYS * 24 * 60;
+    let is_kept = meeting.plan.at.unix_millis() + kept * 60_000 >= real_time().unix_millis();
+    (is_kept && !meeting.is_cancelled).then(|| meeting.clone())
 }
 
 impl Server {
@@ -565,6 +580,7 @@ impl Data {
             if self.sees_chat(me, kept.it.conversation) {
                 all.extend(self.shown(me, *id).map(Record::Message));
                 all.extend(live_call(&kept.it).map(Record::Call));
+                all.extend(standing_meeting(&kept.it).map(Record::Meeting));
             }
         }
         all.extend(self.marks(me));
@@ -693,7 +709,7 @@ impl Data {
         records.extend(self.read_mark(me, id).map(Record::ReadMark));
         records.extend(self.marks(me).into_iter().filter(is_in_scope));
         let calls = self.records(me).into_values().filter(is_in_scope);
-        records.extend(calls.filter(|it| matches!(it, Record::Call(_))));
+        records.extend(calls.filter(|it| matches!(it, Record::Call(_) | Record::Meeting(_))));
         let mut from = self.last_positions[&id] + 1;
         if chat.members.contains(&me) && !chat.is_archived {
             let lane = Lane {

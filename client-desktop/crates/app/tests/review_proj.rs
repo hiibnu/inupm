@@ -11,6 +11,7 @@ use gpui_kit::{
 use inupm::Shell;
 use inupm_domain::{DocHome, ProjectId, Relation, Repeat, Scope, TaskId, TaskStatus, Workspace};
 use inupm_tasks::TaskAction;
+use inupm_ui::cmd;
 
 const PORTAL: ProjectId = ProjectId(1);
 const SITE: ProjectId = ProjectId(2);
@@ -376,7 +377,7 @@ async fn taking_a_template_back_says_when_its_project_is_put_away(cx: &mut TestA
     app.shell(|shell, window, cx| {
         shell.act_on_task(SEARCH, TaskAction::SaveAsTemplate, window, cx);
     });
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Pencarian rak");
     app.press("enter");
     app.settle();
@@ -392,7 +393,7 @@ async fn taking_a_template_back_gives_a_reason_without_its_task(cx: &mut TestApp
     app.shell(|shell, window, cx| {
         shell.act_on_task(SEARCH, TaskAction::SaveAsTemplate, window, cx);
     });
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Pencarian rak");
     app.press("enter");
     app.settle();

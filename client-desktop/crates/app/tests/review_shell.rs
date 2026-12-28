@@ -7,7 +7,7 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, component::Root};
 use inupm::{Mode, Shell, Subject};
 use inupm_domain::{ConversationId, DocHome, MemberId, Moment, TaskId, Workspace};
 use inupm_settings::Span;
-use inupm_ui::ShowPerson;
+use inupm_ui::{ShowPerson, cmd};
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -83,7 +83,7 @@ async fn a_channel_left_in_another_window_goes_off_screen(cx: &mut TestAppContex
     app.visit(FINANCE);
     app.edit(|data| data.leave_chat(FINANCE).expect("left"));
     assert_ne!(app.here(), FINANCE);
-    app.press("cmd-[");
+    app.press(cmd!("["));
     assert_ne!(app.here(), FINANCE);
     app.send("Masih bisa menulis");
     let here = app.here();
@@ -97,7 +97,7 @@ async fn back_leads_elsewhere_after_leaving_a_channel(cx: &mut TestAppContext) {
     app.visit(FINANCE);
     app.visit(LAUNCH);
     app.edit(|data| data.leave_chat(FINANCE).expect("left"));
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     assert_eq!(app.here(), DESIGN);
 }
@@ -120,7 +120,7 @@ async fn the_notice_of_a_message_does_not_lead_into_a_thread(cx: &mut TestAppCon
     });
     app.settle();
     app.edit(|data| data.say_by(LAUNCH, None, RANI, "Label sudah siap."));
-    app.press("cmd-shift-i");
+    app.press(cmd!("shift-i"));
     app.settle();
     app.send("Terima kasih");
     assert_eq!(app.last_message(LAUNCH), "Terima kasih");
@@ -153,7 +153,7 @@ async fn back_skips_a_document_that_was_deleted_elsewhere(cx: &mut TestAppContex
     app.settle();
     app.visit(DESIGN);
     app.edit(|data| data.delete_doc(doc));
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     assert_eq!(app.here(), LAUNCH);
     app.send("Di sini");
@@ -171,12 +171,12 @@ async fn hiding_the_sidebar_gives_the_keyboard_back(cx: &mut TestAppContext) {
             for _ in 0..count {
                 app.press("shift-tab");
             }
-            app.press("cmd-\\");
+            app.press(cmd!("\\"));
             app.settle();
             let is_somewhere =
                 app.step(|window, cx| window.focused(cx).is_some_and(|it| it.is_rendered(window)));
             assert!(is_somewhere, "page: {page}, steps: {count}");
-            app.press("cmd-\\");
+            app.press(cmd!("\\"));
             app.settle();
         }
     }
@@ -208,7 +208,7 @@ async fn the_thread_of_a_channel_that_was_left_closes(cx: &mut TestAppContext) {
     };
     assert_eq!(shown(&mut app), None);
     // The notice about it leads nowhere any more.
-    app.press("cmd-shift-i");
+    app.press(cmd!("shift-i"));
     app.settle();
     assert_eq!(shown(&mut app), None);
 }
@@ -217,9 +217,9 @@ async fn the_thread_of_a_channel_that_was_left_closes(cx: &mut TestAppContext) {
 async fn a_channel_left_in_the_office_is_not_there_afterwards(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(FINANCE);
-    app.press("cmd-shift-o");
+    app.press(cmd!("shift-o"));
     app.edit(|data| data.leave_chat(FINANCE).expect("left"));
-    app.press("cmd-shift-o");
+    app.press(cmd!("shift-o"));
     app.settle();
     let here = app.here();
     assert_ne!(here, FINANCE);
@@ -231,7 +231,7 @@ async fn a_channel_left_in_the_office_is_not_there_afterwards(cx: &mut TestAppCo
 #[gpui_kit::test]
 async fn a_chosen_end_that_has_passed_does_not_swallow_the_next_status(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-,");
+    app.press(cmd!(","));
     app.click("settings-status");
     let shell = app.shell.clone();
     let page = shell.read_with(app.cx, |shell, _| shell.settings().expect("a page").clone());

@@ -15,6 +15,7 @@ use inupm_domain::{
     CallState, Connection, Conversation, ConversationId, DraftPlace, MeetingId, MemberId,
     MessageId, Workspace, WorkspaceId, mock,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -252,7 +253,7 @@ async fn someone_is_called_from_a_thread_where_only_managers_post(cx: &mut TestA
     assert_eq!(app.state(), None);
     let place = DraftPlace::Thread(NEWS, parent);
     assert_eq!(app.draft(place), "/panggil", "nothing happened");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.send("/panggil rani");
     app.settle();
     assert_eq!(app.state(), Some(CallState::Ringing));

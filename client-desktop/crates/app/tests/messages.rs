@@ -12,6 +12,7 @@ use inupm_domain::{
     ReactionKind, ScheduledId, SendPlace, StaffChange, TaskId, Workspace, mock,
 };
 use inupm_settings::Section;
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const RANI: MemberId = MemberId(2);
@@ -246,7 +247,7 @@ async fn a_colon_completes_the_name_of_an_emoji(cx: &mut TestAppContext) {
     app.settle();
     assert_eq!(app.typed().trim_end(), "Sudah :truk_tiba:");
     // A time is not a name.
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Jam 14:30");
     app.settle();
     assert!(!app.is_shown(("suggested-emoji", 0_usize)));
@@ -390,7 +391,7 @@ async fn a_team_is_made_changed_deleted_and_returned(cx: &mut TestAppContext) {
     };
     let id = find(&mut app, "tim-rilis").expect("a team");
     app.go(("edit-team", id.0));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("peluncuran");
     app.go("confirm-form");
     assert_eq!(find(&mut app, "peluncuran"), Some(id));
@@ -415,7 +416,7 @@ async fn a_message_waits_until_it_is_sent_now(cx: &mut TestAppContext) {
     for _ in 0..=steps.expect("it is listed") {
         app.press("down");
     }
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     assert_eq!(&*app.last(LAUNCH).body, "Rapat jam sepuluh");
     assert!(!app.waiting().contains(&id));
@@ -433,7 +434,7 @@ async fn undo_gives_the_words_back_to_the_field(cx: &mut TestAppContext) {
     assert!(app.data(|data| data.scheduled(id).is_none()));
 
     // Someone who writes something new keeps it, and the message waits on.
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     let id = app.send_tomorrow("Sudah yakin");
     app.input("Hal lain");
     app.go("undo-later");
@@ -469,7 +470,7 @@ async fn a_waiting_message_is_edited_moved_and_cancelled(cx: &mut TestAppContext
     app.press("backspace");
     app.settle();
     assert!(app.data(|data| data.scheduled(id).is_none()));
-    app.press("cmd-z");
+    app.press(cmd!("z"));
     assert!(app.data(|data| data.scheduled(id).is_some()));
 }
 
@@ -487,7 +488,7 @@ async fn a_chosen_time_has_to_come(cx: &mut TestAppContext) {
     app.press("enter");
     app.settle();
     assert_eq!(app.data(|data| data.all_scheduled().len()), count);
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("16.30");
     app.press("enter");
     app.settle();
@@ -509,7 +510,7 @@ async fn a_chosen_time_has_to_come(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn threads_with_news_come_first_and_are_answered_in_place(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-t");
+    app.press(cmd!("shift-t"));
     app.settle();
     let first = app.threads()[0];
     assert!(app.data(|data| data.unread_replies(first.0, first.1)) > 0);
@@ -565,7 +566,7 @@ async fn threads_are_left_and_followed_again_in_any_order(cx: &mut TestAppContex
     app.settle();
     assert_eq!(app.threads(), all[2..]);
     for _ in 0..2 {
-        app.press("cmd-z");
+        app.press(cmd!("z"));
     }
     app.settle();
     let mut back = app.threads();
@@ -601,7 +602,7 @@ async fn an_empty_list_of_threads_takes_every_key(cx: &mut TestAppContext) {
         "r",
         "u",
         "backspace",
-        "cmd-z",
+        cmd!("z"),
         "escape",
     ] {
         app.press(key);

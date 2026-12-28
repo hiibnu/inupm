@@ -2,19 +2,22 @@
 //! any other, see [`crate::Call`].
 
 use crate::codec::stored;
-use inupm_protocol::Capability;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
+
+use inupm_protocol::{self as wire, Capability, limits};
 
 use crate::{
     CallId, CallState, ChatLine, Connection, Conversation, ConversationId, MeetingId, MemberId,
     MessageId, Moment, Permission, RoomId, RoomKind, Workspace,
+    sync::convert::{is_same_plan, meeting_plan},
 };
 
 /// The minutes a meeting can take.
 pub const LENGTHS: [u32; 6] = [15, 30, 45, 60, 90, 120];
 /// How many minutes before a meeting people hear of it.
 pub const REMINDER: u32 = 10;
-const LONGEST_TITLE: usize = 80;
+/// The days ahead that one can begin.
+const MOST_AHEAD: u32 = 730;
 
 /// What someone decides about a meeting.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,8 +49,11 @@ const LONGEST: u32 = 7 * 24 * 60;
 pub enum MeetingProblem {
     NoTitle,
     LongTitle,
-    /// It would begin in the past.
+    LongNote,
+    /// It would begin in the past, or be over already.
     Past,
+    /// It would begin in more than two years.
+    TooFar,
     /// Another meeting has the room at that time.
     RoomTaken,
     /// Nobody can plan anything there any more.
@@ -62,7 +68,6 @@ pub struct Meeting {
     pub plan: MeetingPlan,
     /// Its line in the conversation.
     pub line: Option<MessageId>,
-    pub(crate) call: Option<CallId>,
     pub is_cancelled: bool,
     is_reminded: bool,
 }
@@ -120,15 +125,18 @@ impl Workspace {
     }
 
     /// Only whoever planned a meeting changes it, and only until it is over.
-    /// Once they no longer work here, whoever looks after the channel or the
-    /// members does it instead.
+    /// Once they no longer work here or left the conversation, whoever looks after
+    /// the channel or the members does it instead.
     pub fn can_change_meeting(&self, id: MeetingId) -> bool {
-        let now = self.now();
-        let meeting = self.meeting(id);
-        meeting.is_some_and(|it| {
-            let is_mine = it.by == self.me || !self.is_active(it.by) && self.stands_in(it.chat);
-            is_mine && it.end() > now
-        })
+        self.meeting(id).is_some_and(|it| self.may_decide(it))
+    }
+
+    fn may_decide(&self, meeting: &Meeting) -> bool {
+        let chat = self.conversation(meeting.chat);
+        let is_there =
+            self.is_active(meeting.by) && chat.is_some_and(|it| it.members.contains(&meeting.by));
+        let is_heir = || !is_there && self.stands_in(meeting.chat);
+        (meeting.by == self.me || is_heir()) && meeting.end() > self.now()
     }
 
     fn stands_in(&self, chat: ConversationId) -> bool {
@@ -136,20 +144,24 @@ impl Workspace {
         self.may(Permission::ManageMembers) || chat.is_some_and(|chat| self.can_manage(chat))
     }
 
-    /// Whether the current member can go there now.
+    /// Whether the current member can go there now. The first one begins its call,
+    /// which only those can who may call there. Everyone else waits for them.
     pub fn can_join_meeting(&self, id: MeetingId) -> bool {
         let can_go = match self.meeting_call(id) {
             Some(call) => self.can_join_call(call),
-            None => self.connection == Connection::Online,
+            None => self.meeting(id).is_some_and(|it| self.can_call(it.chat)),
         };
         can_go && self.is_meeting_open(id)
     }
 
     /// Whether people go there: from the reminder on until its end, or as long
-    /// as they still talk. Without a connection the way in waits.
+    /// as they still talk. Without a connection the way in waits, and there is
+    /// none where nobody can call.
     pub fn is_meeting_open(&self, id: MeetingId) -> bool {
-        self.meeting(id)
-            .is_some_and(|it| self.is_on(it) || self.meeting_call(it.id).is_some())
+        self.offers(Capability::Calls)
+            && self
+                .meeting(id)
+                .is_some_and(|it| self.is_on(it) || self.meeting_call(it.id).is_some())
             && self.my_call().is_none_or(|call| call.meeting != Some(id))
     }
 
@@ -160,15 +172,17 @@ impl Workspace {
 
     /// The call of a meeting while it runs.
     pub fn meeting_call(&self, id: MeetingId) -> Option<CallId> {
-        let call = self.call(self.any_meeting(id)?.call?)?;
-        call.is_running().then_some(call.id)
+        let mut calls = self.calls.iter();
+        let call = calls.find(|call| call.meeting == Some(id) && call.is_running());
+        call.map(|call| call.id)
     }
 
     /// The rooms of the office that a meeting can take, and whether each is
-    /// free at that time.
+    /// free at that time. None where there is no office.
     pub fn meeting_rooms(&self, plan: &MeetingPlan, id: Option<MeetingId>) -> Vec<(RoomId, bool)> {
         let rooms = self.floor.rooms.iter();
-        let rooms = rooms.filter(|room| room.kind == RoomKind::Meeting);
+        let has_office = self.offers(Capability::Office);
+        let rooms = rooms.filter(|room| has_office && room.kind == RoomKind::Meeting);
         rooms
             .map(|room| (room.id, self.is_room_free(room.id, plan, id)))
             .collect()
@@ -188,32 +202,49 @@ impl Workspace {
         id: Option<MeetingId>,
         mut plan: MeetingPlan,
     ) -> Result<MeetingPlan, MeetingProblem> {
-        let title = plan.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        // No database can hold the character zero.
+        let title = limits::clean_title(&plan.title.replace('\0', ""));
+        let note = plan.note.replace('\0', "");
+        let note = limits::clean_text(&note);
         if title.is_empty() {
             return Err(MeetingProblem::NoTitle);
         }
-        if title.chars().count() > LONGEST_TITLE {
+        if !limits::fits(&title, limits::MEETING_TITLE) {
             return Err(MeetingProblem::LongTitle);
         }
+        if !limits::fits(note, limits::MEETING_NOTE) {
+            return Err(MeetingProblem::LongNote);
+        }
+        plan.minutes = plan.minutes.clamp(1, limits::MEETING_MINUTES);
         let before = id.and_then(|id| self.meeting(id)).map(|it| it.at);
-        if plan.at < self.now() && before != Some(plan.at) {
+        let now = self.now();
+        if plan.at < now && before != Some(plan.at) || plan.end() <= now {
             return Err(MeetingProblem::Past);
         }
+        if plan.at > now.plus_minutes(MOST_AHEAD * 24 * 60) {
+            return Err(MeetingProblem::TooFar);
+        }
+        plan.room.take_if(|_| !self.offers(Capability::Office));
         if let Some(room) = plan.room
             && !self.is_room_free(room, &plan, id)
         {
             return Err(MeetingProblem::RoomTaken);
         }
         plan.title = title.into();
-        plan.note = plan.note.trim().into();
+        plan.note = note.into();
         let members = self
             .conversation(chat)
             .map_or_default(|it: &Conversation| it.members.clone());
         let by = id
             .and_then(|id| self.meeting(id))
             .map_or(self.me, |it| it.by);
-        plan.people.retain(|it| members.contains(it) && *it != by);
-        plan.people.insert(0, by);
+        let mut people = vec![by];
+        for id in plan.people {
+            if members.contains(&id) && self.is_active(id) && !people.contains(&id) {
+                people.push(id);
+            }
+        }
+        plan.people = people;
         Ok(plan)
     }
 
@@ -226,8 +257,15 @@ impl Workspace {
             return Err(MeetingProblem::Closed);
         }
         let plan = self.check_meeting(chat, None, plan)?;
-        let id = self.add_meeting(chat, self.me, plan);
-        let line = self.tell(chat, ChatLine::Meeting(id));
+        let line = self.next_message_id();
+        let id = if self.is_on_server() {
+            line.0
+        } else {
+            self.next_keep()
+        };
+        let id = MeetingId(id);
+        self.insert_meeting(id, (chat, self.me), plan);
+        let line = self.tell_as(line, chat, self.me, ChatLine::Meeting(id));
         if let Some(meeting) = self.meeting_mut(id) {
             meeting.line = line;
         }
@@ -241,6 +279,16 @@ impl Workspace {
         plan: MeetingPlan,
     ) -> MeetingId {
         let id = MeetingId(self.next_keep());
+        self.insert_meeting(id, (chat, by), plan);
+        id
+    }
+
+    fn insert_meeting(
+        &mut self,
+        id: MeetingId,
+        (chat, by): (ConversationId, MemberId),
+        plan: MeetingPlan,
+    ) {
         let is_reminded = self.is_close(&plan);
         self.meetings.push(Meeting {
             id,
@@ -248,11 +296,48 @@ impl Workspace {
             by,
             plan,
             line: None,
-            call: None,
             is_cancelled: false,
             is_reminded,
         });
-        id
+    }
+
+    /// Puts all meetings on the screen that the server told of. Whether this
+    /// device reminded already stays, unless one begins at another time.
+    pub(crate) fn show_meetings(
+        &mut self,
+        told: &BTreeMap<wire::MessageId, wire::Meeting>,
+    ) -> bool {
+        let offset = self.utc_offset;
+        let is_told = |it: &Meeting| it.id.on_wire().is_some_and(|id| told.contains_key(&id));
+        let count = self.meetings.len();
+        self.meetings.retain(is_told);
+        let mut is_changed = self.meetings.len() != count;
+        for told in told.values() {
+            let (id, chat, by) = (told.id.into(), told.conversation.into(), told.by.into());
+            let Some(shown) = self.meeting_mut(id) else {
+                is_changed = true;
+                self.meetings.push(Meeting {
+                    id,
+                    chat,
+                    by,
+                    plan: meeting_plan(&told.plan, offset),
+                    line: Some(told.id.into()),
+                    is_cancelled: told.is_cancelled,
+                    is_reminded: false,
+                });
+                continue;
+            };
+            if !is_same_plan(&shown.plan, &told.plan, offset) {
+                let plan = meeting_plan(&told.plan, offset);
+                shown.is_reminded &= shown.plan.at == plan.at;
+                shown.plan = plan;
+                is_changed = true;
+            }
+            let now = (chat, by, told.is_cancelled);
+            is_changed |= (shown.chat, shown.by, shown.is_cancelled) != now;
+            (shown.chat, shown.by, shown.is_cancelled) = now;
+        }
+        is_changed
     }
 
     /// Whoever plans something that begins right away needs no reminder.
@@ -282,6 +367,11 @@ impl Workspace {
     /// Takes back [`Self::edit_meeting`]. Another meeting may have the room by
     /// now, and then this one is without.
     pub fn restore_plan(&mut self, id: MeetingId, plan: MeetingPlan) -> bool {
+        // A server changes nothing about a cancelled one, or into one that is over.
+        let can_go_back = self.meeting(id).is_some() && plan.end() > self.now();
+        if self.is_on_server() && !can_go_back {
+            return false;
+        }
         self.give_back(id, |meeting| {
             meeting.is_reminded &= meeting.plan.at == plan.at;
             let is_changed = meeting.plan != plan;
@@ -291,6 +381,11 @@ impl Workspace {
     }
 
     fn give_back(&mut self, id: MeetingId, change: impl FnOnce(&mut Meeting) -> bool) -> bool {
+        // A server refuses what is too late, or no longer one's own to say.
+        let may = |it: &Meeting| self.can_write(it.chat) && self.may_decide(it);
+        if self.is_on_server() && !self.any_meeting(id).is_some_and(may) {
+            return false;
+        }
         let Some(is_changed) = self.meeting_mut(id).map(change) else {
             return false;
         };
@@ -319,8 +414,14 @@ impl Workspace {
         })
     }
 
-    /// Goes to a meeting: into its call, which begins with the first person.
+    /// Goes to a meeting: into its call, which begins with the first person. On a
+    /// server that is a request, and this only tells of a call that this device is
+    /// in already.
     pub fn join_meeting(&mut self, id: MeetingId) -> Option<CallId> {
+        if self.is_on_server() {
+            let call = self.my_call().filter(|call| call.meeting == Some(id));
+            return call.map(|call| call.id);
+        }
         if let Some(call) = self.meeting_call(id) {
             return self.join_call(call).then_some(call);
         }
@@ -334,7 +435,6 @@ impl Workspace {
         let room = room.filter(|room| self.call_in_room(*room).is_none());
         let place = (Some(chat), room);
         let call = self.open_call(place, Some(id), (self.me, CallState::Running));
-        self.meeting_mut(id)?.call = Some(call);
         self.meeting_mut(id)?.is_reminded = true;
         self.announce(call);
         self.wait_for_others(call);
@@ -358,15 +458,20 @@ impl Workspace {
     /// When the reminders are due, and when nobody can join any more.
     pub(crate) fn meeting_times(&self) -> impl Iterator<Item = Moment> {
         let ends = self.standing().map(|it| it.end());
-        let reminders = self.waits_to_remind().map(|it| {
-            let day = Moment::new(it.at.day(), 0, 0);
-            let minutes = it.at.minutes_since(day);
-            match minutes.checked_sub(REMINDER) {
-                Some(minutes) => day.plus_minutes(minutes),
-                None => day,
-            }
-        });
+        let reminders = self
+            .waits_to_remind()
+            .map(|it| it.at.minus_minutes(REMINDER));
         reminders.chain(ends)
+    }
+
+    /// Nobody is reminded by a server while the application is closed, so it says
+    /// after a start what is on.
+    pub(crate) fn remind_again(&mut self) {
+        if self.is_on_server() {
+            for meeting in &mut self.meetings {
+                meeting.is_reminded = false;
+            }
+        }
     }
 
     pub fn has_reminders(&self) -> bool {
@@ -394,7 +499,7 @@ impl Workspace {
 }
 
 stored! {
-    struct Meeting { id, chat, by, plan, line, call, is_cancelled, is_reminded }
+    struct Meeting { id, chat, by, plan, line, is_cancelled, is_reminded }
     struct MeetingPlan {
         title, at, minutes, people, room, note,
     } if (|it| it.minutes < LONGEST)
@@ -460,9 +565,15 @@ mod tests {
             ..good.clone()
         };
         let long = MeetingPlan {
-            title: "a".repeat(LONGEST_TITLE + 1).into(),
+            title: "a".repeat(limits::MEETING_TITLE + 1).into(),
             ..good.clone()
         };
+        let wordy = MeetingPlan {
+            note: "a".repeat(limits::MEETING_NOTE + 1).into(),
+            ..good.clone()
+        };
+        assert_eq!(i64::from(MOST_AHEAD), limits::LATER_DAYS);
+        let far = plan(&data, MOST_AHEAD * 24 * 60 + 1);
         let past = MeetingPlan {
             at: Moment::new(data.now().day(), 8, 0),
             ..good.clone()
@@ -470,6 +581,8 @@ mod tests {
         for (plan, problem) in [
             (blank, MeetingProblem::NoTitle),
             (long, MeetingProblem::LongTitle),
+            (wordy, MeetingProblem::LongNote),
+            (far, MeetingProblem::TooFar),
             (past, MeetingProblem::Past),
         ] {
             assert_eq!(data.plan_meeting(LAUNCH, plan), Err(problem));
@@ -539,6 +652,14 @@ mod tests {
     }
 
     #[test]
+    fn a_meeting_of_someone_who_left_the_channel_is_not_stuck() {
+        let mut data = workspace();
+        let id = data.add_meeting(LAUNCH, RANI, plan(&data, 60));
+        data.remove_person(LAUNCH, RANI).expect("removed");
+        assert!(data.cancel_meeting(id));
+    }
+
+    #[test]
     fn a_reminder_comes_once_and_ten_minutes_before() {
         let mut data = workspace();
         let id = data.plan_meeting(LAUNCH, plan(&data, 60)).expect("planned");
@@ -556,6 +677,22 @@ mod tests {
         data.edit_meeting(id, later).expect("moved");
         wait(&mut data, 50);
         assert_eq!(data.take_reminders(), [id], "the new time counts");
+    }
+
+    #[test]
+    fn the_reminder_of_a_meeting_after_midnight_comes_the_day_before() {
+        let mut data = workspace();
+        let midnight = Moment::new(data.now().day() + 1, 0, 0);
+        for minute in [0, 5] {
+            let night = MeetingPlan {
+                at: midnight.plus_minutes(minute),
+                ..plan(&data, 60)
+            };
+            let id = data.plan_meeting(LAUNCH, night).expect("planned");
+            let due = midnight.minus_minutes(REMINDER - minute);
+            assert!(data.meeting_times().any(|it| it == due));
+            data.cancel_meeting(id);
+        }
     }
 
     #[test]

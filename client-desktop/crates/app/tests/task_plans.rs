@@ -10,6 +10,7 @@ use inupm_domain::{
     CommentId, Dates, Due, Moment, ProjectId, StepId, TagId, Task, TaskId, Workspace, mock,
 };
 use inupm_tasks::{Layout, Scope, TasksView};
+use inupm_ui::cmd;
 
 const TODAY: u32 = mock::TODAY;
 /// Has four steps and three comments.
@@ -177,7 +178,7 @@ impl<'a> TestApp<'a> {
     }
 
     fn open_tag_settings(&mut self) {
-        self.press("cmd-,");
+        self.press(cmd!(","));
         self.settle();
         self.click("settings-tags");
         self.settle();
@@ -469,7 +470,7 @@ async fn a_tag_is_renamed_and_recoloured_in_the_settings(cx: &mut TestAppContext
     assert!(!app.is_shown("delete-tag"));
     app.press("enter");
     app.press("tab");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Gudang");
     app.press("enter");
     app.settle();
@@ -497,7 +498,7 @@ async fn a_name_belongs_to_one_tag(cx: &mut TestAppContext) {
     });
     app.click(("tag-row", first.id.0));
     app.press("tab");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input(&other);
     app.press("enter");
     let name = |app: &mut TestApp| app.data(|data| data.tag(first.id).map(|it| it.name.clone()));
@@ -606,7 +607,7 @@ async fn a_due_date_gets_a_time_of_day(cx: &mut TestAppContext) {
     app.press("enter");
     app.settle();
     assert_eq!(due(&mut app), Some(before));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("14.30");
     app.press("enter");
     app.settle();

@@ -132,6 +132,7 @@ impl Columns {
             Some(RecordKey::Template { id }) => ("template", Some(id.into())),
             Some(RecordKey::Team { id }) => ("team", Some(id.into())),
             Some(RecordKey::Call { id }) => ("call", Some(id.into())),
+            Some(RecordKey::Meeting { id }) => ("meeting", Some(id.into())),
             Some(RecordKey::ChatChoice { conversation }) => {
                 ("chat_choice", Some(conversation.into()))
             }
@@ -248,6 +249,7 @@ fn event(row: &EventRow) -> Result<Event> {
         ("tag", Some(id), None) => What::Record(RecordKey::Tag { id: id.try_into()? }),
         ("comment", Some(id), None) => What::Record(RecordKey::Comment { id: id.try_into()? }),
         ("call", Some(id), None) => What::Record(RecordKey::Call { id: id.try_into()? }),
+        ("meeting", Some(id), None) => What::Record(RecordKey::Meeting { id: id.try_into()? }),
         ("team", Some(id), None) => What::Record(RecordKey::Team { id: id.try_into()? }),
         ("template", Some(id), None) => What::Record(RecordKey::Template { id: id.try_into()? }),
         _ => return Err(Error::Bug("an event of an unknown kind")),

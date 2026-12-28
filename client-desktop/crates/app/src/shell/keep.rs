@@ -63,6 +63,7 @@ impl Shell {
                 self.uncover(window, cx);
                 self.open_doc(doc, window, cx);
             }
+            Ask::JoinCall(id) => self.join_call(id, window, cx),
             Ask::Call(chat) => self.call_in(chat, window, cx),
             Ask::CallBack(chat) => self.ask_to_call_back(chat, cx),
             Ask::ShowCall => self.open_call(window, cx),

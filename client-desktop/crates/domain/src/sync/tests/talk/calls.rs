@@ -47,6 +47,7 @@ impl Two {
             id: wire::MessageId::new(700).expect("small"),
             conversation: self.chat.on_wire().expect("on the server"),
             by: member(RANI),
+            meeting: None,
             state,
             started,
             ended: state.is_over().then_some(started),

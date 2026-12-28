@@ -8,6 +8,7 @@ use gpui_kit::{TestAppContext, component::WindowExt};
 use inupm_domain::{
     Access, ConversationId, Deed, RuleHome, RulePlan, Trigger, Weekdays, WorkspaceId, mock,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const HOME: WorkspaceId = WorkspaceId(0);
@@ -48,11 +49,11 @@ async fn neither_history_nor_a_shortcut_brings_a_guest_to_a_closed_page(cx: &mut
     app.visit(LAUNCH);
     app.become_guest();
 
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     assert!(!app.is_shown("goal-list") && !app.is_shown("new-goal"));
 
-    app.press("cmd-shift-l");
+    app.press(cmd!("shift-l"));
     app.settle();
     let shell = app.shell.clone();
     assert!(shell.read_with(app.cx, |shell, _| shell.channels().is_none()));
@@ -64,7 +65,7 @@ async fn the_switcher_offers_a_guest_no_closed_page_from_before(cx: &mut TestApp
     app.open_goals();
     app.visit(LAUNCH);
     app.become_guest();
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     assert!(app.step(WindowExt::has_active_dialog));
     app.press("enter");

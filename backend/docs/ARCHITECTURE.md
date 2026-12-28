@@ -197,6 +197,7 @@ An event says that a record changed, and who could see it. It never holds conten
 | `LinkMessage`, `SendMessage` with `shares` | section 42 | | message |
 | `ReadInbox`, `MarkInbox`, `ClearInbox`, `PutOff` | section 50 | | inbox_item |
 | `Schedule` .. `RestoreScheduled` | section 56 | | scheduled, message |
+| `PlanMeeting` .. `RestoreMeeting` | section 82 | | meeting, message |
 | teams | section 58 | | team |
 | `SetAttention`, keywords, do not disturb | section 54 | | chat_choice, settings, member |
 | `SetStar` .. `SortShelf` | section 59 | | chat_choice, section, settings |
@@ -2981,7 +2982,7 @@ Only macOS has calls so far: `Media::CAN_CALL` together with `offers(Capability:
 | `call_seat` | the one rule for the session: it exists exactly while this is its seat |
 | `hear_callers`, `hear_speakers`, `show_reaction` | put facts of the media onto the people. Whoever is in the record and not in the facts is still connecting |
 | `toggle_mute` and the like | change the own part at once. The application passes the new value on to the `Session`, whose facts correct it |
-| `can_note_call`, rooms, planned meetings | hidden, until documents, the office, and meetings are on the server |
+| `can_note_call`, rooms | hidden, until documents and the office are on the server |
 
 **The connection to this server** may break without ending the call. `set_connection(Offline)` leaves it alone, joining and starting wait for `Online`. When the session itself ends (`Ended`) the call ends too.
 
@@ -3034,3 +3035,47 @@ What each finds: every settled type and route, a server that answers `unavailabl
 Media: two sessions with made tone and pattern hear and see each other through a real LiveKit; mute sends nothing; removal ends at once; `look_at` stops what is not seen; no thread and no device is left after the session. App: two applications call, answer, decline, move to another device, lose this server and come back; an idle call without a picture paints nothing. Deployment: `/twirp` and `/v1/media` are not reached from outside, and what the containers take with a full call.
 
 Only a person can prove a real microphone, camera, and screen, the questions of macOS, an echo, and a VPS behind real networks.
+
+## 81. Planned meetings
+
+Sections 81 to 84. Tables: `migrations/0007_meetings.sql`. Types: `protocol/src/meetings.rs`.
+
+A meeting belongs to a conversation, and everyone who sees that sees the meeting. It is **named by its line** (`ChatLine::Meeting`), like a call, but the application makes the ID, because planning goes through the queue and works without a connection.
+
+**Offered** as the capability `planned_meetings`, always. An older application knows the name `meetings` and has the simulation behind it. Joining needs `live_calls` as well: without LiveKit, and on a system where the application cannot call, a meeting can be planned, changed, seen, and reminded of, and there is no way in.
+
+**Records and events.** `Record::Meeting` is in the scope of its conversation while the meeting is not cancelled. Every change writes the row and the line in one transaction and makes two events in one number: `message` and `meeting` (created, changed, or removed). The record and the line come from the same rows. A meeting that was over for more than 60 days (`MEETING_DAYS`) is not loaded any more, neither in a snapshot nor with a scope that is gained, and of one conversation at most the latest 400 are. Those ahead are always among them. The line still tells of each. `RECORDS` is 6.
+
+**No rooms of the office,** because the office is not on the server. The form and the panel leave them out unless `office` is offered.
+
+## 82. Commands about meetings
+
+| Command | Who | Notes |
+| --- | --- | --- |
+| `PlanMeeting` | who may post in the conversation | The ID must be free. At most 200 that are neither over nor cancelled in one conversation (`full`) |
+| `ChangeMeeting` | see below | The whole plan. Refused while it is cancelled, so an undo of both restores first. Without a difference it does nothing and makes no event |
+| `CancelMeeting` | see below | `Done` if it is cancelled already |
+| `RestoreMeeting` | see below | Until the time it would have ended. `Done` if it stands |
+
+**Who may change one:** whoever planned it, as long as they may write there. Once they no longer work here or are not in the conversation any more, whoever may manage the channel or the members. Everyone else gets `unavailable`, the same as for a meeting that is out of sight or not there.
+
+**What is checked:** the title as one clean line, 1 to 80 characters. The note without spaces around it, at most 2,000. 1 to 1,440 minutes. A beginning at most 730 days ahead. A meeting that is over cannot be planned, changed, cancelled, or restored, and nothing can be changed into one that is over. One that began meanwhile can: a plan may have waited for a connection.
+
+**People:** the one who planned it first, then those of the list who are in the conversation and active, each once. The others are left out without a word, because somebody may have left while the plan waited. Leaving a conversation later does not change the plan: the name goes with the next change.
+
+## 83. Going to a meeting
+
+`StartCall { conversation, meeting }` goes into the call of that meeting, or begins it. The rights are those of any call in the conversation, so also somebody who was not asked can come. Besides:
+
+- the meeting is of that conversation and not cancelled,
+- its call lives already, or it is between 10 minutes before the beginning and the end. A minute more is allowed for clocks that differ.
+
+Otherwise `unavailable`. `calls.meeting_id` remembers it, and `Call.meeting` tells. A conversation has at most one live call of its own and one for each meeting. A start without a meeting never finds the call of one, joining by the ID of the call works for both.
+
+The call of a meeting **never rings and does not end when one of two is left**, also in a direct conversation: the first one waits there for the other. Everything else is as for a call in a channel, also that its line goes away if nobody else came. Cancelling a meeting or its end does not end a call that runs.
+
+## 84. Meetings in the application
+
+- `MeetingId` is the number of the line on a server. `diff` finds what the person did to `Workspace::meetings` and says it with the four commands. `write` replaces them all with what the view and the lines tell. What only this device knows stays: whether it reminded already.
+- **Reminders** are made by each application by its own clock, 10 minutes before, for those who are asked. Nothing goes over the wire for that, and nobody is reminded while the application is closed. After a start it reminds once more of a meeting that is on. Whoever plans something that begins right away is not reminded of it, but the others are.
+- `Workspace::join_meeting` never makes a call on a server. The application asks for a seat with the meeting, as it does for a call.

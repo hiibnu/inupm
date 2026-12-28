@@ -73,7 +73,7 @@ use crate::{
 };
 
 pub use navigation::Mode;
-pub use news::let_colleagues_answer;
+pub use news::{follow_system_notices, let_colleagues_answer, let_notices_ring};
 pub use session::{SMALLEST, Session};
 pub use windows::{
     Subject, finish_others, finish_windows, init as follow_windows, session_now, tell_main,

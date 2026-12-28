@@ -7,6 +7,7 @@ use common::TestApp;
 use gpui_kit::{AnyWindowHandle, Modifiers, TestAppContext, test::TestWindowExt};
 use inupm::Subject;
 use inupm_domain::{ChatTab, ConversationId, DocHome, SectionId, Shelf, TaskId, Workspace};
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 /// Has unread messages with two mentions.
@@ -62,8 +63,8 @@ impl TestApp<'_> {
     }
 
     fn click_beside(&mut self, id: ConversationId) {
-        let modifiers = Modifiers::command();
         self.step(|window, cx| {
+            let modifiers = Modifiers::secondary_key(cx);
             window.click_with_modifiers(("conversation", id.0), modifiers, cx);
         });
         self.settle();
@@ -119,7 +120,7 @@ async fn a_folded_part_keeps_what_is_new(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn only_unread_conversations_are_listed(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-u");
+    app.press(cmd!("shift-u"));
     app.settle();
     assert!(app.is_listed(LAUNCH) && app.is_listed(OPERATIONS));
     assert!(!app.is_listed(FINANCE) && !app.is_shown(("projects-heading", 0_u64)));
@@ -224,10 +225,10 @@ async fn two_conversations_stand_beside_each_other(cx: &mut TestAppContext) {
     assert_eq!(app.sides().0, LAUNCH);
     let right = app.sides().1.expect("two sides");
     assert!(right != DESIGN && right != LAUNCH);
-    app.press("cmd-[");
+    app.press(cmd!("["));
     assert_eq!(app.sides(), (LAUNCH, Some(DESIGN)));
 
-    app.press("cmd-w");
+    app.press(cmd!("w"));
     app.settle();
     assert_eq!(app.sides(), (LAUNCH, None));
     app.send("Sendiri lagi");
@@ -240,7 +241,7 @@ async fn closing_the_left_side_keeps_the_right_one(cx: &mut TestAppContext) {
     app.click_beside(DESIGN);
     app.input("belum selesai");
     app.visit(LAUNCH);
-    app.press("cmd-w");
+    app.press(cmd!("w"));
     app.settle();
     assert_eq!(app.sides(), (DESIGN, None));
     app.press("enter");
@@ -253,11 +254,11 @@ async fn a_page_hides_the_second_side_until_it_is_left(cx: &mut TestAppContext) 
     app.click_beside(DESIGN);
     app.click("my-tasks");
     assert_eq!(app.sides().1, None);
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     assert_eq!(app.sides(), (LAUNCH, Some(DESIGN)));
     // The left side comes to what stood on the right.
-    app.press("cmd-w");
+    app.press(cmd!("w"));
     app.settle();
     assert_eq!(app.sides().1, None);
 }
@@ -284,11 +285,11 @@ async fn each_side_has_its_own_tab(cx: &mut TestAppContext) {
 async fn the_switcher_opens_a_conversation_beside(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     let name = app.chat(DESIGN, |chat| chat.name.to_string());
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     app.input(&name);
     app.settle();
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     assert_eq!(app.sides(), (LAUNCH, Some(DESIGN)));
 }
@@ -315,11 +316,11 @@ async fn a_conversation_has_a_window_of_its_own(cx: &mut TestAppContext) {
     app.send("Dari jendela lain");
     assert_eq!(app.last_message(DESIGN), "Dari jendela lain");
     // Nothing but the subject has a place here.
-    app.press("cmd-b");
+    app.press(cmd!("b"));
     app.settle();
     assert!(!app.is_shown(("conversation", LAUNCH.0)));
 
-    app.step(|window, cx| window.press("cmd-w", cx));
+    app.step(|window, cx| window.press(cmd!("w"), cx));
     app.window = main;
     app.settle();
     assert_eq!(app.windows(), 1);
@@ -343,9 +344,9 @@ async fn a_task_window_keeps_what_was_typed(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     let main = app.open_apart(Subject::Task(TASK));
     app.click("task-title");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Judul dari jendela");
-    app.step(|window, cx| window.press("cmd-w", cx));
+    app.step(|window, cx| window.press(cmd!("w"), cx));
     app.window = main;
     app.settle();
     let title = app.data(|data| data.task(TASK).expect("it exists").title.to_string());
@@ -376,7 +377,7 @@ async fn a_document_has_a_window_of_its_own(cx: &mut TestAppContext) {
     });
     let main = app.open_apart(Subject::Doc(doc));
     assert!(app.is_shown("doc-menu"));
-    app.step(|window, cx| window.press("cmd-w", cx));
+    app.step(|window, cx| window.press(cmd!("w"), cx));
     app.window = main;
     app.settle();
     assert_eq!(app.windows(), 1);

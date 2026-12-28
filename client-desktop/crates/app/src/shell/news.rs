@@ -1,11 +1,11 @@
 //! What happens while the application is open: colleagues answer, times pass,
 //! and notices tell about it.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, FontWeight, Global, IntoElement, ParentElement,
-    SharedString, Styled, Task, Window,
+    SharedString, Styled, SystemNotification, Task, Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, WindowExt,
@@ -25,7 +25,12 @@ use inupm_ui::{
     Answers, Chime, IconTile, News, Preferences, TypeScale, app_tokens, text, text_with,
 };
 
-use super::{Mode, Place, Shell, calls::Calling, refused::Untaken, windows::is_apart};
+use super::{
+    Mode, Place, Shell,
+    calls::Calling,
+    refused::Untaken,
+    windows::{in_main, is_apart},
+};
 use crate::panel::Panel;
 
 /// Identifies the notices, one per thing they are about.
@@ -42,6 +47,37 @@ pub fn let_colleagues_answer(cx: &mut App) {
     cx.set_global(LiveAnswers);
 }
 
+/// Makes the sound of a notice. Tests and scripts leave it out, so they are silent.
+struct Ringer(Box<dyn Fn()>);
+
+impl Global for Ringer {}
+
+/// Lets notices make a sound. Call once at startup.
+pub fn let_notices_ring(cx: &mut App, ring: impl Fn() + 'static) {
+    cx.set_global(Ringer(Box::new(ring)));
+}
+
+/// Goes where a notice of the system leads as soon as someone chooses it. Call once
+/// at startup.
+pub fn follow_system_notices(cx: &mut App) {
+    cx.on_system_notification_response(|response, cx| {
+        cx.activate(true);
+        in_main(cx, |shell, window, cx| {
+            shell.follow_told(&response.tag, window, cx);
+        });
+    });
+}
+
+/// Where a notice of the system leads.
+#[derive(Clone, Copy)]
+pub(super) enum LeadsTo {
+    News(InboxSource),
+    Inbox,
+    Meeting(MeetingId),
+    /// To the notice in the window, which has the buttons.
+    Call,
+}
+
 /// What the shell waits for, and what it told last.
 #[derive(Default)]
 pub(super) struct Live {
@@ -55,6 +91,8 @@ pub(super) struct Live {
     answer: Option<Task<()>>,
     /// What the latest notice was about, and its key.
     pub(super) latest: Option<(InboxSource, SharedString)>,
+    /// What the system was asked to show, by the tag it has there.
+    told: HashMap<SharedString, LeadsTo>,
     pub(super) calls: Calling,
     /// What the server did not take, while it is on screen.
     pub(super) untaken: Option<Entity<Untaken>>,
@@ -181,13 +219,13 @@ impl Shell {
         };
         self.live.latest = Some((last.source, key_of(last)));
         if news.len() > few {
-            Self::tell_many(news.len(), window, cx);
+            self.tell_many(news.len(), window, cx);
         } else {
             for news in news {
                 self.tell(news, window, cx);
             }
         }
-        ring(window, cx);
+        ring(cx);
     }
 
     /// So much happened meanwhile that only its number is worth a notice.
@@ -199,8 +237,8 @@ impl Shell {
             return;
         }
         self.live.latest = None;
-        Self::tell_many(count, window, cx);
-        ring(window, cx);
+        self.tell_many(count, window, cx);
+        ring(cx);
     }
 
     /// Whether it is on screen here, or in a window of its own.
@@ -213,11 +251,12 @@ impl Shell {
         }
     }
 
-    fn tell(&self, news: Arrival, window: &mut Window, cx: &mut Context<Self>) {
+    fn tell(&mut self, news: Arrival, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.workspace.read(cx);
         let words = RowWords::of_arrival(&news, data);
         let source = news.source;
         let can_reply = can_reply(source, data);
+        self.tell_system(key_of(&news), &words, LeadsTo::News(source), window, cx);
         let (shell, workspace) = (cx.weak_entity(), self.workspace.clone());
         let note = Notification::new()
             .id1::<Notice>(key_of(&news))
@@ -254,7 +293,14 @@ impl Shell {
         window.push_notification(note, cx);
     }
 
-    fn tell_many(count: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn tell_many(&mut self, count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let words = RowWords {
+            name: text_with("notify.many", "count", &count.to_string()),
+            event: SharedString::default(),
+            preview: text("notify.many_hint"),
+            more: None,
+        };
+        self.tell_system("inbox".into(), &words, LeadsTo::Inbox, window, cx);
         let shell = cx.weak_entity();
         let note = Notification::new()
             .id::<Notice>()
@@ -276,18 +322,69 @@ impl Shell {
                             });
                         });
                     }));
-                let words = RowWords {
-                    name: text_with("notify.many", "count", &count.to_string()),
-                    event: SharedString::default(),
-                    preview: text("notify.many_hint"),
-                    more: None,
-                };
                 let tile = IconTile::new(Icon::new(AppIcon::Inbox), app_tokens(cx).pastel(1), 2.75);
                 let open = h_flex().child(open).into_any_element();
                 notice_body(tile.into_any_element(), &words, open, cx).into_any_element()
             })
             .autohide(true);
         window.push_notification(note, cx);
+    }
+
+    // Notices of the system
+
+    /// Says it also outside the window, unless someone is working in it. One with
+    /// the same tag takes the place of the last. A script works in no window, and
+    /// must not make the system ask for permission.
+    pub(super) fn tell_system(
+        &mut self,
+        tag: SharedString,
+        words: &RowWords,
+        leads_to: LeadsTo,
+        window: &Window,
+        cx: &App,
+    ) {
+        if window.is_window_active() || cfg!(feature = "driver") {
+            return;
+        }
+        let lines = [&words.event, &words.preview].map(SharedString::as_str);
+        let body = lines.into_iter().filter(|line| !line.is_empty());
+        cx.show_system_notification(SystemNotification {
+            tag: tag.clone(),
+            title: words.name.clone(),
+            body: as_plain(body.collect::<Vec<_>>().join("\n")).into(),
+            actions: Vec::new(),
+        });
+        self.live.told.insert(tag, leads_to);
+    }
+
+    /// Takes a notice of the system away, once it says nothing true any more.
+    pub(super) fn untell_system(&mut self, tag: &str, cx: &App) {
+        if self.live.told.remove(tag).is_some() {
+            cx.dismiss_system_notification(tag).detach();
+        }
+    }
+
+    /// The same for all of them, before another workspace or account comes in.
+    pub(super) fn untell_all(&mut self, cx: &App) {
+        for tag in std::mem::take(&mut self.live.told).into_keys() {
+            cx.dismiss_system_notification(&tag).detach();
+        }
+    }
+
+    /// One that is not known any more only brings the window to the front.
+    fn follow_told(&mut self, tag: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        match self.live.told.remove(tag) {
+            Some(LeadsTo::News(source)) => {
+                window.remove_notification1::<Notice>(tag.clone(), cx);
+                self.follow_news(source, false, window, cx);
+            }
+            Some(LeadsTo::Inbox) => {
+                window.remove_notification::<Notice>(cx);
+                self.go(Place::Inbox, window, cx);
+            }
+            Some(LeadsTo::Meeting(id)) => self.open_meeting(id, false, window, cx),
+            Some(LeadsTo::Call) | None => {}
+        }
     }
 
     /// Goes to what a notice was about. To reply, the keyboard waits in the
@@ -354,10 +451,22 @@ impl Shell {
     }
 }
 
-fn ring(window: &Window, cx: &App) {
-    if Preferences::get(cx).chime == Chime::On {
-        window.play_system_bell();
+pub(super) fn ring(cx: &App) {
+    if Preferences::get(cx).chime == Chime::On
+        && let Some(Ringer(ring)) = cx.try_global()
+    {
+        ring();
     }
+}
+
+/// Desktops of Linux read tags in the text of a notice, and what a colleague wrote
+/// may hold some.
+fn as_plain(words: String) -> String {
+    if cfg!(any(target_os = "macos", windows)) {
+        return words;
+    }
+    let words = words.replace('&', "&amp;");
+    words.replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// A conversation speaks with one notice, whoever says something in it. So does

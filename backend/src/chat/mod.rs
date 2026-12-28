@@ -96,6 +96,15 @@ impl Room {
         self.kind == "direct"
     }
 
+    pub fn is_archived(&self) -> bool {
+        self.is_archived
+    }
+
+    /// A channel that they look after.
+    pub fn is_led(&self) -> bool {
+        self.is_channel() && self.is_manager()
+    }
+
     fn is_channel(&self) -> bool {
         self.kind == "channel"
     }
@@ -213,7 +222,7 @@ struct New<'a> {
 
 /// Whether a message can have this ID, which is not the second name of a reply
 /// either. One that waits has its IDs already.
-async fn is_free(change: &mut Change<'_>, id: MessageId) -> Result<bool> {
+pub async fn is_free(change: &mut Change<'_>, id: MessageId) -> Result<bool> {
     let free = "
         SELECT NOT EXISTS (SELECT 1 FROM messages WHERE workspace_id = $1 AND id = $2)
             AND NOT EXISTS (SELECT 1 FROM messages WHERE workspace_id = $1 AND echo_id = $2)

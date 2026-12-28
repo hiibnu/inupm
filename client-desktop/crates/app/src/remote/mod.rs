@@ -45,7 +45,7 @@ use pause::Pauses;
 
 pub use account::{Inside, Loss};
 pub use address::Address;
-pub use calls::{CallNews, REACTION, Stay};
+pub use calls::{CallNews, CallPlace, REACTION, Stay};
 pub use network::Failure;
 pub use places::{LinkProblem, new_key, workspaces};
 

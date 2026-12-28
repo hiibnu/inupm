@@ -34,6 +34,7 @@ struct Row {
     id: i64,
     conversation_id: i64,
     begun_by: i64,
+    meeting_id: Option<i64>,
     state: String,
     started_at: OffsetDateTime,
     ended_at: Option<OffsetDateTime>,
@@ -51,7 +52,7 @@ pub async fn load(
         return Ok(Vec::new());
     }
     let find = "
-        SELECT c.id, c.conversation_id, c.begun_by, c.state, c.ended_at,
+        SELECT c.id, c.conversation_id, c.begun_by, c.meeting_id, c.state, c.ended_at,
             coalesce(c.running_at, c.begun_at) AS started_at,
             ARRAY(
                 SELECT p.member_id FROM call_people p
@@ -84,6 +85,7 @@ fn call(row: Row) -> Result<Call> {
         id: row.id.try_into()?,
         conversation: row.conversation_id.try_into()?,
         by: row.begun_by.try_into()?,
+        meeting: row.meeting_id.map(TryInto::try_into).transpose()?,
         state: match row.state.as_str() {
             "ringing" => CallState::Ringing,
             "running" => CallState::Running,

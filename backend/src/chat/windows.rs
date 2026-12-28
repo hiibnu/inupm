@@ -26,7 +26,8 @@ macro_rules! rows_of {
     ($lane:expr, $side:literal) => {
         concat!(
             "SELECT id, conversation_id, position, thread_id,
-                octet_length(body) + coalesce(octet_length(quote_body), 0) AS bytes
+                octet_length(coalesce(body, line::text)) + coalesce(octet_length(quote_body), 0)
+                    AS bytes
             FROM messages WHERE workspace_id = $1 AND ",
             $lane,
             " AND position ",
@@ -54,7 +55,7 @@ struct Row {
     conversation_id: i64,
     position: i64,
     thread_id: Option<i64>,
-    /// Of its words. Nothing for a line.
+    /// Of its words, or of all that a line says.
     bytes: Option<i32>,
 }
 
@@ -254,7 +255,7 @@ pub async fn timelines(
     let last = concat!(
         "SELECT last.* FROM unnest($2::bigint[]) AS wanted (id), LATERAL (
             SELECT id, conversation_id, position, thread_id,
-                500 + coalesce(octet_length(to_json(body)::text), 0)
+                500 + coalesce(octet_length(to_json(body)::text), octet_length(line::text), 0)
                     + coalesce(octet_length(to_json(quote_body)::text), 0)
                     + coalesce((
                         SELECT 500 + octet_length(to_json(root.body)::text) FROM messages root

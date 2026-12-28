@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Access, Attention, Availability, CommandId, CommentId, Contact, ConversationId, DraftPlace,
     Emoji, EmojiId, Epoch, FieldId, FieldTrait, FileId, InboxItemId, InboxSubject, Kept,
-    LabelField, LinkIs, Look, MemberId, MessageId, NewComment, NewField, NewOption, NewProject,
-    NewScheduled, NewStage, NewStep, NewTask, NewTeam, NewTemplate, OptionId, Position, Posting,
-    ProjectField, ProjectId, QuietHours, RelationIs, RelationKind, RowOrder, SavedView, SectionId,
-    Seq, Shelf, StageField, StageId, Status, StepField, StepId, TagId, TaskField, TaskId, TeamId,
-    TemplateId, Timestamp, ViewId,
+    LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId, NewComment, NewField, NewMeeting,
+    NewOption, NewProject, NewScheduled, NewStage, NewStep, NewTask, NewTeam, NewTemplate,
+    OptionId, Position, Posting, ProjectField, ProjectId, QuietHours, RelationIs, RelationKind,
+    RowOrder, SavedView, SectionId, Seq, Shelf, StageField, StageId, Status, StepField, StepId,
+    TagId, TaskField, TaskId, TeamId, TemplateId, Timestamp, ViewId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -465,6 +465,23 @@ pub enum Command {
     /// If its time has passed, it is sent at once.
     RestoreScheduled {
         message: MessageId,
+    },
+
+    // Meetings. Only whoever planned one changes it, and once they no longer work
+    // here or left the conversation whoever may manage the channel or the members.
+    // Until it is over.
+    PlanMeeting(NewMeeting),
+    /// All of it at once. The last one counts.
+    ChangeMeeting {
+        meeting: MessageId,
+        #[serde(flatten)]
+        plan: MeetingPlan,
+    },
+    CancelMeeting {
+        meeting: MessageId,
+    },
+    RestoreMeeting {
+        meeting: MessageId,
     },
 
     // Teams

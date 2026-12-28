@@ -10,6 +10,7 @@ use inupm_domain::{
     FieldKind, FieldValue, Layout, MemberId, Priority, ProjectId, Repeat, Scope, StageId, TaskId,
     TaskStatus, Workspace, mock,
 };
+use inupm_ui::cmd;
 
 const PORTAL: ProjectId = ProjectId(1);
 const AUDIT: ProjectId = ProjectId(3);
@@ -170,7 +171,7 @@ impl<'a> TestApp<'a> {
     }
 
     fn type_name(&mut self, name: &str) {
-        self.press("cmd-a");
+        self.press(cmd!("a"));
         self.input(name);
         self.press("enter");
         self.settle();
@@ -444,7 +445,7 @@ async fn a_task_becomes_a_template_and_a_template_a_task(cx: &mut TestAppContext
 
     // From the switcher, the template fills the form.
     let count = app.count();
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     app.input("templat rencana");
     app.settle();

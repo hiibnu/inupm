@@ -238,6 +238,16 @@ impl Workspace {
     ) -> Option<MessageId> {
         self.conversation(id)?;
         let line = self.next_message_id();
+        self.tell_as(line, id, by, event)
+    }
+
+    pub(crate) fn tell_as(
+        &mut self,
+        line: MessageId,
+        id: ConversationId,
+        by: MemberId,
+        event: ChatLine,
+    ) -> Option<MessageId> {
         let mut message = Message::new(line, by, self.now(), "");
         message.event = Some(Arc::new(event));
         message.delivery = Delivery::Sent;

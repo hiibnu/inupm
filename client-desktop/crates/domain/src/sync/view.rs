@@ -45,6 +45,8 @@ pub(super) struct View {
     pub templates: BTreeMap<wire::TemplateId, Arc<wire::Template>>,
     /// Those that live.
     pub calls: BTreeMap<wire::MessageId, wire::Call>,
+    /// Also cancelled ones, as far as a line here or the bin tells of them.
+    pub meetings: BTreeMap<wire::MessageId, wire::Meeting>,
     /// Of tasks that somebody looked at or commented on.
     pub comments: HashMap<TaskId, Talk>,
     pub aliases: Aliases,
@@ -70,6 +72,15 @@ impl View {
     pub fn of(base: &Base, me: MemberId, aliases: Aliases, tag_aliases: TagAliases) -> Self {
         let chats = base.chats.iter();
         let chats = chats.filter_map(|(id, chat)| Some(((*id).into(), Chat::of(chat)?)));
+        let mut meetings = base.meetings.clone();
+        for message in base.chats.values().flat_map(|it| it.messages.values()) {
+            if let wire::MessageContent::Line { line } = &message.content
+                && let wire::ChatLine::Meeting { meeting } = line
+            {
+                let known = meetings.entry(meeting.id);
+                known.or_insert_with(|| meeting.clone());
+            }
+        }
         let is_known = |task: &&Arc<wire::Task>| base.projects.contains_key(&task.project);
         let mut order: Vec<_> = base.tasks.values().filter(is_known).collect();
         order.sort_unstable_by_key(|task| (task.rank, task.id));
@@ -94,6 +105,7 @@ impl View {
             tags: base.tags.clone(),
             templates: base.templates.clone(),
             calls: base.calls.clone(),
+            meetings,
             comments: Talk::all(base),
             aliases,
             tag_aliases,
@@ -168,6 +180,7 @@ impl View {
             | Command::RestoreMember { .. } => {}
             _ if self.apply_inbox(command, made) => {}
             _ if self.apply_own(command, made, bin) => {}
+            _ if self.apply_meeting(command, made) => {}
             _ if self.apply_work(command, made, bin) => {}
             _ if self.apply_comments(command, made, bin) => {}
             _ => self.apply_talk(command, made, bin),
@@ -342,6 +355,9 @@ impl View {
             RecordKey::Scheduled { message } => {
                 let waiting = self.personal.scheduled.get(&message)?;
                 Some(wire::Record::Scheduled(waiting.clone()))
+            }
+            RecordKey::Meeting { id } => {
+                Some(wire::Record::Meeting(self.meetings.get(&id)?.clone()))
             }
             _ => None,
         }

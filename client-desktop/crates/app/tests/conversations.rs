@@ -10,6 +10,7 @@ use inupm_domain::{
     Conversation, ConversationId, ConversationKind, Hit, MemberId, MessageFilter, MessageId,
     Workspace, mock,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 /// Private, and the current member is in it.
@@ -135,13 +136,13 @@ impl<'a> TestApp<'a> {
     }
 
     fn choices(&mut self, words: &str) -> Vec<Choice> {
-        self.press("cmd-k");
+        self.press(cmd!("k"));
         self.input(words);
         let choices = self.shell.read_with(self.cx, |shell, cx| {
             let switcher = shell.switcher().expect("the switcher is open");
             switcher.read(cx).choices().collect()
         });
-        self.press("cmd-k");
+        self.press(cmd!("k"));
         self.settle();
         choices
     }
@@ -203,7 +204,7 @@ async fn a_new_channel_opens_ready_to_write(cx: &mut TestAppContext) {
 async fn a_name_in_use_keeps_the_form_open(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     let count = app.data(|data| data.conversations().len());
-    app.press("cmd-shift-l");
+    app.press(cmd!("shift-l"));
     app.click("create-channel");
     app.input("Peluncuran Q1");
     app.press("enter");
@@ -221,7 +222,7 @@ async fn a_name_in_use_keeps_the_form_open(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn people_are_chosen_without_the_mouse(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-n");
+    app.press(cmd!("n"));
     app.settle();
     app.input("lestari");
     app.press("enter");
@@ -240,7 +241,7 @@ async fn people_are_chosen_without_the_mouse(cx: &mut TestAppContext) {
     app.send("Halo");
     assert_eq!(app.last_message(id).as_deref(), Some("Halo"));
 
-    app.press("cmd-n");
+    app.press(cmd!("n"));
     app.settle();
     // The arrows mark the first row, and Enter picks it.
     app.press("down");
@@ -258,7 +259,7 @@ async fn people_are_chosen_without_the_mouse(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_chat_needs_someone(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-n");
+    app.press(cmd!("n"));
     app.settle();
     app.click("confirm-form");
     assert!(app.is_shown("confirm-form"));
@@ -273,7 +274,7 @@ async fn a_chat_needs_someone(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn an_empty_chat_is_listed_only_while_it_matters(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.input("lestari");
     app.press("enter");
     app.settle();
@@ -292,7 +293,7 @@ async fn an_empty_chat_is_listed_only_while_it_matters(cx: &mut TestAppContext) 
 async fn a_channel_can_be_read_before_joining(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     assert!(!app.has_row(SPORT));
-    app.press("cmd-shift-l");
+    app.press(cmd!("shift-l"));
     app.input("futsal");
     assert_eq!(app.channels(ChannelsView::selected), Some(SPORT));
     app.press("enter");
@@ -315,7 +316,7 @@ async fn a_channel_can_be_read_before_joining(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_page_lists_and_joins_channels(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-l");
+    app.press(cmd!("shift-l"));
     let rows = app.channels(|page| page.rows().to_vec());
     assert!(rows.contains(&LAUNCH) && rows.contains(&FINANCE) && rows.contains(&SPORT));
     assert!(!rows.contains(&FINISHED) && !rows.contains(&BOARD));
@@ -327,7 +328,7 @@ async fn the_page_lists_and_joins_channels(cx: &mut TestAppContext) {
     app.click("channels-new");
     let first = app.channels(|page| page.rows()[0]);
     assert_eq!(first, HELP);
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     assert!(app.data(|data| data.can_write(HELP)));
     let selected = app.channels(ChannelsView::selected);
     assert!(selected.is_some() && selected != Some(HELP));
@@ -413,7 +414,7 @@ async fn leaving_a_private_channel_can_be_undone(cx: &mut TestAppContext) {
     let choices = app.choices("keuangan");
     assert!(!choices.contains(&Choice::Go(Hit::Channel(FINANCE))));
     // History does not lead back, and the keyboard is in the composer.
-    app.press("cmd-[");
+    app.press(cmd!("["));
     assert_eq!(app.here(), LAUNCH);
     app.visit(FINANCE);
     assert_eq!(app.here(), LAUNCH);
@@ -479,7 +480,7 @@ async fn a_thread_in_a_closed_channel_has_no_composer(cx: &mut TestAppContext) {
     app.send("Balasan");
     assert_eq!(app.chat(LAUNCH, replies), before + 1);
     // Shortcuts still work.
-    app.press("cmd-shift-l");
+    app.press(cmd!("shift-l"));
     assert!(app.channels(|page| !page.rows().is_empty()));
 }
 
@@ -531,7 +532,7 @@ async fn back_leads_somewhere_else_after_leaving(cx: &mut TestAppContext) {
     app.click("leave-channel");
     app.settle();
     assert_eq!(app.here(), ConversationId(2));
-    app.press("cmd-[");
+    app.press(cmd!("["));
     assert_eq!(app.here(), LAUNCH);
 }
 
@@ -569,7 +570,7 @@ async fn a_floating_panel_does_not_cover_the_way_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn arrows_go_on_from_the_person_that_was_clicked(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-n");
+    app.press(cmd!("n"));
     app.settle();
     app.click(("person", 4_u64));
     app.press("down");
@@ -584,7 +585,7 @@ async fn arrows_go_on_from_the_person_that_was_clicked(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 async fn an_empty_result_offers_only_what_works(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-l");
+    app.press(cmd!("shift-l"));
     app.click("channels-new");
     // The member is in this one already.
     app.input("desain");
@@ -636,7 +637,7 @@ async fn search_forgets_a_private_channel_someone_left(cx: &mut TestAppContext) 
     app.settle();
     app.click("leave-channel");
     app.settle();
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     let place = app.shell.read_with(app.cx, |shell, cx| {
         shell.search().expect("the page").read(cx).filter().place
     });

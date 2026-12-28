@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Call, ConversationId, Emoji, EmojiId, File, MemberId, MessageId, Position, Posting, ProjectId,
-    TaskId, Timestamp,
+    Call, ConversationId, Emoji, EmojiId, File, Meeting, MemberId, MessageId, Position, Posting,
+    ProjectId, TaskId, Timestamp,
 };
 
 /// A deleted message is no record: it is removed, and comes back whole. Only
@@ -137,10 +137,14 @@ pub enum ChatLine {
     Archived {
         is_archived: bool,
     },
-    /// The only line that can be replied to, and the only one that changes. Its
-    /// ID is that of the message.
+    /// The only line that can be replied to. It changes with the call, whose ID is
+    /// that of the message.
     Call {
         call: Call,
+    },
+    /// Changes with the meeting, whose ID is that of the message.
+    Meeting {
+        meeting: Meeting,
     },
     #[serde(other)]
     Unknown,

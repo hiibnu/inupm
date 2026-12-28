@@ -19,6 +19,7 @@ use gpui_kit::{
     test::{ClickOptions, TestWindowExt},
 };
 use inupm_domain::{ConversationId, DocHome, DraftPlace, Due, TaskId, Workspace, mock};
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const TASK: TaskId = TaskId(214);
@@ -206,9 +207,9 @@ async fn a_document_that_was_being_written_stays(
     let folder = Folder::new();
     let mut app = after_quitting(cx, later, &folder, |app| {
         app.visit(LAUNCH);
-        app.press("cmd-3");
+        app.press(cmd!("3"));
         app.settle();
-        app.press("cmd-enter");
+        app.press(cmd!("enter"));
         app.settle();
         app.input("Jadwal pelatihan");
         app.press("enter");

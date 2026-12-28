@@ -55,6 +55,7 @@ pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> boo
     is_changed |= write_comments(screen, view, here);
     is_changed |= write_order(screen, view);
     is_changed |= write_chats(screen, view, here);
+    is_changed |= screen.show_meetings(&view.meetings);
     is_changed |= write_calls(screen, view);
     is_changed |= write_own(screen, view, here);
     is_changed | write_inbox(screen, view, here)

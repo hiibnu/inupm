@@ -28,6 +28,7 @@ The server that several people share a workspace through. One Rust process with 
 | `src/own/` | What a member sets up for themselves, which nobody else ever hears of: `sidebar.rs`, `views.rs`, `drafts.rs`, `settings.rs`. `taking.rs` takes over what a device kept before, `cleaning.rs` removes what is about places out of sight |
 | `src/inbox/` | What waits for a member: `making.rs` which event makes which item for whom, `dates.rs` what the morning says about tasks, `reading.rs` what a member does with items, `records.rs` pages and deliveries, `counts.rs`. Whether an item is there at all is only in the view `known_items` |
 | `src/calls/` | Who is in a call, and LiveKit: tokens, requests, what it tells |
+| `src/meetings/` | Meetings that people plan in a conversation: who may change one, and when one can go there. `records.rs` which of them anyone hears of |
 | `src/teams.rs` | Teams, and who is called in a text |
 | `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |
 | `src/tasks/` | Tasks and all that hangs on them. `mod.rs` finds a task and the project it is in, and who may work there. `stage.rs` is the only place that changes a status, `history.rs` the only one that writes a history. `lists.rs`: the order of steps, fields, and tags. `repeating.rs` makes the next task of a series, `changes.rs` reads a history for one reader, `forget.rs` removes tasks and comments for good |
@@ -105,7 +106,7 @@ A new version of a foreign image is a new tag and digest in `Dockerfile` and `de
 
 ## Checks
 
-`#[sqlx::test]` makes a database for each test on the server in `DATABASE_URL`, whose user must be allowed to create databases. Mails go to the mailbox of `compose.yml`, or to the one in `TEST_SMTP_URL` and `TEST_MAILBOX_URL`. Nothing reaches the real Google. `tests/calls.rs` and `tests/call_attacks.rs` need the LiveKit of `compose.yml`, or the one in `TEST_LIVEKIT_URL` with the same key. No server may use it meanwhile, because each deletes the rooms that it does not know.
+`#[sqlx::test]` makes a database for each test on the server in `DATABASE_URL`, whose user must be allowed to create databases. Mails go to the mailbox of `compose.yml`, or to the one in `TEST_SMTP_URL` and `TEST_MAILBOX_URL`. Nothing reaches the real Google. `tests/calls.rs`, `tests/call_attacks.rs`, and `tests/meetings.rs` need the LiveKit of `compose.yml`, or the one in `TEST_LIVEKIT_URL` with the same key. No server may use it meanwhile, because each deletes the rooms that it does not know.
 
 ```bash
 export DATABASE_URL=postgres://inupm:inupm@127.0.0.1:5432/inupm

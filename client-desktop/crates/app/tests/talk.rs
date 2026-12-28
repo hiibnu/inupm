@@ -9,6 +9,7 @@ use inupm_domain::{
     ConversationId, Destination, MemberId, MessageId, MessagePath, TaskId, Workspace, mock,
 };
 use inupm_tasks::Scope;
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -235,7 +236,7 @@ async fn attaching_works_with_the_keyboard_alone(cx: &mut TestAppContext) {
     app.press("enter");
     app.settle();
     assert_eq!(app.linked(path), None);
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input(KEY);
     app.settle();
     assert!(app.is_shown(("attach-to", TASK.0)));

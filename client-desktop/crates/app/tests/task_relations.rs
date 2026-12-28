@@ -9,6 +9,7 @@ use gpui_kit::{
 use inupm::Shell;
 use inupm_domain::{MemberId, ProjectId, Relation, Task, TaskId, TaskStatus, Workspace, mock};
 use inupm_tasks::{Layout, Scope};
+use inupm_ui::cmd;
 
 /// Has three subtasks and two helpers.
 const WHOLE: TaskId = TaskId(214);
@@ -278,11 +279,11 @@ async fn an_old_key_finds_the_task_in_both_searches(cx: &mut TestAppContext) {
         });
     });
     app.settle();
-    app.press("cmd-f");
+    app.press(cmd!("f"));
     app.input("PG-210");
     app.settle();
     assert_eq!(app.shown_rows(), [TaskId(1046)]);
-    app.strike("cmd-k");
+    app.strike(cmd!("k"));
     app.input("pg210");
     app.settle();
     app.strike("enter");
@@ -294,7 +295,7 @@ async fn a_copy_is_selected_and_goes_away_with_undo(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.select(PLAIN);
     let before = app.shown_rows();
-    app.strike("cmd-d");
+    app.strike(cmd!("d"));
     let copy = app.selected().expect("the copy");
     assert_ne!(copy, PLAIN);
     let rows = app.shown_rows();
@@ -315,7 +316,7 @@ async fn a_copy_takes_its_subtasks_along_when_asked(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.open_details(WHOLE);
     let count = app.data(|data| data.tasks().count());
-    app.strike("cmd-shift-d");
+    app.strike(cmd!("shift-d"));
     let copy = app.shown_task().expect("the panel follows");
     assert_ne!(copy, WHOLE);
     assert_eq!(app.parts(copy).len(), 3);
@@ -323,7 +324,7 @@ async fn a_copy_takes_its_subtasks_along_when_asked(cx: &mut TestAppContext) {
     assert_eq!(app.shown_task(), Some(WHOLE));
     assert_eq!(app.data(|data| data.tasks().count()), count);
     // The keyboard is still in the panel.
-    app.strike("cmd-d");
+    app.strike(cmd!("d"));
     let copy = app.shown_task().expect("the panel follows");
     assert_ne!(copy, WHOLE);
     assert_eq!(app.parts(copy), []);

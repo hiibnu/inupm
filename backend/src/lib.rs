@@ -16,6 +16,7 @@ mod inbox;
 mod jobs;
 mod limits;
 mod mail;
+mod meetings;
 mod operating;
 mod own;
 mod patience;

@@ -21,7 +21,7 @@ use gpui_kit::{
     component::WindowExt, test::TestWindowExt,
 };
 use inupm_domain::{Access, Connection, ConversationId, MemberId, Workspace, WorkspaceId, mock};
-use inupm_ui::text;
+use inupm_ui::{cmd, text};
 use serde_json::json;
 
 use super::server::{CODE, FakeServer, World};
@@ -187,7 +187,7 @@ impl<'a> Run<'a> {
     }
 
     fn write(&mut self, words: &str) {
-        self.act(|window, cx| window.press("cmd-a", cx));
+        self.act(|window, cx| window.press(cmd!("a"), cx));
         self.act(|window, cx| window.input(words, cx));
         self.settle();
     }

@@ -9,6 +9,7 @@ use inupm_domain::{
     ChatLine, Connection, ConversationId, ConversationKind, Delivery, MemberId, MessageId, Posting,
     ProjectId, Workspace,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -62,7 +63,7 @@ async fn a_manager_changes_the_channel(cx: &mut TestAppContext) {
     app.open_details(LAUNCH);
     let before = app.lines(LAUNCH).len();
     app.click("edit-channel");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Peluncuran baru");
     app.click("channel-posting");
     app.click("confirm-form");
@@ -86,7 +87,7 @@ async fn a_name_that_is_taken_keeps_the_form_open(cx: &mut TestAppContext) {
     let taken = app.chat(DESIGN, |chat| chat.name.to_string());
     app.open_details(LAUNCH);
     app.click("edit-channel");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input(&taken);
     app.press("enter");
     app.settle();

@@ -25,6 +25,7 @@ mod file;
 mod inbox;
 mod lanes;
 mod link;
+mod meetings;
 mod moves;
 pub(crate) mod order;
 mod own;
@@ -548,6 +549,7 @@ impl Replica {
         );
         let sections = self.section_aliases.iter().map(|it| (it.from, it.to));
         view.section_aliases = sections.collect();
+        view.remember_cancelled(&self.bin);
         view
     }
 

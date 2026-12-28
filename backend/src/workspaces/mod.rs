@@ -29,7 +29,7 @@ pub use founding::{Company, add_private_project};
 pub use held::Held;
 pub use invitations::{Inviter, change_link, invite, list, resend, withdraw};
 pub use joining::{decline, invitations_for, join, look};
-pub use managing::{is_manager, may};
+pub use managing::{is_manager, may, title};
 pub use people::load;
 pub use visible::{Visible, visible};
 

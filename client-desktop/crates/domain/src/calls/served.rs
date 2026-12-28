@@ -183,7 +183,7 @@ impl Workspace {
                 id,
                 chat: Some(told.conversation.into()),
                 room: None,
-                meeting: None,
+                meeting: told.meeting.map(Into::into),
                 by: told.by.into(),
                 state,
                 started,

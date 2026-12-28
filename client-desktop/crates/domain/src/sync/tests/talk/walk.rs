@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use super::{device::Device, oracle, server::Server};
 use crate::{
     ChannelDraft, ChatChange, Conversation, ConversationId, DeletedMessage, Destination, Emoji,
-    MemberId, MessageId, MessagePath, OnScreen, ReactionKind, Workspace, sync::tests::walk::Dice,
+    MeetingId, MeetingPlan, MemberId, MessageId, MessagePath, OnScreen, ReactionKind, Workspace,
+    sync::tests::walk::Dice,
 };
 
 const PEOPLE: [(u64, &str); 3] = [(1, "Rani"), (2, "Dewi"), (3, "Budi")];
@@ -16,11 +17,13 @@ const PEOPLE: [(u64, &str); 3] = [(1, "Rani"), (2, "Dewi"), (3, "Budi")];
 struct Notices {
     messages: Vec<DeletedMessage>,
     chats: Vec<ChatChange>,
+    meetings: Vec<(MeetingId, Option<MeetingPlan>)>,
 }
 
 struct Walk {
     dice: Dice,
     texts: u32,
+    planned: usize,
     /// Whatever was said, and on which device.
     said: BTreeMap<String, usize>,
 }
@@ -45,6 +48,7 @@ impl Walk {
         Self {
             dice: Dice(seed),
             texts: 0,
+            planned: 0,
             said: BTreeMap::new(),
         }
     }
@@ -81,7 +85,7 @@ impl Walk {
     }
 
     fn act(&mut self, data: &mut Workspace, notices: &mut Notices, by: usize) {
-        match self.dice.roll(28) {
+        match self.dice.roll(30) {
             0..=4 => {
                 if let Some(chat) = self.chat(data) {
                     let text = self.text();
@@ -169,6 +173,7 @@ impl Walk {
                 }
             }
             22 => self.pass_on(data),
+            23 | 24 => self.meet(data, notices),
             _ => self.people(data, notices),
         }
     }
@@ -180,6 +185,40 @@ impl Walk {
             && let Some(quote) = data.quote_of(path)
         {
             data.forward(quote, Destination::Conversation(to), "");
+        }
+    }
+
+    fn meet(&mut self, data: &mut Workspace, notices: &mut Notices) {
+        let known: Vec<_> = data.meetings.iter().map(|it| it.id).collect();
+        let (id, chat) = (self.dice.pick(&known), self.chat(data));
+        let ahead = [60, 90, 600][self.dice.roll(3)];
+        self.texts += 1;
+        let plan = MeetingPlan {
+            title: format!("Rapat {}", self.texts).into(),
+            at: data.now().plus_minutes(ahead),
+            minutes: 30,
+            people: vec![MemberId(2), MemberId(3)],
+            room: None,
+            note: "".into(),
+        };
+        match (self.dice.roll(6), id, chat) {
+            (0 | 1, _, Some(chat)) => {
+                // Not everyone may write everywhere.
+                let new = data.plan_meeting(chat, plan).ok();
+                self.planned += usize::from(new.is_some());
+            }
+            (2, Some(id), _) => {
+                let old = data.edit_meeting(id, plan).ok();
+                notices.meetings.extend(old.map(|old| (id, Some(old))));
+            }
+            (3, Some(id), _) if data.cancel_meeting(id) => notices.meetings.push((id, None)),
+            _ => {
+                match notices.meetings.pop() {
+                    Some((id, Some(plan))) => data.restore_plan(id, plan),
+                    Some((id, None)) => data.restore_meeting(id),
+                    None => false,
+                };
+            }
         }
     }
 
@@ -346,6 +385,7 @@ struct Happened {
     refusals: usize,
     moves: usize,
     missed: usize,
+    meetings: usize,
     islands_of_threads: usize,
 }
 
@@ -358,11 +398,13 @@ impl Happened {
         }
     }
 
-    fn count(&mut self, device: &Device) {
-        self.loads += device.loads;
-        self.refusals += device.refused.len();
-        self.moves += device.moved.len();
-        self.missed += device.missed.len();
+    fn count(&mut self, devices: &[Device]) {
+        for device in devices {
+            self.loads += device.loads;
+            self.refusals += device.refused.len();
+            self.moves += device.moved.len();
+            self.missed += device.missed.len();
+        }
     }
 }
 
@@ -372,6 +414,15 @@ enum Kind {
     /// So long that a timeline gives back what nobody looks at.
     Long,
     WithBackups,
+}
+
+fn check_plans(chat: ConversationId, fresh: &Workspace, known: &Workspace) {
+    let plans = |data: &Workspace| {
+        let ahead = data.meetings_ahead(chat).into_iter();
+        let ahead = ahead.map(|it| (it.id, it.by, it.plan.clone()));
+        ahead.collect::<Vec<_>>()
+    };
+    assert_eq!(plans(fresh), plans(known));
 }
 
 fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
@@ -471,9 +522,8 @@ fn walk(seed: u64, kind: Kind, happened: &mut Happened) {
             oracle::check_screen(device, &server);
         }
     }
-    for device in &devices {
-        happened.count(device);
-    }
+    happened.count(&devices);
+    happened.meetings += walk.planned;
     if kind != Kind::WithBackups {
         walk.count_words(&devices, &server);
     }
@@ -515,6 +565,7 @@ fn ends_the_same(devices: &mut [Device], server: &mut Server) {
         device.read_everything(server);
         for chat in &fresh.root.conversations {
             let known = device.chat(chat.id);
+            check_plans(chat.id, &fresh.root, &device.root);
             let about = |chat: &Conversation| {
                 let people = (chat.members.clone(), chat.managers.clone());
                 let unread = (
@@ -570,7 +621,7 @@ fn many(few: u64) -> u64 {
 fn whatever_part_is_held_is_exactly_what_the_server_has() {
     let happened = walks(0..many(4), Kind::Short);
     assert!(happened.islands > 0 && happened.islands_of_threads > 0);
-    assert!(happened.loads > 0 && happened.refusals > 0);
+    assert!(happened.loads > 0 && happened.refusals > 0 && happened.meetings > 0);
 }
 
 #[test]

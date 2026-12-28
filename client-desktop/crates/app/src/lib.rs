@@ -52,13 +52,16 @@ pub use automation::RulesView;
 pub use calls::CallView;
 pub use goals::GoalsView;
 pub use members::{MembersView, Side};
-pub use shell::{Mode, Session, Shell, Subject, let_colleagues_answer};
+pub use shell::{Mode, Session, Shell, Subject, let_colleagues_answer, let_notices_ring};
 pub use shortcuts::SHORTCUTS;
 pub use switcher::{Choice, Command, Switcher};
 pub use threads::ThreadsView;
 
 /// Working name. Everything that shows the product name reads this.
 pub const APP_NAME: &str = "inupm";
+
+/// What Windows groups notices by. A working name as well.
+const APP_ID: &str = "inupm.desktop";
 
 actions!(
     inupm,
@@ -103,6 +106,11 @@ pub fn run() {
             init(cx);
             #[cfg(not(feature = "perf"))]
             let_colleagues_answer(cx);
+            #[cfg(not(any(feature = "driver", feature = "perf")))]
+            {
+                let bell = inupm_media::Bell::new();
+                let_notices_ring(cx, move || bell.ring());
+            }
             cx.on_action(|_: &Quit, cx| cx.quit());
             launch(store::folder().as_deref(), cx).detach_and_log_err(cx);
             cx.activate(true);
@@ -175,8 +183,10 @@ fn show(
 
 /// Theme, language, and shortcuts. Shared with the interface tests.
 pub fn init(cx: &mut App) {
+    cx.set_app_identity(APP_ID, APP_NAME);
     inupm_ui::init(cx);
     shell::follow_windows(cx);
+    shell::follow_system_notices(cx);
     inupm_channels::init(cx);
     inupm_chat::init(cx);
     inupm_docs::init(cx);

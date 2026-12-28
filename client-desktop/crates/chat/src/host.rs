@@ -14,8 +14,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
 };
 use inupm_domain::{
-    ApprovalId, Attachment, Capability, ConversationId, DocId, FileId, FilePlace, MeetingId,
-    Message, MessageId, MessagePath, Moment, Pin, SendPlace, TalkPlace, TaskId, Workspace,
+    ApprovalId, Attachment, CallId, Capability, ConversationId, DocId, FileId, FilePlace,
+    MeetingId, Message, MessageId, MessagePath, Moment, Pin, SendPlace, TalkPlace, TaskId,
+    Workspace,
 };
 use inupm_ui::{files::FileGroup, notice, text, text_with};
 
@@ -79,6 +80,8 @@ pub enum Ask {
     CallBack(ConversationId),
     /// Go to the call that the current member is in.
     ShowCall,
+    /// One that runs, also that of a meeting.
+    JoinCall(CallId),
     PlanMeeting(ConversationId),
     OpenMeeting(MeetingId),
     JoinMeeting(MeetingId),

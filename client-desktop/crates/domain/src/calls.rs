@@ -168,11 +168,13 @@ impl Workspace {
         calls.find(|call| can_ring && call.state == CallState::Coming && !self.is_hushed(call.id))
     }
 
-    /// The call that runs in a conversation, one's own first.
+    /// The call that runs in a conversation, one's own first, and that of a
+    /// meeting last.
     pub fn call_in_chat(&self, chat: ConversationId) -> Option<&Call> {
         let is_there = |call: &&Call| call.is_running() && call.chat == Some(chat);
         let mine = self.my_call().filter(is_there);
-        mine.or_else(|| self.calls.iter().rev().find(is_there))
+        let others = self.calls.iter().rev().filter(is_there);
+        mine.or_else(|| others.min_by_key(|call| call.meeting.is_some()))
     }
 
     pub fn call_in_room(&self, room: RoomId) -> Option<&Call> {
@@ -195,7 +197,7 @@ impl Workspace {
         calls.any(|call| call.caller(member).is_some())
     }
 
-    fn can_reach_calls(&self) -> bool {
+    pub(crate) fn can_reach_calls(&self) -> bool {
         self.offers(Capability::Calls) && self.connection == Connection::Online
     }
 

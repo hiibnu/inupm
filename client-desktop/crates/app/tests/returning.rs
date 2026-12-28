@@ -25,7 +25,7 @@ use inupm_domain::{
 use inupm_inbox::Filter as InboxFilter;
 use inupm_search::SearchKind;
 use inupm_tasks::{Layout, Scope, TasksView};
-use inupm_ui::{Returns, Sight};
+use inupm_ui::{Returns, Sight, cmd};
 
 const LAUNCH: ConversationId = ConversationId(1);
 const OPERATIONS: ConversationId = ConversationId(2);
@@ -199,7 +199,7 @@ async fn windows_return_behind_the_main_one(
     assert_eq!(others.len(), 3);
     // One is closed by hand, and does not return.
     let task = others[1];
-    task.update(app.cx, |_, window, cx| window.press("cmd-w", cx))
+    task.update(app.cx, |_, window, cx| window.press(cmd!("w"), cx))
         .expect("it is open");
     app.settle();
     assert_eq!(app.others().len(), 2);
@@ -286,7 +286,7 @@ async fn a_window_behind_reads_nothing_and_shares_the_draft(
     app.window = app.others()[0];
     app.step(|window, _| window.activate_window());
     app.settle();
-    app.step(|window, cx| window.press("cmd-w", cx));
+    app.step(|window, cx| window.press(cmd!("w"), cx));
     app.window = main;
     app.settle();
     assert!(!app.chat(DESIGN, inupm_domain::Conversation::is_unread));
@@ -651,7 +651,7 @@ async fn damaged_and_very_long_sessions_open(cx: &mut TestAppContext, later: &mu
     ));
     let mut app = TestApp::start(cx, &folder).await;
     assert_eq!(app.setup(), ViewSetup::first(Scope::Mine));
-    app.press("cmd-\\");
+    app.press(cmd!("\\"));
     app.cx.quit();
     assert!(!folder.session().contains("tasks="));
 

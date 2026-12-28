@@ -6,6 +6,7 @@ use common::TestApp;
 use gpui_kit::{TestAppContext, component::WindowExt};
 use inupm::{Shell, Side};
 use inupm_domain::{Access, ConversationId, DraftPlace, MemberId, Workspace, WorkspaceId};
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const RANI: MemberId = MemberId(2);
@@ -71,7 +72,7 @@ async fn deactivating_and_restoring_can_be_undone(cx: &mut TestAppContext) {
     assert!(!app.is_former(RANI));
 
     app.press("escape");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.press("backspace");
     app.input("wulan");
     app.settle();
@@ -89,7 +90,7 @@ async fn invitations_wait_and_are_withdrawn_with_undo(cx: &mut TestAppContext) {
     app.input("bukan alamat");
     app.click("confirm-form");
     assert!(app.is_shown("invite-problem"));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("sari@contoh.example, budi@contoh.example");
     app.click("confirm-form");
     assert_eq!(app.data(|data| data.invites().count()), waiting + 2);
@@ -113,7 +114,7 @@ async fn another_workspace_replaces_everything_and_keeps_the_draft(cx: &mut Test
 
     assert_eq!(app.data(Workspace::id), FARM);
     assert!(!app.shell(Shell::is_panel_open));
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     assert!(app.data(|data| data.conversation(LAUNCH).is_none()));
     app.send("Halo semua");
@@ -169,7 +170,7 @@ async fn signing_out_covers_everything_until_a_code_is_typed(cx: &mut TestAppCon
     assert!(app.is_shown("sign-in"));
     assert!(!app.is_shown("workspace-menu"));
     // No shortcut reaches what is covered.
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     assert!(!app.step(WindowExt::has_active_dialog));
 

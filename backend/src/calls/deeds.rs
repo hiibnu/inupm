@@ -16,14 +16,21 @@ use crate::{
     workspaces::{Alone, Step, Stop, access_of},
 };
 
-/// Begins a call, or joins the one that lives in that conversation.
+/// Begins a call of that conversation or of a meeting there, or joins the one
+/// that lives.
 pub async fn start(
     app: &App,
     reader: Reader,
     session: Session,
     wanted: StartCall,
 ) -> Result<CallAnswer, Refused> {
-    sit_down(app, reader, session, Wanted::In(wanted.conversation)).await
+    sit_down(
+        app,
+        reader,
+        session,
+        Wanted::In(wanted.conversation, wanted.meeting),
+    )
+    .await
 }
 
 /// Joins a call, or answers one that rings.

@@ -174,6 +174,15 @@ impl Bin {
         }
     }
 
+    /// Meetings that were cancelled here. Their lines may be too far up to be
+    /// held.
+    pub fn meetings(&self) -> impl Iterator<Item = &wire::Meeting> {
+        self.items.iter().filter_map(|(_, record)| match record {
+            Some(Record::Meeting(meeting)) => Some(meeting),
+            _ => None,
+        })
+    }
+
     /// Forgets the content of everything that is no longer in sight, and where
     /// something came from that was passed on or is about.
     pub fn keep_only(&mut self, is_in_sight: impl Fn(Scope) -> bool) {

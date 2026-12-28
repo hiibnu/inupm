@@ -222,6 +222,7 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
 /// Nobody else on this computer may read it.
 fn for_me() -> fs::OpenOptions {
     let mut options = File::options();
+    options.write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;

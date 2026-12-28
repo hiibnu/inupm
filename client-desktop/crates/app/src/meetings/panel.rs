@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Meeting, MeetingId, Workspace};
+use inupm_domain::{Capability, Meeting, MeetingId, Workspace};
 use inupm_ui::{TypeScale, conversation_tile, length_label, text, text_count, text_with};
 
 use super::{meeting_time, room_name};
@@ -131,22 +131,24 @@ fn facts(
             length_label(meeting.minutes),
             cx,
         ))
-        .child(fact(
-            label("meeting.room"),
-            room_name(meeting.room, data),
-            cx,
-        ))
+        .children(data.offers(Capability::Office).then(|| {
+            let room = room_name(meeting.room, data);
+            fact(label("meeting.room"), room, cx)
+        }))
         .children(place.map(|place| fact(label("meeting.place"), h_flex().child(place), cx)))
         .children(by.map(|by| fact(label("meeting.by"), by, cx)))
 }
 
-/// The way in, or why it is shut.
+/// The way in, or why it is shut. Nothing where nobody can call.
 fn join(
     meeting: &Meeting,
     data: &Workspace,
     shell: &WeakEntity<Shell>,
     cx: &App,
 ) -> Option<AnyElement> {
+    if !data.offers(Capability::Calls) {
+        return None;
+    }
     let id = meeting.id;
     let mine = data.my_call().filter(|call| call.meeting == Some(id));
     let key = if mine.is_some() {
@@ -155,7 +157,12 @@ fn join(
         "meeting.join"
     } else if data.is_meeting_open(id) || meeting.at > data.now() {
         let why = if data.is_meeting_open(id) {
-            text("call.cannot")
+            let is_led = data.can_post(meeting.chat) || data.meeting_call(id).is_some();
+            text(if is_led {
+                "call.cannot"
+            } else {
+                "meeting.wait"
+            })
         } else {
             let count = inupm_domain::REMINDER.to_string();
             text_with("meeting.opens", "count", &count)

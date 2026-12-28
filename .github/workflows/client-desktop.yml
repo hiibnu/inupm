@@ -1,0 +1,67 @@
+name: client-desktop
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - client-desktop/**
+      - .github/workflows/client-desktop.yml
+      - .gitattributes
+  pull_request:
+    paths:
+      - client-desktop/**
+      - .github/workflows/client-desktop.yml
+      - .gitattributes
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The `rust-version` of client-desktop/Cargo.toml.
+  RUSTUP_TOOLCHAIN: "1.100"
+  # A runner has 14 GB of disk, and debug information fills it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # The TLS library otherwise needs NASM on Windows.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      # What fails on one system says nothing about the others.
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025, ubuntu-24.04]
+    defaults:
+      run:
+        working-directory: client-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the libraries of GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev
+      - name: Install Rust
+        run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component clippy,rustfmt
+        shell: bash
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client-desktop
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        # Without --no-fail-fast, one run shows only the first broken test file.
+        run: cargo test --workspace --locked --no-fail-fast

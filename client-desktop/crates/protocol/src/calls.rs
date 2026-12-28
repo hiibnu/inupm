@@ -40,6 +40,10 @@ pub struct Call {
     pub conversation: ConversationId,
     /// Who began it, also the author of the line.
     pub by: MemberId,
+    /// The planned meeting that it is, which names it. A conversation can have one
+    /// such call for each meeting beside the one of its own. Never rings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting: Option<MessageId>,
     pub state: CallState,
     /// Since when people can talk, or since when it rang if they never could.
     pub started: Timestamp,
@@ -81,6 +85,10 @@ impl CallState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartCall {
     pub conversation: ConversationId,
+    /// Goes to this meeting of the conversation: into its call, which begins with
+    /// the first person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting: Option<MessageId>,
 }
 
 /// Joins a call that runs, or answers one that rings.

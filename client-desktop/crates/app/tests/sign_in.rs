@@ -20,6 +20,7 @@ use inupm_domain::{
     Access, Connection, Conversation, ConversationId, DraftPlace, InviteDraft, Workspace,
     WorkspaceId, mock,
 };
+use inupm_ui::cmd;
 
 const INVITED: &str = "sekar@studiokemasan.example";
 const DESIGN: ConversationId = ConversationId(3);
@@ -75,7 +76,7 @@ impl<'a> TestApp<'a> {
     }
 
     fn write(&mut self, words: &str) {
-        self.press("cmd-a");
+        self.press(cmd!("a"));
         self.input(words);
         self.settle();
     }
@@ -448,7 +449,7 @@ async fn a_new_address_begins_with_a_workspace_of_its_own(cx: &mut TestAppContex
     app.input("baru@contoh.example");
     app.click("step-on");
     assert!(app.is_shown("welcome-problem"));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.press("backspace");
     app.click("step-on");
     app.press("tab");
@@ -485,14 +486,14 @@ async fn an_invitation_from_the_application_lets_someone_in(cx: &mut TestAppCont
     assert!(app.data(|data| data.projects().is_empty()));
     // A workspace without a project holds up everywhere.
     for keys in [
-        "cmd-1",
-        "cmd-2",
-        "cmd-3",
-        "cmd-4",
-        "cmd-shift-o",
-        "cmd-shift-o",
-        "cmd-,",
-        "cmd-k",
+        cmd!("1"),
+        cmd!("2"),
+        cmd!("3"),
+        cmd!("4"),
+        cmd!("shift-o"),
+        cmd!("shift-o"),
+        cmd!(","),
+        cmd!("k"),
     ] {
         app.press(keys);
         app.settle();
@@ -649,7 +650,7 @@ async fn a_copied_code_can_be_pasted(cx: &mut TestAppContext) {
     let paste = |app: &mut TestApp<'_>, words: &str| {
         let item = ClipboardItem::new_string(words.into());
         app.step(|_, cx| cx.write_to_clipboard(item));
-        app.press("cmd-v");
+        app.press(cmd!("v"));
         app.settle();
     };
     paste(&mut app, "inupm 2026");

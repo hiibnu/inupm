@@ -10,6 +10,7 @@ use inupm_domain::{
     ChatTab, ConversationId, DocHome, DocId, MemberId, Scope, TaskId, Workspace, mock,
 };
 use inupm_search::SearchKind;
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -124,7 +125,7 @@ impl<'a> TestApp<'a> {
     /// The plan of the launch, open on its first line.
     fn open_plan(&mut self) -> DocId {
         self.visit(LAUNCH);
-        self.press("cmd-3");
+        self.press(cmd!("3"));
         self.settle();
         self.press("enter");
         self.settle();
@@ -151,10 +152,10 @@ impl<'a> TestApp<'a> {
 async fn a_document_is_written_and_kept_by_itself(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(LAUNCH);
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
     let before = app.list(HOME).len();
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     assert!(app.page(DocView::is_editing));
     let id = app.page(DocView::id);
@@ -190,7 +191,7 @@ async fn a_document_is_written_and_kept_by_itself(cx: &mut TestAppContext) {
 async fn a_blank_document_does_not_stay(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(LAUNCH);
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
     let before = app.list(HOME);
     app.click("new-doc");
@@ -350,9 +351,9 @@ async fn a_channel_remembers_its_side(cx: &mut TestAppContext) {
     app.visit(LAUNCH);
     let side = |app: &mut TestApp, chat| app.data(|data| data.chat_tab(chat));
     for (key, tab) in [
-        ("cmd-2", ChatTab::Files),
-        ("cmd-3", ChatTab::Docs),
-        ("cmd-4", ChatTab::Tasks),
+        (cmd!("2"), ChatTab::Files),
+        (cmd!("3"), ChatTab::Docs),
+        (cmd!("4"), ChatTab::Tasks),
     ] {
         app.press(key);
         app.settle();
@@ -370,7 +371,7 @@ async fn a_channel_remembers_its_side(cx: &mut TestAppContext) {
     app.visit(LAUNCH);
     app.settle();
     assert_eq!(side(&mut app, LAUNCH), ChatTab::Tasks);
-    app.press("cmd-1");
+    app.press(cmd!("1"));
     app.settle();
     app.input("Halo");
     assert!(app.is_shown("attach-files"));
@@ -381,7 +382,7 @@ async fn a_channel_remembers_its_side(cx: &mut TestAppContext) {
         other(6).expect("a conversation")
     });
     app.visit(direct);
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
     assert_eq!(side(&mut app, direct), ChatTab::Messages);
 }
@@ -407,10 +408,10 @@ async fn a_project_has_the_same_sides(cx: &mut TestAppContext) {
     app.click("leave-doc");
     app.settle();
     assert_eq!(app.list(home).len(), 1);
-    app.press("cmd-2");
+    app.press(cmd!("2"));
     app.settle();
     assert!(app.is_shown("file-list"));
-    app.press("cmd-4");
+    app.press(cmd!("4"));
     app.settle();
     assert!(!app.is_shown("file-list"));
 }
@@ -418,7 +419,7 @@ async fn a_project_has_the_same_sides(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_search_finds_files_and_documents(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.settle();
     app.input("gudang");
     let look = |app: &mut TestApp| {
@@ -427,10 +428,10 @@ async fn the_search_finds_files_and_documents(cx: &mut TestAppContext) {
             (page.kind(), page.rows().len())
         })
     };
-    app.press("cmd-2");
+    app.press(cmd!("2"));
     app.settle();
     assert_eq!(look(&mut app), (SearchKind::Files, 2));
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
     assert_eq!(look(&mut app), (SearchKind::Docs, 3));
     app.press("enter");
@@ -438,7 +439,7 @@ async fn the_search_finds_files_and_documents(cx: &mut TestAppContext) {
     assert!(app.is_reading());
 
     // And so does the switcher.
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.input("scanner bermasalah");
     app.settle();
     app.press("enter");

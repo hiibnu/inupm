@@ -17,8 +17,8 @@ use gpui_kit::{
 };
 use inupm_channels::PeoplePicker;
 use inupm_domain::{
-    ConversationId, ConversationKind, Dates, Due, LENGTHS, Meeting, MeetingId, MeetingPlan,
-    MeetingProblem, MemberId, Moment, RoomId, Workspace,
+    Capability, ConversationId, ConversationKind, Dates, Due, LENGTHS, Meeting, MeetingId,
+    MeetingPlan, MeetingProblem, MemberId, Moment, RoomId, Workspace,
 };
 use inupm_tasks::{Calendar, DateField, Spot, menus::Floating, note_bounds};
 use inupm_ui::{Choices, TypeScale, choose, length_label, plan_title, text, text_with};
@@ -38,6 +38,7 @@ pub struct MeetingForm {
     title: Entity<InputState>,
     note: Entity<TextareaState>,
     people: Entity<PeoplePicker>,
+    is_mine: bool,
     problem: Option<MeetingProblem>,
     spot: Spot,
     when_focus: FocusHandle,
@@ -64,14 +65,16 @@ impl MeetingForm {
         // Others cannot see the conversation, so they could not come.
         let elsewhere = data.members().iter().map(|member| member.id);
         let mut without: Vec<MemberId> = elsewhere.filter(|id| !members.contains(id)).collect();
-        without.push(me);
+        // Whoever planned it stays in it, also when someone else changes it.
+        let planner = known.map_or(me, |meeting| meeting.by);
+        without.push(planner);
         let is_small = there.is_some_and(|chat| chat.kind != ConversationKind::Channel);
         let guests = match known {
             Some(meeting) => meeting.people.clone(),
             None if is_small => members,
             None => Vec::new(),
         };
-        let guests = guests.into_iter().filter(|id| *id != me).collect();
+        let guests = guests.into_iter().filter(|id| *id != planner).collect();
         let at = known.map_or_else(|| usual_time(data.now()), |meeting| meeting.at);
         let title = cx.new(|cx| {
             InputState::new(window, cx)
@@ -100,6 +103,7 @@ impl MeetingForm {
             title,
             note,
             people,
+            is_mine: planner == me,
             problem: None,
             spot: Spot::default(),
             when_focus: cx.focus_handle().tab_stop(true),
@@ -127,7 +131,10 @@ impl MeetingForm {
         self.problem = Some(problem);
         match problem {
             MeetingProblem::NoTitle | MeetingProblem::LongTitle => self.focus(window, cx),
-            MeetingProblem::Past => self.when_focus.focus(window, cx),
+            MeetingProblem::LongNote => {
+                self.note.update(cx, |note, cx| note.focus(window, cx));
+            }
+            MeetingProblem::Past | MeetingProblem::TooFar => self.when_focus.focus(window, cx),
             MeetingProblem::RoomTaken | MeetingProblem::Closed => {}
         }
         cx.notify();
@@ -172,7 +179,9 @@ impl MeetingForm {
         let words = match problem {
             MeetingProblem::NoTitle => "meeting.title_missing",
             MeetingProblem::LongTitle => "meeting.title_long",
+            MeetingProblem::LongNote => "meeting.note_long",
             MeetingProblem::Past => "meeting.past",
+            MeetingProblem::TooFar => "meeting.far",
             MeetingProblem::RoomTaken => "meeting.room_taken",
             MeetingProblem::Closed => "meeting.closed",
         };
@@ -307,9 +316,16 @@ fn line<E: IntoElement>(
 impl Render for MeetingForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let has_rooms = self.workspace.read(cx).offers(Capability::Office);
         let title = [MeetingProblem::NoTitle, MeetingProblem::LongTitle];
+        let people = if self.is_mine {
+            "meeting.people"
+        } else {
+            "meeting.people_only"
+        };
         let others = [
             MeetingProblem::Past,
+            MeetingProblem::TooFar,
             MeetingProblem::RoomTaken,
             MeetingProblem::Closed,
         ];
@@ -333,19 +349,19 @@ impl Render for MeetingForm {
                 v_flex()
                     .child(self.render_when(cx))
                     .child(self.render_length(cx))
-                    .child(self.render_room(cx))
+                    .children(has_rooms.then(|| self.render_room(cx)))
                     .children(self.complaint(&others, cx)),
             )
-            .child(Textarea::new(&self.note).aria_label(text("meeting.note")))
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(Textarea::new(&self.note).aria_label(text("meeting.note")))
+                    .children(self.complaint(&[MeetingProblem::LongNote], cx)),
+            )
             .child(
                 v_flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .type_meta()
-                            .text_color(muted)
-                            .child(text("meeting.people")),
-                    )
+                    .child(div().type_meta().text_color(muted).child(text(people)))
                     .child(self.people.clone()),
             )
             .children(self.calendar.as_ref().map(Floating::render))

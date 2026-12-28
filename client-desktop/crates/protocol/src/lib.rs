@@ -18,6 +18,7 @@ pub mod ids;
 pub mod inbox;
 pub mod later;
 pub mod limits;
+pub mod meetings;
 pub mod messages;
 pub mod own;
 pub mod people;
@@ -54,6 +55,7 @@ pub use inbox::{
     InboxStretch, InboxSubject,
 };
 pub use later::{NewScheduled, Scheduled, SendProblem};
+pub use meetings::{Meeting, MeetingPlan, NewMeeting};
 pub use messages::{
     ChatLine, CustomEmoji, Message, MessageContent, MessagePlace, Pin, Quote, Reaction, ReadMark,
     Replies, ReplyPlace, Saved, TaskLink, TaskName, ThreadMark, Unread,
@@ -101,13 +103,13 @@ pub use workspaces::{
 ///
 /// 2: a copy holds only a part of the messages, and replies are among them. An
 /// application that knows neither would show replies as messages, and take the
-/// part for everything. Still 2 with steps 4 and 5 and with calls, whose records an
-/// older one can skip.
+/// part for everything. Still 2 with steps 4 and 5 with calls, and with
+/// meetings, whose records an older one can skip.
 pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 5;
+pub const RECORDS: u32 = 6;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

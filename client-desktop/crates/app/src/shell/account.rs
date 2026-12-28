@@ -301,6 +301,7 @@ impl Shell {
         self.finish(window, cx);
         window.close_all_dialogs(cx);
         window.clear_notifications(cx);
+        self.untell_all(cx);
         self.show_sign_in(window, cx);
     }
 

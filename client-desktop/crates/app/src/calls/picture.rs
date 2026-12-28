@@ -3,13 +3,17 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{App, Context, Entity, IntoElement, Render, Styled, Task, Window, div};
+use gpui_kit::{App, Context, Entity, IntoElement, Render, Task, Window, div};
 use inupm_domain::MemberId;
 use inupm_media::{Frame, Frames, Tile, TileKind};
 
 use crate::remote::Stay;
 
 pub struct Picture {
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only macOS draws pictures of calls so far")
+    )]
     kind: TileKind,
     frame: Option<Frame>,
     _frames: Task<()>,
@@ -38,7 +42,7 @@ impl Picture {
 impl Render for Picture {
     #[cfg(target_os = "macos")]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::{ObjectFit, ParentElement, surface};
+        use gpui_kit::{ObjectFit, ParentElement, Styled, surface};
 
         let fit = match self.kind {
             TileKind::Camera => ObjectFit::Cover,

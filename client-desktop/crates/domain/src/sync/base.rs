@@ -129,6 +129,8 @@ pub(super) struct Base {
     pub templates: BTreeMap<TemplateId, Arc<Template>>,
     /// Those that live.
     pub calls: BTreeMap<MessageId, wire::Call>,
+    /// Those that stand and are not long over.
+    pub meetings: BTreeMap<MessageId, wire::Meeting>,
     pub comments: Comments,
     pub personal: Personal,
     pub inbox: Arc<Inbox>,
@@ -199,6 +201,7 @@ impl Base {
         let templates = self.templates.values();
         all.extend(templates.map(|it| Record::Template(Template::clone(it))));
         all.extend(self.calls.values().cloned().map(Record::Call));
+        all.extend(self.meetings.values().cloned().map(Record::Meeting));
         all.extend(self.personal.records());
         all.extend(self.inbox.records());
         all
@@ -530,6 +533,7 @@ impl Base {
                 }
                 self.saved.retain(|_, it| it.conversation != id);
                 self.calls.retain(|_, it| it.conversation != id);
+                self.meetings.retain(|_, it| it.conversation != id);
             }
             Scope::Project { id } => {
                 self.projects.remove(&id);
@@ -584,6 +588,7 @@ impl Base {
             RecordKey::Comment { id } => self.comments.remove(id),
             RecordKey::Template { id } => _ = self.templates.remove(&id),
             RecordKey::Call { id } => _ = self.calls.remove(&id),
+            RecordKey::Meeting { id } => _ = self.meetings.remove(&id),
             RecordKey::Team { .. }
             | RecordKey::ChatChoice { .. }
             | RecordKey::Settings
@@ -642,6 +647,7 @@ impl Base {
             }
             Record::Template(it) => _ = self.templates.insert(it.id, Arc::new(it)),
             Record::Call(it) => _ = self.calls.insert(it.id, it),
+            Record::Meeting(it) => _ = self.meetings.insert(it.id, it),
             Record::InboxCounts(it) => Arc::make_mut(&mut self.inbox).counts = Some(it),
             Record::InboxItem(_) => self.put_item(&record),
             other => _ = self.personal.put(other),

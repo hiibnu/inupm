@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Linked into the program by build.rs, so that macOS also shows the reasons for `cargo run`.
-     It ends a program that asks for a microphone or camera without a reason. -->
+     It ends a program that asks for a microphone or camera without a reason.
+     No CFBundleIdentifier here: GPUI would take `cargo run` for a packaged app, and
+     macOS ends a program that sends a notification without being one. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>

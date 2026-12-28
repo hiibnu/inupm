@@ -1,0 +1,3 @@
+# Git on Windows would otherwise change line endings, and with them what the app
+# and its tests embed.
+* text=auto eol=lf

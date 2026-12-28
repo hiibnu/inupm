@@ -160,6 +160,7 @@ pub fn event_text(by: MemberId, event: &ChatLine, data: &Workspace) -> SharedStr
             };
             let title = ("title", &*meeting.title);
             if meeting.is_cancelled {
+                // Not always whoever planned it, and nothing tells who it was.
                 return say("line.no_meeting", &[title]);
             }
             let at = plan_label(meeting.at, data.now());

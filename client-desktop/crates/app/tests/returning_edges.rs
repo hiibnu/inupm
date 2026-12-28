@@ -16,7 +16,7 @@ use gpui_kit::{AnyWindowHandle, TestAppContext};
 use inupm::{Shell, Side, Subject};
 use inupm_domain::{ConversationId, GoalId, ProjectId, Quarter, RuleHome, ViewSetup};
 use inupm_tasks::{Layout, Scope};
-use inupm_ui::{Returns, Sight};
+use inupm_ui::{Returns, Sight, cmd};
 
 const DESIGN: ConversationId = ConversationId(3);
 const PROJECT: Scope = Scope::Project(ProjectId(1));
@@ -116,7 +116,7 @@ async fn the_sidebar_announces_what_waits_behind(
     let folder = Folder::new(format!("workspace=0\napart=conversation {}\n", chat.0));
     let mut app = TestApp::start(later, &folder).await;
     app.settle();
-    app.press("cmd-shift-u");
+    app.press(cmd!("shift-u"));
     app.settle();
     let row = ("conversation", chat.0);
     assert!(app.is_shown(row));
@@ -145,7 +145,7 @@ async fn the_sidebar_announces_what_a_window_hides_behind_files(
     let folder = Folder::new(session);
     let mut app = TestApp::start(later, &folder).await;
     app.settle();
-    app.press("cmd-shift-u");
+    app.press(cmd!("shift-u"));
     let row = ("conversation", id);
     let other = app.others()[0];
     app.turn_to(other);

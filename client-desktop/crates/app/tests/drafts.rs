@@ -7,6 +7,7 @@ use gpui_kit::{
 use inupm::Shell;
 use inupm_domain::{ConversationId, DraftPlace, MessageId, TaskId, Workspace, mock};
 use inupm_inbox::DraftsView;
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -208,10 +209,10 @@ async fn a_discarded_draft_leaves_its_field_and_returns_with_undo(cx: &mut TestA
     app.settle();
     assert_eq!(app.list(|list| list.shown().len()), 0);
     assert_eq!(app.typed(), "");
-    app.press("cmd-z");
+    app.press(cmd!("z"));
     assert_eq!(app.list(DraftsView::selected), Some(place));
     assert_eq!(app.typed(), "satu");
-    app.press("cmd-z");
+    app.press(cmd!("z"));
     assert_eq!(app.list(|list| list.shown().clone()), [thread, place]);
 
     app.step(|window, cx| window.hover(("chat-draft", LAUNCH.0), cx));
@@ -265,7 +266,7 @@ async fn the_list_follows_what_is_written_beside_it(cx: &mut TestAppContext) {
 async fn an_empty_page_takes_every_key(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.open_page();
-    for key in ["down", "up", "enter", "backspace", "cmd-z"] {
+    for key in ["down", "up", "enter", "backspace", cmd!("z")] {
         app.press(key);
     }
     assert_eq!(app.list(DraftsView::selected), None);

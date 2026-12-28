@@ -88,7 +88,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
 | Choose what may ask for attention, and mute conversations | Yes | Yes | Done |  | All, mentions, or nothing per conversation, muting for an hour or until tomorrow, and keywords that count as a mention. |
-| System notifications, sounds, and app badge | Yes | Yes | Partial |  | Notices inside the window with open and reply, the system bell, and a count in the window title. Missing: notifications of macOS, which need a packaged app, and a badge in the Dock. |
+| System notifications, sounds, and app badge | Yes | Yes | Partial |  | Notices inside the window with open and reply, notifications of the system while nobody works in it, a sound of its own, and a count in the window title. Missing: a packaged app, without which macOS shows none, and a badge in the Dock. |
 | Do not disturb, by timer or schedule | Yes | Yes | Done |  | For 30 minutes, an hour, until tomorrow, or on chosen days of the week. Colleagues see it, and what came in is told at the end. The hours are the same on every chosen day. |
 
 ## Tasks
@@ -128,7 +128,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
-| Voice and video calls with screen sharing | Yes | No | Partial | Needed | The whole interface: ringing, tiles, mute, reactions, chat, notes, tasks, and planned meetings with reminders. Missing: real sound, picture, and screen. Office rooms are the same calls. Swit relies on Google Meet and Microsoft Teams; its 2023 blog said it had no built-in calls. |
+| Voice and video calls with screen sharing | Yes | No | Partial | Needed | The whole interface: ringing, tiles, mute, reactions, chat, notes, tasks, and planned meetings with reminders. Sound, picture, and screen are real in a workspace on a server, on macOS. Missing: the same on Windows and Linux. Office rooms are the same calls. Swit relies on Google Meet and Microsoft Teams; its 2023 blog said it had no built-in calls. |
 
 ## Office
 
@@ -153,4 +153,4 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 
 Work that needs no backend, most useful first.
 
-1. Notifications of macOS and a badge in the Dock, once the app is packaged.
+1. A packaged app, which notifications of macOS need, and a badge in the Dock.

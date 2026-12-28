@@ -1,4 +1,5 @@
-//! Calls, with at most one in each workspace. There is no LiveKit behind it.
+//! Calls, with at most one in each workspace and one more for each meeting. There
+//! is no LiveKit behind it.
 
 use inupm_protocol::CallState;
 use serde_json::{Value, json};
@@ -8,10 +9,12 @@ use super::{Answer, GENERAL, NOW, World, refused};
 /// The ID of the first one. The next ones follow it.
 pub const CALL: u64 = 700;
 
-/// The call of a workspace.
 #[derive(Clone)]
 pub struct Talk {
+    workspace: u64,
     id: u64,
+    meeting: Option<u64>,
+    position: usize,
     by: u64,
     state: CallState,
     people: Vec<u64>,
@@ -19,27 +22,57 @@ pub struct Talk {
     stay: u64,
 }
 
+impl Talk {
+    fn record(&self) -> Value {
+        let mut call = json!({ "id": self.id, "conversation": GENERAL, "by": self.by,
+            "state": self.state, "started": NOW, "people": self.people, "guests": self.people });
+        if let Some(meeting) = self.meeting {
+            call["meeting"] = json!(meeting);
+        }
+        if self.state.is_over() {
+            call["ended"] = json!(NOW);
+        }
+        call
+    }
+}
+
 impl World {
     /// Lets a call be so from now on, as others make it.
     pub fn call(&mut self, workspace: u64, by: u64, state: CallState, people: &[u64]) {
-        let known = self.talks.get(&workspace);
-        let id = known.map_or(CALL, |it| it.id + u64::from(it.state.is_over()));
-        let stay = known.map_or(0, |it| it.stay);
-        let talk = Talk {
-            id,
-            by,
-            state,
-            people: people.to_vec(),
-            stay,
-        };
-        let mut call = json!({ "id": id, "conversation": GENERAL, "by": by, "state": state,
-            "started": NOW, "people": people, "guests": people });
-        if state.is_over() {
-            call["ended"] = json!(NOW);
-        }
-        self.talks.insert(workspace, talk);
+        self.call_at(workspace, None, by, state, people);
+    }
+
+    /// The same for the call of a meeting. Returns the ID of the call.
+    pub fn call_at(
+        &mut self,
+        workspace: u64,
+        meeting: Option<u64>,
+        by: u64,
+        state: CallState,
+        people: &[u64],
+    ) -> u64 {
+        let known = self.talks.iter().position(|it| {
+            (it.workspace, it.meeting) == (workspace, meeting) && !it.state.is_over()
+        });
+        let ix = known.unwrap_or_else(|| {
+            let count = self.talks.len();
+            self.talks.push(Talk {
+                workspace,
+                id: CALL + count as u64,
+                meeting,
+                position: self.companies[&workspace].messages.len() + count + 1,
+                by,
+                state,
+                people: Vec::new(),
+                stay: 0,
+            });
+            count
+        });
+        let talk = &mut self.talks[ix];
+        (talk.by, talk.state, talk.people) = (by, state, people.to_vec());
+        let (id, position, mut call) = (talk.id, talk.position, talk.record());
         let line = json!({ "record": "message", "id": id, "conversation": GENERAL,
-            "position": id - CALL + 1, "author": by, "at": NOW,
+            "position": position, "author": by, "at": NOW,
             "content": { "type": "line", "line": { "line": "call", "call": call } } });
         if state.is_over() {
             let gone = json!([{ "record": "call", "id": id }]);
@@ -48,6 +81,7 @@ impl World {
             call["record"] = json!("call");
             self.tell(workspace, &json!([line, call]));
         }
+        id
     }
 
     pub(super) fn answer_call(
@@ -58,22 +92,35 @@ impl World {
         body: &Value,
     ) -> Answer {
         self.asked.push((what.into(), body.clone()));
-        let talk = self.talks.get(&workspace).cloned();
-        let talk = talk.filter(|it| !it.state.is_over());
-        match (what, talk) {
+        let meeting = body["meeting"].as_u64();
+        if meeting.is_some_and(|id| !self.has_meeting(workspace, id)) {
+            return refused(404, "unavailable");
+        }
+        let mut talks = self.talks.iter();
+        let talk = talks.find(|it| {
+            let is_meant = if what == "start" {
+                it.meeting == meeting
+            } else {
+                body["call"] == json!(it.id)
+            };
+            is_meant && it.workspace == workspace && !it.state.is_over()
+        });
+        match (what, talk.cloned()) {
             ("start" | "join", talk) if what == "start" || talk.is_some() => {
-                let (by, mut people) = talk.map_or((me, Vec::new()), |it| (it.by, it.people));
+                let (by, meeting, mut people) = talk.map_or((me, meeting, Vec::new()), |it| {
+                    (it.by, it.meeting, it.people)
+                });
                 people.retain(|it| *it != me);
                 people.push(me);
-                self.call(workspace, by, CallState::Running, &people);
-                let talk = self.talks.get_mut(&workspace).expect("a call");
-                talk.stay += 1;
-                let seat = format!("{me}-{}", talk.stay);
-                let call = json!({ "id": talk.id, "conversation": GENERAL, "by": by,
-                    "state": "running", "started": NOW, "people": people });
+                let id = self.call_at(workspace, meeting, by, CallState::Running, &people);
+                self.stays += 1;
+                let stay = self.stays;
+                let mut talks = self.talks.iter_mut();
+                let talk = talks.find(|it| it.id == id).expect("a call");
+                talk.stay = stay;
                 (
                     200,
-                    json!({ "result": "in", "call": call, "seat": seat,
+                    json!({ "result": "in", "call": talk.record(), "seat": format!("{me}-{stay}"),
                     "url": "ws://127.0.0.1:1", "token": "geheim" }),
                 )
             }
@@ -86,12 +133,12 @@ impl World {
                     } else {
                         CallState::Running
                     };
-                    self.call(workspace, talk.by, state, &people);
+                    self.call_at(workspace, talk.meeting, talk.by, state, &people);
                 }
                 (200, json!({}))
             }
             ("decline", Some(talk)) => {
-                self.call(workspace, talk.by, CallState::Declined, &[]);
+                self.call_at(workspace, talk.meeting, talk.by, CallState::Declined, &[]);
                 (200, json!({}))
             }
             ("leave" | "decline", None) => (200, json!({})),

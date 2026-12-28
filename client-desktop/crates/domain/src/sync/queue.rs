@@ -89,6 +89,7 @@ pub(super) fn brings(command: &Command) -> Option<wire::RecordKey> {
     Some(match command {
         Command::SendMessage(message) => wire::RecordKey::Message { id: message.id },
         Command::SendScheduled { message } => wire::RecordKey::Message { id: *message },
+        Command::PlanMeeting(new) => wire::RecordKey::Message { id: new.id },
         Command::AddComment(comment) => wire::RecordKey::Comment { id: comment.id },
         Command::RestoreComment { comment } => wire::RecordKey::Comment { id: *comment },
         _ => return None,
@@ -201,7 +202,8 @@ impl Entry {
         }
     }
 
-    /// Everything that someone typed for it.
+    /// Everything that someone typed for it. What they changed about a meeting is
+    /// in `Replica::words_about_meetings`, because only the rest tells what is new.
     pub fn texts(&self) -> Vec<Unsent> {
         let mut texts = Vec::new();
         let mut keep_all = |place, text: &String, files: Vec<Upload>| {
@@ -261,6 +263,12 @@ impl Entry {
                 | Command::EditScheduled { message, body } => {
                     keep(UnsentPlace::Edit { message: *message }, body);
                 }
+                Command::PlanMeeting(new) => {
+                    let conversation = new.conversation;
+                    let text = format!("{}\n{}", new.plan.title, new.plan.note);
+                    let text = text.trim().to_owned();
+                    keep(UnsentPlace::Message { conversation }, &text);
+                }
                 Command::EditComment { comment, body } => {
                     keep(UnsentPlace::CommentText { comment: *comment }, body);
                 }
@@ -307,6 +315,7 @@ pub(super) fn chat_of(command: &mut Command) -> Option<&mut ConversationId> {
     match command {
         Command::SendMessage(message) => Some(&mut message.conversation),
         Command::Schedule(new) => Some(&mut new.message.conversation),
+        Command::PlanMeeting(new) => Some(&mut new.conversation),
         Command::SetDraft {
             place: DraftPlace::Conversation { id },
             ..
@@ -459,6 +468,7 @@ fn any_chat_of(command: &Command) -> Option<ConversationId> {
         Command::CreateChannel(new) => Some(new.id),
         Command::SendMessage(message) => Some(message.conversation),
         Command::Schedule(new) => Some(new.message.conversation),
+        Command::PlanMeeting(new) => Some(new.conversation),
         Command::StartChat { id, .. }
         | Command::SetDraft {
             place: DraftPlace::Conversation { id },
@@ -535,6 +545,7 @@ impl Held {
             }
             // Nothing that is said now waits for it.
             Command::Schedule(new) => _ = self.messages.insert(new.message.id),
+            Command::PlanMeeting(new) => _ = self.messages.insert(new.id),
             _ if draft_of(command).is_some() || is_setup(command) => {}
             Command::CreateChannel(_) | Command::StartChat { .. } => {
                 self.made.extend(any_chat_of(command));
@@ -584,6 +595,11 @@ pub(super) fn messages_of(command: &Command) -> [Option<MessageId>; 2] {
         | Command::SendScheduled { message }
         | Command::DeleteScheduled { message }
         | Command::RestoreScheduled { message }
+        | Command::ChangeMeeting {
+            meeting: message, ..
+        }
+        | Command::CancelMeeting { meeting: message }
+        | Command::RestoreMeeting { meeting: message }
         | Command::EditMessage { message, .. }
         | Command::DeleteMessage { message }
         | Command::RestoreMessage { message }
@@ -637,6 +653,7 @@ pub(super) fn take_out(queue: &mut Vec<Entry>, ix: usize, revision: u64) -> Vec<
                 match command {
                     Command::SendMessage(message) => _ = messages.insert(message.id),
                     Command::Schedule(new) => _ = messages.insert(new.message.id),
+                    Command::PlanMeeting(new) => _ = messages.insert(new.id),
                     Command::SendScheduled { message } => _ = messages.insert(*message),
                     Command::CreateChannel(new) => _ = chats.insert(new.id),
                     Command::StartChat { id, .. } => _ = chats.insert(*id),

@@ -372,6 +372,7 @@ impl Replica {
         let lost = lost.filter(|id| !self.base.tasks.contains_key(id));
         let lost: Vec<_> = lost.collect();
         self.forget_tasks(&lost);
+        self.forget_meetings(&removed);
         self.rebuild();
         Refused {
             reason,
@@ -385,6 +386,7 @@ impl Replica {
         let mut words: Vec<_> = removed.iter().flat_map(Entry::texts).collect();
         let commands = removed.iter().flat_map(|it| &it.batch.commands);
         words.extend(words_below(removed));
+        words.extend(self.words_about_meetings(removed));
         for command in commands {
             let Command::EditScheduled { message, .. } = command else {
                 continue;

@@ -16,7 +16,7 @@ Native desktop app for team chat and project management, with a virtual office. 
 | --- | --- | --- |
 | `crates/protocol` | What the app and the server say to each other: types, limits, ID layout. No I/O. Shared with the server | nothing |
 | `crates/domain` | Data, rules, mock workspace. `sync/` keeps a workspace on a server and its screen the same: every field that is sent is named in `sync/diff.rs`, every field that comes back in `sync/write.rs`. The `_talk` modules beside them do so for messages, the `_projects` and `_tasks` modules (and `view_tags.rs`) for projects and tasks, `facts.rs` names every single value that can be changed and taken back, `dependents.rs` finds what falls with a refused command, `lanes.rs` says which parts of a history are held and why, and `asks.rs` what is asked for next. The `_comments` modules do the same for comments, files of tasks, and templates, `pages.rs` holds the histories and lists that only the server can put together (shown through `past.rs`), and `rebase.rs` puts the waiting commands on top of what the server says. `calls/served.rs` puts calls of a server and what the media say on the screen. The `_own` modules do the same for what a member has alone and for teams: messages that wait, the sidebar, saved views, and drafts (`shared_drafts.rs` says when words go and what was written elsewhere at the same time). The `_inbox` modules do the same for the inbox, whose items and counts only the server makes (shown through `inbox_window.rs`), and `telling.rs` says what a device tells aloud, once the disk knows that it did. `taking.rs` hands the server once what a device kept before, and `settling.rs` holds the batch in doubt, which is asked for before a snapshot. `uploads.rs` there holds the files that a command waits for, and `finds.rs` beside it what the server found. No UI types, no I/O | protocol |
-| `crates/media` | Sound and picture of a call on a server. The only code that knows LiveKit, tokio, and devices, on threads of its own. Whatever links it needs `-ObjC`, see its `build.rs` | protocol |
+| `crates/media` | Sound and picture of a call on a server, and the bell of a notice (`bell.rs`). The only code that knows LiveKit, tokio, and devices, on threads of its own. Whatever links it needs `-ObjC`, see its `build.rs` | protocol |
 | `crates/ui` | Theme, colour schemes, `Preferences`, tokens, type scale, shared small elements, reading and showing files (`files/`) | domain |
 | `crates/chat` | Timeline, composer, thread, emoji panel with its own GIFs, reactions, find in conversation, `TaskFinder` | domain, ui |
 | `crates/files` | List of files, picture viewer | domain, ui |
@@ -47,7 +47,7 @@ Native desktop app for team chat and project management, with a virtual office. 
 - Pictures from the server are kept in `cache/`, one folder for each server and account, up to a limit. Nothing else puts a file of the server on the disk by itself. Signing out empties it, and losing a workspace or a message removes what belonged to it.
 - A photo and an emoji are drawn anew before they leave (`Crop::cut`, `emoji_for_others`), so that no place and no time goes with them. Files in messages go as they are.
 - A search on a server shows what is here at once and adds what the server finds (`with_found_messages`, `with_found_files`, `with_found_comments`). It says when only the loaded part was searched. An answer to older words is dropped.
-- Shortcuts are written with `cmd!` of `ui`, never as `"cmd-…"`: Cmd on macOS, Ctrl elsewhere. Copy that names the key takes `COMMAND_KEY`.
+- Shortcuts are written with `cmd!` of `ui`, never as `"cmd-…"`, also in tests: Cmd on macOS, Ctrl elsewhere. Copy that names the key takes `COMMAND_KEY`.
 - A session is in the Keychain (Credential Manager on Windows, Secret Service on Linux), and in debug builds in `keys.json` (0600) in the data folder. It goes to its own server and nowhere else, and never into a log, a message, or `Debug`. No code, address, name, or text goes into a log either.
 - Every request to the server is a task that the view holds: leaving drops the answer. Only what has to end anyway (`run_errand`) goes on. An unwanted session that still arrives is ended. An answer counts only in the `era` of the account that asked for it.
 - Tests that need a server use `remote/tests/server.rs`, never a real one, and never the Keychain or a browser.
@@ -68,6 +68,12 @@ Look at a visible change in the running app:
 
 ```bash
 echo 'screenshot /tmp/chat.png' | GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1440x900 cargo run --features driver
+```
+
+See notifications of macOS, which shows them only for an app of its own. `--env NAME=value` after `open` sets a variable:
+
+```bash
+scripts/mac_app.sh && open target/inupm.app
 ```
 
 Work with a server from a debug build:

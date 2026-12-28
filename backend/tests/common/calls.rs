@@ -178,8 +178,29 @@ impl Person {
 
     /// The answer, or the status of a refusal.
     pub async fn try_call(&self, conversation: ConversationId) -> Result<CallAnswer, u16> {
+        self.go_to(conversation, None).await
+    }
+
+    /// Goes to a meeting of that conversation.
+    pub async fn try_meet(
+        &self,
+        conversation: ConversationId,
+        meeting: MessageId,
+    ) -> Result<CallAnswer, u16> {
+        self.go_to(conversation, Some(meeting)).await
+    }
+
+    async fn go_to(
+        &self,
+        conversation: ConversationId,
+        meeting: Option<MessageId>,
+    ) -> Result<CallAnswer, u16> {
         let path = calls::start(self.workspace);
-        read(self.call_to(&path, &StartCall { conversation }).await)
+        let start = StartCall {
+            conversation,
+            meeting,
+        };
+        read(self.call_to(&path, &start).await)
     }
 
     pub async fn try_join(&self, call: MessageId) -> Result<CallAnswer, u16> {
@@ -189,6 +210,10 @@ impl Person {
 
     pub async fn call(&self, conversation: ConversationId) -> CallPass {
         pass(self.try_call(conversation).await)
+    }
+
+    pub async fn meet(&self, conversation: ConversationId, meeting: MessageId) -> CallPass {
+        pass(self.try_meet(conversation, meeting).await)
     }
 
     pub async fn join(&self, call: MessageId) -> CallPass {

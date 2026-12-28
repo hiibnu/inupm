@@ -64,6 +64,7 @@ fn plain_pass(member: u64) -> CallPass {
             id: MessageId::new(9).expect("an ID"),
             conversation: ConversationId::new(5).expect("an ID"),
             by: seat.member,
+            meeting: None,
             state: CallState::Running,
             started: Timestamp::from_unix_millis(0),
             ended: None,

@@ -17,8 +17,7 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_domain::{
-    Call, CallState, Caller, ConversationId, ConversationKind, MemberId, Message, ReactionKind,
-    Workspace,
+    Call, CallState, Caller, ConversationKind, MemberId, Message, ReactionKind, Workspace,
 };
 use inupm_media::{Tile, TileKind, Trouble};
 use inupm_protocol::{CallSeat, limits};
@@ -36,7 +35,7 @@ use super::{
 };
 use crate::{
     Shell,
-    remote::{self, REACTION, Remote, Stay},
+    remote::{self, CallPlace, REACTION, Remote, Stay},
 };
 
 pub struct CallView {
@@ -276,11 +275,12 @@ impl CallView {
     }
 
     /// Until the server answers.
-    fn render_asking(&self, chat: ConversationId, cx: &App) -> Option<AnyElement> {
+    fn render_asking(&self, place: CallPlace, cx: &App) -> Option<AnyElement> {
         let data = self.workspace.read(cx);
-        let chat = data.conversation(chat)?;
+        let chat = data.conversation(place.chat)?;
+        let meeting = place.meeting.and_then(|id| data.any_meeting(id));
         let member = match chat.kind {
-            ConversationKind::Direct(member) => data.member(member),
+            ConversationKind::Direct(member) if meeting.is_none() => data.member(member),
             _ => None,
         };
         let face = match member {
@@ -290,7 +290,8 @@ impl CallView {
             None => IconTile::new(Icon::new(AppIcon::Phone), app_tokens(cx).pastel(1), 5.)
                 .into_any_element(),
         };
-        let title = SharedString::from(chat.title().clone());
+        let title = meeting.map_or_else(|| chat.title().clone(), |it| it.title.to_string());
+        let title = SharedString::from(title);
         Some(
             v_flex()
                 .size_full()
@@ -543,8 +544,8 @@ impl Render for CallView {
             .key_context(CALL_CONTEXT)
             .track_focus(&self.focus)
             .size_full();
-        let asked = self.server(cx).and_then(|it| it.read(cx).called_chat());
-        if let Some(asking) = asked.and_then(|chat| self.render_asking(chat, cx)) {
+        let asked = self.server(cx).and_then(|it| it.read(cx).called_place());
+        if let Some(asking) = asked.and_then(|place| self.render_asking(place, cx)) {
             return page.child(asking);
         }
         let data = self.workspace.read(cx);

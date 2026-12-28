@@ -1,9 +1,9 @@
-//! What goes over the wire about calls, and what an older side makes of it.
+//! What goes over the wire about calls and meetings, and what an older side makes of it.
 
 use inupm_protocol::{
-    Call, CallAnswer, CallPass, CallSeat, CallState, Capability, ChatLine, ContentId,
+    Call, CallAnswer, CallPass, CallSeat, CallState, Capability, ChatLine, Command, ContentId,
     ConversationId, LeaveCall, MemberId, Message, MessageContent, MessageId, Position, Record,
-    RecordKey, Scope, Timestamp,
+    RecordKey, Scope, StartCall, Timestamp,
 };
 use serde_json::{from_value, json, to_value};
 
@@ -12,6 +12,7 @@ fn call() -> Call {
         id: MessageId::new(9).expect("an ID"),
         conversation: ConversationId::new(5).expect("an ID"),
         by: MemberId::new(1).expect("an ID"),
+        meeting: None,
         state: CallState::Ringing,
         started: Timestamp::from_unix_millis(1_800_000_000_000),
         ended: None,
@@ -45,6 +46,26 @@ fn a_call_is_a_record_of_its_conversation_and_a_line() {
     let wire = to_value(&line).expect("it can be written");
     assert_eq!(wire["content"]["line"]["line"], json!("call"), "{wire}");
     assert_eq!(from_value::<Message>(wire).expect("it reads"), line);
+}
+
+#[test]
+fn a_meeting_goes_over_the_wire_flat() {
+    let wire = json!({ "record": "meeting", "id": 9, "conversation": 5, "by": 1,
+        "title": "Stok", "at": 1_800_000_000_000_i64, "minutes": 30, "people": [1, 2] });
+    let record: Record = from_value(wire.clone()).expect("it reads");
+    assert_eq!(to_value(&record).expect("it can be written"), wire);
+    let id = MessageId::new(9).expect("an ID");
+    assert_eq!(record.key(), RecordKey::Meeting { id });
+    let conversation = call().conversation;
+    assert_eq!(record.scope(), Scope::Conversation { id: conversation });
+
+    let change = json!({ "command": "change_meeting", "meeting": 9, "title": "Stok",
+        "at": 1_800_000_000_000_i64, "minutes": 30, "people": [1], "note": "Bawa daftar" });
+    let command: Command = from_value(change.clone()).expect("it reads");
+    assert_eq!(to_value(command).expect("it can be written"), change);
+    // As an application from before meetings says it.
+    let start: StartCall = from_value(json!({ "conversation": 5 })).expect("it reads");
+    assert_eq!(start.meeting, None);
 }
 
 #[test]
@@ -89,4 +110,6 @@ fn an_older_application_does_not_know_the_capability() {
     let name = to_value(Capability::Calls).expect("a name");
     assert_eq!(name, json!("live_calls"));
     assert!(!Capability::STEP_5.contains(&Capability::Calls));
+    let name = to_value(Capability::Meetings).expect("a name");
+    assert_eq!(name, json!("planned_meetings"));
 }

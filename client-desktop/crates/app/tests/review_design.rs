@@ -8,6 +8,7 @@ use gpui_kit::{
 };
 use inupm::Shell;
 use inupm_domain::mock;
+use inupm_ui::cmd;
 
 struct TestApp<'a> {
     window: AnyWindowHandle,
@@ -69,7 +70,7 @@ async fn a_hint_shows_whole_or_not_at_all(cx: &mut TestAppContext) {
     assert!((hint.center().y - send.center().y).abs() < px(4.));
     assert!(hint.right() <= send.left());
 
-    app.press("cmd-shift-t");
+    app.press(cmd!("shift-t"));
     app.press("enter");
     let (hint, send) = (app.bounds("composer-hint"), app.bounds("send"));
     // The panel is too narrow for it.
@@ -79,7 +80,7 @@ async fn a_hint_shows_whole_or_not_at_all(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_dialog_leaves_room_below_its_title(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-n");
+    app.press(cmd!("n"));
     let (close, content) = (app.bounds("close"), app.bounds("dialog-content"));
     assert!(
         content.top() - close.top() >= px(42.),

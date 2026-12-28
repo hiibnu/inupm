@@ -180,6 +180,9 @@ pub enum Capability {
     Documents,
     Goals,
     Approvals,
+    // An application of step 5 has only the simulation behind `meetings`.
+    /// Planning meetings in a conversation. Joining one needs [`Self::Calls`].
+    #[serde(rename = "planned_meetings")]
     Meetings,
     // An application of step 5 has only the simulation behind `calls`.
     /// Calls with sound and picture. Offered only if the server has LiveKit.
@@ -341,4 +344,6 @@ impl Capability {
         Self::SavedViews,
         Self::SharedDrafts,
     ];
+    /// What came after step 5. Calls are not in here, because they need LiveKit.
+    pub const STEP_6: [Self; 1] = [Self::Meetings];
 }

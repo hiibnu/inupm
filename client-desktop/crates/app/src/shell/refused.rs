@@ -311,7 +311,7 @@ fn what_of_work(command: &Command) -> SharedString {
     })
 }
 
-/// The same for messages that wait, teams, the sidebar, and saved views.
+/// The same for messages that wait, meetings, teams, the sidebar, and saved views.
 fn what_of_ones_own(command: &Command) -> SharedString {
     text(match command {
         Command::Schedule(_) => "server.refused_later",
@@ -320,6 +320,12 @@ fn what_of_ones_own(command: &Command) -> SharedString {
         | Command::MoveScheduled { .. }
         | Command::DeleteScheduled { .. }
         | Command::RestoreScheduled { .. } => "server.refused_later_change",
+        Command::PlanMeeting(new) => {
+            return text_with("server.refused_meeting", "title", &new.plan.title);
+        }
+        Command::ChangeMeeting { .. }
+        | Command::CancelMeeting { .. }
+        | Command::RestoreMeeting { .. } => "server.refused_meeting_change",
         Command::CreateTeam(new) => return text_with("server.refused_team", "name", &new.name),
         Command::RenameTeam { .. }
         | Command::SetTeamMember { .. }
@@ -383,7 +389,19 @@ fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> Shared
         ) => "server.why_part",
         (RefusalReason::Unavailable, Some(Command::DeleteStage { .. })) => "server.why_stage",
         (RefusalReason::Unavailable, Some(Command::MoveTask { .. })) => "server.why_move",
+        (
+            RefusalReason::Unavailable,
+            Some(
+                Command::ChangeMeeting { .. }
+                | Command::CancelMeeting { .. }
+                | Command::RestoreMeeting { .. },
+            ),
+        ) => "server.why_meeting",
         (RefusalReason::Unavailable, _) => "server.why_unavailable",
+        // The form checked the rest. Only the time goes on while a plan waits.
+        (RefusalReason::Invalid, Some(Command::PlanMeeting(_) | Command::ChangeMeeting { .. })) => {
+            "server.why_meeting_over"
+        }
         (RefusalReason::Invalid, _) => "server.why_invalid",
         (RefusalReason::Taken, _) => "server.why_taken",
         (RefusalReason::Full, Some(Command::PinMessage { .. })) => {
@@ -391,6 +409,13 @@ fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> Shared
         }
         (RefusalReason::Full, Some(Command::SaveMessage { .. })) => {
             return text_with("server.why_saved", "count", &limits::SAVED.to_string());
+        }
+        (RefusalReason::Full, Some(Command::PlanMeeting(_) | Command::RestoreMeeting { .. })) => {
+            return text_with(
+                "server.why_meetings",
+                "count",
+                &limits::MEETINGS.to_string(),
+            );
         }
         (RefusalReason::Full, Some(Command::SaveTemplate(_))) => {
             return text_with(
@@ -526,6 +551,41 @@ mod tests {
         assert_eq!(own, text("server.why_own_full"));
         for words in [shared, own] {
             assert!(!words.starts_with("server."), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_refused_meeting_says_which_and_why() {
+        let meeting = 9_u64.try_into().expect("an ID");
+        let plan = inupm_protocol::MeetingPlan {
+            title: "Cek rak".into(),
+            at: inupm_protocol::Timestamp::from_unix_millis(1),
+            minutes: 30,
+            people: Vec::new(),
+            note: String::new(),
+        };
+        let new = Command::PlanMeeting(inupm_protocol::NewMeeting {
+            id: meeting,
+            conversation: ConversationId::new(7).expect("an ID"),
+            plan: plan.clone(),
+        });
+        assert!(what(Some(&new)).contains("Cek rak"));
+        let full = why(Some(&new), RefusalReason::Full, false);
+        assert!(full.contains(&limits::MEETINGS.to_string()), "{full}");
+        let change = Command::ChangeMeeting { meeting, plan };
+        for command in [&new, &change] {
+            let over = why(Some(command), RefusalReason::Invalid, false);
+            assert_eq!(over, text("server.why_meeting_over"));
+            assert!(!over.starts_with("server."), "{over}");
+        }
+        for command in [
+            change,
+            Command::CancelMeeting { meeting },
+            Command::RestoreMeeting { meeting },
+        ] {
+            assert_eq!(what(Some(&command)), text("server.refused_meeting_change"));
+            let gone = why(Some(&command), RefusalReason::Unavailable, false);
+            assert_eq!(gone, text("server.why_meeting"));
         }
     }
 

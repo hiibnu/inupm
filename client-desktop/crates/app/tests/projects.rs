@@ -8,6 +8,7 @@ use common::TestApp;
 use gpui_kit::{TestAppContext, component::WindowExt, test::TestWindowExt};
 use inupm::Shell;
 use inupm_domain::{Access, ProjectId, Scope, TaskId, TaskStatus, WorkspaceId};
+use inupm_ui::cmd;
 
 const PORTAL: ProjectId = ProjectId(1);
 const SITE: ProjectId = ProjectId(2);
@@ -58,7 +59,7 @@ impl TestApp<'_> {
     }
 
     fn look_up(&mut self, words: &str) {
-        self.press("cmd-k");
+        self.press(cmd!("k"));
         self.input(words);
         self.settle();
     }
@@ -115,19 +116,19 @@ async fn the_sidebar_makes_a_project_with_a_prefix_of_its_own(cx: &mut TestAppCo
     assert!(app.has_dialog());
     app.input("Portal gerai");
     app.press("tab");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("pg");
     app.press("enter");
     app.settle();
     // The portal of the warehouse has it already.
     assert!(app.has_dialog() && app.named("Portal gerai").is_none());
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("tk1");
     app.press("enter");
     app.settle();
     // It would read like the first task of TK.
     assert!(app.has_dialog() && app.named("Portal gerai").is_none());
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("tko");
     app.press("enter");
     app.settle();
@@ -142,7 +143,7 @@ async fn a_prefix_someone_wrote_stays_when_the_name_goes_on(cx: &mut TestAppCont
     app.shell(Shell::open_new_project);
     app.input("Toko");
     app.press("tab");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("TKO");
     app.press("shift-tab");
     app.press("end");
@@ -170,7 +171,7 @@ async fn a_project_gets_another_name(cx: &mut TestAppContext) {
     app.press("enter");
     app.settle();
     assert!(app.is_shown("confirm-name"));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Situs lama");
     app.press("enter");
     app.settle();

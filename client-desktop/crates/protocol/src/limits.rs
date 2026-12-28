@@ -190,6 +190,19 @@ pub const CALL_PICTURES: usize = 9;
 /// How long a call rings, in seconds.
 pub const CALL_RINGS: u64 = 30;
 
+/// Of a meeting, in characters.
+pub const MEETING_TITLE: usize = 80;
+/// In characters.
+pub const MEETING_NOTE: usize = 2_000;
+/// How long one can take.
+pub const MEETING_MINUTES: u32 = 24 * 60;
+/// Those of one conversation that are neither over nor cancelled.
+pub const MEETINGS: usize = 200;
+/// Days after its end until a meeting is not loaded any more.
+pub const MEETING_DAYS: i64 = 60;
+/// Minutes before it begins from when on people can go there.
+pub const MEETING_OPENS: u32 = 10;
+
 /// Addresses in one [`Invite`](crate::Invite).
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.

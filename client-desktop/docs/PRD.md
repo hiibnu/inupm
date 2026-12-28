@@ -29,7 +29,7 @@ Consequences: every action works with the pointer and has a visible label or men
 
 Everything starts from mock data and stays on this computer (6.22). macOS 15+ first; the code stays portable.
 
-**In:** shell, chat, files, documents, tasks, goals, approval requests, inbox, quick switcher, settings, virtual office, calls and planned meetings without sound or picture, notices inside the window, automation, slash commands, example apps, roles, invitations, several accounts and workspaces with one way to sign up and sign in on mock data, do not disturb, sample colleagues that answer, saving to disk with export and import, light and dark themes, Indonesian and English.
+**In:** shell, chat, files, documents, tasks, goals, approval requests, inbox, quick switcher, settings, virtual office, calls and planned meetings without sound or picture, notices inside the window and of the system, automation, slash commands, example apps, roles, invitations, several accounts and workspaces with one way to sign up and sign in on mock data, do not disturb, sample colleagues that answer, saving to disk with export and import, light and dark themes, Indonesian and English.
 
 **Out:** backend, real accounts and email, sync, real audio or video, map editor, AI assistant, real integrations, mobile.
 
@@ -374,7 +374,7 @@ A page of its own, reached from the gear, Cmd+, or Cmd+K. Every change applies a
 - Undoing a restore is offered until the next change, so it never takes back something newer.
 - Every set of options is one Tab stop; the arrow keys choose.
 - Appearance, notification dots, and system settings belong to this Mac. Profile, status, muting, stars, sections, pins, and saved messages belong to the workspace. Both stay after quitting (6.22).
-- The product sends no system notifications yet. They need a packaged app.
+- While nobody works in the main window, the system tells of the same news, calls, and reminders: who, and one line of the words. Choosing it leads there. The same settings hold for it. macOS shows it only for a packaged app; `scripts/mac_app.sh` makes one for this Mac.
 
 ### 6.11 Presence
 
@@ -426,7 +426,7 @@ Under the name of a channel stand **Pesan, File, Dokumen, Tugas**. Direct and gr
 
 ### 6.16 Notices, people, and answers
 
-- A notice at the top right of the window tells about news that is not on screen, with **Buka** and, for words, **Balas**. More than two at once become one; in a workspace on a server that is more than three, or more than one right after the connection was gone. The bell of the system rings when the settings ask for it, and the window title carries the number of what waits.
+- A notice at the top right of the window tells about news that is not on screen, with **Buka** and, for words, **Balas**. More than two at once become one; in a workspace on a server that is more than three, or more than one right after the connection was gone. A sound of its own rings unless the settings say no, and the window title carries the number of what waits.
 - **Jangan ganggu** holds notices back for 30 minutes, an hour, until tomorrow, or on chosen days and hours. The inbox goes on filling, and one notice tells about it at the end. A moon on the portrait, in the profile, and in the office shows it, and a chat with that person says so above the composer. On a server the others see only that, and not until when.
 - A keyword counts as a mention.
 - The profile opens from a face or a name in chat, tasks, comments, and the office. It shows how to reach someone, their local time, and their tasks.
@@ -455,7 +455,8 @@ In a workspace on this computer alone calls are only played: no camera is opened
 - Leaving never ends the call of a channel or a group for the others. A direct call ends with either of the two.
 - A person is in a call with one device. Joining with another one takes it over there, and the first one says so.
 - Losing the server does not end a call. Losing the call itself shows that it reconnects, on the page and in the title bar. If that fails, a notice offers **Sambungkan lagi**. Signing out or opening another workspace leaves the call.
-- Not there yet: notes and rooms of a call, planned meetings, and a status that says that someone is in a call.
+- The call of a planned meeting (6.18) never rings, and does not end when only one of two is left. It is kept apart from the call of its conversation, and both can run at once.
+- Not there yet: notes and rooms of a call, and a status that says that someone is in a call.
 
 ### 6.18 Planned meetings
 
@@ -463,7 +464,14 @@ In a workspace on this computer alone calls are only played: no camera is opened
 - The conversation gets a line about it, and its details list what comes next.
 - The calendar of My tasks shows the meetings of the user below the tasks of a day. They are no tasks: they cannot be dragged, and filters leave them alone.
 - Ten minutes before, a notice offers **Ikut rapat**, by the clock of the company. During do not disturb it waits. It leaves when the meeting is moved, cancelled, or joined; one that was missed stays, without the way in. From then on the meeting can be joined, and joining is a call like any other.
-- Whoever planned a meeting can change or cancel it, both with undo, until it is over.
+- Whoever planned a meeting can change or cancel it, both with undo, until it is over. Once they are deactivated or left the conversation, whoever manages the channel or the members does it instead. The line of a cancelled meeting names nobody.
+
+**In a workspace on a server:**
+
+- Everyone in the conversation sees the meeting, its line, and each change of it. Planning, changing, and cancelling work without a connection and are sent later. There are no rooms.
+- **Ikut rapat** opens the page of the call at once and asks the server for a seat. If it is full, or not open, over, or cancelled, one sentence says so. **Sambungkan lagi** leads back to the same meeting.
+- The reminder comes from the application, so only while it runs.
+- Where the server offers no calls, or the application cannot call on that system, everything about planning stays, and nothing offers a way in. The header then has a calendar in place of the phone.
 
 ### 6.19 Automation
 

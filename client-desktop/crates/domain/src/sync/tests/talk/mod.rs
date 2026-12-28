@@ -4,7 +4,9 @@
 mod calls;
 mod commands;
 mod device;
+mod meetings;
 mod oracle;
+mod planned;
 mod scenes;
 mod server;
 mod walk;

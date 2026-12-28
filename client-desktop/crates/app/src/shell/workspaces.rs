@@ -202,6 +202,7 @@ impl Shell {
         windows::close_apart(cx);
         window.close_all_dialogs(cx);
         window.clear_notifications(cx);
+        self.untell_all(cx);
     }
 
     // The account

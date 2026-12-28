@@ -113,8 +113,8 @@ setting!(
 );
 
 setting!(
-    /// Whether a notice also makes the sound of the system.
-    Chime, "chime", default Off, {
+    /// Whether a notice also makes a sound.
+    Chime, "chime", default On, {
         On = "on",
         Off = "off",
     }

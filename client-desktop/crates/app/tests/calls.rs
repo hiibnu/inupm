@@ -10,6 +10,7 @@ use inupm_domain::{
     Call, CallEnd, CallState, ChatLine, Connection, ConversationId, DraftPlace, Meeting, MeetingId,
     MemberId, Presence, RoomId, Scope, Workspace, mock,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const OPERATIONS: ConversationId = ConversationId(2);
@@ -169,7 +170,7 @@ async fn joining_a_call_shows_it_and_leaving_goes_back(cx: &mut TestAppContext) 
     // The others go on without me.
     assert!(app.data(|data| data.call_in_chat(LAUNCH).is_some()));
     // Nothing leads to the page of a call that was left.
-    app.press("cmd-]");
+    app.press(cmd!("]"));
     app.settle();
     assert!(!app.is_shown("call-page"));
 }
@@ -188,9 +189,9 @@ async fn the_bar_stays_while_working_elsewhere(cx: &mut TestAppContext) {
         call.caller(data.me()).expect("in it").is_muted
     };
     assert!(app.data(is_muted));
-    app.press("cmd-shift-y");
+    app.press(cmd!("shift-y"));
     assert!(!app.data(is_muted));
-    app.press("cmd-shift-j");
+    app.press(cmd!("shift-j"));
     app.settle();
     assert!(app.is_shown("call-page"));
     for key in ["m", "v", "h"] {
@@ -202,7 +203,7 @@ async fn the_bar_stays_while_working_elsewhere(cx: &mut TestAppContext) {
     });
     assert!(me.is_muted && me.has_camera && me.has_hand_up);
     app.visit(OPERATIONS);
-    app.press("cmd-shift-e");
+    app.press(cmd!("shift-e"));
     app.settle();
     assert_eq!(app.state(), None);
     assert!(!app.is_shown("call-bar"));
@@ -261,7 +262,7 @@ async fn whoever_was_asked_calls_back(cx: &mut TestAppContext) {
     }
     assert!(app.data(|data| data.incoming_call().is_some()));
     assert!(app.is_shown("answer-call"));
-    app.press("cmd-shift-j");
+    app.press(cmd!("shift-j"));
     app.settle();
     assert_eq!(app.state(), Some(CallState::Running));
     assert!(app.is_shown("call-page"));
@@ -280,7 +281,7 @@ async fn a_call_is_declined_with_a_button_or_a_key(cx: &mut TestAppContext) {
     assert!(!app.is_shown("decline-call"));
 
     app.change(|data| data.ring_by(RANI));
-    app.press("cmd-shift-e");
+    app.press(cmd!("shift-e"));
     app.settle();
     assert!(app.data(|data| data.incoming_call().is_none()));
     assert!(!app.is_shown("decline-call"));
@@ -330,7 +331,7 @@ async fn a_call_keeps_its_chat_notes_and_tasks(cx: &mut TestAppContext) {
     app.settle();
     assert_eq!(app.data(|data| data.call_tasks(call).count()), 1);
 
-    app.press("cmd-shift-j");
+    app.press(cmd!("shift-j"));
     app.settle();
     app.click("call-notes");
     app.settle();
@@ -365,11 +366,11 @@ async fn a_profile_and_the_palette_start_calls_too(cx: &mut TestAppContext) {
     app.click("call-person");
     app.settle();
     assert_eq!(app.state(), Some(CallState::Ringing));
-    app.press("cmd-shift-e");
+    app.press(cmd!("shift-e"));
     app.settle();
 
     app.visit(LAUNCH);
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     let words = app.data(|_| inupm_ui::text("switcher.call"));
     app.input(&words);
@@ -382,13 +383,13 @@ async fn a_profile_and_the_palette_start_calls_too(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn walking_into_a_room_is_the_same_call(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-o");
+    app.press(cmd!("shift-o"));
     app.settle();
     app.press("l");
     app.enter_first_room();
     let place = app.data(|data| data.my_call().map(|it| (it.chat, it.room)));
     assert_eq!(place, Some((Some(LAUNCH), Some(RoomId(1)))));
-    app.press("cmd-shift-j");
+    app.press(cmd!("shift-j"));
     app.settle();
     assert!(app.is_shown("call-page"));
     app.click("call-leave");
@@ -401,7 +402,7 @@ async fn a_call_is_answered_out_of_an_open_menu(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.open_menu(("conversation", OPERATIONS.0));
     app.change(|data| data.ring_by(RANI));
-    app.press("cmd-shift-j");
+    app.press(cmd!("shift-j"));
     app.settle();
     assert_eq!(app.state(), Some(CallState::Running));
     assert!(app.is_shown("call-page"));
@@ -420,7 +421,7 @@ async fn a_meeting_is_planned_from_the_keyboard(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(LAUNCH);
     let before = app.ahead().len();
-    app.press("cmd-k");
+    app.press(cmd!("k"));
     app.settle();
     let words = app.data(|_| inupm_ui::text("meeting.plan"));
     app.input(&words);
@@ -481,7 +482,7 @@ async fn a_meeting_is_changed_and_cancelled_with_undo(cx: &mut TestAppContext) {
 
     app.click("edit-meeting");
     app.settle();
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Tinjau alur baru");
     app.press("enter");
     app.settle();
@@ -674,7 +675,7 @@ async fn a_reminder_stays_until_the_connection_is_back(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 async fn a_room_entered_offline_becomes_a_call_with_the_connection(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-o");
+    app.press(cmd!("shift-o"));
     app.settle();
     app.press("l");
     app.enter_first_room();

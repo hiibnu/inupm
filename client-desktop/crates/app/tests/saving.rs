@@ -18,7 +18,7 @@ use inupm_domain::{
 };
 use inupm_settings::Section;
 use inupm_tasks::{Layout, Scope};
-use inupm_ui::{Preferences, TextSize};
+use inupm_ui::{Preferences, TextSize, cmd};
 
 const LAUNCH: ConversationId = ConversationId(1);
 const OPERATIONS: ConversationId = ConversationId(2);
@@ -171,7 +171,7 @@ async fn what_was_on_screen_returns(cx: &mut TestAppContext, later: &mut TestApp
     app.open_menu(("conversation", OPERATIONS.0));
     app.pick(STAR);
     let was_open = app.is_shown("workspace-menu");
-    app.press("cmd-\\");
+    app.press(cmd!("\\"));
     app.workspace.clone().update(app.cx, |data, cx| {
         data.set_folded(Shelf::Channels, true);
         data.set_chat_tab(LAUNCH, ChatTab::Files);

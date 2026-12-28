@@ -12,6 +12,7 @@ use inupm_docs::DocView;
 use inupm_domain::{
     ConversationId, Destination, DocHome, DocId, DraftPlace, MessageId, MessagePath, TaskId,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const OPERATIONS: ConversationId = ConversationId(2);
@@ -52,9 +53,9 @@ impl TestApp<'_> {
 async fn a_pause_after_a_space_keeps_the_title(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(LAUNCH);
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     let id = app.doc(DocView::id);
     app.input("Rencana ");
@@ -69,9 +70,9 @@ async fn a_pause_after_a_space_keeps_the_title(cx: &mut TestAppContext) {
 async fn words_stay_when_a_document_closes_for_writing(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(LAUNCH);
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     let id = app.doc(DocView::id);
     app.input("Catatan");
@@ -122,9 +123,9 @@ async fn undo_never_brings_the_words_of_another_place(cx: &mut TestAppContext) {
     app.visit(OPERATIONS);
     app.input("rahasia operasional");
     app.visit(DESIGN);
-    app.press("cmd-z");
-    app.press("cmd-z");
-    app.press("cmd-z");
+    app.press(cmd!("z"));
+    app.press(cmd!("z"));
+    app.press(cmd!("z"));
     assert!(!app.typed().contains("rahasia"), "{}", app.typed());
     assert_eq!(
         app.draft(DraftPlace::Chat(OPERATIONS)).as_deref(),
@@ -199,7 +200,7 @@ async fn a_reply_for_later_does_not_decide_about_the_next(cx: &mut TestAppContex
 async fn a_comment_stays_with_its_line_while_the_text_moves(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(LAUNCH);
-    app.press("cmd-3");
+    app.press(cmd!("3"));
     app.settle();
     app.press("enter");
     app.settle();
@@ -252,20 +253,20 @@ async fn emoji_and_marks_around_the_caret_are_safe(cx: &mut TestAppContext) {
             "left",
             "right",
             "backspace",
-            "cmd-b",
-            "cmd-i",
+            cmd!("b"),
+            cmd!("i"),
             "end",
         ] {
             app.press(key);
         }
     }
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     for key in [
-        "cmd-shift-8",
-        "cmd-shift-7",
-        "cmd-b",
-        "cmd-e",
-        "cmd-shift-x",
+        cmd!("shift-8"),
+        cmd!("shift-7"),
+        cmd!("b"),
+        cmd!("e"),
+        cmd!("shift-x"),
     ] {
         app.press(key);
     }

@@ -3,6 +3,7 @@
 //! and invitations, and does everything else in the simplest way.
 
 mod calls;
+mod meetings;
 mod storage;
 mod wire;
 
@@ -42,6 +43,8 @@ struct Company {
     name: String,
     members: Vec<Value>,
     messages: Vec<Value>,
+    /// The records of planned meetings, by their ID.
+    meetings: BTreeMap<u64, Value>,
     /// How far everyone read before the test.
     seen: u64,
     seq: u64,
@@ -91,7 +94,11 @@ pub struct World {
     pub storage: Storage,
     /// Whether it has LiveKit as well.
     pub has_calls: bool,
-    talks: HashMap<u64, Talk>,
+    /// Whether meetings can be planned.
+    pub has_meetings: bool,
+    talks: Vec<Talk>,
+    /// The latest stay of anyone in a call.
+    stays: u64,
     /// What was asked about calls, with the last word of the path.
     pub asked: Vec<(String, Value)>,
     /// Workspaces whose channel nobody sees any more.
@@ -132,6 +139,7 @@ impl World {
             name: name.into(),
             members: Vec::new(),
             messages: Vec::new(),
+            meetings: BTreeMap::new(),
             seen: 0,
             seq: 5,
             events: Vec::new(),
@@ -666,6 +674,10 @@ impl World {
                 company.messages.push(message.clone());
                 message
             }
+            Some("plan_meeting" | "change_meeting" | "cancel_meeting" | "restore_meeting") => {
+                self.obey_about_meeting(workspace, me, command);
+                return None;
+            }
             Some("rename_workspace") => {
                 command["name"]
                     .as_str()
@@ -713,6 +725,14 @@ fn epoch(workspace: u64) -> String {
 
 impl World {
     fn capabilities(&self) -> Value {
+        if self.has_meetings {
+            let mut all = inupm_protocol::Capability::STEP_3.to_vec();
+            all.push(inupm_protocol::Capability::Meetings);
+            if self.has_calls {
+                all.push(inupm_protocol::Capability::Calls);
+            }
+            return json!(all);
+        }
         if self.has_calls {
             let mut all = inupm_protocol::Capability::STEP_3.to_vec();
             all.push(inupm_protocol::Capability::Calls);
@@ -763,6 +783,7 @@ fn snapshot(id: u64, me: u64, company: &Company, is_talking: bool, offers: &Valu
         0
     };
     channel.extend(company.messages.iter().skip(left_out).cloned());
+    channel.extend(company.meetings.values().cloned());
     general["records"] = json!(channel);
     json!({ "epoch": epoch(id), "seq": company.seq, "me": me,
         "capabilities": offers,

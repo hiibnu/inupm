@@ -183,13 +183,13 @@ impl Change<'_> {
                 member,
             } => self.remove(self.name(*conversation), *member),
             Command::StartChat { id, members } => self.start_chat(*id, members),
-            _ => Err(Unsupported),
+            _ => self.run_for_meeting(command),
         }
     }
 
     // Helpers
 
-    fn name(&self, id: ConversationId) -> ConversationId {
+    pub fn name(&self, id: ConversationId) -> ConversationId {
         let known = self.replaced.iter().find(|it| it.from == id);
         known.map_or(id, |it| it.to)
     }
@@ -198,19 +198,19 @@ impl Change<'_> {
         self.data.last_positions.get(&id).copied().unwrap_or(0)
     }
 
-    fn next_position(&mut self, id: ConversationId) -> Position {
+    pub fn next_position(&mut self, id: ConversationId) -> Position {
         let last = self.data.last_positions.entry(id).or_insert(0);
         *last += 1;
         Position(*last)
     }
 
-    fn writes(&self, id: ConversationId) -> Outcomes<&Conversation> {
+    pub fn writes(&self, id: ConversationId) -> Outcomes<&Conversation> {
         let chat = self.data.chats.get(&id).ok_or(Unavailable)?;
         let can = chat.members.contains(&self.by) && !chat.is_archived;
         can.then_some(chat).ok_or(Unavailable)
     }
 
-    fn posts(&self, id: ConversationId) -> Outcomes {
+    pub fn posts(&self, id: ConversationId) -> Outcomes {
         let chat = self.writes(id)?;
         let can = chat.posting == Posting::Everyone || chat.managers.contains(&self.by);
         can.then_some(()).ok_or(Unavailable)
@@ -248,7 +248,7 @@ impl Change<'_> {
         (is_root && is_in).then_some(chat.id).ok_or(Unavailable)
     }
 
-    fn is_free(&self, id: MessageId) -> bool {
+    pub fn is_free(&self, id: MessageId) -> bool {
         let messages = &self.data.messages;
         let is_echo = |id| {
             let mut all = messages.values().filter_map(|it| it.it.reply?.echo);

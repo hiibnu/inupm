@@ -14,7 +14,8 @@ inupm-protocol.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
-# Calls are only possible on macOS so far, and nothing else builds any of this.
+# Calls are only possible on macOS so far, and nothing else builds any of this but
+# what the bell needs.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 dispatch2 = "0.3"
@@ -23,6 +24,7 @@ futures-util = { version = "0.3", default-features = false }
 # Without the default features, which bring another TLS.
 livekit = { version = "0.15", default-features = false, features = ["native", "rustls-tls-webpki-roots", "tokio"] }
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSSound", "std"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = [
     "AVCaptureDevice",
     "AVCaptureInput",
@@ -50,6 +52,9 @@ objc2-core-media = { version = "0.3", default-features = false, features = [
 # The version that GPUI takes its surfaces from.
 objc2-core-video = "0.3"
 objc2-foundation = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Media_Audio"] }
 
 [lints]
 workspace = true

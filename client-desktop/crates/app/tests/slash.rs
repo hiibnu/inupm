@@ -8,6 +8,7 @@ use inupm_domain::{
     Access, CallState, Conversation, ConversationId, DraftPlace, Due, MemberId, MessageId,
     ProjectId, Scope, Workspace, WorkspaceId,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -199,7 +200,7 @@ async fn a_call_needs_one_person(cx: &mut TestAppContext) {
     assert!(app.data(|data| data.my_call().is_none()));
     assert_eq!(app.draft(), "/panggil siapa saja");
 
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.send("/call rani");
     let call = app.data(|data| data.my_call().map(|call| (call.state, call.chat)));
     let rani = app.data(|data| data.direct_with(MemberId(2)));

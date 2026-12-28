@@ -14,7 +14,7 @@ use inupm_domain::{
 use inupm_inbox::Filter;
 use inupm_search::{Edge, SearchKind};
 use inupm_settings::{Section, Span};
-use inupm_ui::{News, Preferences};
+use inupm_ui::{News, Preferences, cmd};
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -142,7 +142,7 @@ async fn the_keyboard_reaches_the_latest_notice_and_can_reply(cx: &mut TestAppCo
     let rani = app.with_rani();
     app.visit(LAUNCH);
     app.change(|data| data.say_by(rani, None, RANI, "Jadi jam berapa?"));
-    app.press("cmd-shift-i");
+    app.press(cmd!("shift-i"));
     app.settle();
     assert_eq!((app.here(), app.notices()), (rani, 0));
     app.send("Jam dua");
@@ -172,7 +172,7 @@ async fn a_quiet_hour_collects_and_then_tells_at_once(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     let rani = app.with_rani();
     app.visit(LAUNCH);
-    app.press("cmd-shift-m");
+    app.press(cmd!("shift-m"));
     let me = app.data(Workspace::me);
     assert!(app.data(|data| data.quiet_until(me).is_some()));
     for chat in [rani, DESIGN, ConversationId(2)] {
@@ -181,7 +181,7 @@ async fn a_quiet_hour_collects_and_then_tells_at_once(cx: &mut TestAppContext) {
     assert_eq!(app.notices(), 0);
     let held = app.data(Workspace::held_count);
     assert!(held >= 1);
-    app.press("cmd-shift-m");
+    app.press(cmd!("shift-m"));
     app.settle();
     assert!(app.data(|data| data.quiet_until(me).is_none()));
     assert!((1..=2).contains(&app.notices()));
@@ -341,7 +341,7 @@ async fn the_own_contact_is_edited_in_the_settings(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.settings(Section::Profile);
     app.click("settings.phone");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("0812 0000 1111");
     let phone = app.data(|data| {
         let me = data.member(data.me()).expect("me");
@@ -379,10 +379,10 @@ async fn a_search_is_limited_and_finds_comments(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     let task = app.data(|data| data.tasks().next().expect("a task").id);
     app.change(|data| data.comment_by(task, None, RANI, "Zebra lewat di pintu 3", Vec::new()));
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.settle();
     app.input("zebra");
-    app.press("cmd-4");
+    app.press(cmd!("4"));
     app.settle();
     let (kind, count, _) = app.found();
     assert_eq!((kind, count), (SearchKind::Comments, 1));
@@ -392,17 +392,17 @@ async fn a_search_is_limited_and_finds_comments(cx: &mut TestAppContext) {
     assert_eq!(shown, Some(task));
 
     // What led somewhere is offered again.
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.settle();
     app.press("escape");
-    app.press("cmd-1");
+    app.press(cmd!("1"));
     app.settle();
     assert!(app.is_shown(("recent-search", 0usize)));
     app.click("forget-searches");
     assert!(!app.is_shown(("recent-search", 0usize)));
     app.click("undo-forget");
     app.click(("recent-search", 0usize));
-    app.press("cmd-4");
+    app.press(cmd!("4"));
     app.settle();
     assert_eq!(app.found().1, 1);
 }
@@ -410,7 +410,7 @@ async fn a_search_is_limited_and_finds_comments(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn days_and_content_are_filters(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
-    app.press("cmd-shift-f");
+    app.press(cmd!("shift-f"));
     app.settle();
     app.click("search-when");
     app.pick(2);

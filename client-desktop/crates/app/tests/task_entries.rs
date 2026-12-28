@@ -8,6 +8,7 @@ use gpui_kit::{
 use inupm::Shell;
 use inupm_domain::{Task, TaskId, Workspace, mock};
 use inupm_tasks::Scope;
+use inupm_ui::cmd;
 
 /// Has four steps, and three comments of which the last is one's own.
 const TASK: TaskId = TaskId(214);
@@ -237,7 +238,7 @@ async fn a_blank_step_keeps_its_text(cx: &mut TestAppContext) {
     app.show(TASK);
     let before = app.steps();
     app.choose(("step-row", SECOND), EDIT_STEP);
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.press("backspace");
     app.press("enter");
     assert_eq!(app.steps(), before);
@@ -305,7 +306,7 @@ async fn ones_own_comment_is_changed(cx: &mut TestAppContext) {
     app.show(TASK);
     app.click_comment();
     app.press("up");
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     let last = app.task(|task| task.comments[2].clone());
     assert!(last.body.ends_with("gudang. Ambil saja."), "{}", last.body);

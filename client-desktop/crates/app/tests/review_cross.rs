@@ -9,6 +9,7 @@ use common::TestApp;
 use gpui_kit::TestAppContext;
 use inupm::{Shell, let_colleagues_answer};
 use inupm_domain::{CallState, Connection, ConversationId, MemberId, TalkPlace, Workspace, mock};
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -79,7 +80,7 @@ async fn back_never_leads_to_a_call_that_ended_elsewhere(cx: &mut TestAppContext
     app.visit(LAUNCH);
     // Another window hangs up.
     app.change(Workspace::leave_call);
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     assert_eq!(app.here(), DESIGN);
 }
@@ -92,7 +93,7 @@ async fn one_step_back_leads_somewhere_else_after_a_call(cx: &mut TestAppContext
     app.act(|shell, window, cx| shell.call_in(LAUNCH, window, cx));
     app.visit(LAUNCH);
     app.act(Shell::leave_call);
-    app.press("cmd-[");
+    app.press(cmd!("["));
     app.settle();
     assert_eq!(app.here(), DESIGN);
 }

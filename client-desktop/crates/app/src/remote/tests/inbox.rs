@@ -4,6 +4,7 @@
 use gpui_kit::{component::WindowExt, test::TestWindowExt};
 use inupm_domain::{InboxId, InboxList, MemberId};
 use inupm_protocol::{Command, InboxFilter, Load, Page, limits};
+use inupm_ui::cmd;
 
 use super::{
     own::{change, click, greet, offers, own, shows},
@@ -311,7 +312,7 @@ async fn the_inbox_comes_page_by_page(cx: &mut TestAppContext) {
         matches!(&waiting(heard, cx)[..], [Command::ClearInbox { items, is_cleared: true, up_to }]
             if items.len() == 1 && up_to.0 == 76)
     );
-    cx.update_window(seen.main, |_, window, cx| window.press("cmd-z", cx))
+    cx.update_window(seen.main, |_, window, cx| window.press(cmd!("z"), cx))
         .expect("the window stays open");
     Seen::draw(cx);
     assert_eq!(rows(&seen, cx), undone);

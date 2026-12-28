@@ -394,6 +394,7 @@ impl Workspace {
         self.leave_call();
         self.end_calls(away);
         self.company.forget_moment();
+        self.remind_again();
         self.set_clock(WorkClock::resuming(seconds + away));
     }
 

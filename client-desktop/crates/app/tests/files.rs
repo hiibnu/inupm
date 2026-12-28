@@ -14,6 +14,7 @@ use inupm_domain::{
     ChatTab, ConversationId, DraftPlace, FileId, FilePlace, FileScope, MemberId, MessagePath,
     TaskId, Workspace, mock,
 };
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const FINANCE: ConversationId = ConversationId(4);
@@ -230,7 +231,7 @@ async fn chosen_files_wait_in_the_draft_and_go_with_the_message(cx: &mut TestApp
     app.visit(FINANCE);
     app.settle();
     let draft = FilePlace::Draft(DraftPlace::Chat(FINANCE));
-    app.press("cmd-shift-a");
+    app.press(cmd!("shift-a"));
     app.answer_with(vec![list, empty, folder.0.join("hilang.pdf")]);
     // What cannot be sent is said, and does not stand in the way of the rest.
     assert_eq!(app.names(draft), ["daftar.csv"]);
@@ -311,14 +312,14 @@ async fn a_copied_picture_and_copied_files_are_pasted(cx: &mut TestAppContext) {
     let drawing = include_bytes!("../../domain/assets/mock/ban-berjalan.gif");
     let image = Image::from_bytes(ImageFormat::Gif, drawing.to_vec());
     app.cx.write_to_clipboard(ClipboardItem::new_image(&image));
-    app.press("cmd-v");
+    app.press(cmd!("v"));
     app.settle();
     assert_eq!(app.names(place).len(), 1);
 
     let paths = ExternalPaths([path].into_iter().collect());
     let entries = vec![ClipboardEntry::ExternalPaths(paths)];
     app.cx.write_to_clipboard(ClipboardItem { entries });
-    app.press("cmd-v");
+    app.press(cmd!("v"));
     app.settle();
     assert_eq!(app.names(place).len(), 2);
     assert_eq!(app.names(place)[1], "laporan.txt");
@@ -326,7 +327,7 @@ async fn a_copied_picture_and_copied_files_are_pasted(cx: &mut TestAppContext) {
     // Words are pasted as words.
     let words = ClipboardItem::new_string("Ini laporannya".to_owned());
     app.cx.write_to_clipboard(words);
-    app.press("cmd-v");
+    app.press(cmd!("v"));
     app.settle();
     assert_eq!(app.names(place).len(), 2);
     let draft = app.data(|data| data.draft(DraftPlace::Chat(FINANCE)).cloned());
@@ -369,7 +370,7 @@ async fn files_that_are_not_sent_are_in_no_list(cx: &mut TestAppContext) {
     });
     assert_eq!(waiting.len(), 2);
     app.visit(chat);
-    app.press("cmd-2");
+    app.press(cmd!("2"));
     app.settle();
     for id in waiting {
         assert!(!app.is_shown(("file-row", id.0)));
@@ -406,7 +407,7 @@ async fn a_picture_is_seen_large_with_the_keys(cx: &mut TestAppContext) {
 async fn the_files_of_a_channel_are_found_and_lead_to_their_message(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.visit(DESIGN);
-    app.press("cmd-2");
+    app.press(cmd!("2"));
     app.settle();
     let scope = FileScope::Chat(DESIGN);
     let rows = |app: &mut TestApp| {
@@ -423,12 +424,12 @@ async fn the_files_of_a_channel_are_found_and_lead_to_their_message(cx: &mut Tes
     app.input("denah");
     app.settle();
     assert_eq!(rows(&mut app).len(), 1);
-    app.press("cmd-enter");
+    app.press(cmd!("enter"));
     app.settle();
     assert_eq!(app.data(|data| data.chat_tab(DESIGN)), ChatTab::Messages);
     assert!(app.is_shown("attach-files"));
 
-    app.press("cmd-2");
+    app.press(cmd!("2"));
     app.settle();
     app.press("escape");
     app.input("tidak ada yang begini");

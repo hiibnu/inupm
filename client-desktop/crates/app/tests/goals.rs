@@ -9,6 +9,7 @@ use inupm_domain::{
     Goal, GoalId, GoalStatus, KeyResult, Measure, ProjectId, Quarter, Workspace, mock,
 };
 use inupm_tasks::Scope;
+use inupm_ui::cmd;
 
 struct TestApp<'a> {
     window: AnyWindowHandle,
@@ -169,11 +170,11 @@ async fn a_check_in_moves_a_number_and_can_be_deleted(cx: &mut TestAppContext) {
     app.press("down");
     app.press("enter");
     app.click("goal-check-in");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("banyak");
     app.click("confirm-form");
     assert!(app.is_shown("value-problem"));
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("3");
     app.click("say-on-track");
     app.click("confirm-form");
@@ -209,7 +210,7 @@ async fn editing_keeps_what_was_said(cx: &mut TestAppContext) {
     let before = app.goal(id);
     app.press("down");
     app.press("e");
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.input("Semua gudang memakai portal");
     app.click("confirm-form");
     let after = app.goal(id);

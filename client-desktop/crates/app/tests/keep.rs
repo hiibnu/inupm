@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 use inupm::Shell;
 use inupm_domain::{ConversationId, MemberId, MessageId, MessagePath, Workspace, mock};
+use inupm_ui::cmd;
 
 const LAUNCH: ConversationId = ConversationId(1);
 const DESIGN: ConversationId = ConversationId(3);
@@ -254,7 +255,7 @@ async fn a_saved_message_is_found_again_and_removed(cx: &mut TestAppContext) {
     app.press("e");
     app.settle();
     assert_eq!(app.saved(), before);
-    app.press("cmd-z");
+    app.press(cmd!("z"));
     app.settle();
     assert_eq!(app.saved(), all);
     assert!(!app.is_shown("undo-remove"));
@@ -453,7 +454,7 @@ async fn the_note_of_a_forwarded_message_can_be_taken_away(cx: &mut TestAppConte
     assert_eq!(app.text(sent), "Salah\nStok sudah cocok");
     app.press("up");
     app.settle();
-    app.press("cmd-a");
+    app.press(cmd!("a"));
     app.press("backspace");
     app.press("enter");
     app.settle();

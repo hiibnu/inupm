@@ -6,10 +6,10 @@ use inupm_protocol as wire;
 
 use crate::{
     Access, Attachment, CallId, ChatLine, Contact, ConversationId, ConversationKind, Dates, Due,
-    Emoji, EmojiId, FileId, FileSource, Hair, InviteId, Look, MemberId, Message, MessageId,
-    MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote, ReactionKind, SectionId,
-    Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId, WorkspaceId, Zone,
-    forward::NOWHERE,
+    Emoji, EmojiId, FileId, FileSource, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId,
+    Message, MessageId, MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote,
+    ReactionKind, SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId,
+    WorkspaceId, Zone, forward::NOWHERE,
 };
 
 /// Where the files are that did not arrive yet.
@@ -73,6 +73,19 @@ pub(super) fn access(of: wire::Access) -> Access {
         wire::Access::Admin => Access::Admin,
         wire::Access::Member => Access::Member,
         wire::Access::Guest | wire::Access::Unknown => Access::Guest,
+    }
+}
+
+impl From<wire::MessageId> for MeetingId {
+    fn from(id: wire::MessageId) -> Self {
+        Self(id.get())
+    }
+}
+
+impl MeetingId {
+    /// On a server a meeting has the ID of its line.
+    pub fn on_wire(self) -> Option<wire::MessageId> {
+        wire::MessageId::new(self.0)
     }
 }
 
@@ -394,6 +407,42 @@ pub(super) fn wire_dates(of: Dates) -> Option<wire::Dates> {
     Some(wire::Dates { start, due })
 }
 
+/// The office is not on the server, so no meeting there has a room.
+pub(crate) fn meeting_plan(of: &wire::MeetingPlan, utc_offset: i64) -> MeetingPlan {
+    MeetingPlan {
+        title: of.title.as_str().into(),
+        at: Moment::of(of.at, utc_offset),
+        minutes: meeting_minutes(of),
+        people: people(&of.people),
+        room: None,
+        note: of.note.as_str().into(),
+    }
+}
+
+/// More would make the file of the workspace look damaged.
+fn meeting_minutes(of: &wire::MeetingPlan) -> u32 {
+    of.minutes.min(wire::limits::MEETING_MINUTES)
+}
+
+pub(super) fn wire_meeting_plan(of: &MeetingPlan, at: wire::Timestamp) -> wire::MeetingPlan {
+    wire::MeetingPlan {
+        title: of.title.to_string(),
+        at,
+        minutes: of.minutes,
+        people: of.people.iter().filter_map(|it| it.on_wire()).collect(),
+        note: of.note.to_string(),
+    }
+}
+
+/// Whether both say the same, apart from the room.
+pub(crate) fn is_same_plan(shown: &MeetingPlan, known: &wire::MeetingPlan, offset: i64) -> bool {
+    *shown.title == *known.title
+        && *shown.note == *known.note
+        && shown.at == Moment::of(known.at, offset)
+        && shown.minutes == meeting_minutes(known)
+        && are_same(&shown.people, &known.people)
+}
+
 /// Nothing for a line that this version cannot tell.
 pub(super) fn line(of: &wire::ChatLine) -> Option<ChatLine> {
     Some(match of {
@@ -418,6 +467,7 @@ pub(super) fn line(of: &wire::ChatLine) -> Option<ChatLine> {
             None => ChatLine::ProjectUnseen,
         },
         wire::ChatLine::Call { call } => ChatLine::Call(CallId(call.id.get())),
+        wire::ChatLine::Meeting { meeting } => ChatLine::Meeting(meeting.id.into()),
         wire::ChatLine::Unknown => return None,
     })
 }

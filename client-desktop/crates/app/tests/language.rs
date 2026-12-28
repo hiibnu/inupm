@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use inupm::Shell;
 use inupm_domain::{Moment, mock};
-use inupm_ui::{Clock, Locale, Preferences, moment_label, text};
+use inupm_ui::{Clock, Locale, Preferences, cmd, moment_label, text};
 
 #[gpui_kit::test]
 async fn language_and_time_follow_the_settings(cx: &mut TestAppContext) {
@@ -69,7 +69,7 @@ async fn language_and_time_follow_the_settings(cx: &mut TestAppContext) {
     // A page that is already open changes its words as well.
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.press("cmd-shift-l", cx);
+        window.press(cmd!("shift-l"), cx);
     })
     .expect("the window stays open");
     cx.run_until_parked();

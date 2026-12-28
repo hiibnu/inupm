@@ -199,7 +199,8 @@ fn note_member(change: &mut Change<'_>, rows: u64) {
     }
 }
 
-fn title(typed: &str, most: usize) -> Step<String> {
+/// A text of one line, clean.
+pub fn title(typed: &str, most: usize) -> Step<String> {
     let title = limits::clean_title(typed);
     if title.is_empty() || !limits::fits(&title, most) {
         return Err(Stop::INVALID);
