@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=inupm
+Comment=Chat tim dan manajemen proyek
+Comment[en]=Team chat and project management
+Exec=sh -c "exec \\"\\$HOME/.local/bin/inupm\\""
+Icon=inupm
+StartupWMClass=inupm
+Categories=Office;ProjectManagement;Chat;

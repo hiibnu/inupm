@@ -197,9 +197,9 @@ The app has the address of its server built in, so it is built for your domain.
 
 | File | To start it |
 | --- | --- |
-| `inupm-macos-arm64` | unpack it, also the `inupm.zip` inside, and move `inupm.app` to Applications. The first time macOS refuses: System Settings, Privacy & Security, "Open Anyway" |
+| `inupm-macos-arm64` | unpack it, also the `inupm.zip` inside, and move `inupm.app` to Applications. Without an [Apple certificate](#without-a-warning-on-macos) macOS says that it cannot check the app for malware: System Settings, Privacy & Security, "Open Anyway" |
 | `inupm-windows-x64` | unpack it and open `inupm.exe`. If Windows warns: "More info", "Run anyway" |
-| `inupm-linux-x64` | unpack it, then `tar -xzf inupm.tar.gz && ./inupm`. Built on Ubuntu 24.04, so an older system may refuse it |
+| `inupm-linux-x64` | unpack it, then `mkdir -p ~/.local && tar -xzf inupm.tar.gz -C ~/.local`. inupm then stands among the applications. Built on Ubuntu 24.04, so an older system may refuse it |
 
 **By yourself**, on each system that someone uses, with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository.
 
@@ -220,6 +220,31 @@ $env:INUPM_SERVER = "https://chat.example.com"
 $env:AWS_LC_SYS_PREBUILT_NASM = "1"
 cargo build --release
 ```
+
+### Without a warning on macOS
+
+macOS warns of every app from the internet that Apple has not checked, whatever is in it. Nothing in the code of the app changes that. It takes a membership in the [Apple Developer Program](https://developer.apple.com/programs/), which costs money every year. An app that you build on your own Mac opens there without it.
+
+1. As the owner of the membership, make a certificate of the kind "Developer ID Application" at [Certificates](https://developer.apple.com/account/resources/certificates/list). In Keychain Access, export it with its key as a `.p12` file with a password.
+2. At [account.apple.com](https://account.apple.com), make an app-specific password. The Team ID is on the [membership page](https://developer.apple.com/account#MembershipDetailsCard).
+
+**By GitHub:** in the repository, Settings, "Secrets and variables", Actions, add these five. "client-release" then signs the app and has Apple check it.
+
+| Secret | Holds |
+| --- | --- |
+| `APPLE_CERTIFICATE` | what `base64 -i certificate.p12` prints |
+| `APPLE_CERTIFICATE_PASSWORD` | the password of the `.p12` file |
+| `APPLE_ID` | the email address of the Apple account |
+| `APPLE_TEAM_ID` | the Team ID |
+| `APPLE_APP_PASSWORD` | the app-specific password |
+
+**By yourself:** with the certificate in the Keychain of the Mac, enter the rest once. It asks for the app-specific password.
+
+```bash
+xcrun notarytool store-credentials inupm --apple-id you@example.com --team-id ABCDE12345
+```
+
+From then on `scripts/mac_app.sh --release` does the same. The check usually takes a few minutes.
 
 **Only macOS is proven.** The app was not built or started on Windows or Linux yet, so try it on one computer before you promise it to anyone.
 

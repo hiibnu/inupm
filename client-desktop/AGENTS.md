@@ -76,6 +76,12 @@ See notifications of macOS, which shows them only for an app of its own. `--env 
 scripts/mac_app.sh && open target/inupm.app
 ```
 
+The icon on every system comes from `crates/app/icon/icon.svg`. After a change of it, draw the files beside it anew on a Mac:
+
+```bash
+scripts/icons.py
+```
+
 Work with a server from a debug build:
 
 ```bash

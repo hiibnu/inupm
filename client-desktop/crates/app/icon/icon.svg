@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The source of every icon: run scripts/icons.py after a change. The tile keeps to
+       the grid of macOS, 824 in the middle of 1024. Windows and Linux get it without
+       the margin. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5673F2"/>
+      <stop offset="1" stop-color="#2744C0"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <path fill="#FFFFFF" d="M392 284H632A128 128 0 0 1 760 412V528A128 128 0 0 1 632 656H500L382 762C370 773 352 764 352 748V650A128 128 0 0 1 264 528V412A128 128 0 0 1 392 284Z"/>
+  <path fill="none" stroke="#3355E0" stroke-width="60" stroke-linecap="round" stroke-linejoin="round" d="M408 474L482 546L618 402"/>
+</svg>

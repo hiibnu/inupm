@@ -57,7 +57,8 @@ pub use shortcuts::SHORTCUTS;
 pub use switcher::{Choice, Command, Switcher};
 pub use threads::ThreadsView;
 
-/// Working name. Everything that shows the product name reads this.
+/// Working name. Everything that shows the product name reads this. Linux finds
+/// the icon of a window by it, in the file `inupm.desktop`.
 pub const APP_NAME: &str = "inupm";
 
 /// What Windows groups notices by. A working name as well.
@@ -265,6 +266,7 @@ fn window_options(session: &Session, cx: &App) -> WindowOptions {
         #[cfg(feature = "perf")]
         inactive_frame_interval: None,
         window_min_size: Some(shell::SMALLEST),
+        app_id: Some(APP_NAME.into()),
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
             appears_transparent: true,

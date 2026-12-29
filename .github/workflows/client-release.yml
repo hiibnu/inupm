@@ -57,9 +57,43 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: client-desktop
+      # Before the certificate is there, so that no build script of a library
+      # runs beside it.
+      - name: Build for macOS
+        if: runner.os == 'macOS'
+        run: cargo build --release --locked
+      # Without the secrets the app is built all the same, and macOS warns of it.
+      - name: Install the Apple certificate
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [[ -z $CERTIFICATE ]]; then
+            echo "::warning::No Apple certificate: macOS will warn of this app. See backend/docs/INSTALL.md"
+            exit
+          fi
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          password=$(openssl rand -hex 16)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -f pkcs12 -k "$keychain"
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security find-identity -v -p codesigning | grep "Developer ID Application" ||
+            { echo "::error::APPLE_CERTIFICATE holds no valid Developer ID Application certificate with its key"; exit 1; }
+          xcrun notarytool store-credentials inupm \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
       # An artifact forgets which files are programs, so those of macOS and Linux
       # are packed first.
-      - name: Build for macOS
+      - name: Pack for macOS
         if: runner.os == 'macOS'
         run: |
           scripts/mac_app.sh --release
@@ -71,7 +105,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo build --release --locked
-          tar -czf target/inupm.tar.gz -C target/release inupm
+          install -D target/release/inupm target/linux/bin/inupm
+          install -Dm644 crates/app/inupm.desktop target/linux/share/applications/inupm.desktop
+          install -Dm644 crates/app/icon/icon.png \
+            target/linux/share/icons/hicolor/512x512/apps/inupm.png
+          tar -czf target/inupm.tar.gz -C target/linux bin share
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ matrix.name }}

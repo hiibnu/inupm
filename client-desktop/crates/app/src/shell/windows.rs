@@ -714,6 +714,7 @@ fn window_options(subject: Subject, title: SharedString, cx: &App) -> WindowOpti
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, room, cx))),
         window_min_size: Some(SMALLEST),
+        app_id: Some(APP_NAME.into()),
         titlebar: Some(TitlebarOptions {
             title: Some(title),
             appears_transparent: true,
