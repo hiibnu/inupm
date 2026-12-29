@@ -366,7 +366,11 @@ impl Workspace {
 
     /// Marks everything about a document as read.
     pub fn read_doc(&mut self, id: DocId) -> bool {
-        self.read_inbox(true, |item| item.source.subject() == InboxSubject::Doc(id))
+        let more = self.opens_doc(id);
+        let is_changed =
+            self.read_inbox(true, |item| item.source.subject() == InboxSubject::Doc(id));
+        let about = id.on_wire().map(|doc| Subject::Doc { doc });
+        self.read_whole(is_changed, more, about)
     }
 
     /// Marks everything in a thread as read, including its first message.

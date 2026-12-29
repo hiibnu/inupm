@@ -22,8 +22,8 @@ use inupm_domain::{
     markup::one_line,
 };
 use inupm_ui::{
-    Actor, IconTile, StatusGlyph, Tint, TokenSize, TypeScale, app_tokens, message_words, text,
-    text_count, text_with, text_with_all, when_label,
+    Actor, IconTile, StatusGlyph, Tint, TokenSize, TypeScale, app_tokens, doc_title, message_words,
+    text, text_count, text_with, text_with_all, when_label,
 };
 
 /// What a row says, from left to right and top to bottom.
@@ -41,14 +41,22 @@ impl RowWords {
         let more = row.items.len() as u64 - 1;
         Self {
             more: (more > 0).then(|| text_count("inbox.one_other", "inbox.others", more)),
-            ..Self::about(row.lead.reason, row.lead.source, row.lead.from, data)
+            ..Self::about(
+                row.lead.reason,
+                (row.lead.source, Some(row.lead.at)),
+                row.lead.from,
+                data,
+            )
         }
     }
 
     /// What a notice says about something new.
     pub fn of_arrival(news: &Arrival, data: &Workspace) -> Self {
         if let Some(reason) = news.reason {
-            return Self::about(reason, news.source, news.from, data);
+            let mut items = data.inbox();
+            let item = items.find(|it| (it.source, it.from) == (news.source, news.from));
+            let source = (news.source, item.map(|it| it.at));
+            return Self::about(reason, source, news.from, data);
         }
         let path = news.source.path();
         let chat = path.and_then(|path| data.conversation(path.chat));
@@ -62,7 +70,13 @@ impl RowWords {
         }
     }
 
-    fn about(reason: InboxReason, source: InboxSource, from: MemberId, data: &Workspace) -> Self {
+    /// `at` is when the item was made, as far as it is known.
+    fn about(
+        reason: InboxReason,
+        (source, at): (InboxSource, Option<Moment>),
+        from: MemberId,
+        data: &Workspace,
+    ) -> Self {
         let name = match reason {
             InboxReason::Due => text("inbox.due"),
             InboxReason::Overdue => text("inbox.overdue"),
@@ -72,7 +86,7 @@ impl RowWords {
                 with_others(name, reason, source, data)
             }
         };
-        let (event, preview) = describe(reason, source, from, data);
+        let (event, preview) = describe(reason, (source, at), from, data);
         Self {
             name,
             event,
@@ -158,7 +172,7 @@ pub fn summary(
 /// What happened, and the text it is about.
 fn describe(
     reason: InboxReason,
-    source: InboxSource,
+    (source, at): (InboxSource, Option<Moment>),
     from: MemberId,
     data: &Workspace,
 ) -> (SharedString, SharedString) {
@@ -204,18 +218,21 @@ fn describe(
         }
         InboxSource::DocComment(id, comment) => {
             let doc = data.doc(id);
-            let title = doc.map_or("", |doc| doc.title());
-            let said = doc.and_then(|doc| doc.comment(comment));
+            let title = doc.map_or_default(|doc| doc_title(doc.title()));
+            let last = || {
+                let said = doc?.comment(comment)?;
+                let last = said.answers.last();
+                Some(last.map_or(&said.body, |it| &it.body).clone())
+            };
+            // Others may have answered since, who are not named in the row.
+            let words = at.map_or_else(last, |at| data.doc_words(id, comment, (from, at)));
             let key = match reason {
                 InboxReason::Mention => "inbox.mentioned",
                 InboxReason::Reply => "inbox.replied",
                 _ => "inbox.commented",
             };
-            let words = said.map_or_default(|said| {
-                let last = said.answers.last();
-                one_line(last.map_or(&said.body, |answer| &answer.body))
-            });
-            (text_with(key, "place", title), words.into())
+            let words = words.map_or_default(|it| one_line(&it).into());
+            (text_with(key, "place", &title), words)
         }
     }
 }

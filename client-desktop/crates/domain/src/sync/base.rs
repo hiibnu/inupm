@@ -8,9 +8,9 @@ use std::{
 
 use inupm_protocol as wire;
 use wire::{
-    ConversationId, Delivery, EmojiId, FileId, Lane, MemberId, MessageId, Pin, Position, ProjectId,
-    Record, RecordKey, Saved, Scope, ScopeContent, Stretch, Tag, TagId, TaskField, TaskId,
-    Template, TemplateId, ThreadMark,
+    ConversationId, Delivery, Doc, DocComment, DocCommentId, DocHome, DocId, EmojiId, FileId, Lane,
+    MemberId, MessageId, Pin, Position, ProjectId, Record, RecordKey, Saved, Scope, ScopeContent,
+    Stretch, Tag, TagId, TaskField, TaskId, Template, TemplateId, ThreadMark,
 };
 
 use super::{
@@ -104,6 +104,8 @@ pub(super) struct InView {
     pub tasks: HashSet<TaskId>,
     /// Those whose history is.
     pub histories: HashSet<TaskId>,
+    /// The documents whose older versions are.
+    pub doc_histories: HashSet<DocId>,
     pub overviews: HashSet<ProjectId>,
     /// The tasks that the messages of a conversation are about.
     pub tasks_in: HashSet<ConversationId>,
@@ -127,6 +129,8 @@ pub(super) struct Base {
     /// Also deleted and merged ones, because tasks still name them.
     pub tags: BTreeMap<TagId, Arc<Tag>>,
     pub templates: BTreeMap<TemplateId, Arc<Template>>,
+    pub docs: BTreeMap<DocId, Arc<Doc>>,
+    pub doc_comments: BTreeMap<DocCommentId, Arc<DocComment>>,
     /// Those that live.
     pub calls: BTreeMap<MessageId, wire::Call>,
     /// Those that stand and are not long over.
@@ -200,6 +204,10 @@ impl Base {
         all.extend(tasks.map(|it| Record::Task(wire::Task::clone(it))));
         let templates = self.templates.values();
         all.extend(templates.map(|it| Record::Template(Template::clone(it))));
+        let docs = self.docs.values();
+        all.extend(docs.map(|it| Record::Doc(Doc::clone(it))));
+        let said = self.doc_comments.values();
+        all.extend(said.map(|it| Record::DocComment(DocComment::clone(it))));
         all.extend(self.calls.values().cloned().map(Record::Call));
         all.extend(self.meetings.values().cloned().map(Record::Meeting));
         all.extend(self.personal.records());
@@ -275,7 +283,8 @@ impl Base {
     }
 
     /// Words that were passed on from a conversation out of sight stay, without
-    /// the way back. The server does not send them again for that.
+    /// the way back. The server does not send them again for that. What a
+    /// document there was called goes.
     fn forget_origins(&mut self, lost: &[ConversationId]) {
         if lost.is_empty() {
             return;
@@ -285,6 +294,12 @@ impl Base {
             .values_mut()
             .flat_map(|it| it.messages.values_mut())
         {
+            if let Some(link) = &message.doc
+                && let DocHome::Channel { conversation } = link.home
+                && lost.contains(&conversation)
+            {
+                Arc::make_mut(message).doc = None;
+            }
             let source = message.quote.as_ref().and_then(|it| it.source);
             if source.is_some_and(|it| lost.contains(&it.conversation))
                 && let Some(quote) = &mut Arc::make_mut(message).quote
@@ -296,12 +311,16 @@ impl Base {
 
     /// What a task was called in a project out of sight, and what it had to do
     /// with tasks there, is nobody's business here any more. Neither is which of
-    /// them a message is about.
+    /// them or of its documents a message is about.
     fn forget_project(&mut self, id: ProjectId) {
         let messages = self.chats.values_mut();
         for message in messages.flat_map(|it| it.messages.values_mut()) {
             if message.task.as_ref().is_some_and(|it| it.project == id) {
                 Arc::make_mut(message).task = None;
+            }
+            let home = DocHome::Project { project: id };
+            if message.doc.as_ref().is_some_and(|it| it.home == home) {
+                Arc::make_mut(message).doc = None;
             }
         }
         for task in self.tasks.values_mut() {
@@ -519,6 +538,8 @@ impl Base {
         if scope == Scope::Own || self.inbox.items.values().any(is_in) {
             Arc::make_mut(&mut self.inbox).lose(scope);
         }
+        self.docs.retain(|_, it| it.home.scope() != scope);
+        self.doc_comments.retain(|_, it| it.home.scope() != scope);
         match scope {
             Scope::Workspace => {
                 self.workspace = None;
@@ -598,6 +619,11 @@ impl Base {
             | RecordKey::Approval { .. }
             | RecordKey::Scheduled { .. } => self.personal.remove(key),
             RecordKey::InboxItem { id } => Arc::make_mut(&mut self.inbox).remove(id),
+            RecordKey::Doc { id } => {
+                self.docs.remove(&id);
+                self.doc_comments.retain(|_, it| it.doc != id);
+            }
+            RecordKey::DocComment { id } => _ = self.doc_comments.remove(&id),
             RecordKey::Workspace | RecordKey::InboxCounts | RecordKey::Unknown => {}
         }
     }
@@ -647,6 +673,11 @@ impl Base {
                 self.comments.put(it);
             }
             Record::Template(it) => _ = self.templates.insert(it.id, Arc::new(it)),
+            // One in a home that this version does not know stays out of sight.
+            Record::Doc(it) if it.home == DocHome::Unknown => {}
+            Record::DocComment(it) if it.home == DocHome::Unknown => {}
+            Record::Doc(it) => _ = self.docs.insert(it.id, Arc::new(it)),
+            Record::DocComment(it) => _ = self.doc_comments.insert(it.id, Arc::new(it)),
             Record::Call(it) => _ = self.calls.insert(it.id, it),
             Record::Meeting(it) => _ = self.meetings.insert(it.id, it),
             Record::InboxCounts(it) => Arc::make_mut(&mut self.inbox).counts = Some(it),

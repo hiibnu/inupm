@@ -13,6 +13,7 @@ use super::{
     base::Base,
     bin::Bin,
     convert,
+    docs::ViewDoc,
     inbox::Inbox,
     personal::Personal,
     talk::{Chat, Line},
@@ -43,6 +44,7 @@ pub(super) struct View {
     pub order: Vec<TaskId>,
     pub tags: BTreeMap<wire::TagId, Arc<wire::Tag>>,
     pub templates: BTreeMap<wire::TemplateId, Arc<wire::Template>>,
+    pub docs: BTreeMap<wire::DocId, ViewDoc>,
     /// Those that live.
     pub calls: BTreeMap<wire::MessageId, wire::Call>,
     /// Also cancelled ones, as far as a line here or the bin tells of them.
@@ -56,6 +58,8 @@ pub(super) struct View {
     pub inbox: Arc<Inbox>,
     /// The same without the queue.
     pub inbox_there: Arc<Inbox>,
+    /// Tasks that the server does not have yet. Their keys are a guess.
+    pub(super) made_tasks: Vec<TaskId>,
     /// Tasks whose rank does not say where they stand, because the queue put
     /// them there.
     moved: HashSet<TaskId>,
@@ -65,6 +69,10 @@ pub(super) struct View {
     pub(super) gone_comments: HashMap<wire::CommentId, Arc<wire::Comment>>,
     pub(super) gone_templates: HashMap<wire::TemplateId, Arc<wire::Template>>,
     pub(super) gone_approvals: HashSet<wire::ApprovalId>,
+    pub(super) gone_docs: HashMap<wire::DocId, ViewDoc>,
+    pub(super) gone_doc_comments: HashMap<wire::DocCommentId, Arc<wire::DocComment>>,
+    /// When the versions were made that the queue brings back.
+    pub(super) doc_times: HashMap<(wire::DocId, u32), Timestamp>,
     /// How many messages and comments the queue sent.
     pub(super) sent: u64,
 }
@@ -105,6 +113,7 @@ impl View {
             order: order.iter().map(|task| task.id.into()).collect(),
             tags: base.tags.clone(),
             templates: base.templates.clone(),
+            docs: ViewDoc::all(base),
             calls: base.calls.clone(),
             meetings,
             comments: Talk::all(base),
@@ -114,12 +123,16 @@ impl View {
             personal: base.personal.clone(),
             inbox: Arc::clone(&base.inbox),
             inbox_there: Arc::clone(&base.inbox),
+            made_tasks: Vec::new(),
             moved: HashSet::new(),
             gone_lines: HashMap::new(),
             gone_tasks: HashMap::new(),
             gone_comments: HashMap::new(),
             gone_templates: HashMap::new(),
             gone_approvals: HashSet::new(),
+            gone_docs: HashMap::new(),
+            gone_doc_comments: HashMap::new(),
+            doc_times: HashMap::new(),
             sent: 0,
         }
     }
@@ -184,6 +197,7 @@ impl View {
             _ if self.apply_own(command, made, bin) => {}
             _ if self.apply_meeting(command, made) => {}
             _ if self.apply_approval(command, made, bin) => {}
+            _ if self.apply_doc(command, made, bin) => {}
             _ if self.apply_work(command, made, bin) => {}
             _ if self.apply_comments(command, made, bin) => {}
             _ => self.apply_talk(command, made, bin),
@@ -270,6 +284,7 @@ impl View {
             self.set_whole(id, new.details.whole);
         }
         self.moved.insert(id);
+        self.made_tasks.push(id);
         let after = new.after.and_then(|after| self.place_of(after.into()));
         self.order.insert(after.map_or(0, |ix| ix + 1), id);
     }
@@ -342,6 +357,14 @@ impl View {
             RecordKey::Template { id } => {
                 let template = self.templates.get(&id)?;
                 Some(wire::Record::Template(wire::Template::clone(template)))
+            }
+            RecordKey::Doc { id } => {
+                let known = self.docs.get(&id)?;
+                Some(wire::Record::Doc(wire::Doc::clone(&known.doc)))
+            }
+            RecordKey::DocComment { id } => {
+                let comment = self.doc_comment(id)?;
+                Some(wire::Record::DocComment(comment))
             }
             RecordKey::Team { id } => {
                 let team = self.personal.teams.get(&id)?;

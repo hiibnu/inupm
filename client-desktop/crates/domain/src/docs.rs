@@ -2,12 +2,12 @@
 //! there.
 
 use crate::codec::stored;
-use inupm_protocol::Capability;
+use inupm_protocol::{self as wire, Capability, limits};
 use std::{cmp::Reverse, ops::Range, sync::Arc};
 
 use crate::{
     ConversationId, Cue, Destination, DocCommentId, DocId, DocVersionId, MemberId, MessagePath,
-    Moment, ProjectId, Query, TaskId, Workspace, page,
+    Moment, ProjectId, Query, TaskId, Workspace, merge, page,
 };
 
 /// Changes by one person within this time are one version.
@@ -62,7 +62,7 @@ pub struct DocComment {
     pub answers: Vec<DocAnswer>,
     /// Who said that it is dealt with.
     pub resolved: Option<MemberId>,
-    is_deleted: bool,
+    pub(crate) is_deleted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -70,11 +70,48 @@ pub struct Doc {
     pub id: DocId,
     pub home: DocHome,
     pub author: MemberId,
-    /// The oldest first and never empty. The last one is what it says now.
-    versions: Vec<DocVersion>,
-    comments: Vec<DocComment>,
-    is_deleted: bool,
+    /// The oldest first and never empty. The last one is what it says now. On a
+    /// server it is the only one, and the others are in [`Loaded::older`].
+    pub(crate) versions: Vec<DocVersion>,
+    pub(crate) comments: Vec<DocComment>,
+    pub(crate) is_deleted: bool,
+    pub(crate) loaded: Loaded,
 }
+
+/// What only the copy of a server needs to know about a document. It is not in
+/// a file.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Loaded {
+    /// What it was written from, as long as nobody changed it here since.
+    pub from: Option<Records>,
+    /// The versions before the one of now that are here, the newest first.
+    pub older: Vec<DocVersion>,
+    /// The version that was just brought back.
+    pub restores: Option<DocVersionId>,
+    /// The last versions that were brought back here.
+    undos: Vec<Undo>,
+    /// The server did not say yet that it has the text.
+    pub is_waiting: bool,
+}
+
+/// The records behind a document, and the time zone they were written in.
+#[derive(Clone, Debug)]
+pub(crate) struct Records {
+    pub doc: Arc<wire::Doc>,
+    pub comments: Vec<Arc<wire::DocComment>>,
+    pub utc_offset: i64,
+}
+
+#[derive(Clone, Debug)]
+struct Undo {
+    made: DocVersionId,
+    /// The title and the text that came back, and those from before.
+    brought: wire::DocText,
+    before: wire::DocText,
+}
+
+/// A notice offers to take back only the last ones.
+const MOST_UNDOS: usize = 10;
 
 /// What a shared document is called. The message still says it after the
 /// document is gone.
@@ -82,6 +119,20 @@ pub struct Doc {
 pub struct SharedDoc {
     pub id: DocId,
     pub title: Arc<str>,
+}
+
+impl SharedDoc {
+    /// One in a home out of sight, of which this device knows nothing.
+    pub(crate) fn unseen() -> Self {
+        Self {
+            id: DocId(0),
+            title: "".into(),
+        }
+    }
+
+    pub fn is_unseen(&self) -> bool {
+        self.id == DocId(0)
+    }
 }
 
 impl Doc {
@@ -99,13 +150,18 @@ impl Doc {
         &self.now().body
     }
 
-    /// Every version, the newest first.
+    /// Every version, the newest first. On a server those that are here, see
+    /// [`Workspace::past_versions`].
     pub fn versions(&self) -> impl Iterator<Item = &DocVersion> {
-        self.versions.iter().rev()
+        self.versions.iter().rev().chain(&self.loaded.older)
     }
 
     pub fn version(&self, id: DocVersionId) -> Option<&DocVersion> {
-        self.versions.iter().find(|version| version.id == id)
+        self.versions().find(|version| version.id == id)
+    }
+
+    pub(crate) fn text(&self) -> wire::DocText {
+        text_of(self.now())
     }
 
     /// The oldest first, also those that are dealt with.
@@ -178,7 +234,38 @@ impl Workspace {
         if !self.can_write_docs(home) {
             return None;
         }
-        self.docs.iter_mut().find(|doc| doc.id == id)
+        self.any_doc_mut(id)
+    }
+
+    /// Also a deleted one.
+    fn any_doc_mut(&mut self, id: DocId) -> Option<&mut Doc> {
+        let doc = self.docs.iter_mut().find(|doc| doc.id == id)?;
+        doc.loaded.from = None;
+        Some(doc)
+    }
+
+    /// A server keeps no text with the character zero.
+    fn sound(&self, text: &str) -> String {
+        if self.is_on_server() {
+            text.replace('\0', "")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    /// A title is always one line, and no longer than a server takes.
+    fn doc_title(&self, typed: &str) -> Arc<str> {
+        let title = limits::clean_title(&self.sound(typed));
+        let end = title.char_indices().nth(limits::DOC_TITLE);
+        match end.filter(|_| self.is_on_server()) {
+            Some((end, _)) => title[..end].trim_end().into(),
+            None => title.into(),
+        }
+    }
+
+    pub(crate) fn next_doc_id(&mut self) -> u64 {
+        let id = self.mint_id();
+        id.unwrap_or_else(|| self.next_keep())
     }
 
     /// Every document that can be opened, the one changed last first.
@@ -234,11 +321,16 @@ impl Workspace {
         if !self.can_write_docs(home) {
             return None;
         }
-        let id = DocId(self.next_keep());
+        let id = DocId(self.next_doc_id());
+        let first = if self.is_on_server() {
+            1
+        } else {
+            self.next_keep()
+        };
         let version = DocVersion {
-            id: DocVersionId(self.next_keep()),
-            title: line(title),
-            body: body.into(),
+            id: DocVersionId(first),
+            title: self.doc_title(title),
+            body: self.sound(body).into(),
             by,
             from: at,
             at,
@@ -251,6 +343,7 @@ impl Workspace {
             versions: vec![version],
             comments: Vec::new(),
             is_deleted: false,
+            loaded: Loaded::default(),
         });
         Some(id)
     }
@@ -283,14 +376,15 @@ impl Workspace {
         body: &str,
         (by, at): (MemberId, Moment),
     ) -> bool {
-        let next = DocVersionId(self.next_keep());
-        let title = line(title);
+        let next = self.next_version(id);
+        let (title, body) = (self.doc_title(title), self.sound(body));
+        let is_on_server = self.is_on_server();
         let mut docs = self.docs.iter_mut();
         let Some(doc) = docs.find(|doc| doc.id == id && !doc.is_deleted) else {
             return false;
         };
         let last = doc.now();
-        if last.title == title && &*last.body == body {
+        if last.title == title && *last.body == *body {
             return false;
         }
         let goes_on =
@@ -301,7 +395,10 @@ impl Workspace {
             (at, next)
         };
         let before = last.body.clone();
-        if goes_on {
+        if is_on_server {
+            doc.versions.clear();
+            (doc.loaded.from, doc.loaded.restores) = (None, None);
+        } else if goes_on {
             doc.versions.pop();
         }
         doc.versions.push(DocVersion {
@@ -317,9 +414,19 @@ impl Workspace {
         true
     }
 
+    /// The server counts them itself, so there this is a guess.
+    fn next_version(&mut self, id: DocId) -> DocVersionId {
+        if self.is_on_server() {
+            let doc = self.docs.iter().find(|doc| doc.id == id);
+            return DocVersionId(doc.map_or(1, |doc| doc.now().id.0 + 1));
+        }
+        DocVersionId(self.next_keep())
+    }
+
     /// Brings back what a document said once, as a new version on top.
     pub fn restore_version(&mut self, id: DocId, version: DocVersionId) -> Option<DocVersionId> {
-        let (by, at, next) = (self.me, self.now(), DocVersionId(self.next_keep()));
+        let (by, at, next) = (self.me, self.now(), self.next_version(id));
+        let is_on_server = self.is_on_server();
         let doc = self.writable_doc(id)?;
         let old = doc.version(version)?.clone();
         let now = doc.now();
@@ -327,6 +434,19 @@ impl Workspace {
             return None;
         }
         let before = now.body.clone();
+        if is_on_server {
+            let undo = Undo {
+                made: next,
+                brought: text_of(&old),
+                before: text_of(now),
+            };
+            doc.loaded.undos.retain(|it| it.made != next);
+            doc.loaded.undos.push(undo);
+            let extra = doc.loaded.undos.len().saturating_sub(MOST_UNDOS);
+            doc.loaded.undos.drain(..extra);
+            doc.loaded.restores = Some(version);
+            doc.versions.clear();
+        }
         doc.versions.push(DocVersion {
             id: next,
             by,
@@ -340,8 +460,20 @@ impl Workspace {
     }
 
     /// Takes back [`Self::restore_version`], in any order. What was written
-    /// after it stays.
+    /// after it stays. On a server that is one more version.
     pub fn undo_restore(&mut self, id: DocId, version: DocVersionId) -> bool {
+        if self.is_on_server() {
+            let Some(doc) = self.writable_doc(id) else {
+                return false;
+            };
+            let undos = &mut doc.loaded.undos;
+            let Some(ix) = undos.iter().position(|it| it.made == version) else {
+                return false;
+            };
+            let undo = undos.remove(ix);
+            let text = merge::write(&undo.brought, &undo.before, &doc.text()).text;
+            return self.write_doc(id, &text.title, &text.body);
+        }
         let Some(doc) = self.writable_doc(id) else {
             return false;
         };
@@ -362,7 +494,7 @@ impl Workspace {
 
     /// Takes back [`Self::delete_doc`].
     pub fn return_doc(&mut self, id: DocId) -> bool {
-        let doc = self.docs.iter_mut().find(|doc| doc.id == id);
+        let doc = self.any_doc_mut(id);
         doc.is_some_and(|doc| std::mem::replace(&mut doc.is_deleted, false))
     }
 
@@ -381,22 +513,53 @@ impl Workspace {
         Some(said)
     }
 
+    /// Comments on a line that went while the comment was written.
+    pub fn comment_doc_on_gone(
+        &mut self,
+        id: DocId,
+        line: &str,
+        body: &str,
+    ) -> Option<DocCommentId> {
+        let passage = Passage {
+            text: line.into(),
+            part: None,
+        };
+        let said = self.put_doc_comment(id, Some(passage), body, (self.me, self.now()))?;
+        self.hope_for(Cue::CommentedDoc(id, said));
+        Some(said)
+    }
+
     pub(crate) fn comment_doc_by(
         &mut self,
         id: DocId,
         part: Option<usize>,
         body: &str,
-        (author, at): (MemberId, Moment),
+        by: (MemberId, Moment),
     ) -> Option<DocCommentId> {
-        let (next, body) = (DocCommentId(self.next_keep()), body.trim());
-        let doc = self.writable_doc(id).filter(|_| !body.is_empty())?;
         let passage = match part {
             None => None,
             Some(ix) => Some(Passage {
-                text: page::parts(doc.body()).get(ix)?.text.as_str().into(),
+                text: page::parts(self.doc(id)?.body())
+                    .get(ix)?
+                    .text
+                    .as_str()
+                    .into(),
                 part: Some(ix),
             }),
         };
+        self.put_doc_comment(id, passage, body, by)
+    }
+
+    fn put_doc_comment(
+        &mut self,
+        id: DocId,
+        passage: Option<Passage>,
+        body: &str,
+        (author, at): (MemberId, Moment),
+    ) -> Option<DocCommentId> {
+        let (next, body) = (DocCommentId(self.next_doc_id()), self.sound(body));
+        let body = limits::clean_text(&body);
+        let doc = self.writable_doc(id).filter(|_| !body.is_empty())?;
         doc.comments.push(DocComment {
             id: next,
             author,
@@ -432,7 +595,8 @@ impl Workspace {
         body: &str,
         (author, at): (MemberId, Moment),
     ) -> bool {
-        let body = body.trim();
+        let body = self.sound(body);
+        let body = limits::clean_text(&body);
         let comment = self.doc_comment_mut(doc, id);
         let Some(comment) = comment.filter(|it| !it.is_deleted && !body.is_empty()) else {
             return false;
@@ -467,16 +631,20 @@ impl Workspace {
 
     /// Takes back [`Self::delete_doc_comment`].
     pub fn return_doc_comment(&mut self, doc: DocId, id: DocCommentId) -> bool {
-        let mut docs = self.docs.iter_mut().filter(|it| it.id == doc);
-        let mut comments = docs.by_ref().flat_map(|doc| &mut doc.comments);
+        let doc = self.any_doc_mut(doc);
+        let mut comments = doc.into_iter().flat_map(|doc| &mut doc.comments);
         let comment = comments.find(|comment| comment.id == id);
         comment.is_some_and(|it| std::mem::replace(&mut it.is_deleted, false))
     }
 
     // Links
 
-    /// Sends a document to others, with a few own words if there are any.
+    /// Sends a document to others, with a few own words if there are any. A
+    /// server refuses one that nobody else can open.
     pub fn share_doc(&mut self, id: DocId, to: Destination, note: &str) -> Option<MessagePath> {
+        if self.is_on_server() && self.is_doc_mine(id) {
+            return None;
+        }
         let doc = self.doc(id)?;
         let title = doc.title().clone();
         self.bring(to, note, |message| {
@@ -540,27 +708,35 @@ impl Workspace {
         self.write_doc(id, &title, &body)
     }
 
-    /// Takes back [`Self::note_task_in_doc`].
+    /// Takes back [`Self::note_task_in_doc`]. The key may have changed since.
     pub fn forget_task_in_doc(&mut self, id: DocId, task: TaskId) -> bool {
         let (Some(task), Some(doc)) = (self.task(task), self.doc(id)) else {
             return false;
         };
-        let body = doc.body().replacen(&format!(" ({})", task.key), "", 1);
+        let former = task.former.iter().rev().map(|it| &it.key);
+        let marks = std::iter::once(&task.key).chain(former);
+        let mut marks = marks.map(|key| format!(" ({key})"));
+        let Some(mark) = marks.find(|mark| doc.body().contains(mark)) else {
+            return false;
+        };
+        let body = doc.body().replacen(&mark, "", 1);
         let title = doc.title().clone();
         self.write_doc(id, &title, &body)
     }
 }
 
-fn line(text: &str) -> Arc<str> {
-    let words: Vec<_> = text.split_whitespace().collect();
-    words.join(" ").into()
+fn text_of(version: &DocVersion) -> wire::DocText {
+    wire::DocText {
+        title: version.title.to_string(),
+        body: version.body.to_string(),
+    }
 }
 
 stored! {
     struct SharedDoc { id, title }
     struct Doc {
         id, home, author, versions, comments, is_deleted,
-    } if (|it| !it.versions.is_empty())
+    } except { loaded = Loaded::default() } if (|it| !it.versions.is_empty())
     struct DocVersion { id, title, body, by, from, at, restored }
     struct DocComment { id, author, at, body, passage, answers, resolved, is_deleted }
     struct Passage { text, part }

@@ -20,9 +20,9 @@ use crate::{
     api::{App, Reader, Refused},
     approvals,
     calls::{self, Watch},
-    chat,
+    chat, docs,
     limits::Limits,
-    meetings, own,
+    meetings,
     sync::Events,
 };
 
@@ -391,7 +391,7 @@ impl Change<'_> {
                 is_withdrawn,
             } => approvals::withdraw(self, *approval, *is_withdrawn).await,
             Command::DeleteApproval { approval } => approvals::delete(self, *approval).await,
-            other => own::run(self, other).await,
+            other => docs::run(self, other).await,
         }
     }
 

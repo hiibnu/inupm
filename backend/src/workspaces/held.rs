@@ -6,19 +6,20 @@ use inupm_protocol::{Command, TaskField, limits};
 use super::{Change, Step, Stop};
 use crate::Result;
 
-/// What the tasks that repeat may take above each ceiling.
-const FOR_REPEATS: i64 = 4 * 1024 * 1024;
-
 /// Bytes as they go over the wire, at least.
 #[derive(Clone, Copy)]
 pub struct Held {
-    /// By all shared projects together.
+    /// By all shared projects and all documents of channels together.
     shared: i64,
     /// By whoever changes something, alone.
     pub own: i64,
 }
 
 impl Held {
+    /// What may go above each ceiling so that nobody is kept from finishing a
+    /// task or from shortening a document.
+    pub const ABOVE: i64 = 4 * 1024 * 1024;
+
     pub async fn read(change: &mut Change<'_>) -> Result<Self> {
         let held = "
             SELECT coalesce(sum(used_bytes) FILTER (WHERE keeper_id = 0), 0)::bigint,
@@ -31,7 +32,7 @@ impl Held {
         Ok(Self { shared, own })
     }
 
-    /// Whether this can be more after a command.
+    /// Whether this can be more after a command, which does not ask itself.
     pub fn can_grow_with(command: &Command) -> bool {
         !matches!(
             command,
@@ -51,6 +52,10 @@ impl Held {
                 | Command::TakeBackAnswer { .. }
                 | Command::WithdrawApproval { .. }
                 | Command::DeleteApproval { .. }
+                | Command::WriteDoc { .. }
+                | Command::DeleteDoc { .. }
+                | Command::ResolveDocComment { .. }
+                | Command::DeleteDocComment { .. }
                 | Command::ReadInbox { .. }
                 | Command::MarkInbox { .. }
                 | Command::ClearInbox { .. }
@@ -69,7 +74,12 @@ impl Held {
                 ..
             }
         );
-        let more = if is_finishing { FOR_REPEATS } else { 0 };
+        let more = if is_finishing { Self::ABOVE } else { 0 };
+        self.has_room_since(before, more)
+    }
+
+    /// The same with `more` above each ceiling.
+    pub fn has_room_since(self, before: Self, more: i64) -> Step {
         let is_too_much = |now, before, most: i64| now > most + more && now > before;
         if is_too_much(self.shared, before.shared, limits::SHARED_BYTES)
             || is_too_much(self.own, before.own, limits::OWN_BYTES)

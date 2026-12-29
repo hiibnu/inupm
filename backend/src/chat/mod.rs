@@ -24,7 +24,7 @@ use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 
 use crate::{
-    Result,
+    Result, docs,
     tasks::Named,
     workspaces::{Change, Step, Stop},
 };
@@ -105,7 +105,7 @@ impl Room {
         self.is_channel() && self.is_manager()
     }
 
-    fn is_channel(&self) -> bool {
+    pub fn is_channel(&self) -> bool {
         self.kind == "channel"
     }
 
@@ -146,6 +146,9 @@ struct Head {
     shares_task: bool,
     asks_approval: bool,
     task_id: Option<i64>,
+    /// The same for a document.
+    shares_doc: bool,
+    doc_id: Option<i64>,
     /// Whether it says something besides its body.
     has_more: bool,
     /// The line of a call, whose thread is the chat of that call.
@@ -157,9 +160,9 @@ impl Head {
         let message = "
             SELECT conversation_id, position, author_id, body, thread_id, reply_count, deleted_at,
                 emptied_at, quote_author_id IS NOT NULL AS has_quote,
-                shares_task, asks_approval, task_id,
+                shares_task, asks_approval, task_id, shares_doc, doc_id,
                 quote_author_id IS NOT NULL OR file_names <> '' OR shares_task OR asks_approval
-                    AS has_more,
+                    OR shares_doc AS has_more,
                 coalesce(line ->> 'line' = 'call', false) AS is_call
             FROM messages WHERE workspace_id = $1 AND id = $2
         ";
@@ -196,6 +199,7 @@ impl Head {
     fn says_more_than_files(&self) -> bool {
         self.has_quote
             || self.shares_task
+            || self.shares_doc
             || self.asks_approval
             || self.body.as_ref().is_some_and(|it| !it.is_empty())
     }
@@ -223,6 +227,8 @@ struct New<'a> {
     file_names: &'a str,
     /// The task that it shows, as it is called now.
     shares: Option<&'a Named>,
+    /// The same for a document. Never both.
+    shares_doc: Option<&'a docs::Named>,
     asks_approval: bool,
 }
 
@@ -254,9 +260,11 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
             (workspace_id, id, conversation_id, position, author_id, sent_at, body, line,
              thread_id, echo_id, quote_author_id, quote_sent_at, quote_body,
              source_conversation_id, source_message_id, source_thread_id, file_names,
-             shares_task, task_id, shared_key, shared_title, asks_approval)
+             shares_task, task_id, shared_key, shared_title, asks_approval,
+             shares_doc, doc_id, shared_doc_title)
         SELECT $1, $3, $2, last_position, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-            $16, $17::bigint IS NOT NULL, $17, $18, $19, $20
+            $16, $17::bigint IS NOT NULL, $17, $18, $19, $20,
+            $21::bigint IS NOT NULL, $21, $22
         FROM place
         RETURNING position
     ";
@@ -281,6 +289,8 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
     let query = query.bind(new.shares.map(|it| it.key.as_str()));
     let query = query.bind(new.shares.map(|it| it.title.as_str()));
     let query = query.bind(new.asks_approval);
+    let query = query.bind(new.shares_doc.map(|it| it.id));
+    let query = query.bind(new.shares_doc.map(|it| it.title.as_str()));
     let position = query.fetch_one(&mut *change.conn).await?;
     let id = new.conversation;
     change.created(
@@ -330,6 +340,7 @@ pub async fn tell_as(
         quote: None,
         file_names: "",
         shares: None,
+        shares_doc: None,
         asks_approval: false,
     };
     append(change, line).await

@@ -28,6 +28,10 @@ pub(super) struct Work {
     approvals: HashSet<wire::ApprovalId>,
     /// Taking one back would hit an answer from another computer.
     answers: HashSet<wire::ApprovalId>,
+    docs: HashSet<wire::DocId>,
+    /// Documents with a text that was not taken. The next one goes on from it.
+    texts: HashSet<wire::DocId>,
+    doc_comments: HashSet<wire::DocCommentId>,
     /// They never arrived.
     files: HashSet<wire::FileId>,
 }
@@ -60,6 +64,14 @@ impl Work {
             Command::AskApproval(new) => _ = self.approvals.insert(new.id),
             Command::AnswerApproval { approval, .. } => _ = self.answers.insert(*approval),
             Command::TakeBackAnswer { approval } => _ = self.answers.remove(approval),
+            Command::CreateDoc { id, .. } | Command::RestoreDoc { doc: id } => {
+                self.docs.insert(*id);
+                self.texts.insert(*id);
+            }
+            Command::WriteDoc { doc, .. } => _ = self.texts.insert(*doc),
+            Command::CommentDoc { id, .. } | Command::RestoreDocComment { comment: id } => {
+                self.doc_comments.insert(*id);
+            }
             Command::CreateTag { id, .. } => _ = self.tags.insert(*id),
             Command::CreateTask(new) => self.add_task(new),
             Command::CreateTasks { tasks } => tasks.iter().for_each(|it| self.add_task(it)),
@@ -158,7 +170,10 @@ impl Work {
                 let before = only_if.and_then(|it| it.task);
                 to.is_some_and(|it| task(&it)) || before.is_some_and(|it| task(&it))
             }
-            Command::SendMessage(message) => message.shares.is_some_and(|it| task(&it)),
+            Command::SendMessage(message) => {
+                message.shares.is_some_and(|it| task(&it))
+                    || message.shares_doc.is_some_and(|it| self.docs.contains(&it))
+            }
             command => self.is_needed_by_own(command),
         }
     }
@@ -199,6 +214,18 @@ impl Work {
             Command::AnswerApproval { approval, .. }
             | Command::WithdrawApproval { approval, .. }
             | Command::DeleteApproval { approval } => self.approvals.contains(approval),
+            Command::CreateDoc {
+                home: wire::DocHome::Project { project },
+                ..
+            } => self.projects.contains(project),
+            Command::WriteDoc { doc, .. } => self.texts.contains(doc),
+            Command::DeleteDoc { doc, .. }
+            | Command::RestoreDoc { doc }
+            | Command::CommentDoc { doc, .. } => self.docs.contains(doc),
+            Command::AnswerDocComment { comment, .. }
+            | Command::ResolveDocComment { comment, .. }
+            | Command::DeleteDocComment { comment }
+            | Command::RestoreDocComment { comment } => self.doc_comments.contains(comment),
             Command::SetDraft {
                 place: wire::DraftPlace::Task { id },
                 ..

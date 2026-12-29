@@ -3,8 +3,8 @@
 //! nothing in here ever happens there.
 
 use crate::{
-    Conversation, ConversationId, InboxList, MemberId, Message, MessageId, MessagePath, Moment,
-    ProjectId, TaskId, Workspace,
+    Conversation, ConversationId, DocId, InboxList, MemberId, Message, MessageId, MessagePath,
+    Moment, ProjectId, TaskId, Workspace,
     inbox_window::{InboxWindow, Telling},
     past::Sheets,
 };
@@ -52,6 +52,8 @@ pub enum OnScreen {
     /// Its comments, and the messages about it.
     Task(TaskId),
     History(TaskId),
+    /// The older versions of a document.
+    DocHistory(DocId),
     Overview(ProjectId),
     /// The tasks that a conversation is about.
     TasksIn(ConversationId),
@@ -71,6 +73,7 @@ pub(crate) enum Want {
     MoreThreads,
     EarlierComments(TaskId),
     MoreHistory(TaskId),
+    MoreDocVersions(DocId),
     MoreTalk(TaskId),
     MoreInbox(InboxList),
 }
@@ -261,6 +264,12 @@ impl Workspace {
     pub fn load_more_history(&mut self, task: TaskId) -> bool {
         let past = self.past_of(task);
         past.is_some_and(|it| !it.is_whole && !it.is_loading) && self.want(Want::MoreHistory(task))
+    }
+
+    pub fn load_more_versions(&mut self, doc: DocId) -> bool {
+        let past = self.past_versions(doc);
+        past.is_some_and(|it| !it.is_whole && !it.is_loading)
+            && self.want(Want::MoreDocVersions(doc))
     }
 
     pub fn load_more_talk(&mut self, task: TaskId) -> bool {

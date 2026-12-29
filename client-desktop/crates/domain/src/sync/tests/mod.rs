@@ -2,6 +2,7 @@ mod asked;
 mod attack;
 mod client;
 mod cost;
+mod docs;
 mod files;
 mod inbox;
 mod leftovers;

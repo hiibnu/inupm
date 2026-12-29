@@ -431,22 +431,23 @@ impl Shell {
             return;
         }
         let doc = cx.new(|cx| DocView::new(id, self.workspace.clone(), window, cx));
-        self.subscriptions
-            .push(
-                cx.subscribe_in(&doc, window, |this, _, event, window, cx| match *event {
-                    DocEvent::Leave(home) => this.open_docs(home, window, cx),
-                    DocEvent::OpenTask(task) => {
-                        this.open_task(task, false, window, cx);
-                        this.is_animated &= !window.last_input_was_keyboard();
-                    }
-                    DocEvent::OpenPerson(member) => {
-                        this.open_panel(Panel::Person(member), window, cx);
-                    }
-                    DocEvent::Apart(id) => this.open_apart(Subject::Doc(id), window, cx),
-                    DocEvent::Share(id) => this.open_parcel(Parcel::Doc(id), window, cx),
-                    DocEvent::MakeTask(id, part) => this.make_task_of_line(id, part, window, cx),
-                }),
-            );
+        let events = cx.subscribe_in(&doc, window, |this, _, event, window, cx| match event {
+            DocEvent::Leave(home) => this.open_docs(*home, window, cx),
+            DocEvent::OpenTask(task) => {
+                this.open_task(*task, false, window, cx);
+                this.is_animated &= !window.last_input_was_keyboard();
+            }
+            DocEvent::OpenPerson(member) => {
+                this.open_panel(Panel::Person(*member), window, cx);
+            }
+            DocEvent::Apart(id) => this.open_apart(Subject::Doc(*id), window, cx),
+            DocEvent::Share(id) => this.open_parcel(Parcel::Doc(*id), window, cx),
+            DocEvent::MakeTask(id, part) => this.make_task_of_line(*id, *part, window, cx),
+            DocEvent::Lost(id, words) => this.tell_lost(*id, words, window, cx),
+        });
+        // Its history is loaded while it is open.
+        let looks = cx.observe(&doc, |this, _, cx| this.tell_looks(cx));
+        self.subscriptions.extend([events, looks]);
         self.pages.docs.insert(id, doc);
     }
 
@@ -523,7 +524,8 @@ impl Shell {
         let Some(doc) = data.doc(id) else {
             return;
         };
-        let Some(line) = parts(doc.body()).into_iter().nth(part) else {
+        let body = doc.body().clone();
+        let Some(line) = parts(&body).into_iter().nth(part) else {
             return;
         };
         let project = match doc.home {
@@ -535,6 +537,6 @@ impl Shell {
         };
         draft.title = title_from(&line.text);
         draft.project = project.unwrap_or(draft.project);
-        self.open_new_task(draft, Some(TaskSource::Line(id, part)), window, cx);
+        self.open_new_task(draft, Some(TaskSource::Line(id, part, body)), window, cx);
     }
 }

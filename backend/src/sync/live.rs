@@ -29,6 +29,8 @@ const START: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(20);
 /// After this long without a sign, nobody is there any more.
 const SILENCE: Duration = Duration::from_secs(60);
+/// Bytes that someone has to take in a second, besides that time.
+const SLOWEST: usize = 32 * 1024;
 const CLOSING: Duration = Duration::from_secs(5);
 /// Between two signs of writing. Applications wait a little longer.
 const WRITING: Duration = Duration::from_secs(2);
@@ -190,11 +192,17 @@ async fn listen(
     let mut heard = Instant::now();
     let mut wrote = None;
     loop {
+        let mut large = None;
         let message = tokio::select! {
             () = stopped(&mut is_stopping) => return End::Say(Some(GoodbyeReason::ComeBack)),
             frame = seat.news.recv() => match frame {
                 Some(Outgoing::Frame(frame, place)) => {
                     drop(place);
+                    Message::Text(frame.as_ref().into())
+                }
+                Some(Outgoing::Large(frame, place, among)) => {
+                    drop(place);
+                    large = Some(among);
                     Message::Text(frame.as_ref().into())
                 }
                 Some(Outgoing::Goodbye(reason)) => return End::Say(Some(reason)),
@@ -217,8 +225,14 @@ async fn listen(
                 Message::Ping(axum::body::Bytes::new())
             }
         };
+        let began = Instant::now();
         if !pass_on(socket, message).await {
             return End::Gone;
+        }
+        // Nobody listened meanwhile.
+        heard += began.elapsed();
+        if large.take().is_some() {
+            seat.made_room();
         }
     }
 }
@@ -254,5 +268,27 @@ async fn say(socket: &mut WebSocket, frame: &ServerFrame) -> bool {
 }
 
 async fn pass_on(socket: &mut WebSocket, message: Message) -> bool {
-    matches!(timeout(SILENCE, socket.send(message)).await, Ok(Ok(())))
+    let bytes = match &message {
+        Message::Text(text) => text.len(),
+        _ => 0,
+    };
+    let patience = patience(bytes);
+    matches!(timeout(patience, socket.send(message)).await, Ok(Ok(())))
+}
+
+/// How long so many bytes may take.
+fn patience(bytes: usize) -> Duration {
+    SILENCE + Duration::from_secs((bytes / SLOWEST) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_frame_has_the_time_that_a_slow_link_needs() {
+        assert_eq!(patience(1_000), SILENCE);
+        // 10 MB at 1 Mbit/s take 80 seconds.
+        assert!(patience(10_000_000) > Duration::from_mins(5));
+    }
 }

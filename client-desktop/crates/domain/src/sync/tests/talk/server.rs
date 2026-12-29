@@ -383,6 +383,7 @@ impl Server {
             | Load::Talk { .. }
             | Load::TasksIn { .. }
             | Load::Inbox { .. }
+            | Load::DocVersions { .. }
             | Load::Unknown => {}
             Load::Latest { lane }
             | Load::Earlier { lane, .. }

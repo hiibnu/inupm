@@ -397,6 +397,15 @@ impl Client {
         for task in tasks {
             writeln!(out, "{task:?}").expect("room");
         }
+        let mut docs: Vec<_> = data.docs.iter().filter(|it| !it.is_deleted).collect();
+        docs.sort_by_key(|doc| doc.id);
+        for doc in docs {
+            let about = (doc.id, doc.home, doc.author, doc.now());
+            writeln!(out, "{about:?}").expect("room");
+            for comment in doc.comments() {
+                writeln!(out, "  {comment:?}").expect("room");
+            }
+        }
         let mut chats: Vec<_> = data.conversations.iter().collect();
         chats.sort_by_key(|chat| chat.id);
         for chat in chats {

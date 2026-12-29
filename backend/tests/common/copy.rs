@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use inupm_protocol::{
     Access, ChatLine, Comment, CommentId, Conversation, ConversationId, Delivery, Epoch,
     InboxPlace, Lane, Load, MemberId, Message, MessageContent, MessageId, Page, Position, Project,
-    ProjectId, Record, RecordKey, Scope, ScopeContent, Seq, ServerFrame, Snapshot, Stretch, TaskId,
-    Template, TemplateId,
+    Record, RecordKey, Scope, ScopeContent, Seq, ServerFrame, Snapshot, Stretch, TaskId, Template,
+    TemplateId,
 };
 
 use super::{Live, Person, inbox, timeline};
@@ -26,8 +26,8 @@ pub struct Copy {
     pub islands: BTreeMap<Lane, (Position, Position)>,
     /// Single messages that were asked for because of a mark.
     wanted: BTreeSet<MessageId>,
-    /// Projects that came into sight later than the tasks that name them.
-    late: BTreeSet<ProjectId>,
+    /// Places that came into sight later than the records that name them.
+    late: BTreeSet<Scope>,
     /// From where on the comments of a task are all there.
     pub held: BTreeMap<TaskId, Position>,
     /// How far each list of the inbox is there: down to a row, or whole.
@@ -129,6 +129,9 @@ impl Copy {
                         project.take_if(|it| *it == id);
                     }
                 }
+                if let Record::Message(it) = &mut *record {
+                    it.doc.take_if(|it| it.home.scope() == scope);
+                }
                 if let Record::Message(it) = record
                     && let Some(quote) = &mut it.quote
                 {
@@ -143,9 +146,7 @@ impl Copy {
             for record in &content.records {
                 assert!(named.insert(record.key()), "each record once");
             }
-            if let Scope::Project { id } = content.scope {
-                self.late.insert(id);
-            }
+            self.late.insert(content.scope);
             assert!(content.records.iter().all(|it| !inbox::is_item(it)));
             // It has to ask for the first page again.
             self.lists.clear();
@@ -154,6 +155,10 @@ impl Copy {
         for key in delivery.removed {
             assert!(named.insert(key), "each record once");
             self.records.remove(&key);
+            if let RecordKey::Doc { id } = key {
+                let is_on = |it: &Record| matches!(it, Record::DocComment(it) if it.doc == id);
+                self.records.retain(|_, it| !is_on(it));
+            }
             if let RecordKey::Message { id } = key {
                 self.tails.retain(|lane, _| lane.thread != Some(id));
                 self.islands.retain(|lane, _| lane.thread != Some(id));
@@ -504,13 +509,20 @@ impl Copy {
             if let (Some(Record::Message(held)), Record::Message(it)) = (held, &mut record)
                 && held.task.is_none()
             {
-                it.task.take_if(|it| self.late.contains(&it.project));
+                it.task
+                    .take_if(|it| self.late.contains(&Scope::Project { id: it.project }));
+            }
+            // And the document that it shows.
+            if let (Some(Record::Message(held)), Record::Message(it)) = (held, &mut record)
+                && held.doc.is_none()
+            {
+                it.doc.take_if(|it| self.late.contains(&it.home.scope()));
             }
             // So do an old key and a relation in such a project.
             if let (Some(Record::Task(held)), Record::Task(it)) = (held, &mut record) {
                 let held = &held.details;
                 let details = &mut it.details;
-                let is_told = |id| !self.late.contains(&id);
+                let is_told = |id| !self.late.contains(&Scope::Project { id });
                 details
                     .former
                     .retain(|it| is_told(it.project) || held.former.contains(it));

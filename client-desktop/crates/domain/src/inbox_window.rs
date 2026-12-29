@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use inupm_protocol::{Capability, Command, InboxSubject as Subject, Position, Seq, limits};
 
 use crate::{
-    ApprovalId, Arrival, Attention, ConversationId, InboxGroup, InboxId, InboxItem, InboxReason,
-    InboxSource, MessageId, Moment, OnScreen, TalkPlace, TaskId, Window, Workspace, windows::Want,
+    ApprovalId, Arrival, Attention, ConversationId, DocId, InboxGroup, InboxId, InboxItem,
+    InboxReason, InboxSource, MessageId, Moment, OnScreen, TalkPlace, TaskId, Window, Workspace,
+    windows::Want,
 };
 
 /// The lists that the inbox can be read in.
@@ -193,6 +194,11 @@ impl Workspace {
     pub(crate) fn opens_approval(&mut self, id: ApprovalId) -> Option<Subject> {
         let approval = id.on_wire().filter(|_| self.has_shared_inbox())?;
         self.may_have_more(Subject::Approval { approval })
+    }
+
+    pub(crate) fn opens_doc(&mut self, id: DocId) -> Option<Subject> {
+        let doc = id.on_wire().filter(|_| self.has_shared_inbox())?;
+        self.may_have_more(Subject::Doc { doc })
     }
 
     /// Hands a subject back if there may be unread items of it that are not

@@ -10,6 +10,7 @@ mod cleaning;
 mod config;
 #[cfg(debug_assertions)]
 mod dev_seed;
+mod docs;
 mod door;
 mod error;
 mod files;

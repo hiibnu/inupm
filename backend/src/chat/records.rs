@@ -4,15 +4,15 @@
 use std::collections::HashMap;
 
 use inupm_protocol::{
-    ChatLine, Conversation, Drawn, Emoji, File, MemberId, Message, MessageContent, MessagePlace,
-    Position, ProjectId, Quote, Reaction, Replies, ReplyPlace, TaskLink, TaskName, WorkspaceId,
-    limits,
+    ChatLine, Conversation, DocLink, Drawn, Emoji, File, MemberId, Message, MessageContent,
+    MessagePlace, Position, ProjectId, Quote, Reaction, Replies, ReplyPlace, TaskLink, TaskName,
+    WorkspaceId, limits,
 };
 use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 
 use crate::{
-    Error, Result, files,
+    Error, Result, docs, files,
     workspaces::{timestamp, word},
 };
 
@@ -113,6 +113,18 @@ struct MessageRow {
     asks_approval: bool,
     shared_key: Option<String>,
     shared_title: Option<String>,
+    #[sqlx(flatten)]
+    doc: DocShown,
+}
+
+/// The document that a message was sent to show, and where that one is.
+#[derive(FromRow)]
+struct DocShown {
+    shares_doc: bool,
+    doc_id: Option<i64>,
+    shared_doc_title: Option<String>,
+    doc_conversation_id: Option<i64>,
+    doc_project_id: Option<i64>,
 }
 
 /// Those of these messages that are there, or whose place is left because of
@@ -131,8 +143,10 @@ pub async fn load_messages(
             m.last_reply_position, m.last_reply_at, m.quote_author_id, m.quote_sent_at,
             m.quote_body, m.source_conversation_id, m.source_message_id, m.source_thread_id,
             m.task_id, t.project_id AS task_project_id, m.shares_task, m.shared_key,
-            m.shared_title, m.asks_approval
+            m.shared_title, m.asks_approval, m.shares_doc, m.doc_id, m.shared_doc_title,
+            d.conversation_id AS doc_conversation_id, d.project_id AS doc_project_id
         FROM messages m LEFT JOIN tasks t ON t.workspace_id = m.workspace_id AND t.id = m.task_id
+            LEFT JOIN docs d ON d.workspace_id = m.workspace_id AND d.id = m.doc_id
         WHERE m.workspace_id = $1 AND m.id = ANY($2)
             AND (m.deleted_at IS NULL OR m.reply_count > 0)
         ORDER BY m.conversation_id, m.position
@@ -162,7 +176,9 @@ fn message(
     let is_deleted = row.deleted_at.is_some();
     let quote = quote(&row, quoted)?;
     let task = task(&row)?;
-    let (shares_task, asks_approval) = (row.shares_task, row.asks_approval);
+    let doc = doc(&row.doc)?;
+    let (shares_task, shares_doc) = (row.shares_task, row.doc.shares_doc);
+    let asks_approval = row.asks_approval;
     let content = match (row.body, row.line) {
         _ if is_deleted => MessageContent::Deleted,
         (Some(body), None) => MessageContent::Text {
@@ -200,6 +216,8 @@ fn message(
         message.task = task;
         message.shares_task = shares_task;
         message.asks_approval = asks_approval;
+        message.doc = doc;
+        message.shares_doc = shares_doc;
         message.reactions = reactions;
     }
     Ok(message)
@@ -215,6 +233,18 @@ fn task(row: &MessageRow) -> Result<Option<TaskLink>> {
         task: task.try_into()?,
         project: project.try_into()?,
         was: was.map(|(key, title)| TaskName { key, title }),
+    }))
+}
+
+/// The same for a document.
+fn doc(row: &DocShown) -> Result<Option<DocLink>> {
+    let (Some(doc), Some(was)) = (row.doc_id, row.shared_doc_title.clone()) else {
+        return Ok(None);
+    };
+    Ok(Some(DocLink {
+        doc: doc.try_into()?,
+        home: docs::home(row.doc_conversation_id, row.doc_project_id)?,
+        was,
     }))
 }
 

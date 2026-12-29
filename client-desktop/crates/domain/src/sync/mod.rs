@@ -20,6 +20,8 @@ mod diff_own;
 mod diff_projects;
 mod diff_talk;
 mod diff_tasks;
+mod doc_queue;
+mod docs;
 mod drafts;
 mod facts;
 mod file;
@@ -51,6 +53,7 @@ mod view_tasks;
 pub(crate) mod wish;
 mod write;
 mod write_comments;
+mod write_docs;
 mod write_inbox;
 mod write_own;
 mod write_projects;
@@ -396,6 +399,7 @@ impl Replica {
             pictures: &self.pictures,
         };
         is_changed |= write::write(screen, &self.view, &here);
+        is_changed |= self.show_waiting_docs(screen);
         is_changed |= self.show_drafts(screen);
         is_changed |= self.show_uploads(screen);
         self.tell_next(screen);
@@ -502,6 +506,7 @@ impl Replica {
         let is_withdrawn = self.withdraw(&mut commands);
         let lanes: Vec<_> = commands.iter().filter_map(queue::lane_of).collect();
         self.revision += 1;
+        let is_joined = self.join_texts(&mut commands, made);
         // Apart, so that a wish that is refused takes nothing else with it.
         let all = [commands, wishes].into_iter();
         let all = all.flat_map(|commands| uploads::apart(commands, &offered));
@@ -518,7 +523,7 @@ impl Replica {
         }
         // Whoever writes while they read an older part goes to the end.
         let left = lanes.into_iter().map(|lane| self.leave_island(lane));
-        if left.fold(is_withdrawn | is_redrawn, |any, it| any | it) {
+        if left.fold(is_withdrawn | is_redrawn | is_joined, |any, it| any | it) {
             self.rebuild();
         }
     }
@@ -528,6 +533,7 @@ impl Replica {
             files,
             is_there: false,
             is_second: false,
+            has_left: false,
             batch: Batch {
                 id: self.names.next(),
                 commands,
@@ -558,7 +564,9 @@ impl Replica {
     /// loses something.
     fn rebuild(&mut self) {
         self.forget_section_aliases();
+        let doc_times = std::mem::take(&mut self.view.doc_times);
         self.view = self.bare_view();
+        self.view.doc_times = doc_times;
         let twins = self.twins(&self.view);
         if !twins.is_empty() {
             // Someone else started the same conversation meanwhile.
@@ -573,8 +581,8 @@ impl Replica {
                 self.bin.put_file(file.record());
             }
             for command in &entry.batch.commands {
-                let is_counted = queue::brings(command).or(queue::takes(command));
-                if entry.is_there && is_counted.is_some() {
+                let is_counted = queue::brings(command).or(queue::takes(command)).is_some();
+                if entry.is_there && (is_counted || queue::is_for_docs(command)) {
                     continue;
                 }
                 self.view.apply(command, entry.made, &self.bin);
@@ -651,6 +659,7 @@ impl Replica {
                 Arc::make_mut(&mut this.base.inbox).forget_ends();
             }
             this.note_there(&news);
+            this.note_docs_there(news.records.iter());
             this.look_again(&news);
             let messages = this.candidates(&news);
             let items = news.records.iter().filter_map(|it| match it {
@@ -665,6 +674,7 @@ impl Replica {
             this.lose_tasks(removed);
             let needed = this.needed();
             this.base.apply(news, &needed);
+            this.settle_keys();
             this.hear_news(&items, messages);
             this.base.trim(&this.asks.in_view, &needed);
             this.asks.pages.trim(&this.asks.in_view, &this.base);
@@ -760,13 +770,19 @@ impl Replica {
             let is_other = this.epoch != Some(all.epoch) || all.seq < this.cursor;
             let is_kept = |id| !is_other || this.is_settled_in(id, all.epoch);
             let kept: Vec<_> = this.queue.iter().map(|it| is_kept(it.batch.id)).collect();
-            for (entry, is_kept) in this.queue.iter_mut().zip(kept) {
+            let out = queue::maybe_out(&this.queue);
+            for (ix, (entry, is_kept)) in this.queue.iter_mut().zip(kept).enumerate() {
                 if !is_kept {
+                    entry.has_left |=
+                        is_other && (entry.progress != Progress::Waiting || out.contains(&ix));
                     (entry.progress, entry.is_there) = (Progress::Waiting, false);
                 }
             }
             this.settled = None;
             this.revision += 1;
+            if !is_other {
+                this.note_docs_there(all.scopes.iter().flat_map(|it| &it.records));
+            }
             this.jump(all.seq, this.epoch.is_none() || !is_other);
             this.epoch = Some(all.epoch);
             this.cursor = all.seq;
@@ -786,6 +802,7 @@ impl Replica {
             let gone = known.into_iter();
             this.lose_tasks(gone.filter(|id| !new.tasks.contains_key(id)));
             this.base = new;
+            this.settle_keys();
             this.return_to(readers);
             this.settle();
             this.rebase(below);

@@ -4,10 +4,11 @@
 
 mod common;
 
-use common::*;
+use common::{docs::in_channel, *};
 use inupm_protocol::{
-    Command, ConversationId, Epoch, MemberId, MessageId, Outcome, Position, Priority, ProjectId,
-    Record, RecordKey, Resume, Scope, Seq, TaskField, TaskId,
+    ClientFrame, Command, ConversationId, Epoch, Load, MemberId, MessageId, Outcome, PROTOCOL,
+    Position, Priority, ProjectId, Record, RecordKey, Resume, Scope, Seq, ServerFrame, TaskField,
+    TaskId,
 };
 use inupm_server::MIGRATOR;
 use sqlx::PgPool;
@@ -609,4 +610,64 @@ async fn too_far_behind_means_loading_again(pool: PgPool) {
     assert_eq!(resume(Seq(2)).await, Resume::Reload);
     assert_eq!(resume(Seq(3)).await, Resume::Continue);
     server.abort();
+}
+
+/// Everyone gains the same documents at once. Only some may take memory for
+/// them at a time, and the others neither lose anything nor hold up anyone.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn large_deliveries_wait_for_each_other(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi, budi) = (&world.rani, &world.dewi, &world.budi);
+    let umum = rani.channel("umum").await;
+    let arsip = rani.make_channel("arsip", true, &[]).await;
+    let first = rani.begin_doc(in_channel(arsip), "", "a").await;
+    let more = "INSERT INTO docs (workspace_id, id, conversation_id, author_id, title, body,
+            written_by, from_at, written_at)
+        SELECT workspace_id, id + n, conversation_id, author_id, title, repeat('a', 100000),
+            written_by, from_at, written_at
+        FROM docs, generate_series(1, 110) AS n WHERE id = $1";
+    let query = sqlx::query(more).bind(i64::from(first));
+    query.execute(&world.pool).await.unwrap();
+
+    let mut copy = dewi.copy().await;
+    let mut news = budi.copy().await;
+    // They never read, and hold what is on its way to them.
+    let mut idle = Vec::new();
+    for _ in 0..3 {
+        let (go, wait) = std::sync::mpsc::channel();
+        let mut live = Live::open_after(dewi, String::new(), wait).await;
+        live.say(&ClientFrame::Start {
+            protocol: PROTOCOL,
+            epoch: copy.epoch,
+            cursor: copy.cursor,
+        });
+        idle.push((go, live));
+    }
+    rani.act(add(arsip, dewi.id)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let mut late = dewi.follow(&copy).await;
+    let lane = timeline(umum);
+    let request = late.ask(Load::Latest { lane });
+    // Whoever needs no place does not wait.
+    let mut live = budi.follow(&news).await;
+    rani.say(umum, "Halo").await;
+    let last = rani.snapshot().await.seq;
+    news.follow_to(&mut live, last).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    // Only who is there.
+    while let Ok(frame) = late.frames.try_recv() {
+        assert!(frame.len() < 10_000, "a fourth one came");
+    }
+
+    for (go, live) in idle {
+        drop(go);
+        drop(live);
+    }
+    copy.follow_to(&mut late, last).await;
+    copy.must_match(dewi).await;
+    assert_eq!(copy.docs().count(), 111);
+    match late.numbered().await {
+        Some(ServerFrame::Page(page)) => assert_eq!(page.request, request),
+        other => panic!("not a page: {other:?}"),
+    }
 }

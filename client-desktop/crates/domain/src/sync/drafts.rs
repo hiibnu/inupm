@@ -113,7 +113,7 @@ impl Replica {
             let entry = &mut self.queue[ix];
             let is_free = entry.progress == Progress::Waiting
                 // Nothing leaves before it is on the disk.
-                && (entry.since > self.saved || !out.contains(&Some(ix)))
+                && (entry.since > self.saved || !out.contains(&ix))
                 && Some(entry.batch.id) != self.leaving;
             match entry.batch.commands.as_mut_slice() {
                 [

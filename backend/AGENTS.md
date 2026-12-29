@@ -30,6 +30,7 @@ The server that several people share a workspace through. One Rust process with 
 | `src/calls/` | Who is in a call, and LiveKit: tokens, requests, what it tells |
 | `src/meetings/` | Meetings that people plan in a conversation: who may change one, and when one can go there. `records.rs` which of them anyone hears of |
 | `src/approvals/` | Requests for approval: who may ask, answer, and take back, and the only place that writes where one stands. `records.rs` who gets which, `forget.rs` what happens to one when its task or its card goes for good |
+| `src/docs/` | Documents of channels and projects, and the only place that writes them. `writing.rs` puts together what two people wrote and keeps versions, `places.rs` which line a comment is about, `comments.rs`, `records.rs`, `versions.rs` a page of older ones, `forget.rs` what goes for good |
 | `src/teams.rs` | Teams, and who is called in a text |
 | `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |
 | `src/tasks/` | Tasks and all that hangs on them. `mod.rs` finds a task and the project it is in, and who may work there. `stage.rs` is the only place that changes a status, `history.rs` the only one that writes a history. `lists.rs`: the order of steps, fields, and tags. `repeating.rs` makes the next task of a series, `changes.rs` reads a history for one reader, `forget.rs` removes tasks and comments for good |

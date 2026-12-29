@@ -24,6 +24,14 @@ const QUEUE: usize = 16;
 /// Bytes that wait for one connection at most, besides the frame on its way. A
 /// larger frame waits alone.
 const QUEUE_BYTES: u32 = 8 * 1024 * 1024;
+/// A larger delivery also needs a place among the large ones of its workspace.
+const LARGE: usize = 1024 * 1024;
+/// Bytes of large deliveries to one workspace that wait or are on their way, so
+/// that opening a channel does not take memory for everyone at once. A larger
+/// one goes alone.
+/// shortcut: someone who reads slowly on purpose on many connections keeps the
+/// others from large ones, until places for each member are needed.
+pub const LARGE_BYTES: u32 = 32 * 1024 * 1024;
 /// Signs of writing that wait for one sender at most.
 const WRITING: usize = 256;
 
@@ -33,6 +41,9 @@ pub enum Outgoing {
     /// With its place in the queue, which is free once this is dropped. Without
     /// one if it may be lost.
     Frame(Arc<str>, Option<OwnedSemaphorePermit>),
+    /// The same with its place among the large ones, which it needs until it was
+    /// taken.
+    Large(Arc<str>, OwnedSemaphorePermit, OwnedSemaphorePermit),
     Goodbye(GoodbyeReason),
 }
 
@@ -45,9 +56,16 @@ pub struct Connection {
     pub cursor: i64,
     /// Whether they were not told yet who is there, or missed a change of it.
     pub needs_whole: bool,
+    /// Among the large ones, for a delivery that had no place there.
+    waits_for: u32,
     queue: mpsc::Sender<Outgoing>,
     /// One for each byte that may wait.
     room: Arc<Semaphore>,
+}
+
+/// One for each byte, or all there are.
+fn places(frame: &str, all: u32) -> u32 {
+    u32::try_from(frame.len()).map_or(all, |it| it.min(all))
 }
 
 impl Connection {
@@ -57,12 +75,42 @@ impl Connection {
 
     /// Whether there was room for it.
     pub fn pass_on(&self, frame: String) -> bool {
-        let bytes = u32::try_from(frame.len()).map_or(QUEUE_BYTES, |it| it.min(QUEUE_BYTES));
+        self.put(frame, None)
+    }
+
+    fn put(&self, frame: String, large: Option<OwnedSemaphorePermit>) -> bool {
+        let bytes = places(&frame, QUEUE_BYTES);
         let Ok(place) = self.room.clone().try_acquire_many_owned(bytes) else {
             return false;
         };
-        let frame = Outgoing::Frame(frame.into(), Some(place));
+        let frame = match large {
+            Some(large) => Outgoing::Large(frame.into(), place, large),
+            None => Outgoing::Frame(frame.into(), Some(place)),
+        };
         self.queue.try_send(frame).is_ok()
+    }
+
+    /// Passes on everything up to `to`. If it is large and has no place, the
+    /// reader stays behind until there is one. False if there was no room in
+    /// the queue.
+    pub fn deliver(&mut self, frame: String, to: i64, large: &Arc<Semaphore>) -> bool {
+        self.waits_for = 0;
+        let mut place = None;
+        if frame.len() > LARGE {
+            let bytes = places(&frame, LARGE_BYTES);
+            place = large.clone().try_acquire_many_owned(bytes).ok();
+            if place.is_none() {
+                self.waits_for = bytes;
+                return true;
+            }
+        }
+        self.cursor = to;
+        self.put(frame, place)
+    }
+
+    /// Whether what they wait for could have a place by now.
+    pub fn may_go_on(&self, large: &Semaphore) -> bool {
+        large.available_permits() >= self.waits_for as usize
     }
 
     /// Passes on something that may be lost, if it holds up nothing that may
@@ -167,6 +215,11 @@ pub struct Seat {
 }
 
 impl Seat {
+    /// Tells the sender that a large delivery was taken.
+    pub fn made_room(&self) {
+        self.room.wake();
+    }
+
     /// Whether they had a place left for it. An application that keeps the rules
     /// always has.
     pub fn ask(&self, request: u32, load: Load) -> bool {
@@ -247,6 +300,7 @@ impl Hub {
             session,
             cursor,
             needs_whole: true,
+            waits_for: 0,
             queue,
             room: Arc::new(Semaphore::new(QUEUE_BYTES as usize)),
         });

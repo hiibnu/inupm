@@ -70,6 +70,8 @@ impl Line {
         record.quote = None;
         record.task = None;
         record.shares_task = false;
+        record.doc = None;
+        record.shares_doc = false;
         record.asks_approval = false;
         record.files.clear();
         record.reactions.clear();
@@ -629,12 +631,17 @@ impl View {
     fn send(&mut self, new: &wire::NewMessage, made: Timestamp, files: &Bin) {
         let (id, me) = (MessageId::from(new.id), self.me);
         let quote = new.forwards.and_then(|id| self.quote(id));
-        // A message that shares a task shares it again when it is passed on.
+        // A message that shares something shares it again when it is passed on.
         let passed = new.forwards.and_then(|id| self.line(id.into()));
-        let passed = passed.filter(|it| it.record.shares_task);
-        let passed = passed.and_then(|it| it.record.task.as_ref());
-        let shared = new.shares.or(passed.map(|it| it.task));
+        let passed = passed.map(|it| &it.record);
+        let task = passed.filter(|it| it.shares_task);
+        let task = task.and_then(|it| it.task.as_ref()).map(|it| it.task);
+        let doc = passed.filter(|it| it.shares_doc);
+        let doc = doc.and_then(|it| it.doc.as_ref()).map(|it| it.doc);
+        let shared = new.shares.or(task.filter(|_| new.shares_doc.is_none()));
         let shared = shared.and_then(|id| self.link_to(id, true));
+        let shared_doc = new.shares_doc.or(doc.filter(|_| new.shares.is_none()));
+        let shared_doc = shared_doc.and_then(|id| self.link_to_doc(id));
         let Some(author) = me.on_wire() else {
             return;
         };
@@ -655,6 +662,8 @@ impl View {
         record.quote = quote;
         record.shares_task = shared.is_some();
         record.task = shared;
+        record.shares_doc = shared_doc.is_some();
+        record.doc = shared_doc;
         let files = new.files.iter().filter_map(|id| files.file(*id));
         record.files = files.cloned().collect();
         record.reply = new.thread.map(|thread| ReplyPlace {

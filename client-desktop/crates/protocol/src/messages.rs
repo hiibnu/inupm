@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Call, ConversationId, Emoji, EmojiId, File, Meeting, MemberId, MessageId, Position, Posting,
-    ProjectId, TaskId, Timestamp,
+    Call, ConversationId, DocLink, Emoji, EmojiId, File, Meeting, MemberId, MessageId, Position,
+    Posting, ProjectId, TaskId, Timestamp,
 };
 
 /// A deleted message is no record: it is removed, and comes back whole. Only
@@ -45,6 +45,13 @@ pub struct Message {
     /// [`Approval`](crate::Approval) that names it as its card.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks_approval: bool,
+    /// The document it shows. Left out if the reader does not see where that one
+    /// is. It can be deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc: Option<DocLink>,
+    /// It was sent to show a document, whether the reader sees that one or not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_doc: bool,
     /// In the order in which someone first gave each of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
@@ -74,6 +81,8 @@ impl Message {
             task: None,
             shares_task: false,
             asks_approval: false,
+            doc: None,
+            shares_doc: false,
             reactions: Vec::new(),
         }
     }
@@ -89,8 +98,8 @@ impl Message {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MessageContent {
     Text {
-        /// Empty only if the message brings a file, a quote, a task, or a
-        /// request for approval.
+        /// Empty only if the message brings a file, a quote, a task, a
+        /// document, or a request for approval.
         body: String,
         /// Derived: whether the server ever changed the body.
         is_edited: bool,

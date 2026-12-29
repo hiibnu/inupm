@@ -174,6 +174,20 @@ impl Bin {
         }
     }
 
+    pub fn doc(&self, id: wire::DocId) -> Option<&wire::Doc> {
+        match self.get(RecordKey::Doc { id })? {
+            Record::Doc(doc) => Some(doc),
+            _ => None,
+        }
+    }
+
+    pub fn doc_comment(&self, id: wire::DocCommentId) -> Option<&wire::DocComment> {
+        match self.get(RecordKey::DocComment { id })? {
+            Record::DocComment(comment) => Some(comment),
+            _ => None,
+        }
+    }
+
     /// Meetings that were cancelled here. Their lines may be too far up to be
     /// held.
     pub fn meetings(&self) -> impl Iterator<Item = &wire::Meeting> {
@@ -194,6 +208,7 @@ impl Bin {
             match record {
                 Some(Record::Message(message)) => {
                     message.task.take_if(|it| is_hidden(it.project));
+                    message.doc.take_if(|it| !is_in_sight(it.home.scope()));
                     if let Some(quote) = &mut message.quote {
                         quote.source.take_if(|it| {
                             let id = it.conversation;

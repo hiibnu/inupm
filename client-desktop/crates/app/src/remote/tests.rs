@@ -3,6 +3,7 @@
 
 mod account;
 mod approvals;
+mod docs;
 mod inbox;
 mod own;
 mod screen;

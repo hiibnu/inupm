@@ -16,6 +16,7 @@ struct Counted {
     member_id: i64,
     conversation_id: Option<i64>,
     project_id: Option<i64>,
+    is_task: bool,
     rows: i64,
     unread: i64,
     mentions: i64,
@@ -57,14 +58,14 @@ pub async fn load(
         return Ok(counts);
     }
     let count = "
-        SELECT member_id, conversation_id, project_id,
+        SELECT member_id, conversation_id, project_id, is_task,
             count(*) FILTER (WHERE is_there) AS rows,
             count(*) FILTER (WHERE is_new) AS unread,
             count(*) FILTER (WHERE calls) AS mentions,
             count(*) FILTER (WHERE calls_anew) AS unread_mentions,
             count(*) FILTER (WHERE waits) AS later
         FROM (
-            SELECT member_id, conversation_id, project_id,
+            SELECT member_id, conversation_id, project_id, task_id IS NOT NULL AS is_task,
                 bool_or(later_until IS NULL) AS is_there,
                 bool_or(later_until IS NULL AND NOT is_read) AS is_new,
                 bool_or(later_until IS NULL AND reason = 'mention') AS calls,
@@ -73,9 +74,9 @@ pub async fn load(
             FROM known_items
             WHERE workspace_id = $1 AND member_id = ANY($2) AND NOT is_cleared AND is_living
             GROUP BY member_id, conversation_id, project_id,
-                coalesce(thread_id, message_id), task_id, approval_id
+                coalesce(thread_id, message_id), task_id, approval_id, doc_id
         ) AS row
-        GROUP BY member_id, conversation_id, project_id
+        GROUP BY member_id, conversation_id, project_id, is_task
     ";
     let query = sqlx::query_as::<_, Counted>(count).bind(i64::from(workspace));
     let ids: Vec<_> = members.iter().copied().map(i64::from).collect();
@@ -91,7 +92,7 @@ pub async fn load(
         let counts = counts.entry(member).or_default();
         add(&mut counts.all, it.rows, it.unread)?;
         add(&mut counts.mentions, it.mentions, it.unread_mentions)?;
-        if it.project_id.is_some() {
+        if it.is_task {
             add(&mut counts.tasks, it.rows, it.unread)?;
         }
         // Everything is unread that was put off.
@@ -112,6 +113,7 @@ pub async fn load_mentions(
         SELECT member_id, conversation_id, count(*) FROM known_items
         WHERE workspace_id = $1 AND member_id = ANY($2) AND NOT is_read AND NOT is_cleared
             AND later_until IS NULL AND reason = 'mention' AND thread_id IS NULL
+            AND message_id IS NOT NULL
             AND conversation_id = ANY($3) AND is_living
         GROUP BY member_id, conversation_id
     ";

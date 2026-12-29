@@ -73,8 +73,8 @@ impl Message {
             (None, None, Some(asked)) if asked.is_unseen() => return Cow::Borrowed(&self.body),
             (None, None, Some(asked)) => Cow::Borrowed(&*asked.title),
             (None, None, None) => match &self.doc {
-                Some(doc) => Cow::Borrowed(&*doc.title),
-                None => return Cow::Borrowed(&self.body),
+                Some(doc) if !doc.is_unseen() => Cow::Borrowed(&*doc.title),
+                _ => return Cow::Borrowed(&self.body),
             },
         };
         if self.body.is_empty() {
@@ -92,9 +92,15 @@ impl Workspace {
         let path = self.said_at(path);
         let message = self.readable(path)?;
         // What a request asks for is for the approvers alone. Nothing of it goes
-        // on, only the own words of the message.
-        let is_card = self.is_on_server() && message.asked.is_some();
-        if is_card && message.quote.is_none() && message.body.is_empty() && message.files.is_empty()
+        // on, only the own words of the message. A document is shared again if
+        // this person sees it, and its name is never among the words.
+        let doc = message.doc.as_ref();
+        let is_card = self.is_on_server() && (message.asked.is_some() || doc.is_some());
+        if is_card
+            && doc.is_none_or(|it| it.is_unseen())
+            && message.quote.is_none()
+            && message.body.is_empty()
+            && message.files.is_empty()
         {
             return None;
         }

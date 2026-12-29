@@ -12,13 +12,13 @@ use std::{
 use inupm_protocol::{GoodbyeReason, Seq, ServerFrame, WorkspaceId};
 use sqlx::{PgConnection, PgPool};
 use tokio::{
-    sync::mpsc,
+    sync::{Semaphore, mpsc},
     time::{Instant, sleep, sleep_until},
 };
 
 use super::{
     ephemeral::{Presence, Talks},
-    hub::{Asked, Connection, Room, Writing},
+    hub::{Asked, Connection, LARGE_BYTES, Room, Writing},
     loads, look,
     news::News,
 };
@@ -36,6 +36,8 @@ struct Sender {
     connections: Vec<Connection>,
     /// The longest waiting ones first.
     asked: Vec<Asked>,
+    /// One for each byte of large deliveries that may be on their way.
+    large: Arc<Semaphore>,
     presence: Presence,
     talks: Talks,
     /// Up to where the last pass went.
@@ -53,6 +55,7 @@ pub async fn send(
         workspace,
         connections: Vec::new(),
         asked: Vec::new(),
+        large: Arc::new(Semaphore::new(LARGE_BYTES as usize)),
         presence: Presence::default(),
         talks: Talks::default(),
         passed: -1,
@@ -89,7 +92,7 @@ pub async fn send(
                 tracing::error!(%workspace, %error, "nothing could be delivered");
                 continue;
             }
-            if !sender.asked.is_empty() {
+            if sender.can_answer_more() {
                 room.wake();
             }
         }
@@ -120,8 +123,9 @@ fn written(frame: &ServerFrame) -> Option<Arc<str>> {
 }
 
 impl Sender {
-    /// Brings every connection up to the last number, and answers what they
-    /// asked for. After an error, no cursor has moved.
+    /// Brings every connection up to the last number, unless there is no place
+    /// for a large delivery yet, and answers what they asked for. After an error,
+    /// a cursor has only moved together with its delivery.
     async fn pass(&mut self) -> Result<()> {
         let (mut tx, counter) = look(&self.pool, self.workspace).await?;
         let to = counter.seq;
@@ -137,14 +141,13 @@ impl Sender {
         let open: HashSet<_> = self.connections.iter().map(|it| it.id).collect();
         self.asked.retain(|it| open.contains(&it.connection));
 
-        let mut frames = self.deliveries(&mut tx, to).await?;
-        let failed = self.answers(&mut tx, to, &mut frames).await;
+        self.deliver(&mut tx, to).await?;
+        let (mut pages, failed) = self.answers(&mut tx, to).await;
         drop(tx);
-        self.connections.retain_mut(|it| {
-            it.cursor = to;
-            let mut frames = frames.remove(&it.id).unwrap_or_default().into_iter();
+        self.connections.retain(|it| {
+            let mut pages = pages.remove(&it.id).unwrap_or_default().into_iter();
             // One reader who does not keep up must not hold up the others.
-            if !frames.all(|frame| it.pass_on(frame)) {
+            if !pages.all(|page| it.pass_on(page)) {
                 return false;
             }
             let has_failed = failed == Some(it.id);
@@ -192,50 +195,68 @@ impl Sender {
         Ok(())
     }
 
-    /// What each connection must hear, by its number.
-    async fn deliveries(
-        &self,
-        conn: &mut PgConnection,
-        to: i64,
-    ) -> Result<HashMap<u64, Vec<String>>> {
-        let mut frames = HashMap::<_, Vec<_>>::new();
-        let behind = self.connections.iter().filter(|it| it.cursor < to);
+    /// Tells each connection what it must hear, one after the other: all of it
+    /// together can be more than fits into memory.
+    async fn deliver(&mut self, conn: &mut PgConnection, to: i64) -> Result<()> {
+        // Places can get free at any time, so who is next is said only once.
+        let behind = self.connections.iter();
+        let behind = behind.filter(|it| it.cursor < to && it.may_go_on(&self.large));
         let Some(after) = behind.clone().map(|it| it.cursor).min() else {
-            return Ok(frames);
+            return Ok(());
         };
-        let readers: BTreeSet<_> = behind.clone().map(|it| it.reader).collect();
+        let next: HashSet<_> = behind.clone().map(|it| it.id).collect();
+        let readers: BTreeSet<_> = behind.map(|it| it.reader).collect();
         let readers: Vec<_> = readers.into_iter().collect();
         let news = News::load(conn, self.workspace, &readers, after, to).await?;
-        for it in behind {
+        let mut slow = HashSet::new();
+        for it in &mut self.connections {
+            // The first ones may have taken the places meanwhile.
+            if !next.contains(&it.id) || !it.may_go_on(&self.large) {
+                continue;
+            }
             let delivery = news.delivery(it.reader, it.cursor)?;
             let frame = serde_json::to_string(&ServerFrame::Delivery(delivery))?;
-            frames.entry(it.id).or_default().push(frame);
+            if !it.deliver(frame, to, &self.large) {
+                slow.insert(it.id);
+            }
         }
-        Ok(frames)
+        self.connections.retain(|it| !slow.contains(&it.id));
+        Ok(())
+    }
+
+    /// Whether this connection still waits for its delivery of the last pass.
+    fn is_behind(&self, connection: u64) -> bool {
+        let mut all = self.connections.iter();
+        all.any(|it| it.id == connection && it.cursor < self.passed)
+    }
+
+    /// Whoever is behind is answered after their delivery.
+    fn can_answer_more(&self) -> bool {
+        self.asked.iter().any(|it| !self.is_behind(it.connection))
     }
 
     /// Looks for what waits longest, and leaves the rest for the next pass.
-    /// Returns the connection whose question cannot be answered: others must
-    /// not wait because of it.
+    /// Returns the pages for each connection, and the one whose question cannot
+    /// be answered: others must not wait because of it.
     async fn answers(
         &mut self,
         conn: &mut PgConnection,
         to: i64,
-        frames: &mut HashMap<u64, Vec<String>>,
-    ) -> Option<u64> {
+    ) -> (HashMap<u64, Vec<String>>, Option<u64>) {
+        let mut pages = HashMap::<_, Vec<_>>::new();
         let mut answered = HashMap::<u64, usize>::new();
         let mut left = LOADS;
         let mut waiting = mem::take(&mut self.asked).into_iter();
         while let Some(asked) = waiting.next() {
             let count = answered.entry(asked.connection).or_default();
-            if left == 0 || *count == LOADS_OF_ONE {
+            if left == 0 || *count == LOADS_OF_ONE || self.is_behind(asked.connection) {
                 self.asked.push(asked);
                 continue;
             }
             *count += 1;
             left -= 1;
             match self.page(conn, to, &asked).await {
-                Ok(page) => frames.entry(asked.connection).or_default().extend(page),
+                Ok(page) => pages.entry(asked.connection).or_default().extend(page),
                 Err(error) => {
                     let workspace = self.workspace;
                     tracing::error!(%workspace, %error, "a history could not be read");
@@ -243,11 +264,11 @@ impl Sender {
                     // others wait for the next one.
                     self.asked.extend(waiting);
                     self.asked.retain(|it| it.connection != asked.connection);
-                    return Some(asked.connection);
+                    return (pages, Some(asked.connection));
                 }
             }
         }
-        None
+        (pages, None)
     }
 
     async fn page(
@@ -310,7 +331,8 @@ impl Sender {
         };
         let others = self.connections.iter().filter(|it| it.reader != member);
         for it in others.filter(|it| talk.people.contains(&it.reader)) {
-            if !it.is_behind() && !it.mention(frame.clone()) {
+            let has_all = it.cursor == self.passed && !it.is_behind();
+            if has_all && !it.mention(frame.clone()) {
                 tracing::debug!("someone does not hear who writes");
             }
         }

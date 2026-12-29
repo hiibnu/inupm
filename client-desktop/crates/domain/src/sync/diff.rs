@@ -85,6 +85,8 @@ impl Diff<'_> {
             Command::DeleteMessage { message } => Some(RecordKey::Message { id: *message }),
             Command::DeleteComment { comment } => Some(RecordKey::Comment { id: *comment }),
             Command::DeleteTemplate { template } => Some(RecordKey::Template { id: *template }),
+            Command::DeleteDoc { doc, .. } => Some(RecordKey::Doc { id: *doc }),
+            Command::DeleteDocComment { comment } => Some(RecordKey::DocComment { id: *comment }),
             Command::DeleteTeam { team } => Some(RecordKey::Team { id: *team }),
             Command::DeleteSection { section } => Some(RecordKey::Section { id: *section }),
             Command::DeleteView { view } => Some(RecordKey::SavedView { id: *view }),
@@ -376,7 +378,8 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
             message
                 .forwards
                 .map(|_| Capability::Forwarding)
-                .or(message.shares.map(|_| Capability::TaskLinks)),
+                .or(message.shares.map(|_| Capability::TaskLinks))
+                .or(message.shares_doc.map(|_| Capability::Documents)),
         ),
         Command::CreateChannel(_) | Command::ChangeChannel { .. } | Command::SetManager { .. } => {
             (Some(Capability::Channels), None)
@@ -397,8 +400,8 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
     first.into_iter().chain(second).chain(third)
 }
 
-/// For teams, messages that wait, meetings, requests for approval, and what a
-/// member sets up for themselves.
+/// For teams, messages that wait, meetings, requests for approval, documents,
+/// and what a member sets up for themselves.
 pub(super) fn own_needs(command: &Command) -> Option<Capability> {
     Some(match command {
         Command::Schedule(_)
@@ -446,6 +449,15 @@ pub(super) fn own_needs(command: &Command) -> Option<Capability> {
         | Command::TakeBackAnswer { .. }
         | Command::WithdrawApproval { .. }
         | Command::DeleteApproval { .. } => Capability::Approvals,
+        Command::CreateDoc { .. }
+        | Command::WriteDoc { .. }
+        | Command::DeleteDoc { .. }
+        | Command::RestoreDoc { .. }
+        | Command::CommentDoc { .. }
+        | Command::AnswerDocComment { .. }
+        | Command::ResolveDocComment { .. }
+        | Command::DeleteDocComment { .. }
+        | Command::RestoreDocComment { .. } => Capability::Documents,
         _ => return None,
     })
 }

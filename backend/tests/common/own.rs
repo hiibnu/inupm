@@ -199,6 +199,17 @@ const DRIFTED: &str = "
         FROM templates t JOIN projects p ON p.workspace_id = t.workspace_id AND p.id = t.project_id
         WHERE t.deleted_at IS NULL
         UNION ALL
+        SELECT d.workspace_id, coalesce(p.keeper_id, 0), 1000 + wire_bytes(d.title)
+            + wire_bytes(d.body) + coalesce((
+                SELECT sum(400 + wire_bytes(c.body) + coalesce(wire_bytes(c.passage), 0)
+                    + coalesce((SELECT sum(200 + wire_bytes(a.body)) FROM doc_answers a
+                        WHERE a.workspace_id = c.workspace_id AND a.comment_id = c.id), 0))
+                FROM doc_comments c WHERE c.workspace_id = d.workspace_id AND c.doc_id = d.id
+                    AND c.deleted_at IS NULL), 0)
+        FROM docs d LEFT JOIN projects p
+            ON p.workspace_id = d.workspace_id AND p.id = d.project_id
+        WHERE d.deleted_at IS NULL
+        UNION ALL
         SELECT workspace_id, member_id, own_bytes('drafts', to_jsonb(d)) FROM drafts d
         UNION ALL
         SELECT workspace_id, author_id, own_bytes('scheduled_messages', to_jsonb(m))

@@ -6,7 +6,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use inupm_protocol as wire;
 use wire::{
-    Capability, CommentId, ConversationId, InboxFilter, InboxPlace, Lane, Load, MemberId,
+    Capability, CommentId, ConversationId, DocId, InboxFilter, InboxPlace, Lane, Load, MemberId,
     MessageId, Page, Position, ProjectId, TaskId, ThreadPlace, Timestamp, limits,
 };
 
@@ -44,6 +44,8 @@ pub(super) enum Need {
     CommentPieces(Vec<CommentId>),
     /// Before a number, or the latest.
     History(TaskId, Option<u32>),
+    /// The older versions of a document, before a number or the latest.
+    DocVersions(DocId, Option<u32>),
     LatestChanges(ProjectId),
     Talk(TaskId, Option<MessageId>),
     TasksIn(ConversationId),
@@ -70,6 +72,7 @@ impl Need {
             Self::Comments(..)
                 | Self::CommentPieces(_)
                 | Self::History(..)
+                | Self::DocVersions(..)
                 | Self::LatestChanges(_)
                 | Self::Talk(..)
                 | Self::TasksIn(_)
@@ -91,6 +94,7 @@ impl Need {
             Self::Comments(task, _) | Self::Talk(task, _) => view.tasks.contains(task),
             Self::CommentPieces(_) => !view.tasks.is_empty(),
             Self::History(task, _) => view.histories.contains(task),
+            Self::DocVersions(doc, _) => view.doc_histories.contains(doc),
             Self::LatestChanges(project) => view.overviews.contains(project),
             Self::TasksIn(chat) => view.tasks_in.contains(chat),
             _ => true,
@@ -257,6 +261,16 @@ impl Asks {
         };
         let mut sheets = self.pages.show(view, screen.utc_offset, is_loading);
         sheets.is_online = self.online.is_some();
+        for (id, past) in &sheets.doc_versions {
+            if let Some(doc) = screen.docs.iter_mut().find(|it| it.id == *id) {
+                doc.loaded.older.clone_from(&past.items);
+            }
+        }
+        for doc in &mut screen.docs {
+            if !doc.loaded.older.is_empty() && !sheets.doc_versions.contains_key(&doc.id) {
+                doc.loaded.older.clear();
+            }
+        }
         let known = &mut screen.windows.sheets;
         let is_newer = *known != sheets;
         *known = sheets;
@@ -332,6 +346,7 @@ impl Replica {
                 OnScreen::Saved => in_view.saved = true,
                 OnScreen::Task(id) => in_view.tasks.extend(id.on_wire()),
                 OnScreen::History(id) => in_view.histories.extend(id.on_wire()),
+                OnScreen::DocHistory(id) => in_view.doc_histories.extend(id.on_wire()),
                 OnScreen::Overview(id) => in_view.overviews.extend(id.on_wire()),
                 OnScreen::TasksIn(id) => in_view.tasks_in.extend(id.on_wire()),
                 OnScreen::Inbox(list) => _ = in_view.inbox.insert((*list).into()),
@@ -394,6 +409,13 @@ impl Replica {
                 let end = task.and_then(|it| Some((it, self.asks.pages.history_end(it)?)));
                 if let Some((task, end)) = end {
                     self.asks.add(Need::History(task, Some(end)));
+                }
+            }
+            Want::MoreDocVersions(doc) => {
+                let doc = doc.on_wire();
+                let end = doc.and_then(|it| Some((it, self.asks.pages.versions_end(it)?)));
+                if let Some((doc, end)) = end {
+                    self.asks.add(Need::DocVersions(doc, Some(end)));
                 }
             }
             Want::MoreInbox(list) => {
@@ -518,7 +540,10 @@ impl Replica {
         let is_there = |id: &&TaskId| self.base.tasks.contains_key(id);
         // One that comes back is asked about again.
         let base = &self.base;
-        let is_gone = |need: &Need| need.task().is_some_and(|it| !base.tasks.contains_key(&it));
+        let is_gone = |need: &Need| match need {
+            Need::DocVersions(doc, _) => !base.docs.contains_key(doc),
+            need => need.task().is_some_and(|it| !base.tasks.contains_key(&it)),
+        };
         self.asks.tried_needs.retain(|need| !is_gone(need));
         let mut needs = Vec::new();
         for task in in_view.tasks.iter().filter(is_there) {
@@ -539,6 +564,11 @@ impl Replica {
         if has_history {
             let histories = in_view.histories.iter().filter(is_there);
             needs.extend(histories.map(|it| Need::History(*it, None)));
+        }
+        if has(Capability::Documents) {
+            let docs = in_view.doc_histories.iter();
+            let docs = docs.filter(|id| self.base.docs.contains_key(id));
+            needs.extend(docs.map(|it| Need::DocVersions(*it, None)));
         }
         if has_talk {
             let chats = in_view.tasks_in.iter();

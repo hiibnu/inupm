@@ -1,10 +1,10 @@
 //! Writing a document. What is typed is kept by itself, a moment after the
 //! last key and whenever the field is left.
 
-use std::{ops::Range, time::Duration};
+use std::{ops::Range, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    Context, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
+    App, Context, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     TestSupportExt, Window,
     assets::IconName as AppIcon,
     base::input::InputEvent,
@@ -12,7 +12,7 @@ use gpui_kit::{
         ActiveTheme,
         button::{Button, ButtonVariants},
         h_flex,
-        input::{Input, Textarea},
+        input::{Input, Redo, Textarea, Undo},
         v_flex,
     },
     div, relative, rems,
@@ -22,6 +22,8 @@ use inupm_chat::{apply_format, format_button};
 use inupm_domain::{
     DocId, Workspace,
     markup::{Bullet, list_prefix},
+    merge::merge,
+    page,
 };
 use inupm_ui::{TypeScale, text};
 
@@ -30,8 +32,10 @@ use crate::{
     page::{COLUMN, DocView},
 };
 
-/// Typing rests this long before it is kept.
+/// Typing rests this long before it is kept, and this long before a server gets
+/// it.
 const REST: Duration = Duration::from_millis(700);
+const SERVER_REST: Duration = Duration::from_secs(2);
 
 /// What a line starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,7 +136,7 @@ fn continue_list(before: &str) -> Option<(Range<usize>, String)> {
 
 /// A title is kept without the spaces around it, also while someone is between
 /// two of its words.
-fn is_same_title(typed: &str, kept: &str) -> bool {
+pub(crate) fn is_same_title(typed: &str, kept: &str) -> bool {
     typed.split_whitespace().eq(kept.split_whitespace())
 }
 
@@ -163,6 +167,9 @@ impl DocView {
 
     /// Keeps what was typed and shows it.
     pub fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_too_long(cx) {
+            return;
+        }
         self.save(cx);
         self.is_editing = false;
         self.reading.focus(window, cx);
@@ -178,38 +185,53 @@ impl DocView {
         let now = (doc.title().clone(), doc.body().clone());
         self.known = now.clone();
         let (title, body) = now;
-        self.title.update(cx, |field, cx| {
-            if !is_same_title(&field.value(), &title) {
+        // A field with the same text can still undo, and has to know then what
+        // others changed.
+        if !is_same_title(&self.title.read(cx).value(), &title) {
+            (self.brought.0, self.undone.0) = Default::default();
+            self.title.update(cx, |field, cx| {
                 field.set_value(SharedString::from(title), window, cx);
-            }
-        });
-        self.body.update(cx, |field, cx| {
-            if *field.value() != *body {
+            });
+        }
+        if *self.body.read(cx).value() != *body {
+            (self.brought.1, self.undone.1) = Default::default();
+            self.body.update(cx, |field, cx| {
                 field.set_value(SharedString::from(body), window, cx);
-            }
-        });
+            });
+        }
     }
 
     /// Whether the fields say something that is not kept yet.
-    pub(crate) fn is_changed(&self, cx: &gpui_kit::App) -> bool {
+    pub(crate) fn is_changed(&self, cx: &App) -> bool {
         let (title, body) = &self.known;
         self.is_editing
             && (!is_same_title(&self.title.read(cx).value(), title)
                 || *self.body.read(cx).value() != **body)
     }
 
-    pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
-        self.save = None;
-        if !self.is_changed(cx) {
-            return;
-        }
-        self.keep_words(Workspace::write_doc, cx);
+    /// Whether a server would not take the text.
+    pub(crate) fn is_too_long(&self, cx: &App) -> bool {
+        self.is_editing
+            && self.workspace.read(cx).is_on_server()
+            && self.body.read(cx).value().chars().count() > page::DOC
     }
 
-    /// The same for a document that nobody can change any more.
+    /// Keeps what was typed. A text that is too long stays in the field, where
+    /// it can still be made shorter.
+    pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
+        self.save = None;
+        if self.is_changed(cx) && !self.is_too_long(cx) {
+            self.keep_words(Workspace::write_doc, cx);
+        }
+    }
+
+    /// The same for a document that nobody can change any more, or that leaves
+    /// the screen. What a server does not take comes back as a notice.
     pub(crate) fn save_last_words(&mut self, cx: &mut Context<Self>) {
         self.save = None;
-        self.keep_words(Workspace::write_last_words, cx);
+        if self.is_changed(cx) {
+            self.keep_words(Workspace::write_last_words, cx);
+        }
     }
 
     fn keep_words(
@@ -218,22 +240,42 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         let (title, body) = (self.title.read(cx).value(), self.body.read(cx).value());
-        self.known = ((&*title).into(), (&*body).into());
+        let typed: (Arc<str>, Arc<str>) = ((&*title).into(), (&*body).into());
+        let known = std::mem::replace(&mut self.known, typed);
         let id = self.id;
         self.workspace.update(cx, |data, cx| {
-            if write(data, id, &title, &body) {
+            let Some(doc) = data.doc(id) else {
+                return;
+            };
+            // Others may have written since the fields agreed with the data.
+            let title = merge(&known.0, &title, doc.title()).text;
+            let merged = merge(&known.1, &body, doc.body()).text;
+            let is_too_long = data.is_on_server() && merged.chars().count() > page::DOC;
+            let body = if is_too_long { &*body } else { &merged };
+            if write(data, id, &title, body) {
                 cx.notify();
             }
         });
         cx.notify();
     }
 
-    fn save_later(&mut self, cx: &mut Context<Self>) {
-        self.save = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(REST).await;
+    pub(crate) fn save_later(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let is_far = self.workspace.read(cx).is_on_server();
+        let rest = if is_far { SERVER_REST } else { REST };
+        self.save = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(rest).await;
             // An error means the document closed, which kept everything.
-            _ = this.update(cx, Self::save);
+            _ = this.update_in(cx, Self::rest);
         }));
+    }
+
+    fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_composing(cx) {
+            self.save_later(window, cx);
+            return;
+        }
+        self.save(cx);
+        self.take_in(window, cx);
     }
 
     pub(crate) fn follow_field(
@@ -245,7 +287,7 @@ impl DocView {
     ) {
         match event {
             InputEvent::Change if self.is_changed(cx) => {
-                self.save_later(cx);
+                self.save_later(window, cx);
                 cx.notify();
             }
             InputEvent::Blur => self.save(cx),
@@ -345,6 +387,8 @@ impl DocView {
             .key_context("Writing DocEditor")
             .size_full()
             .items_center()
+            .capture_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
+            .capture_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &FinishEdit, window, cx| this.finish(window, cx)))
             .on_action(cx.listener(|this, _: &Heading, window, cx| {
                 this.mark(LineMark::Heading, window, cx);

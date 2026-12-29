@@ -1,6 +1,6 @@
 //! Pages of tasks, and making and deleting tasks.
 
-use std::cell::Cell;
+use std::{cell::Cell, sync::Arc};
 
 use gpui_kit::{
     App, AppContext, Context, Entity, Focusable, ParentElement, Window,
@@ -12,8 +12,8 @@ use gpui_kit::{
     px,
 };
 use inupm_domain::{
-    CallId, ChatTab, ConversationId, DeletedTask, DocId, MessageId, MessagePath, ProjectId,
-    TaskDraft, TaskId, TemplateId,
+    CallId, ChatTab, ConversationId, DeletedTask, Doc, DocId, MessageId, MessagePath, ProjectId,
+    TaskDraft, TaskId, TemplateId, page::follow_part,
 };
 use inupm_tasks::{
     NewTask, Scope, TasksEvent, TasksView, menus, project_setup::Section as SetupSection,
@@ -25,11 +25,12 @@ use super::{Mode, Place, Shell, TaskCreated, TaskDeleted};
 use crate::{panel::Panel, task_panel::TaskPanel};
 
 /// What a task is made from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TaskSource {
     Message(ConversationId, MessageId),
-    /// A line of a document, by its place there.
-    Line(DocId, usize),
+    /// A line of a document, by its place in this text. Others may write while
+    /// the form is open.
+    Line(DocId, usize, Arc<str>),
     /// What people agreed on in a call.
     Call(CallId),
 }
@@ -273,11 +274,12 @@ impl Shell {
                 form.update(cx, |form, cx| form.focus(window, cx));
             }
             let confirm = {
-                let (form, shell) = (form.clone(), shell.clone());
+                let (form, shell, source) = (form.clone(), shell.clone(), source.clone());
                 move |window: &mut Window, cx: &mut App| {
                     let Some(draft) = form.update(cx, NewTask::draft) else {
                         return false;
                     };
+                    let source = source.clone();
                     // An error means the window closed.
                     _ = shell.update(cx, |shell, cx| {
                         shell.create_task(&draft, source, from_panel, window, cx);
@@ -323,21 +325,23 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let created = self.workspace.update(cx, |workspace, cx| {
-            let created = match source {
+            let created = match &source {
                 Some(TaskSource::Message(chat, message)) => {
-                    workspace.create_task_from(chat, message, draft)
+                    workspace.create_task_from(*chat, *message, draft)
                 }
-                Some(TaskSource::Line(doc, part)) => {
+                Some(TaskSource::Line(doc, part, body)) => {
                     let created = workspace.create_task(draft);
-                    if let Some(id) = created {
-                        workspace.note_task_in_doc(doc, part, id);
+                    let now = workspace.doc(*doc).map(Doc::body);
+                    let part = now.and_then(|now| follow_part(body, now, *part));
+                    if let Some((id, part)) = created.zip(part) {
+                        workspace.note_task_in_doc(*doc, part, id);
                     }
                     created
                 }
                 Some(TaskSource::Call(call)) => {
                     let created = workspace.create_task(draft);
                     if let Some(id) = created {
-                        workspace.note_call_task(call, id);
+                        workspace.note_call_task(*call, id);
                     }
                     created
                 }
@@ -379,7 +383,7 @@ impl Shell {
                     return;
                 }
                 menus::edit(&workspace, cx, |data| {
-                    if let Some(TaskSource::Line(doc, _)) = source {
+                    if let Some(TaskSource::Line(doc, ..)) = source {
                         data.forget_task_in_doc(doc, id);
                     }
                     for part in &parts {

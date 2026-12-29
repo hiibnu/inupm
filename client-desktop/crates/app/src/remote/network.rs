@@ -40,7 +40,11 @@ use super::{
 
 const CONNECT: Duration = Duration::from_secs(5);
 const ANSWER: Duration = Duration::from_secs(30);
+/// Until a snapshot begins to come.
 const SNAPSHOT: Duration = Duration::from_secs(60);
+/// Until all of it is here. A workspace with many documents is large, and a link
+/// can be slow.
+const WHOLE_SNAPSHOT: Duration = Duration::from_mins(15);
 /// The server says something at least every 20 seconds.
 const SILENCE: Duration = Duration::from_secs(60);
 /// For a delivery and for a snapshot, which hold a whole workspace at worst.
@@ -232,10 +236,13 @@ pub(super) fn agent() -> Agent {
 fn answer_all(agent: &Agent, address: &Place, asked: &Receiver<Request>, news: &Sender<News>) {
     for request in asked {
         let found = match request {
-            Request::Session => News::Session(get(agent, address, http::SESSION, ANSWER)),
+            Request::Session => News::Session(get(agent, address, http::SESSION, (ANSWER, ANSWER))),
             Request::Snapshot(workspace) => {
                 let path = http::snapshot(workspace);
-                News::Snapshot(workspace, get(agent, address, &path, SNAPSHOT))
+                News::Snapshot(
+                    workspace,
+                    get(agent, address, &path, (SNAPSHOT, WHOLE_SNAPSHOT)),
+                )
             }
             Request::Commands(workspace, batch, needed) => {
                 let mut asked = needed.iter().map(|it| {
@@ -261,13 +268,14 @@ fn get<T: DeserializeOwned>(
     agent: &Agent,
     place: &Place,
     path: &str,
-    patience: Duration,
+    (begins, whole): (Duration, Duration),
 ) -> Result<T, Failure> {
     let request = agent
         .get(place.address.request(path))
         .header("authorization", bearer(&place.session))
         .header(PROTOCOL_HEADER, PROTOCOL.to_string());
-    let request = request.config().timeout_global(Some(patience)).build();
+    let request = request.config().timeout_recv_response(Some(begins));
+    let request = request.timeout_global(Some(whole)).build();
     read(request.call(), LARGEST as u64)
 }
 

@@ -4,12 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Access, ApprovalId, Attention, Availability, CommandId, CommentId, Contact, ConversationId,
-    DraftPlace, Emoji, EmojiId, Epoch, FieldId, FieldTrait, FileId, InboxItemId, InboxSubject,
-    Kept, LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId, NewApproval, NewComment,
-    NewField, NewMeeting, NewOption, NewProject, NewScheduled, NewStage, NewStep, NewTask, NewTeam,
-    NewTemplate, OptionId, Position, Posting, ProjectField, ProjectId, QuietHours, RelationIs,
-    RelationKind, RowOrder, SavedView, SectionId, Seq, Shelf, StageField, StageId, Status,
-    StepField, StepId, TagId, TaskField, TaskId, TeamId, TemplateId, Timestamp, ViewId,
+    DocCommentId, DocHome, DocId, DocText, DraftPlace, Emoji, EmojiId, Epoch, FieldId, FieldTrait,
+    FileId, GuessedKey, InboxItemId, InboxSubject, Kept, LabelField, LinkIs, Look, MeetingPlan,
+    MemberId, MessageId, NewApproval, NewComment, NewField, NewMeeting, NewOption, NewProject,
+    NewScheduled, NewStage, NewStep, NewTask, NewTeam, NewTemplate, OptionId, Passage, Position,
+    Posting, ProjectField, ProjectId, QuietHours, RelationIs, RelationKind, RowOrder, SavedView,
+    SectionId, Seq, Shelf, StageField, StageId, Status, StepField, StepId, TagId, TaskField,
+    TaskId, TeamId, TemplateId, Timestamp, ViewId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -511,6 +512,64 @@ pub enum Command {
         approval: ApprovalId,
     },
 
+    // Documents, by whoever may write in the channel or work in the project.
+    CreateDoc {
+        id: DocId,
+        #[serde(flatten)]
+        home: DocHome,
+        #[serde(flatten)]
+        text: DocText,
+    },
+    /// What someone made of a text. If it is not what the document says any more,
+    /// the server puts both changes together, see section 91. Never refused for
+    /// what others wrote.
+    WriteDoc {
+        doc: DocId,
+        /// What they had before them.
+        from: DocText,
+        to: DocText,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guessed: Vec<GuessedKey>,
+        /// The number of the version that this brings back. It begins a version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restores: Option<u32>,
+    },
+    DeleteDoc {
+        doc: DocId,
+        /// Only if nobody wrote or said anything in it. Otherwise it stays, and
+        /// this is still accepted.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only_if_blank: bool,
+    },
+    RestoreDoc {
+        doc: DocId,
+    },
+    CommentDoc {
+        id: DocCommentId,
+        doc: DocId,
+        /// The line, as the person saw it. If it is not in its place any more,
+        /// the server looks for it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passage: Option<Passage>,
+        body: String,
+    },
+    /// Also opens it again.
+    AnswerDocComment {
+        comment: DocCommentId,
+        body: String,
+    },
+    ResolveDocComment {
+        comment: DocCommentId,
+        is_resolved: bool,
+    },
+    /// One's own, with its answers.
+    DeleteDocComment {
+        comment: DocCommentId,
+    },
+    RestoreDocComment {
+        comment: DocCommentId,
+    },
+
     // Teams
     CreateTeam(NewTeam),
     RenameTeam {
@@ -649,7 +708,7 @@ pub enum Command {
 pub struct NewMessage {
     pub id: MessageId,
     pub conversation: ConversationId,
-    /// Empty only with files, something passed on, or a task.
+    /// Empty only with files, something passed on, a task, or a document.
     #[serde(default)]
     pub body: String,
     /// The message that this one replies to. The author follows the thread from
@@ -671,6 +730,9 @@ pub struct NewMessage {
     /// The task that it is sent to show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shares: Option<TaskId>,
+    /// The document that it is sent to show. Not together with a task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shares_doc: Option<DocId>,
 }
 
 impl NewMessage {
@@ -685,6 +747,7 @@ impl NewMessage {
             files: Vec::new(),
             forwards: None,
             shares: None,
+            shares_doc: None,
         }
     }
 }

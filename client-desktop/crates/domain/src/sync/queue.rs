@@ -44,6 +44,10 @@ pub(super) struct Entry {
     /// any more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_second: bool,
+    /// It left for a history of the server that is over. The new one may hold
+    /// it, so it stays as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_left: bool,
     /// The revision of the copy that holds it as it is now.
     #[serde(skip)]
     pub since: u64,
@@ -69,7 +73,12 @@ impl Refused {
             | Command::FollowThread { .. }
             | Command::SetDraft { .. }
             | Command::DropWords { .. }
-            | Command::TakeOver(_) => false,
+            | Command::TakeOver(_)
+            // Nobody wrote a word in it.
+            | Command::DeleteDoc {
+                only_if_blank: true,
+                ..
+            } => false,
             // Whatever it was about is gone, and so is its place.
             Command::SaveMessage { .. }
             | Command::SetStar { .. }
@@ -190,6 +199,18 @@ pub enum UnsentPlace {
     Reason {
         approval: ApprovalId,
     },
+    /// The title and the text of a document.
+    Doc {
+        doc: wire::DocId,
+    },
+    /// A comment on a document.
+    DocComment {
+        doc: wire::DocId,
+    },
+    /// An answer to one.
+    DocAnswer {
+        comment: wire::DocCommentId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -216,6 +237,7 @@ impl Entry {
     pub fn begin_anew(&mut self, id: CommandId, revision: u64) {
         self.batch.id = id;
         self.is_second = true;
+        self.has_left = false;
         self.since = revision;
         for file in &mut self.files {
             (file.is_whole, file.sent) = (false, 0);
@@ -224,7 +246,7 @@ impl Entry {
 
     /// Everything that someone typed for it. What they changed about a meeting is
     /// in `Replica::words_about_meetings`, because only the rest tells what is new.
-    /// So it is with the reasons of answers.
+    /// So it is with the reasons of answers and with everything in documents.
     pub fn texts(&self) -> Vec<Unsent> {
         let mut texts = Vec::new();
         let mut keep_all = |place, text: &String, files: Vec<Upload>| {
@@ -358,7 +380,11 @@ pub(super) fn chat_of(command: &mut Command) -> Option<&mut ConversationId> {
         | Command::SaveView(wire::SavedView {
             place: wire::ViewPlace::Channel { id },
             ..
-        }) => Some(id),
+        })
+        | Command::CreateDoc {
+            home: wire::DocHome::Channel { conversation: id },
+            ..
+        } => Some(id),
         Command::SetStar { conversation, .. }
         | Command::PutInSection { conversation, .. }
         | Command::SetAttention { conversation, .. }
@@ -389,10 +415,25 @@ struct Held {
     files: HashSet<wire::FileId>,
     drafts: HashSet<DraftPlace>,
     approvals: HashSet<ApprovalId>,
-    /// What someone sets up for themselves keeps its order.
-    has_setup: bool,
+    rows: HashSet<Row>,
     /// The same kinds of everything else keep their order.
     others: Vec<std::mem::Discriminant<Command>>,
+}
+
+/// Commands that keep their order among each other.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Row {
+    /// What someone sets up for themselves.
+    Setup,
+    Docs,
+}
+
+fn row_of(command: &Command) -> Option<Row> {
+    if is_for_docs(command) {
+        Some(Row::Docs)
+    } else {
+        is_setup(command).then_some(Row::Setup)
+    }
 }
 
 /// The request for approval that a command is about or makes.
@@ -469,6 +510,14 @@ fn is_setup(command: &Command) -> bool {
     })
 }
 
+pub(super) fn is_for_docs(command: &Command) -> bool {
+    own_needs(command) == Some(Capability::Documents)
+}
+
+fn shares_doc(command: &Command) -> bool {
+    matches!(command, Command::SendMessage(message) if message.shares_doc.is_some())
+}
+
 fn draft_of(command: &Command) -> Option<DraftPlace> {
     match command {
         Command::SetDraft { place, .. } | Command::DropWords { place, .. } => Some(*place),
@@ -484,22 +533,34 @@ fn named_chats(command: &Command) -> Vec<ConversationId> {
             let choices = kept.choices.iter().map(|it| it.conversation);
             choices.chain(kept.settings.rows.iter().copied()).collect()
         }
+        Command::CreateDoc {
+            home: wire::DocHome::Channel { conversation },
+            ..
+        } => vec![*conversation],
         _ => Vec::new(),
     }
 }
 
 /// Whether it needs a project or a task that may not be there yet.
 fn is_beside_tasks(command: &Command) -> bool {
-    matches!(
+    let has_guess = matches!(
         command,
-        Command::SetDraft {
-            place: DraftPlace::Task { .. },
-            ..
-        } | Command::SaveView(wire::SavedView {
-            place: wire::ViewPlace::Project { .. },
-            ..
-        }) | Command::TakeOver(_)
-    )
+        Command::WriteDoc { guessed, .. } if !guessed.is_empty()
+    );
+    has_guess
+        || matches!(
+            command,
+            Command::SetDraft {
+                place: DraftPlace::Task { .. },
+                ..
+            } | Command::SaveView(wire::SavedView {
+                place: wire::ViewPlace::Project { .. },
+                ..
+            }) | Command::CreateDoc {
+                home: wire::DocHome::Project { .. },
+                ..
+            } | Command::TakeOver(_)
+        )
 }
 
 fn shares_task(command: &Command) -> bool {
@@ -551,7 +612,8 @@ impl Held {
         // That someone has read something waits for no message.
         chat.is_some_and(|it| self.made.contains(&it) || !is_apart && self.chats.contains(&it))
             || !self.made.is_empty() && named_chats(command).iter().any(|it| self.made.contains(it))
-            || self.has_setup && is_setup(command)
+            || row_of(command).is_some_and(|it| self.rows.contains(&it))
+            || shares_doc(command) && self.rows.contains(&Row::Docs)
             || draft_of(command).is_some_and(|it| self.drafts.contains(&it))
             || messages.any(|it| self.messages.contains(&it))
             || emoji_of(command).is_some_and(|it| self.emoji.contains(&it))
@@ -588,7 +650,7 @@ impl Held {
         let is_talk = talk_of(command).is_some() || comments != [None, None];
         self.has_tasks |= is_for_tasks(command) && !is_talk;
         self.drafts.extend(draft_of(command));
-        self.has_setup |= is_setup(command);
+        self.rows.extend(row_of(command));
         match command {
             Command::SendMessage(message) => {
                 self.messages.insert(message.id);
@@ -598,7 +660,7 @@ impl Held {
             Command::Schedule(new) => _ = self.messages.insert(new.message.id),
             Command::PlanMeeting(new) => _ = self.messages.insert(new.id),
             Command::AskApproval(new) => self.messages.extend(new.card.map(|it| it.id)),
-            _ if draft_of(command).is_some() || is_setup(command) => {}
+            _ if draft_of(command).is_some() || row_of(command).is_some() => {}
             _ if approval_of(command).is_some() => {}
             Command::CreateChannel(_) | Command::StartChat { .. } => {
                 self.made.extend(any_chat_of(command));
@@ -752,11 +814,15 @@ pub(super) fn facts(queue: &[Entry]) -> impl Iterator<Item = Fact> {
 }
 
 /// The places of those that the server may have seen without an answer: the
-/// first one, and the first that passed those with files.
-pub(super) fn maybe_out(queue: &[Entry]) -> [Option<usize>; 2] {
+/// first one, the first that passed those with files, and all that left before
+/// the history of the server became another one.
+pub(super) fn maybe_out(queue: &[Entry]) -> Vec<usize> {
     let mut waiting = queue.iter();
     let first = waiting.position(|it| it.progress == Progress::Waiting);
-    [first, first_ready(queue, |it| it.files.is_empty())]
+    let left = queue.iter().enumerate().filter(|(_, it)| it.has_left);
+    let left = left.map(|(ix, _)| ix);
+    let ready = first_ready(queue, |it| it.files.is_empty());
+    left.chain(first).chain(ready).collect()
 }
 
 /// Lets whatever goes back to `old` in the queue go back to `new`, and marks it
@@ -776,7 +842,7 @@ pub(super) fn rebase(
     let out = maybe_out(queue);
     let (mut is_any, mut is_on_top) = (false, false);
     for (ix, entry) in queue.iter_mut().enumerate() {
-        let may_change = !out.contains(&Some(ix)) && entry.progress == Progress::Waiting;
+        let may_change = !out.contains(&ix) && entry.progress == Progress::Waiting;
         for command in &mut entry.batch.commands {
             let Command::ChangeTask { task, to, only_if } = command else {
                 continue;
@@ -805,7 +871,7 @@ pub(super) fn rebase_fact(queue: &mut [Entry], old: &Fact, new: &Fact, revision:
     let out = maybe_out(queue);
     let (mut is_any, mut is_on_top) = (false, false);
     for (ix, entry) in queue.iter_mut().enumerate() {
-        let may_change = !out.contains(&Some(ix)) && entry.progress == Progress::Waiting;
+        let may_change = !out.contains(&ix) && entry.progress == Progress::Waiting;
         for command in &mut entry.batch.commands {
             let Some((to, only_if)) = Fact::of(command).filter(|it| it.0.is_same_thing(old)) else {
                 continue;

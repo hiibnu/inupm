@@ -142,6 +142,7 @@ impl Server {
                 });
                 page.tasks = tasks.copied().collect();
             }
+            Load::DocVersions { .. } => self.versions_page(me, load, &mut page),
             other if data.post.is_on => self.inbox_page(me, other, &mut page),
             _ => {}
         }
@@ -236,6 +237,17 @@ impl Data {
         }
         let sees = |id: ProjectId| self.sees(me, Scope::Project { id });
         message.task.take_if(|it| !sees(it.project));
+        message.doc.take_if(|it| !self.sees(me, it.home.scope()));
+        if let Some(quote) = &mut message.quote {
+            quote.source.take_if(|it| {
+                !self.sees(
+                    me,
+                    Scope::Conversation {
+                        id: it.conversation,
+                    },
+                )
+            });
+        }
         message
     }
 

@@ -7,7 +7,7 @@
 //! | stage | `project * 10 + kind` for the standard five, the others with [`IdMint`] | 2^56 |
 //! | conversation, file, emoji | the application, with [`IdMint`] | 2^55 |
 //! | tag, field, option, step, comment, template | the application, with [`IdMint`] | 2^55 |
-//! | team, section, view, approval | the application, with [`IdMint`] | 2^55 |
+//! | team, section, view, approval, document, comment on one | the application, with [`IdMint`] | 2^55 |
 //! | item in an inbox | the server | 2^55 |
 //! | member, invitation | the server | 2^40 |
 //! | workspace | the server, from 2^31 on | 2^32 |
@@ -114,6 +114,8 @@ id!(
     SectionId below 55,
     ViewId below 55,
     ApprovalId below 55,
+    DocId below 55,
+    DocCommentId below 55,
     InboxItemId below 55,
     /// What [`IdMint`] makes. It becomes the ID of anything that the
     /// application makes, but not of a project, which has its own.
@@ -146,6 +148,8 @@ minted!(
     SectionId,
     ViewId,
     ApprovalId,
+    DocId,
+    DocCommentId,
     StageId,
 );
 

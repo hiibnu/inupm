@@ -11,6 +11,7 @@ use super::{
     talk::Loading,
     view::View,
     write_comments::write_comments,
+    write_docs::write_docs,
     write_inbox::write_inbox,
     write_own::write_own,
     write_projects::{write_projects, write_tags},
@@ -55,6 +56,7 @@ pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> boo
     is_changed |= write_tasks(screen, view, here.files);
     is_changed |= write_comments(screen, view, here);
     is_changed |= write_order(screen, view);
+    is_changed |= write_docs(screen, view);
     is_changed |= write_chats(screen, view, here);
     is_changed |= screen.show_meetings(&view.meetings);
     is_changed |= write_approvals(screen, view);

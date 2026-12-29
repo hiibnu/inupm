@@ -5,11 +5,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Approval, ApprovalId, Call, ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Draft,
-    DraftPlace, EmojiId, InboxCounts, InboxItem, InboxItemId, Meeting, Member, MemberId, Message,
-    MessageId, Pin, Position, Project, ProjectId, ReadMark, Saved, SavedView, Scheduled, Section,
-    SectionId, Settings, Tag, TagId, Task, TaskId, Team, TeamId, Template, TemplateId, ThreadMark,
-    ViewId, WorkspaceId,
+    Approval, ApprovalId, Call, ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Doc,
+    DocComment, DocCommentId, DocId, Draft, DraftPlace, EmojiId, InboxCounts, InboxItem,
+    InboxItemId, Meeting, Member, MemberId, Message, MessageId, Pin, Position, Project, ProjectId,
+    ReadMark, Saved, SavedView, Scheduled, Section, SectionId, Settings, Tag, TagId, Task, TaskId,
+    Team, TeamId, Template, TemplateId, ThreadMark, ViewId, WorkspaceId,
 };
 
 /// A part of the workspace that someone sees as a whole or not at all.
@@ -19,11 +19,11 @@ pub enum Scope {
     /// The workspace itself, its members, its emoji, its teams, and the tags that
     /// are not private. Everyone in it sees this.
     Workspace,
-    /// A conversation, its messages and pins, and what the reader keeps about
+    /// A conversation, its messages, pins, and documents, and what the reader keeps about
     /// it: how far they read, threads, saved messages, what they chose.
     Conversation { id: ConversationId },
-    /// A project with everything that is set up in it, its templates, and its
-    /// tasks. For a private one also the tags that only its keeper has.
+    /// A project with everything that is set up in it, its templates, its
+    /// documents, and its tasks. For a private one also the tags that only its keeper has.
     Project { id: ProjectId },
     /// What belongs to the reader alone and to no place, or outlives their sight
     /// of it: settings, sections, views, drafts, messages that wait, requests for
@@ -75,6 +75,8 @@ pub enum Record {
     /// Only while it is not cancelled. One that was over for longer than
     /// [`limits::MEETING_DAYS`](crate::limits::MEETING_DAYS) is not loaded any more.
     Meeting(Meeting),
+    Doc(Doc),
+    DocComment(DocComment),
     /// Personal, like all that follow.
     ChatChoice(ChatChoice),
     Settings(Settings),
@@ -145,6 +147,12 @@ pub enum RecordKey {
     Meeting {
         id: MessageId,
     },
+    Doc {
+        id: DocId,
+    },
+    DocComment {
+        id: DocCommentId,
+    },
     ChatChoice {
         conversation: ConversationId,
     },
@@ -199,6 +207,8 @@ impl Record {
             Self::Team(it) => RecordKey::Team { id: it.id },
             Self::Call(it) => RecordKey::Call { id: it.id },
             Self::Meeting(it) => RecordKey::Meeting { id: it.id },
+            Self::Doc(it) => RecordKey::Doc { id: it.id },
+            Self::DocComment(it) => RecordKey::DocComment { id: it.id },
             Self::ChatChoice(it) => RecordKey::ChatChoice {
                 conversation: it.conversation,
             },
@@ -237,6 +247,8 @@ impl Record {
             Self::Tag(it) => it.private_in.map_or(Scope::Workspace, project),
             Self::Comment(it) => project(it.project),
             Self::Template(it) => project(it.project),
+            Self::Doc(it) => it.home.scope(),
+            Self::DocComment(it) => it.home.scope(),
             Self::ChatChoice(it) => conversation(it.conversation),
             Self::InboxItem(it) => it.source.scope(),
             Self::Settings(_)

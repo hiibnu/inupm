@@ -1033,7 +1033,7 @@ mod tests {
                 InboxSource::Run(_, id) => assert!(workspace.rule_run(id).is_some()),
                 InboxSource::CheckIn(id, _) => assert!(workspace.goal(id).is_some()),
                 InboxSource::DocComment(doc, id) => {
-                    assert!(workspace.doc_words(doc, id, item.at).is_some());
+                    assert!(workspace.doc_words(doc, id, (item.from, item.at)).is_some());
                 }
                 InboxSource::Message { .. } if item.reason == InboxReason::Reaction => {
                     let path = item.source.path().expect("a message");

@@ -5,8 +5,8 @@ use std::{cmp::Reverse, sync::Arc};
 use crate::clock::MOST_DAYS;
 use crate::codec::stored;
 use crate::{
-    CommentId, Doc, DocCommentId, DocHome, DocId, FileScope, FoundFile, Goal, GoalId, Message,
-    MessageFilter, Moment, Query, TaskId, Workspace,
+    CommentId, Doc, DocCommentId, DocHome, DocId, FileScope, FoundFile, Goal, GoalId, MemberId,
+    Message, MessageFilter, Moment, Query, TaskId, Workspace,
 };
 
 /// More than this is no help.
@@ -173,9 +173,16 @@ impl Workspace {
     }
 
     /// What someone said at a time in a comment on a document or in an answer.
-    pub fn doc_words(&self, doc: DocId, comment: DocCommentId, at: Moment) -> Option<Arc<str>> {
+    /// Others may have answered in the same minute.
+    pub fn doc_words(
+        &self,
+        doc: DocId,
+        comment: DocCommentId,
+        (from, at): (MemberId, Moment),
+    ) -> Option<Arc<str>> {
         let comment = self.doc(doc)?.comment(comment)?;
-        let answer = comment.answers.iter().rfind(|answer| answer.at == at);
+        let mut answers = comment.answers.iter();
+        let answer = answers.rfind(|it| it.at == at && it.author == from);
         Some(answer.map_or(&comment.body, |it| &it.body).clone())
     }
 

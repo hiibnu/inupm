@@ -5,6 +5,7 @@ mod comments;
 mod editor;
 mod history;
 mod list;
+mod merging;
 mod page;
 mod reading;
 

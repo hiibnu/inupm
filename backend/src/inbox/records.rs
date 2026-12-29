@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 
 use crate::{
-    Error, Result,
+    Error, Result, docs,
     workspaces::{timestamp, visible, word},
 };
 
@@ -24,6 +24,8 @@ pub struct Row {
     task_id: Option<i64>,
     comment_id: Option<i64>,
     approval_id: Option<i64>,
+    doc_id: Option<i64>,
+    doc_comment_id: Option<i64>,
     from_id: i64,
     at: OffsetDateTime,
     raised: i64,
@@ -44,6 +46,13 @@ impl Row {
                 conversation: conversation.try_into()?,
                 message: message.try_into()?,
                 thread: self.thread_id.map(TryInto::try_into).transpose()?,
+            });
+        }
+        if let (Some(doc), Some(comment)) = (self.doc_id, self.doc_comment_id) {
+            return Ok(InboxSource::DocComment {
+                doc: doc.try_into()?,
+                home: docs::home(self.conversation_id, self.project_id)?,
+                comment: comment.try_into()?,
             });
         }
         if let Some(approval) = self.approval_id {
@@ -99,6 +108,7 @@ fn subject(source: InboxSource) -> InboxSubject {
             InboxSubject::Task { task }
         }
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
+        InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }
@@ -114,6 +124,10 @@ fn causes(row: &Row, id: InboxItemId, source: InboxSource) -> Vec<RecordKey> {
             causes.push(RecordKey::Comment { id: comment });
         }
         InboxSource::Approval { approval } => causes.push(RecordKey::Approval { id: approval }),
+        InboxSource::DocComment { doc, comment, .. } => {
+            causes.push(RecordKey::Doc { id: doc });
+            causes.push(RecordKey::DocComment { id: comment });
+        }
         InboxSource::Unknown => {}
     }
     if row.for_day.is_some()
@@ -133,6 +147,8 @@ pub struct About {
     /// Whether one is archived decides about the dates in it.
     pub projects: BTreeSet<i64>,
     pub approvals: BTreeSet<i64>,
+    pub docs: BTreeSet<i64>,
+    pub doc_comments: BTreeSet<i64>,
     pub items: BTreeSet<i64>,
 }
 
@@ -144,6 +160,8 @@ impl About {
             RecordKey::Task { id } => self.tasks.insert(id.into()),
             RecordKey::Project { id } => self.projects.insert(id.into()),
             RecordKey::Approval { id } => self.approvals.insert(id.into()),
+            RecordKey::Doc { id } => self.docs.insert(id.into()),
+            RecordKey::DocComment { id } => self.doc_comments.insert(id.into()),
             RecordKey::InboxItem { id } => self.items.insert(id.into()),
             _ => false,
         };
@@ -178,6 +196,8 @@ impl Items {
             &about.tasks,
             &about.projects,
             &about.approvals,
+            &about.docs,
+            &about.doc_comments,
             &about.items,
         ];
         if is_none.iter().all(|it| it.is_empty()) {
@@ -201,15 +221,22 @@ impl Items {
                 WHERE workspace_id = $1 AND member_id = ANY($2) AND id = ANY($7)
                 UNION SELECT id FROM inbox_items
                 WHERE workspace_id = $1 AND member_id = ANY($2) AND approval_id = ANY($8)
+                UNION SELECT id FROM inbox_items
+                WHERE workspace_id = $1 AND member_id = ANY($2) AND doc_id = ANY($9)
+                UNION SELECT i.id FROM doc_comments c JOIN inbox_items i
+                    ON i.workspace_id = c.workspace_id AND i.doc_id = c.doc_id
+                        AND i.doc_comment_id = c.id
+                WHERE c.workspace_id = $1 AND c.id = ANY($10) AND i.member_id = ANY($2)
             )
         ";
         let query = sqlx::query_as::<_, Row>(direct).bind(i64::from(workspace));
         let query = query.bind(&readers).bind(ids(&about.messages));
         let query = query.bind(ids(&about.comments)).bind(ids(&about.tasks));
         let query = query.bind(ids(&about.projects)).bind(ids(&about.items));
-        let query = query.bind(ids(&about.approvals));
+        let query = query.bind(ids(&about.approvals)).bind(ids(&about.docs));
+        let query = query.bind(ids(&about.doc_comments));
         let direct = query.fetch_all(&mut *conn).await?;
-        let [mut threads, mut tasks, mut approvals] = [const { BTreeSet::new() }; 3];
+        let [mut threads, mut tasks, mut approvals, mut docs] = [const { BTreeSet::new() }; 4];
         for row in &direct {
             let (member, id) = (row.member_id.try_into()?, row.id.try_into()?);
             let source = row.source()?;
@@ -218,6 +245,7 @@ impl Items {
                 InboxSubject::Thread { message } => threads.insert(i64::from(message)),
                 InboxSubject::Task { task } => tasks.insert(i64::from(task)),
                 InboxSubject::Approval { approval } => approvals.insert(i64::from(approval)),
+                InboxSubject::Doc { doc } => docs.insert(i64::from(doc)),
                 InboxSubject::Unknown => false,
             };
             for cause in causes(row, id, source) {
@@ -241,11 +269,13 @@ impl Items {
                 WHERE workspace_id = $1 AND task_id = ANY($4) AND member_id = ANY($2)
                 UNION SELECT id FROM inbox_items
                 WHERE workspace_id = $1 AND approval_id = ANY($5) AND member_id = ANY($2)
+                UNION SELECT id FROM inbox_items
+                WHERE workspace_id = $1 AND doc_id = ANY($6) AND member_id = ANY($2)
             )
         ";
         let query = sqlx::query_as::<_, Row>(beside).bind(i64::from(workspace));
         let query = query.bind(&readers).bind(ids(&threads)).bind(ids(&tasks));
-        let query = query.bind(ids(&approvals));
+        let query = query.bind(ids(&approvals)).bind(ids(&docs));
         for row in query.fetch_all(conn).await? {
             let member = row.member_id.try_into()?;
             let item = row.item()?;
@@ -357,7 +387,11 @@ pub async fn page(
         match group.iter().find(is_said).unwrap_or(&group[0]).source {
             InboxSource::Message { message, .. } => listed.messages.push(message.into()),
             InboxSource::Comment { comment, .. } => listed.comments.push(comment.into()),
-            InboxSource::Task { .. } | InboxSource::Approval { .. } | InboxSource::Unknown => {}
+            // A document comes with its place, and its comments with it.
+            InboxSource::Task { .. }
+            | InboxSource::Approval { .. }
+            | InboxSource::DocComment { .. }
+            | InboxSource::Unknown => {}
         }
         listed.items.extend(group);
     }

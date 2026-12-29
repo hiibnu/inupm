@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 use inupm_domain::{Doc, DocVersion, DocVersionId, Moment};
 use inupm_ui::{
-    PersonToken, TokenSize, TypeScale, date_label, moment_label, notice, text, text_with,
-    text_with_all, undo_button,
+    PersonToken, TokenSize, TypeScale, date_label, moment_label, more_button, notice,
+    rest_to_come_line, text, text_with, text_with_all, undo_button,
 };
 
 use crate::page::DocView;
@@ -140,6 +140,29 @@ impl DocView {
             .enumerate()
             .map(|(ix, version)| self.render_version(version, ix == 0, cx))
             .collect();
+        let data = self.workspace.read(cx);
+        let past = data.past_versions(self.id);
+        // Whatever is number one has nothing before it.
+        let is_first = doc.is_some_and(|doc| doc.now().id == DocVersionId(1));
+        let is_to_come = data.is_on_server() && past.is_none() && !is_first;
+        let to_come = is_to_come.then(|| rest_to_come_line(data, cx));
+        let more = past.filter(|past| !past.is_whole && !is_first).map(|past| {
+            more_button(
+                "more-versions",
+                text("history.load_more"),
+                past.is_loading,
+                data,
+            )
+            .border_color(cx.theme().border)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let id = this.id;
+                this.workspace.update(cx, |data, cx| {
+                    if data.load_more_versions(id) {
+                        cx.notify();
+                    }
+                });
+            }))
+        });
         v_flex()
             .size_full()
             .key_context("DocSide")
@@ -156,7 +179,9 @@ impl DocView {
                     .pb_4()
                     .overflow_y_scroll()
                     .track_scroll(&self.history_scroll)
-                    .children(rows),
+                    .children(rows)
+                    .children(to_come.map(|line| div().px_3().py_2().child(line)))
+                    .children(more.map(|more| h_flex().px_3().pt_2().child(more))),
             )
     }
 

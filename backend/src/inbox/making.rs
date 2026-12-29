@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use inupm_protocol::{
-    ApprovalId, CommentId, ConversationId, MemberId, MessageId, ProjectId, RecordKey, Scope, TaskId,
+    ApprovalId, CommentId, ConversationId, DocCommentId, DocId, MemberId, MessageId, ProjectId,
+    RecordKey, Scope, TaskId,
 };
 use sqlx::FromRow;
 
@@ -29,13 +30,15 @@ enum Source {
     Task(TaskId),
     Comment(TaskId, CommentId),
     Approval(ApprovalId),
+    DocComment(DocId, DocCommentId),
 }
 
 const MENTION: &str = "mention";
 
-/// Makes an item for each of these people with their reason. Whoever caused it gets none. Of the reasons for the same words only a
-/// mention wins over one that is there already. Everything else that happens
-/// again comes up again.
+/// Makes an item for each of these people with their reason. Whoever caused it gets none.
+/// Of the reasons for the same words only a mention wins over one that is there
+/// already. Everything else that happens again comes up again, also a comment on
+/// a document with each answer. There a mention stays one until it is read.
 async fn tell(
     change: &mut Change<'_>,
     people: &BTreeMap<i64, &'static str>,
@@ -59,22 +62,27 @@ async fn tell_from(
     }
     change.may_tell()?;
     let [mut message, mut task, mut comment, mut approval] = [None::<i64>; 4];
+    let [mut doc, mut doc_comment] = [None::<i64>; 2];
     match source {
         Source::Message(id) => message = Some(id.into()),
         Source::Task(id) => task = Some(id.into()),
         Source::Comment(on, id) => (task, comment) = (Some(on.into()), Some(id.into())),
         Source::Approval(id) => approval = Some(id.into()),
+        Source::DocComment(on, id) => (doc, doc_comment) = (Some(on.into()), Some(id.into())),
     }
     let insert = "
         INSERT INTO inbox_items AS known (workspace_id, member_id, reason, message_id, task_id,
-            comment_id, approval_id, from_id, at, raised, shown_at)
-        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $10, $9
+            comment_id, approval_id, from_id, at, raised, shown_at, doc_id, doc_comment_id)
+        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $10, $9, $11, $12
         FROM unnest($2::bigint[], $3::text[]) AS it (who, why)
         ON CONFLICT ON CONSTRAINT one_item_for_one_thing DO UPDATE
-            SET reason = excluded.reason, from_id = excluded.from_id, at = excluded.at,
-                raised = excluded.raised, shown_at = excluded.shown_at, later_until = NULL,
+            SET reason = CASE
+                    WHEN known.doc_id IS NOT NULL AND known.reason = 'mention' AND NOT known.is_read
+                    THEN known.reason ELSE excluded.reason
+                END,
+                from_id = excluded.from_id, at = excluded.at, raised = excluded.raised, shown_at = excluded.shown_at, later_until = NULL,
                 is_read = false, is_cleared = false
-            WHERE known.class <> 'words'
+            WHERE known.class <> 'words' OR known.doc_id IS NOT NULL
                 OR known.reason <> 'mention' AND excluded.reason = 'mention'
     ";
     let query = sqlx::query(insert).bind(change.workspace_id());
@@ -82,6 +90,7 @@ async fn tell_from(
     let query = query.bind(message).bind(task).bind(comment);
     let query = query.bind(approval).bind(from);
     let query = query.bind(change.now).bind(change.next_seq);
+    let query = query.bind(doc).bind(doc_comment);
     let done = query.execute(&mut *change.conn).await?;
     // At once, so that a batch which is taken back costs as much.
     let told = u32::try_from(done.rows_affected())?;
@@ -111,8 +120,8 @@ async fn people_in(change: &mut Change<'_>, id: ConversationId) -> Result<Vec<Pe
         .await?)
 }
 
-/// Who works here and sees the project.
-async fn people_at(change: &mut Change<'_>, id: ProjectId) -> Result<Vec<Person>> {
+/// Who works here and sees a project or a channel.
+async fn people_at(change: &mut Change<'_>, scope: Scope) -> Result<Vec<Person>> {
     let people = "
         SELECT id, availability = 'away' AS is_away FROM members WHERE workspace_id = $1 AND is_active
     ";
@@ -120,7 +129,6 @@ async fn people_at(change: &mut Change<'_>, id: ProjectId) -> Result<Vec<Person>
     let mut people = query.fetch_all(&mut *change.conn).await?;
     let members = people.iter().map(|it| it.id.try_into());
     let members = members.collect::<Result<Vec<MemberId>, _>>()?;
-    let scope = Scope::Project { id };
     let visible = visible(
         change.conn,
         change.workspace,
@@ -222,7 +230,7 @@ pub async fn commented(
     answers: Option<CommentId>,
     words: Words<'_>,
 ) -> Step {
-    let people = people_at(change, project).await?;
+    let people = people_at(change, Scope::Project { id: project }).await?;
     let mut reasons = BTreeMap::new();
     if !words.is_edit {
         let take_part = "
@@ -248,6 +256,41 @@ pub async fn commented(
     let mentioned = mentioned(change, words.body, &people).await?;
     reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
     tell(change, &reasons, Source::Comment(task, id)).await
+}
+
+/// Someone commented on a document in `scope`, or answered there. The text of a
+/// document itself calls nobody.
+pub async fn commented_doc(
+    change: &mut Change<'_>,
+    (doc, id): (DocId, DocCommentId),
+    scope: Scope,
+    body: &str,
+    is_answer: bool,
+) -> Step {
+    let people = people_at(change, scope).await?;
+    let take_part = "
+        SELECT who, bool_or(is_said) FROM (
+            SELECT author_id AS who, false AS is_said FROM docs
+            WHERE workspace_id = $1 AND id = $2
+            UNION ALL SELECT author_id, true FROM doc_comments
+            WHERE workspace_id = $1 AND id = $3 AND $4
+            UNION ALL SELECT author_id, true FROM doc_answers
+            WHERE workspace_id = $1 AND comment_id = $3 AND $4
+        ) AS part GROUP BY who
+    ";
+    let query = sqlx::query_as::<_, (i64, bool)>(take_part).bind(change.workspace_id());
+    let query = query
+        .bind(i64::from(doc))
+        .bind(i64::from(id))
+        .bind(is_answer);
+    let take_part = query.fetch_all(&mut *change.conn).await?;
+    let seeing: HashSet<_> = people.iter().map(|it| it.id).collect();
+    let take_part = take_part.into_iter().filter(|it| seeing.contains(&it.0));
+    let reason = |is_said| if is_said { "reply" } else { "doc_comment" };
+    let mut reasons: BTreeMap<_, _> = take_part.map(|(who, it)| (who, reason(it))).collect();
+    let mentioned = mentioned(change, body, &people).await?;
+    reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
+    tell(change, &reasons, Source::DocComment(doc, id)).await
 }
 
 /// What someone reacted to.

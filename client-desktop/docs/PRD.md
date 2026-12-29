@@ -425,7 +425,17 @@ Under the name of a channel stand **Pesan, File, Dokumen, Tugas**. Direct and gr
 - **Comments** are about one line or the whole page, can be answered, resolved, reopened, and deleted with undo. When the line changes, the comment keeps the words it was about.
 - **Make a task** from a line opens the usual form. The line then names the task; undo removes both.
 - **Share** posts a card into a conversation, with a note. People outside a private channel see the title and that they cannot open it. Deleting offers undo.
-- Not possible yet: two people writing at the same time, tables, and pictures inside a document.
+- Not possible yet: seeing each other write letter by letter, tables, and pictures inside a document.
+
+**In a workspace on a server** all of this works too:
+
+- **Two people can write at once.** Everything goes out two seconds after the last key, and when leaving. What others wrote comes into the open text without moving the cursor, and waits while a letter is being composed. Changes in different places all stay. In the same place the later one counts, and what it replaced is in the version before. Undo takes back only one's own words.
+- The line under the title says "Tersimpan" only once the server has it, and otherwise that it waits for a connection or was not sent.
+- Someone who cannot open a shared document does not see its title either. The card says "Dokumen yang tidak bisa Anda lihat" and opens nothing. A document of a private project is not shared.
+- If a document is deleted or closed to someone who is writing in it, the page says so, and a notice keeps the words that were not saved yet to copy. The same happens to words that the server refuses.
+- Older versions are loaded when the history is open, and more of them on request. Without a connection the panel says so.
+- A text that is longer than a document may be stays in the field, with a line that says so, and is not sent.
+- Not there yet: the notes of a call (6.17).
 
 ### 6.16 Notices, people, and answers
 

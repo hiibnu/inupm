@@ -6,10 +6,11 @@ use inupm_protocol as wire;
 
 use crate::{
     Access, Amount, ApprovalId, ApprovalKind, Attachment, CallId, ChatLine, Contact,
-    ConversationId, ConversationKind, Dates, Due, Emoji, EmojiId, FileId, FileSource, Hair,
-    InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId, MessagePath, Moment,
-    Posting, Presence, Priority, ProjectId, Quote, ReactionKind, SectionId, Stage, StageId, Status,
-    TaskId, TaskStatus, TeamId, ViewId, WorkspaceId, Zone, forward::NOWHERE,
+    ConversationId, ConversationKind, Dates, DocCommentId, DocId, Due, Emoji, EmojiId, FileId,
+    FileSource, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId,
+    MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote, ReactionKind, SectionId,
+    Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId, WorkspaceId, Zone,
+    forward::NOWHERE,
 };
 
 /// Where the files are that did not arrive yet.
@@ -28,6 +29,8 @@ macro_rules! from_wire {
 from_wire!(
     ApprovalId,
     ConversationId,
+    DocCommentId,
+    DocId,
     EmojiId,
     FileId,
     InviteId,
@@ -56,6 +59,8 @@ macro_rules! on_wire {
 on_wire!(
     ApprovalId,
     ConversationId,
+    DocCommentId,
+    DocId,
     EmojiId,
     FileId,
     InviteId,

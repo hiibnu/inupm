@@ -146,6 +146,7 @@ impl Reader {
             };
             let is_text = |it: char| it.is_alphanumeric() || is_symbol(it);
             if mark != '`' && !line[start..end].contains(is_text) {
+                empty.retain(|(it, _)| *it != mark);
                 empty.push((mark, end));
                 at = start;
                 continue;

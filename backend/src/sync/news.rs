@@ -15,6 +15,7 @@ use super::events::{self, Event, What};
 use crate::{
     Result, calls,
     chat::{self, Of, Threads},
+    docs,
     inbox::{self, About, Items},
     meetings,
     own::{self, Asked},
@@ -74,6 +75,19 @@ fn ids<T: Copy + Into<i64>>(from: &BTreeSet<T>) -> Vec<i64> {
     from.iter().map(|it| (*it).into()).collect()
 }
 
+/// The conversations and the projects among these scopes.
+fn places_in(scopes: &BTreeSet<Scope>) -> [Vec<i64>; 2] {
+    let [mut conversations, mut projects] = [const { Vec::new() }; 2];
+    for scope in scopes {
+        match *scope {
+            Scope::Conversation { id } => conversations.push(id.into()),
+            Scope::Project { id } => projects.push(id.into()),
+            Scope::Workspace | Scope::Own | Scope::Unknown => {}
+        }
+    }
+    [conversations, projects]
+}
+
 impl Records {
     pub async fn load(
         conn: &mut PgConnection,
@@ -86,6 +100,7 @@ impl Records {
         let [mut project_ids, mut single_tasks, mut tags] = [const { Vec::new() }; 3];
         let [mut pins, mut emoji] = [const { Vec::new() }; 2];
         let [mut comments, mut templates, mut teams] = [const { Vec::new() }; 3];
+        let [mut docs, mut doc_comments] = [const { Vec::new() }; 2];
         let [mut calls, mut meetings] = [const { Vec::new() }; 2];
         let mut with_workspace = false;
         for key in keys {
@@ -104,6 +119,8 @@ impl Records {
                 RecordKey::Team { id } => teams.push(id.into()),
                 RecordKey::Call { id } => calls.push(id.into()),
                 RecordKey::Meeting { id } => meetings.push(id.into()),
+                RecordKey::Doc { id } => docs.push(id.into()),
+                RecordKey::DocComment { id } => doc_comments.push(id.into()),
                 // Personal ones are asked for in another way.
                 RecordKey::ReadMark { .. }
                 | RecordKey::ThreadMark { .. }
@@ -120,15 +137,8 @@ impl Records {
                 | RecordKey::Unknown => {}
             }
         }
-        let [mut whole_conversations, mut whole_projects] = [const { Vec::new() }; 2];
-        for scope in scopes {
-            match *scope {
-                Scope::Workspace => with_workspace = true,
-                Scope::Conversation { id } => whole_conversations.push(id.into()),
-                Scope::Project { id } => whole_projects.push(id.into()),
-                Scope::Own | Scope::Unknown => {}
-            }
-        }
+        with_workspace |= scopes.contains(&Scope::Workspace);
+        let [whole_conversations, whole_projects] = places_in(scopes);
         conversations.extend(&whole_conversations);
         project_ids.extend(&whole_projects);
         let is_single = !scopes.contains(&Scope::Workspace);
@@ -152,6 +162,8 @@ impl Records {
         }
         found.extend(calls::live(conn, workspace, &calls, &whole_conversations).await?);
         found.extend(meetings::load(conn, workspace, &meetings, &whole_conversations).await?);
+        let whole = [&whole_conversations[..], &whole_projects[..]];
+        found.extend(docs::load(conn, workspace, [&docs, &doc_comments], whole).await?);
         let conversations = chat::load(conn, workspace, &conversations).await?;
 
         let mut records = Self::default();
@@ -354,8 +366,9 @@ pub fn named_in(record: &Record) -> Vec<Scope> {
                 _ => None,
             };
             let about = it.task.as_ref().map(|it| self::project(it.project));
+            let doc = it.doc.as_ref().map(|it| it.home.scope());
             let named = project.into_iter().chain(source(it));
-            named.chain(about).collect()
+            named.chain(about).chain(doc).collect()
         }
         Record::Task(it) => {
             let former = it.details.former.iter().map(|it| it.project);
@@ -394,6 +407,7 @@ pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Recor
                 project.take_if(|id| hidden(*id));
             }
             it.task.take_if(|it| hidden(it.project));
+            it.doc.take_if(|it| !visible.sees(reader, it.home.scope()));
             if source(it).is_some_and(|scope| !visible.sees(reader, scope))
                 && let Some(quote) = &mut it.quote
             {

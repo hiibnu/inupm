@@ -54,6 +54,9 @@ impl Data {
         if let Some(done) = self.approve(by, command) {
             return done;
         }
+        if let Some(done) = self.docs(by, command) {
+            return done;
+        }
         let (dates, events) = (self.dates(), self.events.len());
         match self.one(by, command) {
             Err(Unsupported) => self.talk(by, command)?,
@@ -90,13 +93,23 @@ impl Data {
                 conversation,
                 body,
                 shares,
+                shares_doc,
+                forwards,
                 files,
                 ..
             }) => {
                 let link = shares.map(|it| self.share(by, it)).transpose()?;
-                let body = match link {
-                    Some(_) if body.is_empty() => String::new(),
-                    _ => text(body, limits::MESSAGE)?,
+                let mut doc = shares_doc.map(|it| self.share_doc(by, it)).transpose()?;
+                let passed = forwards.map(|it| self.pass_on(by, it)).transpose()?;
+                let quote = passed.map(|(quote, shown)| {
+                    doc = shown;
+                    quote
+                });
+                let brings = link.is_some() || doc.is_some() || quote.is_some();
+                let body = if brings && body.is_empty() {
+                    String::new()
+                } else {
+                    text(body, limits::MESSAGE)?
                 };
                 let chat = self.can_write(by, *conversation)?;
                 let may_post = chat.posting == Posting::Everyone || chat.managers.contains(&by);
@@ -112,6 +125,8 @@ impl Data {
                 let message = &mut self.messages.get_mut(id).expect("it").it;
                 message.files = files;
                 (message.shares_task, message.task) = (link.is_some(), link);
+                (message.shares_doc, message.doc) = (doc.is_some(), doc);
+                message.quote = quote;
                 if let Some(task) = shares {
                     self.touch(*task);
                 }
@@ -175,6 +190,41 @@ impl Data {
     }
 
     // Messages
+
+    /// What goes on of a message without files. Of one that shows a document,
+    /// that too if they see it.
+    fn pass_on(
+        &self,
+        by: MemberId,
+        id: MessageId,
+    ) -> Outcomes<(wire::Quote, Option<wire::DocLink>)> {
+        let kept = self.messages.get(&id).filter(|it| !it.is_deleted);
+        let it = &kept.ok_or(Unavailable)?.it;
+        let place = it.conversation;
+        if !self.sees(by, Scope::Conversation { id: place }) {
+            return Err(Unavailable);
+        }
+        let MessageContent::Text { body, .. } = &it.content else {
+            return Err(Unavailable);
+        };
+        let doc = it.doc.as_ref();
+        let doc = doc.and_then(|it| self.share_doc(by, it.doc).ok());
+        let quote = it.quote.clone().unwrap_or_else(|| wire::Quote {
+            author: it.author,
+            at: it.at,
+            body: body.clone(),
+            files: Vec::new(),
+            source: Some(wire::MessagePlace {
+                conversation: place,
+                message: id,
+                thread: it.reply.map(|it| it.thread),
+            }),
+        });
+        if quote.body.is_empty() && doc.is_none() {
+            return Err(Unavailable);
+        }
+        Ok((quote, doc))
+    }
 
     pub(super) fn say(
         &mut self,
@@ -596,7 +646,7 @@ impl Data {
     }
 }
 
-fn text(typed: &str, most: usize) -> Outcomes<String> {
+pub(super) fn text(typed: &str, most: usize) -> Outcomes<String> {
     let clean = limits::clean_text(typed);
     let is_fitting = !clean.is_empty() && limits::fits(clean, most);
     is_fitting.then(|| clean.to_owned()).ok_or(Invalid)

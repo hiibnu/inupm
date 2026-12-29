@@ -16,7 +16,7 @@ use gpui_kit::{
 use inupm_chat::{Composer, ComposerEvent, MessageText};
 use inupm_domain::{
     DocComment, DocCommentId, DocId, MemberId, Moment, Passage, TalkPlace, Workspace,
-    markup::plain_text,
+    markup::plain_text, page,
 };
 use inupm_ui::{
     PersonToken, Reach, TokenSize, TypeScale, notice, person_link, text, text_with, typing_line,
@@ -26,11 +26,13 @@ use inupm_ui::{
 use crate::page::{DocView, Side};
 
 /// What the next comment is about.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum About {
     #[default]
     Page,
     Part(usize),
+    /// A line that somebody took away meanwhile.
+    Gone(SharedString),
     Answer(DocCommentId),
 }
 
@@ -57,7 +59,7 @@ impl DocView {
     pub(crate) fn hint_comment(&self, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match self.about {
             About::Page => "doc.comment_page",
-            About::Part(_) => "doc.comment_hint",
+            About::Part(_) | About::Gone(_) => "doc.comment_hint",
             About::Answer(_) => "doc.answer_hint",
         };
         self.comment.update(cx, |field, cx| {
@@ -74,7 +76,7 @@ impl DocView {
     /// What someone writes about may be gone meanwhile.
     pub(crate) fn follow_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_there = match self.about {
-            About::Page => true,
+            About::Page | About::Gone(_) => true,
             About::Part(ix) => ix < self.parts(cx).len(),
             About::Answer(id) => self.doc(cx).is_some_and(|doc| doc.comment(id).is_some()),
         };
@@ -92,17 +94,26 @@ impl DocView {
         let ComposerEvent::Submitted(body, _) = event else {
             return;
         };
-        let (id, about) = (self.id, self.about);
+        if self.workspace.read(cx).is_on_server() && body.chars().count() > page::COMMENT {
+            let most = page::COMMENT.to_string();
+            let words = notice(move || text_with("doc.comment_too_long", "count", &most));
+            window.push_notification(words.autohide(true), cx);
+            return;
+        }
+        let (id, about) = (self.id, self.about.clone());
         self.workspace.update(cx, |data, cx| {
-            match about {
+            match &about {
                 About::Page => {
                     data.comment_doc(id, None, body);
                 }
                 About::Part(ix) => {
-                    data.comment_doc(id, Some(ix), body);
+                    data.comment_doc(id, Some(*ix), body);
+                }
+                About::Gone(line) => {
+                    data.comment_doc_on_gone(id, line, body);
                 }
                 About::Answer(comment) => {
-                    data.answer_doc_comment(id, comment, body);
+                    data.answer_doc_comment(id, *comment, body);
                 }
             }
             cx.notify();
@@ -301,14 +312,15 @@ impl DocView {
 
     /// What the comment being written is about, unless it is the whole page.
     fn render_about(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let words: SharedString = match self.about {
+        let words: SharedString = match &self.about {
             About::Page => return None,
+            About::Gone(line) => text_with("doc.about", "text", line),
             About::Part(ix) => {
-                let part = self.parts(cx).into_iter().nth(ix)?;
+                let part = self.parts(cx).into_iter().nth(*ix)?;
                 text_with("doc.about", "text", &part.text)
             }
             About::Answer(id) => {
-                let author = self.doc(cx)?.comment(id)?.author;
+                let author = self.doc(cx)?.comment(*id)?.author;
                 let author = self.workspace.read(cx).member(author)?;
                 text_with("doc.answer_to", "name", author.first_name())
             }

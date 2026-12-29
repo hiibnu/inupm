@@ -71,7 +71,8 @@ async fn has_room(change: &mut Change<'_>) -> Step {
 
 pub async fn schedule(change: &mut Change<'_>, new: &NewScheduled) -> Step {
     let message = &new.message;
-    if message.forwards.is_some() {
+    // A document has no place in the row that waits.
+    if message.forwards.is_some() || message.shares_doc.is_some() {
         return Err(Stop::INVALID);
     }
     let at = time_ahead(change, new.at)?;

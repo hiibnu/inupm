@@ -122,7 +122,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
 | Send files and images with a preview | Yes | Yes | Partial | Needed | Chosen, dropped or pasted, in messages, replies, comments and tasks, with a viewer and lists per channel and project. Missing: files reach nobody else, which needs storage. |
-| Shared documents with comments and versions | Yes | No | Partial | Needed | Pages of a channel or project with autosave, versions, comments and tasks from a line. Missing: several people writing at once. Slack calls this Canvas. |
+| Shared documents with comments and versions | Yes | No | Partial | Needed | Pages of a channel or project with autosave, versions, comments and tasks from a line. In a workspace on a server two people can write at once: their changes are put together every few seconds. Missing: seeing each other write letter by letter, tables, and pictures. Slack calls this Canvas. |
 
 ## Calls
 

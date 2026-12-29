@@ -17,8 +17,8 @@ pub use cleaning::{find_old, forget};
 pub use counts::{load as load_counts, load_mentions};
 pub use dates::{Whose, morning, settle};
 pub use making::{
-    Felt, Words, answer_taken_back, answered, asked, assigned, commented, forget_approval, reacted,
-    said,
+    Felt, Words, answer_taken_back, answered, asked, assigned, commented, commented_doc,
+    forget_approval, reacted, said,
 };
 pub use reading::{read_mentions, read_thread, wake};
 pub use records::{About, Items, page};

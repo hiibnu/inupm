@@ -32,7 +32,7 @@ use std::collections::HashMap;
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use inupm_domain::{
     ConversationId, InviteId, MessagePath, Workspace, WorkspaceId,
-    sync::{Refused, Replica, Unsent},
+    sync::{Refused, Replica, Unsent, UnsentPlace},
 };
 use inupm_protocol::{CommandId, Invitation, Membership, Secret, SignedIn, Ways};
 
@@ -471,6 +471,18 @@ impl Remote {
         });
         self.keep(cx);
         is_back
+    }
+
+    /// Keeps words that nobody can send any more until the person has them.
+    pub fn keep_unsent(
+        &mut self,
+        place: UnsentPlace,
+        words: String,
+        cx: &mut Context<Self>,
+    ) -> Option<Unsent> {
+        let words = self.replica.as_mut()?.keep_unsent(place, words);
+        self.keep(cx);
+        Some(words)
     }
 
     /// The person has these words now.

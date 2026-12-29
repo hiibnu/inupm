@@ -5,13 +5,14 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use inupm_protocol as wire;
 use wire::{
-    ConversationId, Delivery, Happened, Load, MessageId, Page, ProjectId, Record, RecordKey,
-    TaskChange, TaskId, limits,
+    ConversationId, Delivery, DocId, DocVersion, Happened, Load, MessageId, Page, ProjectId,
+    Record, RecordKey, TaskChange, TaskId, limits,
 };
 
 use super::{
@@ -19,6 +20,7 @@ use super::{
     base::{Base, InView},
     convert, convert_tasks,
     view::View,
+    write_docs,
 };
 use crate::{
     ChangeKind, KeyIn, Moment, Paged,
@@ -67,9 +69,34 @@ impl<T: Clone> Sheet<T> {
     }
 }
 
+/// A version whose texts are shared with the screen.
+#[derive(Clone, Debug)]
+struct Older {
+    /// Without its texts.
+    about: DocVersion,
+    title: Arc<str>,
+    body: Arc<str>,
+}
+
+impl Older {
+    fn of(version: &DocVersion) -> Self {
+        Self {
+            title: version.title.as_str().into(),
+            body: version.body.as_str().into(),
+            about: DocVersion {
+                title: String::new(),
+                body: String::new(),
+                ..*version
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Pages {
     histories: BTreeMap<TaskId, Sheet<TaskChange>>,
+    /// The version of now is among them.
+    doc_versions: BTreeMap<DocId, Sheet<Older>>,
     latest: BTreeMap<ProjectId, Vec<TaskChange>>,
     /// When they were asked for last, and whether something came since.
     asked: BTreeMap<ProjectId, (Instant, bool)>,
@@ -90,6 +117,8 @@ impl Pages {
         let is_there = |id: &TaskId| base.tasks.contains_key(id);
         let histories = &mut self.histories;
         histories.retain(|id, _| view.histories.contains(id) && is_there(id));
+        self.doc_versions
+            .retain(|id, _| view.doc_histories.contains(id) && base.docs.contains_key(id));
         let is_shown =
             |id: &ProjectId| view.overviews.contains(id) && base.projects.contains_key(id);
         self.latest.retain(|id, _| is_shown(id));
@@ -109,6 +138,12 @@ impl Pages {
     pub fn history_end(&self, task: TaskId) -> Option<u32> {
         let sheet = self.histories.get(&task).filter(|it| !it.is_whole)?;
         Some(sheet.items.last()?.number)
+    }
+
+    /// Where the versions of a document go on.
+    pub fn versions_end(&self, doc: DocId) -> Option<u32> {
+        let sheet = self.doc_versions.get(&doc).filter(|it| !it.is_whole)?;
+        Some(sheet.items.last()?.about.number)
     }
 
     pub fn talk_end(&self, task: TaskId) -> Option<MessageId> {
@@ -131,6 +166,20 @@ impl Pages {
                     && let Some(sheet) = self.histories.get_mut(task)
                 {
                     sheet.go_on(changes, size);
+                }
+            }
+            Need::DocVersions(doc, before) => {
+                let versions: Vec<_> = page.versions.iter().map(Older::of).collect();
+                // A page can end early because the texts are long.
+                let size = if page.has_older { 0 } else { usize::MAX };
+                if before.is_none() {
+                    let known = self.doc_versions.remove(doc);
+                    let sheet = Sheet::begin(known, versions, size, None, |it| it.about.number);
+                    self.doc_versions.insert(*doc, sheet);
+                } else if self.versions_end(*doc) == *before
+                    && let Some(sheet) = self.doc_versions.get_mut(doc)
+                {
+                    sheet.go_on(versions, size);
                 }
             }
             Need::LatestChanges(project) => {
@@ -165,6 +214,17 @@ impl Pages {
 
     /// What a delivery makes old. Ask before the copy takes it in.
     pub fn touched(&mut self, news: &Delivery, view: &InView, base: &Base) -> Vec<Need> {
+        // The version of now can go on under the same number.
+        for doc in news.records.iter().filter_map(|record| match record {
+            Record::Doc(doc) => Some(doc),
+            _ => None,
+        }) {
+            let sheet = self.doc_versions.get_mut(&doc.id);
+            let mut known = sheet.into_iter().flat_map(|it| &mut it.items);
+            if let Some(known) = known.find(|it| it.about.number == doc.now.number) {
+                *known = Older::of(&doc.now);
+            }
+        }
         let is_all = !news.lost.is_empty() || !news.gained.is_empty();
         let tasks = news.records.iter().filter_map(|record| match record {
             Record::Task(task) => Some(task),
@@ -187,6 +247,17 @@ impl Pages {
         let histories = view.histories.iter();
         let histories = histories.filter(|id| is_all || changed.contains(id));
         needs.extend(histories.map(|id| Need::History(*id, None)));
+        let has_new_version = |id: &DocId| {
+            let known = base.docs.get(id).map(|it| it.now.number);
+            let mut records = news.records.iter();
+            records.any(|it| match it {
+                Record::Doc(it) => it.id == *id && Some(it.now.number) != known,
+                _ => false,
+            })
+        };
+        let docs = view.doc_histories.iter();
+        let docs = docs.filter(|id| is_all || has_new_version(id));
+        needs.extend(docs.map(|id| Need::DocVersions(*id, None)));
         let mut projects: HashSet<_> = tasks.map(|it| it.project).collect();
         projects.extend(news.removed.iter().filter_map(|key| match key {
             RecordKey::Task { id } => Some(base.tasks.get(id)?.project),
@@ -271,6 +342,22 @@ impl Pages {
             };
             ((*id).into(), paged)
         });
+        let doc_versions = self.doc_versions.iter().filter_map(|(id, sheet)| {
+            let now = view.docs.get(id)?.doc.now.number;
+            let older = sheet.items.iter().filter(|it| it.about.number < now);
+            let older = older.map(|it| {
+                let (title, body) = (Arc::clone(&it.title), Arc::clone(&it.body));
+                write_docs::version(&it.about, title, body, utc_offset)
+            });
+            let items: Vec<_> = older.collect();
+            let paged = Paged {
+                count: items.len(),
+                items,
+                is_whole: sheet.is_whole,
+                is_loading: is_loading(&Need::DocVersions(*id, self.versions_end(*id))),
+            };
+            Some(((*id).into(), paged))
+        });
         let latest = self.latest.iter().map(|(id, changes)| {
             let changes = changes.iter().filter_map(past);
             ((*id).into(), changes.collect())
@@ -281,6 +368,7 @@ impl Pages {
         });
         Sheets {
             histories: histories.collect(),
+            doc_versions: doc_versions.collect(),
             latest: latest.collect(),
             talks: about.collect(),
             tasks_in: tasks_in.collect(),
@@ -308,6 +396,13 @@ pub(super) fn load(need: &Need, base: &Base) -> Option<Load> {
             task: *task,
             before: *before,
         })?,
+        Need::DocVersions(doc, before) => {
+            let is_there = base.docs.contains_key(doc);
+            is_there.then_some(Load::DocVersions {
+                doc: *doc,
+                before: *before,
+            })?
+        }
         Need::LatestChanges(project) => Load::LatestChanges { project: *project },
         Need::Inbox(filter, before) => Load::Inbox {
             filter: *filter,

@@ -9,9 +9,9 @@ use wire::{Answer, Batch, CommandId, Delivery, Epoch, Outcome};
 
 use super::{
     Replica, Step,
-    queue::{self, Entry, Progress, Unsent},
+    queue::{self, Entry, Progress, Unsent, UnsentPlace},
 };
-use crate::Workspace;
+use crate::{Workspace, clock::real_time};
 
 impl Replica {
     /// The only batch that can have left without an answer. It has to be sent
@@ -98,6 +98,19 @@ impl Replica {
     /// Words that the server did not take, the oldest first.
     pub fn unsent(&self) -> &[Unsent] {
         &self.unsent
+    }
+
+    /// Keeps words whose place went away before they became a change.
+    pub fn keep_unsent(&mut self, place: UnsentPlace, text: String) -> Unsent {
+        let words = Unsent {
+            at: real_time(),
+            place,
+            text,
+            files: Vec::new(),
+        };
+        self.revision += 1;
+        self.unsent.push(words.clone());
+        words
     }
 
     /// Hands words back to the person, who decides from here on.

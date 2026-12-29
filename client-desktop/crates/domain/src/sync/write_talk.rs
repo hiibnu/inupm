@@ -15,6 +15,7 @@ use super::{
     talk::{Chat, Layout, Line, Loading},
     view::View,
     write::{Here, put, put_text},
+    write_docs::write_shared,
 };
 use crate::{
     AskedFor, ChatLine, Conversation, ConversationId, ConversationKind, Delivery, Member, MemberId,
@@ -383,8 +384,7 @@ impl Write<'_> {
         is_changed |= write_reactions(&mut shown.reactions, &record.reactions);
         is_changed |= self.write_task(shown, record);
         is_changed |= self.write_asked(shown, record);
-        // No server would tell the others of a document.
-        is_changed |= shown.doc.take().is_some();
+        is_changed |= write_shared(&mut shown.doc, record, self.view);
         is_changed | self.write_thread(shown, chat, (line, place))
     }
 

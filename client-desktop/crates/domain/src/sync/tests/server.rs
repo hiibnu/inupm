@@ -4,6 +4,7 @@
 
 mod approvals;
 mod commands;
+mod docs;
 mod inbox;
 mod own;
 mod parts;
@@ -104,6 +105,7 @@ struct Data {
     own: own::Own,
     post: inbox::Post,
     asked: Asked,
+    docs: docs::Docs,
     follows: BTreeMap<(MessageId, MemberId), threads::Mark>,
 }
 
@@ -335,6 +337,8 @@ impl Server {
             RecordKey::Task { id } => self.data.tasks.contains_key(&id),
             RecordKey::Comment { id } => self.data.has_comment(id),
             RecordKey::Scheduled { message } => self.data.is_waiting(message),
+            RecordKey::Doc { id } => self.data.knows_doc(id),
+            RecordKey::DocComment { id } => self.data.knows_doc_comment(id),
             _ => false,
         }
     }
@@ -522,6 +526,8 @@ impl Data {
             RecordKey::Comment { id } => Record::Comment(self.comment_record(id)?),
             RecordKey::Template { id } => Record::Template(self.template_record(id)?),
             RecordKey::Approval { id } => self.approval_record(me, id)?,
+            RecordKey::Doc { id } => Record::Doc(self.doc_record(id)?),
+            RecordKey::DocComment { id } => Record::DocComment(self.doc_comment_record(id)?),
             _ => return self.own_record(me, key),
         })
     }
@@ -558,6 +564,7 @@ impl Data {
             }
             Scope::Unknown => {}
         }
+        keys.extend(self.doc_keys(scope));
         keys.extend(self.own_keys(me, scope));
         let records = keys.into_iter().filter_map(|key| self.load(me, key));
         ScopeContent {

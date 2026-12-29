@@ -314,3 +314,107 @@ fn an_inbox_with_a_thousand_items() {
         assert!(time < MOST, "{time:?} is too much");
     }
 }
+
+fn doc(ix: u64, body: &str) -> [Record; 2] {
+    let id = wire::DocId::new((1 << 45) + ix).expect("an ID");
+    let comment = wire::DocCommentId::new((1 << 46) + ix).expect("an ID");
+    let home = wire::DocHome::Channel {
+        conversation: server::conversation(GENERAL),
+    };
+    let (author, at) = (server::member(DEWI), Timestamp::from_unix_millis(MORNING));
+    let doc = wire::Doc {
+        id,
+        home,
+        author,
+        now: wire::DocVersion {
+            number: 3,
+            title: format!("Panduan {ix}"),
+            body: body.into(),
+            by: author,
+            from: at,
+            at,
+            restored: None,
+        },
+        places: vec![wire::DocPlace { comment, part: 1 }],
+    };
+    let comment = wire::DocComment {
+        id: comment,
+        doc: id,
+        home,
+        author,
+        at,
+        body: "Masih benar?".into(),
+        passage: Some("Baris".into()),
+        answers: Vec::new(),
+        resolved: None,
+    };
+    [Record::Doc(doc), Record::DocComment(comment)]
+}
+
+#[test]
+#[ignore = "a measurement, which means something only in a release build"]
+fn two_hundred_documents() {
+    const DOCS: u64 = 200;
+    at(0);
+    let mut server = Server::with_docs();
+    let mut client = Client::new(RANI, &server);
+    client.settle(&mut server);
+    let line = "Hitung isi rak lalu tulis hasilnya di sini. ".repeat(4);
+    let lines = |count: usize| vec![line.trim_end(); count].join("\n");
+    let (usual, longest) = (lines(100), lines(560));
+    assert!(longest.len() > 95_000 && longest.len() <= wire::limits::DOC);
+    let mut all = server.snapshot(RANI);
+    let id = server::conversation(GENERAL);
+    let mut scopes = all.scopes.iter_mut();
+    let scope = scopes.find(|it| it.scope == Scope::Conversation { id });
+    let records = &mut scope.expect("in sight").records;
+    records.extend((0..DOCS).flat_map(|ix| doc(ix, if ix == 0 { &longest } else { &usual })));
+    let loaded = timed(|| {
+        let step = client.replica.load(&mut client.root, all);
+        assert!(step.expect("a sound snapshot").is_changed);
+    });
+    println!("all of them at once: {loaded:?}");
+
+    let (root, replica) = (&mut client.root, &mut client.replica);
+    let ids: Vec<_> = root.docs.iter().map(|it| it.id).collect();
+    let nothing = measure("nothing changed", || timed(|| _ = replica.notice(root)));
+    let mut round = 0;
+    let mut write = |name: &str, id: crate::DocId| {
+        measure(name, || {
+            round += 1;
+            let doc = root.doc(id).expect("it");
+            let (title, body) = (doc.title().clone(), format!("{} {round}", doc.body()));
+            assert!(root.write_doc(id, &title, &body));
+            timed(|| _ = replica.notice(root))
+        })
+    };
+    let usual = write("a word in a usual document", ids[1]);
+    let longest = write("a word in the longest one", ids[0]);
+    println!("{} batches waited", replica.waiting());
+    let mut seq = replica.cursor.0;
+    measure("a delivery with one document", || {
+        let ix = 2 + seq % 100;
+        let mut records = doc(ix, &format!("baru {seq}\n{line}"));
+        if let Record::Doc(it) = &mut records[0] {
+            it.now.number = u32::try_from(seq + 4).expect("small");
+        }
+        let delivery = Delivery {
+            from: Seq(seq),
+            to: Seq(seq + 1),
+            records: records.into(),
+            ..Delivery::default()
+        };
+        seq += 1;
+        timed(|| {
+            let step = replica.deliver(root, delivery);
+            assert!(step.expect("no gap").is_changed);
+        })
+    });
+    let mut bytes = 0;
+    measure("the content of the file", || {
+        timed(|| bytes = replica.to_bytes().expect("a file").len())
+    });
+    println!("{bytes} bytes");
+    assert!(nothing < MOST && usual < MOST, "{nothing:?} {usual:?}");
+    println!("{longest:?} for the longest");
+}

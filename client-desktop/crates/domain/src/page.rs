@@ -2,7 +2,10 @@
 //! them headings (`# `), boxes to tick (`- [ ] `), and quotes (`> `). Every line
 //! is a block of its own, so people can point at one.
 
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
+
+/// Characters that a server takes in a text and in a comment.
+pub use inupm_protocol::limits::{COMMENT, DOC};
 
 use crate::markup::{Bullet, Look, code_blocks, inline, list_prefix};
 
@@ -151,7 +154,7 @@ pub fn follow_part(before: &str, after: &str, part: usize) -> Option<usize> {
 
 /// How the parts of a new text continue those of the old one: for each old
 /// part, its place in the new text if it is still there.
-pub(crate) fn follow<T: AsRef<str> + PartialEq>(old: &[T], new: &[T]) -> Vec<Option<usize>> {
+pub fn follow<T: AsRef<str> + PartialEq>(old: &[T], new: &[T]) -> Vec<Option<usize>> {
     let same = |pair: &(&T, &T)| pair.0 == pair.1;
     let start = old.iter().zip(new).take_while(same).count();
     let (rest_old, rest_new) = (&old[start..], &new[start..]);
@@ -160,6 +163,11 @@ pub(crate) fn follow<T: AsRef<str> + PartialEq>(old: &[T], new: &[T]) -> Vec<Opt
     let (old_end, new_end) = (old.len() - end, new.len() - end);
     let changed = &new[start..new_end];
     let is_even = old_end - start == changed.len();
+    // A document can have tens of thousands of lines.
+    let mut first = HashMap::new();
+    for (ix, text) in changed.iter().enumerate() {
+        first.entry(text.as_ref()).or_insert(ix);
+    }
     (0..old.len())
         .map(|ix| {
             if ix < start {
@@ -169,7 +177,7 @@ pub(crate) fn follow<T: AsRef<str> + PartialEq>(old: &[T], new: &[T]) -> Vec<Opt
                 return Some(ix - old_end + new_end);
             }
             // Moved, or changed where it stood.
-            let moved = changed.iter().position(|text| *text == old[ix]);
+            let moved = first.get(old[ix].as_ref()).copied();
             let begins_alike = |text: &&T| {
                 let word = |text: &str| text.split_whitespace().next().map(str::to_owned);
                 is_even || word(text.as_ref()) == word(old[ix].as_ref())
@@ -254,5 +262,27 @@ mod tests {
             [Some(0), Some(1), Some(3)]
         );
         assert_eq!(follow(&old, &[] as &[&str]), [None, None, None]);
+    }
+
+    #[test]
+    fn long_texts_are_followed_quickly() {
+        let lines = |ending: &str| -> Vec<_> {
+            let lines = (0..50_000).map(|ix| format!("{ix} {ending}"));
+            lines.collect()
+        };
+        let (mut old, mut new) = (lines("lama"), lines("baru"));
+        old.insert(1, "tetap".into());
+        new.push("tetap".into());
+        new.push("akhir".into());
+        let begun = std::time::Instant::now();
+        assert_eq!(follow(&old, &new)[1], Some(50_000));
+        assert!(begun.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_line_full_of_marks_is_read_quickly() {
+        let begun = std::time::Instant::now();
+        parts(&"*'_'".repeat(DOC / 4));
+        assert!(begun.elapsed() < std::time::Duration::from_secs(1));
     }
 }

@@ -131,6 +131,21 @@ impl Shell {
         self.tell_untaken(row, window, cx);
     }
 
+    /// The same for words that nothing keeps.
+    pub(in crate::shell) fn tell_left(
+        &mut self,
+        title: impl Fn() -> SharedString + 'static,
+        words: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = Row {
+            words,
+            ..Row::new(title, Then::Nothing)
+        };
+        self.tell_untaken(row, window, cx);
+    }
+
     pub(in crate::shell) fn tell_not_sent(
         &mut self,
         title: impl Fn() -> SharedString + 'static,
@@ -237,7 +252,7 @@ impl Untaken {
         let id = row.id;
         let shell = self.shell.clone();
         match &row.then {
-            Then::Nothing => Vec::new(),
+            Then::Nothing if row.words.is_empty() => Vec::new(),
             Then::TakeBack(words, remote) if !row.files.is_empty() => {
                 // A clipboard would hold the words only.
                 let (words, remote) = (words.clone(), remote.clone());
@@ -255,7 +270,7 @@ impl Untaken {
                 }));
                 vec![again.into_any_element()]
             }
-            Then::TakeBack(..) => vec![Self::copy(row, cx).into_any_element()],
+            Then::Nothing | Then::TakeBack(..) => vec![Self::copy(row, cx).into_any_element()],
             Then::Again(waiting) => {
                 let waiting = *waiting;
                 let later = shell.clone();

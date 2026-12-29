@@ -216,6 +216,27 @@ pub const APPROVAL_DAYS: i64 = 365;
 /// Those of one person that are loaded, for them and for the approvers.
 pub const APPROVALS: usize = 1_000;
 
+/// Of a document, in characters.
+pub const DOC_TITLE: usize = 200;
+/// In characters. A `WriteDoc` has it twice, which must fit in [`BATCH_BYTES`].
+pub const DOC: usize = 100_000;
+/// Living ones in one channel or project.
+pub const DOCS: usize = 1_000;
+/// Minutes after its beginning in which one person goes on with a version.
+pub const DOC_SITTING: i64 = 30;
+/// Versions that a document keeps. Which go is in section 91.
+pub const DOC_VERSIONS: usize = 200;
+/// Bytes of the texts of all of them, without the one of now.
+pub const DOC_VERSIONS_BYTES: i64 = 8 * 1024 * 1024;
+/// Versions in one page, unless their texts are above [`PAGE_BYTES`] before.
+pub const DOC_VERSIONS_PAGE: usize = 50;
+/// Living ones on one document. Each is at most [`COMMENT`] long.
+pub const DOC_COMMENTS: usize = 500;
+/// To one of them, each at most [`COMMENT`] long.
+pub const DOC_ANSWERS: usize = 100;
+/// What a comment keeps of its line, in characters.
+pub const PASSAGE: usize = 2_000;
+
 /// Addresses in one [`Invite`](crate::Invite).
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.

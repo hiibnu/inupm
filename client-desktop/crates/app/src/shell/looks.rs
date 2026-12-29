@@ -2,6 +2,7 @@
 //! was said, and what follows when the server puts something in its place.
 
 use gpui_kit::{App, Context, Subscription, Window, component::WindowExt};
+use inupm_docs::Side;
 use inupm_domain::{ChatTab, ConversationId, MessagePath, OnScreen};
 use inupm_ui::{notice, text};
 
@@ -57,6 +58,9 @@ impl Shell {
                 looks.push(OnScreen::History(panel.task()));
             }
         }
+        let doc = self.doc().map(|doc| doc.read(cx));
+        let doc = doc.filter(|doc| doc.side() == Some(Side::History));
+        looks.extend(doc.map(|doc| OnScreen::DocHistory(doc.id())));
         if self.mode == Mode::Work {
             for id in self.on_screen() {
                 if self.side_of(id, cx) == ChatTab::Tasks {

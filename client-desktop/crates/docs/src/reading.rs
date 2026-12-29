@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use inupm_chat::{look_style, mention_style};
 use inupm_domain::{
-    MemberId, Mentioned, TaskId, TaskStatus, Workspace,
+    DocVersionId, MemberId, Mentioned, TaskId, TaskStatus, Workspace,
     markup::{Bullet, Look},
     page::{Part, PartKind, toggle_check},
 };
@@ -274,7 +274,9 @@ impl DocView {
             }))
             .on_action(cx.listener(|this, _: &EditDoc, window, cx| this.edit(window, cx)))
             .on_action(cx.listener(|this, _: &ShareDoc, _, cx| {
-                cx.emit(DocEvent::Share(this.id));
+                if this.can_share(cx) {
+                    cx.emit(DocEvent::Share(this.id));
+                }
             }))
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| {
                 this.show_side(Some(Side::History), window, cx);
@@ -299,8 +301,10 @@ impl DocView {
             let faces = writers.iter().filter_map(|id| data.member(*id));
             let faces = faces.map(|member| PersonToken::new(member).size(TokenSize::Small));
             let author = data.member(doc.author).map_or("", |it| it.first_name());
+            // The first version may still be on the server alone.
             let first = doc.versions().last();
-            let since = first.map_or_default(|first| full_date_label(first.from));
+            let first = first.filter(|it| !data.is_on_server() || it.id == DocVersionId(1));
+            let since = first.map(|first| full_date_label(first.from));
             h_flex()
                 .gap_2()
                 .pt_2()
@@ -311,10 +315,13 @@ impl DocView {
                     0,
                     theme.background,
                 ))
-                .child(format!(
-                    "{} · {since}",
-                    text_with("doc.written_by", "name", author)
-                ))
+                .child(
+                    [Some(text_with("doc.written_by", "name", author)), since]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                )
         });
         column().pt_8().pb_4().child(
             div()

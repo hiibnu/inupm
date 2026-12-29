@@ -12,7 +12,7 @@ use super::news::{for_reader, named_in};
 use crate::{
     Result,
     chat::{self, Rows, Threads},
-    inbox, tasks,
+    docs, inbox, tasks,
     workspaces::{Visible, visible},
 };
 
@@ -91,7 +91,7 @@ pub async fn answer(
     })
 }
 
-/// The loads about tasks, whose answers are no messages.
+/// The loads about tasks and documents, whose answers are no messages.
 async fn tasks_page(
     conn: &mut PgConnection,
     workspace: WorkspaceId,
@@ -143,6 +143,16 @@ async fn tasks_page(
             if visible.sees(reader, place) {
                 let projects = projects_in(&visible);
                 page.tasks = chat::tasks_in(conn, workspace, *conversation, &projects).await?;
+            }
+        }
+        Load::DocVersions { doc, before } => {
+            if let Some(scope) = docs::scope_of(conn, workspace, *doc).await? {
+                let scopes = [scope].into();
+                let visible = visible(conn, workspace, &[reader], Some(&scopes)).await?;
+                if visible.sees(reader, scope) {
+                    let versions = docs::page(conn, workspace, *doc, *before);
+                    (page.versions, page.has_older) = versions.await?;
+                }
             }
         }
         _ => return Ok(None),
@@ -238,6 +248,7 @@ async fn find(
         | Load::History { .. }
         | Load::LatestChanges { .. }
         | Load::TasksIn { .. }
+        | Load::DocVersions { .. }
         | Load::Unknown => return Ok(found),
     };
     let Some(last) = last_in(conn, workspace, reader, lane).await? else {

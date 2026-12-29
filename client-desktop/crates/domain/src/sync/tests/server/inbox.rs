@@ -2,8 +2,9 @@
 //! the clock. Written from the contract alone.
 
 use inupm_protocol::{
-    ApprovalId, CommentId, InboxCount, InboxCounts, InboxFilter, InboxItem, InboxItemId,
-    InboxPlace, InboxReason, InboxSource, InboxStretch, InboxSubject, Load, Page, Timestamp,
+    ApprovalId, CommentId, DocCommentId, InboxCount, InboxCounts, InboxFilter, InboxItem,
+    InboxItemId, InboxPlace, InboxReason, InboxSource, InboxStretch, InboxSubject, Load, Page,
+    Timestamp,
 };
 
 use super::*;
@@ -28,6 +29,7 @@ pub(super) enum About {
     Task(TaskId),
     Comment(CommentId),
     Approval(ApprovalId),
+    DocComment(DocCommentId),
 }
 
 #[derive(Clone, Debug)]
@@ -36,7 +38,7 @@ pub(super) struct Row {
     about: About,
     class: Class,
     for_day: Option<i32>,
-    it: InboxItem,
+    pub it: InboxItem,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -71,6 +73,7 @@ fn subject(source: InboxSource) -> InboxSubject {
             InboxSubject::Task { task }
         }
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
+        InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
         InboxSource::Unknown => unreachable!("the server makes none"),
     }
 }
@@ -176,6 +179,7 @@ impl Server {
             About::Task(id) => id.get(),
             About::Comment(id) => id.get(),
             About::Approval(id) => id.get(),
+            About::DocComment(id) => id.get(),
         };
         all.filter(|it| (it.0, id(it.1)) == (member(of), about))
             .count()
@@ -203,9 +207,14 @@ impl Server {
                 RecordKey::Task { id } => match row.about {
                     About::Task(task) => task == id,
                     About::Comment(it) => data.comment_task(it) == id,
-                    About::Message(_) | About::Approval(_) => false,
+                    _ => false,
                 },
                 RecordKey::Approval { id } => row.about == About::Approval(id),
+                RecordKey::DocComment { id } => row.about == About::DocComment(id),
+                RecordKey::Doc { id } => {
+                    let about = |it| data.doc_comment(it).doc == id;
+                    matches!(row.about, About::DocComment(it) if about(it))
+                }
                 RecordKey::InboxItem { id } => row.it.id == id,
                 _ => false,
             };
@@ -350,6 +359,14 @@ impl Data {
                 }
             }
             About::Approval(approval) => InboxSource::Approval { approval },
+            About::DocComment(comment) => {
+                let it = self.doc_comment(comment);
+                InboxSource::DocComment {
+                    doc: it.doc,
+                    home: it.home,
+                    comment,
+                }
+            }
             About::Task(task) => InboxSource::Task {
                 task,
                 project: project(task),
@@ -379,6 +396,7 @@ impl Data {
             About::Message(id) => !self.messages[&id].is_deleted,
             About::Task(id) => !self.tasks[&id].is_deleted,
             About::Approval(id) => self.asked.all.contains_key(&id),
+            About::DocComment(id) => self.has_doc_comment(id),
             About::Comment(id) => {
                 !self.comment_row(id).is_deleted && !self.tasks[&self.comment_task(id)].is_deleted
             }
@@ -402,7 +420,7 @@ impl Data {
         let reactions = match about {
             About::Message(id) => &self.messages[&id].it.reactions,
             About::Comment(id) => &self.comment_row(id).it.reactions,
-            About::Task(_) | About::Approval(_) => return Vec::new(),
+            _ => return Vec::new(),
         };
         reactions.iter().flat_map(|it| it.by.clone()).collect()
     }
@@ -506,7 +524,12 @@ impl Data {
     }
 
     /// Whom words call among some people.
-    fn called(&self, by: MemberId, text: &str, among: &[MemberId]) -> BTreeSet<MemberId> {
+    pub(super) fn called(
+        &self,
+        by: MemberId,
+        text: &str,
+        among: &[MemberId],
+    ) -> BTreeSet<MemberId> {
         let mut names: Vec<_> = self.members.values().filter(|it| it.is_active).collect();
         names.sort_by_key(|it| it.id);
         let mut people: Vec<_> = names
@@ -536,7 +559,7 @@ impl Data {
         others.filter(|id| is_called(id)).copied().collect()
     }
 
-    fn row_of(&self, of: MemberId, about: About) -> Option<&Row> {
+    pub(super) fn row_of(&self, of: MemberId, about: About) -> Option<&Row> {
         let mut rows = self.post.rows.iter();
         rows.find(|it| (it.of, it.about, it.class) == (of, about, Class::Words))
     }
@@ -616,7 +639,7 @@ impl Data {
                 let id2 = self.tasks[&self.comment_task(id)].it.project;
                 (self.comment_row(id).it.author, Scope::Project { id: id2 })
             }
-            About::Task(_) | About::Approval(_) => return,
+            _ => return,
         };
         if author == by || !self.members[&author].is_active {
             return;

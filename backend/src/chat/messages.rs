@@ -6,7 +6,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::{Head, New, Room, append, is_free, is_text, keep, threads};
 use crate::{
-    files,
+    docs, files,
     inbox::{self, Words},
     tasks::{Named, name_to_share, note_only},
     workspaces::{Change, Step, Stop},
@@ -20,8 +20,30 @@ pub(super) struct Ready<'a> {
     pub body: &'a str,
     root: Option<(MessageId, Head)>,
     quote: Option<Quoted>,
-    shares: Option<Named>,
+    shares: Option<Shown>,
     files: files::Attached,
+}
+
+/// What a message is sent to show.
+enum Shown {
+    Task(Named),
+    Doc(docs::Named),
+}
+
+impl Shown {
+    fn task(&self) -> Option<&Named> {
+        match self {
+            Self::Task(it) => Some(it),
+            Self::Doc(_) => None,
+        }
+    }
+
+    fn doc(&self) -> Option<&docs::Named> {
+        match self {
+            Self::Doc(it) => Some(it),
+            Self::Task(_) => None,
+        }
+    }
 }
 
 /// Everything that sending needs, without changing anything. `conversation` is
@@ -38,13 +60,16 @@ pub(super) async fn check<'a>(
         echo,
         forwards,
         shares,
+        shares_doc,
         ..
     } = message;
     let body = limits::clean_text(&message.body);
+    let is_shown = shares.is_some() || shares_doc.is_some();
     let is_body = is_text(body)
         || body.is_empty()
-            && (is_card || forwards.is_some() || shares.is_some() || !message.files.is_empty());
+            && (is_card || forwards.is_some() || is_shown || !message.files.is_empty());
     if !is_body
+        || shares.is_some() && shares_doc.is_some()
         || !files::is_list(&message.files)
         || echo.is_some() && thread.is_none()
         || echo == Some(id)
@@ -72,19 +97,21 @@ pub(super) async fn check<'a>(
         }
         None => None,
     };
-    let (quote, passed_on, passed_task) = match forwards {
+    let (quote, passed_on, passed_shown) = match forwards {
         Some(forwards) => {
-            let (quote, files, task) = Quoted::find(change, forwards).await?;
-            (Some(quote), files, task)
+            let (quote, files, shown) = Quoted::find(change, forwards).await?;
+            (Some(quote), files, shown)
         }
         None => (None, Vec::new(), None),
     };
-    let shares = match shares {
-        Some(task) => {
-            let named = name_to_share(change, task).await?;
-            Some(named.ok_or(Stop::UNAVAILABLE)?)
-        }
-        None => passed_task,
+    let shares = if let Some(task) = shares {
+        let named = name_to_share(change, task).await?;
+        Some(Shown::Task(named.ok_or(Stop::UNAVAILABLE)?))
+    } else if let Some(doc) = shares_doc {
+        let named = docs::name_to_share(change, doc).await?;
+        Some(Shown::Doc(named.ok_or(Stop::UNAVAILABLE)?))
+    } else {
+        passed_shown
     };
     let files = files::check(change, &message.files, passed_on).await?;
     Ok(Ready {
@@ -140,7 +167,8 @@ async fn post(
         echo: message.echo,
         quote: quote.as_ref(),
         file_names: &files.names,
-        shares: shares.as_ref(),
+        shares: shares.as_ref().and_then(Shown::task),
+        shares_doc: shares.as_ref().and_then(Shown::doc),
         asks_approval: is_card,
     };
     let position = append(change, new).await?;
@@ -154,7 +182,8 @@ async fn post(
         is_edit: false,
     };
     inbox::said(change, id, conversation, message.thread, words).await?;
-    Ok(note_only(change, shares.map(|it| it.id)).await?)
+    let task = shares.as_ref().and_then(Shown::task);
+    Ok(note_only(change, task.map(|it| it.id)).await?)
 }
 
 pub async fn edit(change: &mut Change<'_>, id: MessageId, body: &str) -> Step {
@@ -259,9 +288,9 @@ pub(super) struct Quoted {
 }
 
 impl Quoted {
-    /// With the files that go along, and the task that it shows, if whoever
-    /// passes it on sees that one.
-    async fn find(change: &mut Change<'_>, id: MessageId) -> Step<(Self, Vec<i64>, Option<Named>)> {
+    /// With the files that go along, and the task or document that it shows,
+    /// if whoever passes it on sees that one.
+    async fn find(change: &mut Change<'_>, id: MessageId) -> Step<(Self, Vec<i64>, Option<Shown>)> {
         let head = Head::find(change, id).await?;
         let scope: Scope = head.scope()?;
         if !head.is_there() || !change.sees(scope).await? {
@@ -283,13 +312,19 @@ impl Quoted {
         let query = query.bind(i64::from(id));
         let quote: Self = query.fetch_one(&mut *change.conn).await?;
         let files = files::passed_on(change, id).await?;
-        let task = match head.task_id.filter(|_| head.shares_task) {
-            Some(task) => name_to_share(change, task.try_into()?).await?,
-            None => None,
+        let task = head.task_id.filter(|_| head.shares_task);
+        let shown = if let Some(task) = task {
+            let named = name_to_share(change, task.try_into()?).await?;
+            named.map(Shown::Task)
+        } else if let Some(doc) = head.doc_id {
+            let named = docs::name_to_share(change, doc.try_into()?).await?;
+            named.map(Shown::Doc)
+        } else {
+            None
         };
-        if quote.body.is_empty() && files.is_empty() && task.is_none() {
+        if quote.body.is_empty() && files.is_empty() && shown.is_none() {
             return Err(Stop::UNAVAILABLE);
         }
-        Ok((quote, files, task))
+        Ok((quote, files, shown))
     }
 }

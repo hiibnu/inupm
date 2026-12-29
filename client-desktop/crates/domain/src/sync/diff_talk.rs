@@ -62,6 +62,7 @@ impl Diff<'_> {
         for chat in &screen.conversations {
             self.settings(chat);
         }
+        self.docs(screen);
         let gone = self.view.tasks.keys();
         let gone = gone.filter(|id| !screen.tasks.contains_key(id));
         let gone: HashSet<_> = gone.copied().collect();
@@ -268,15 +269,16 @@ impl Diff<'_> {
             let from = quote.through.or(quote.source())?;
             from.id.on_wire()
         });
-        // A document has no server yet, and a card goes with its request.
-        let is_bare = message.doc.is_none() && message.asked.is_none();
+        let shares_doc = message.doc.as_ref().and_then(|it| it.id.on_wire());
         let shares = message.task.filter(|_| message.shared.is_some());
         let shares = shares.and_then(TaskId::on_wire);
         let says_nothing = message.body.is_empty()
             && message.files.is_empty()
             && forwards.is_none()
-            && shares.is_none();
-        if !is_bare || says_nothing {
+            && shares.is_none()
+            && shares_doc.is_none();
+        // A card goes with its request.
+        if message.asked.is_some() || says_nothing {
             return None;
         }
         let mut echoes = screen.messages.iter().rev();
@@ -305,6 +307,7 @@ impl Diff<'_> {
             echo,
             forwards,
             shares,
+            shares_doc,
             ..wire::NewMessage::text(id, conversation, &*message.body)
         }))
     }
@@ -336,6 +339,8 @@ impl Diff<'_> {
         let is_empty = message.body.is_empty()
             && line.record.quote.is_none()
             && !line.record.asks_approval
+            && !line.record.shares_task
+            && !line.record.shares_doc
             && message.files.is_empty();
         if is_own && *message.body != **body && !is_empty {
             let body = message.body.to_string();

@@ -11,6 +11,7 @@ use gpui_kit::{
         h_flex,
         menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     },
+    div,
     prelude::FluentBuilder,
 };
 use inupm_domain::{
@@ -364,7 +365,8 @@ pub fn message_block<V: MessageHost>(
         is_pinned: data.can_pin(path).then(|| data.pin_of(path).is_some()),
         is_saved: message.is_posted().then(|| data.is_saved(path)),
         // On a server a card without words has nothing to pass on.
-        has_words_to_pass: message.asked.is_none() || data.quote_of(path).is_some(),
+        has_words_to_pass: (message.asked.is_none() && message.doc.is_none())
+            || data.quote_of(path).is_some(),
         offered: NEEDED.map(|what| data.offers(what).then_some(what)),
     };
     let menu = {
@@ -411,7 +413,7 @@ fn marks(message: &Message, path: MessagePath, data: &Workspace) -> Vec<Mark> {
     let shared = shared.map(|_| brought(AppIcon::ListTodo, "share.mark"));
     let asked = message.asked.as_ref().filter(|it| !it.is_unseen());
     let asked = asked.map(|_| brought(AppIcon::Stamp, "approval.mark"));
-    let doc = message.doc.as_ref();
+    let doc = message.doc.as_ref().filter(|it| !it.is_unseen());
     let doc = doc.map(|_| brought(AppIcon::NotebookText, "doc.mark"));
     let pinned = data.pin_of(path).map(|pin| Mark {
         icon: AppIcon::Pin,
@@ -484,6 +486,10 @@ pub fn brought_card(
         let slip = DocSlip::new(doc, data)
             .target(is_target)
             .on_open(move |doc, _, cx| ask(Ask::OpenDoc(doc), cx));
+        if data.doc(doc.id).is_none() {
+            let gone = div().id(("doc-gone", message.id.0)).test_support();
+            return Some(gone.w_full().child(slip).into_any_element());
+        }
         return Some(slip.into_any_element());
     }
     let shared = message.shared.as_ref()?;

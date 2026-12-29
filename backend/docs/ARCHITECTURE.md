@@ -31,7 +31,7 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 | project without a keeper | R is no guest, or R is in any conversation linked to it |
 | own | always, and nobody else ever does (section 48). A request for approval is in that of several people (section 85) |
 
-A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43).
+A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43). A channel and a project also hold their documents, whose comments do come with them (section 89).
 
 No role gives access to a private channel or a private project, not even owner. `may_see_open = access is not guest`, as `Permission::SeeOpenPlaces` in the domain.
 
@@ -39,7 +39,7 @@ No role gives access to a private channel or a private project, not even owner. 
 
 `protocol::ids` has the limits and the mint. Three rules besides:
 
-- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, a template, a team, a section, and a saved view before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
+- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, a template, a team, a section, a saved view, a document, and a comment on one before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
 - The database key is always `(workspace_id, id)`. An ID that is used in another workspace is free here.
 - The server uses its own `IdMint` for lines in a conversation, for private projects, and for the next task of a series with its steps. On a collision (`INSERT ... ON CONFLICT DO NOTHING` adds no row) it takes the next one.
 
@@ -136,6 +136,7 @@ An event says that a record changed, and who could see it. It never holds conten
 - Deleting a message also notes `pin` if it is pinned and `saved` for each person who saved it, all with `after` none, and restoring it notes them with `before` none. The rows stay.
 - `team` names the team, in the workspace. `chat_choice`, `settings`, `section`, `saved_view`, `chat_draft`, `thread_draft`, `task_draft`, `scheduled`, and `inbox_item` have the owner in `member_id`, and only the owner hears of them (section 48). `approval` has one event for each person who may read it (section 85). `settings` has the member as its record. Counts have no events.
 - `tag`, `comment`, and `template` name what they say. A tag is in the workspace, or in the private project of its keeper; one that becomes shared moves from there to the workspace.
+- `doc` and `doc_comment` are in the scope of the channel or project of the document. Deleting a document notes only the document, bringing it back also its living comments (section 90).
 - A comment that is added, deleted, or restored notes its task as changed, because the count in it did. Moving or deleting a task notes none of its comments (section 36).
 - What a task says about others changes with them: section 38 lists what a move notes, 37 what a relation does.
 - A reply that is sent, deleted, or restored notes its root as changed, because `replies` in it did.
@@ -153,7 +154,7 @@ An event says that a record changed, and who could see it. It never holds conten
 | Command | Needs | Does | Events |
 | --- | --- | --- | --- |
 | `SendMessage` | see below. A text alone: post in C, the ID is free, body not blank | `position` = `last_position` + 1, author = R, `sent_at` = now | message |
-| `EditMessage` | write in its C, R is the author, it is a text, not deleted, body not blank unless the message has files or a quote, shows a task, or asks for approval | body, `is_edited`. The same body: nothing | message |
+| `EditMessage` | write in its C, R is the author, it is a text, not deleted, body not blank unless the message has files or a quote, shows a task or a document, or asks for approval | body, `is_edited`. The same body: nothing | message |
 | `DeleteMessage` | write in its C, R is the author, it is a text | `deleted_at`. With living replies its place stays (section 22). Deleted already: nothing | message, its root, pin, saved |
 | `RestoreMessage` | as delete, and deleted at most 30 days ago and not emptied | clears `deleted_at`, keeps the position. Not deleted: nothing | message, its root, pin, saved |
 | `MarkRead` | R is in C, also if archived | `seen` = the higher one of the old and `min(seen, last_position)`. Not higher: nothing | read_mark |
@@ -199,6 +200,7 @@ An event says that a record changed, and who could see it. It never holds conten
 | `Schedule` .. `RestoreScheduled` | section 56 | | scheduled, message |
 | `PlanMeeting` .. `RestoreMeeting` | section 82 | | meeting, message |
 | `AskApproval` .. `DeleteApproval` | section 86 | | approval, message, inbox_item |
+| `CreateDoc` .. `RestoreDocComment`, `SendMessage` with `shares_doc` | section 90 | | doc, doc_comment, message |
 | teams | section 58 | | team |
 | `SetAttention`, keywords, do not disturb | section 54 | | chat_choice, settings, member |
 | `SetStar` .. `SortShelf` | section 59 | | chat_choice, section, settings |
@@ -270,7 +272,7 @@ One transaction, `REPEATABLE READ, READ ONLY`. Its first statement reads the cou
 3. **Counts.** For each conversation with a `message` event in `E` in which R is a member: the `ReadMark` of R, also without a `read_mark` event. For each message with one, if R has a row for the thread below it: the `ThreadMark` of R, or its key in `removed` if the message is gone. Every reply gives its root an event. After R came into a conversation (a `read_mark` event of R without `before`): the `ThreadMark`s of R there, chosen as in section 5. So no event is written for a hundred people because one of them wrote. Section 22. The items of R about whatever has an event, and the counts of the inbox, come along in the same way: sections 51 and 52.
 4. Send `Delivery { from: A, to: B, .. }`, **also if it is empty**.
 
-`Conversation.project`, `ChatLine::Project.project`, `Quote.source`, `Message.task`, and each entry of `TaskDetails.former` and `TaskDetails.relations` are only filled in if what they name is in `V`. The one exception is `Approval.task` and `Approval.card` (section 85). A `comment` whose task is not there is not there either.
+`Conversation.project`, `ChatLine::Project.project`, `Quote.source`, `Message.task`, `Message.doc`, and each entry of `TaskDetails.former` and `TaskDetails.relations` are only filled in if what they name is in `V`. The one exception is `Approval.task` and `Approval.card` (section 85). A `comment` whose task is not there is not there either.
 
 ### Why
 
@@ -294,7 +296,8 @@ A pass: open one transaction as above, read B, group the connections with a curs
 
 - A full queue: forget the connection. It still passes on what is in the queue, which has no hole, then says `ComeBack`. Never wait for one reader.
 - A pass also reads, for **all** connections and also without anything new, which members are active and which sessions still open something. No longer active: `Goodbye { Removed }`. Session over: `Goodbye { SignedOut }`. This comes before any delivery of the pass. So signing out only has to commit and then wake the senders of the workspaces of the account (section 15).
-- A failed pass changes no cursor. Try again after a second.
+- **Large deliveries take turns.** One change can give a channel with 10 MB of documents to everybody, and a copy for each connection at once would be more memory than the server has. So deliveries are built one after the other, and one above 1 MiB needs a place among 32 MiB for each workspace, from when it is built until the reader took it. A larger one goes alone. Whoever finds no place keeps their cursor and stays behind: they hear nothing, and what they asked for waits too, until a place is free, which wakes the sender. Then they get everything up to that moment. Nobody waits whose delivery is small.
+- A failed pass moves no cursor without its delivery. Try again after a second.
 
 ### The connection
 
@@ -305,7 +308,7 @@ A pass: open one transaction as above, read B, group the connections with a curs
 
 After `Start` the application may send `Load` and `Typing`. Anything else is skipped.
 
-A `Start` with a protocol the server does not support: `Goodbye { Outdated }`. A connection also ends by itself at the `expires_at` of its session, with `SignedOut`. The server pings every 20 seconds. Both sides give up on a connection that was silent for 60. The server reads at most 64 KiB per frame, the application at least 64 MiB. In `tungstenite` that means raising `max_frame_size` too, which is 16 MiB without it. A server that shuts down says `ComeBack` to all.
+A `Start` with a protocol the server does not support: `Goodbye { Outdated }`. A connection also ends by itself at the `expires_at` of its session, with `SignedOut`. The server pings every 20 seconds. Both sides give up on a connection that was silent for 60. A frame has 60 seconds and one more for each 32 KiB, because a slow link takes minutes for a large one, and the application counts each part of it as a sign. The server reads at most 64 KiB per frame, the application at least 64 MiB. In `tungstenite` that means raising `max_frame_size` too, which is 16 MiB without it. A server that shuts down says `ComeBack` to all.
 
 ## 5. Snapshot and epoch
 
@@ -317,7 +320,7 @@ What "all" of a conversation is, in a snapshot and in `gained`:
 | --- | --- | --- |
 | the conversation; its pins; what R saved there; if R is in it, the `ReadMark` of R and the `ThreadMark`s of R there: the 50 with the newest replies, and those that are followed and unread, together at most 200 | the last `PAGE` messages of its timeline, with `from`; the root of each reply among them | no message. `from` = `last_position` + 1, so the application knows that it holds the end and nothing before it |
 
-What "all" of a project is: the project with its living stages and fields, its living templates, and its living tasks with all their details. No comments and no history (section 43). All of the workspace has the shared tags too, also deleted and merged ones, because tasks keep their IDs, and the living teams. All of a conversation has the `ChatChoice` of R too. All of `own` is everything in section 48 with that scope. No items of the inbox: they are loaded (section 51).
+What "all" of a project is: the project with its living stages and fields, its living templates, and its living tasks with all their details. No comments and no history (section 43). All of the workspace has the shared tags too, also deleted and merged ones, because tasks keep their IDs, and the living teams. All of a conversation has the `ChatChoice` of R too. All of `own` is everything in section 48 with that scope. No items of the inbox: they are loaded (section 51). All of a conversation and all of a project has its living documents with their living comments too, whoever is in it and also if it is archived, but never their older versions (section 89).
 
 Pins and saved messages are marks. Their messages come only if they are among the others; the application asks for them when it shows them.
 
@@ -1077,6 +1080,7 @@ It **does not know what a connection holds**. It sends every changed record that
 | `Around { message }` | the last 25 up to and with the position of the message, and the first 25 above it | `from` and `to` as above. If the message is not living in this lane, but in this conversation: around its position. Otherwise no stretch |
 | `Messages` | those of at most `PIECES` (50) IDs that R may see and that are living | none |
 | `Threads { before }` | see section 22 | one tail for each thread |
+| `DocVersions` | none: a page of its own, see section 93 | none |
 
 `before` below 1, `after` above `last_position`, more than `PIECES`: a page without stretches. Every page and every `ScopeContent` also has the root of each reply in it. A stretch of a thread comes with the root also if it has no reply, and with the `ThreadMark` of R if there is one.
 
@@ -1890,6 +1894,7 @@ A message is about at most one task: `messages.task_id`. In the domain several c
 - `only_if` of `LinkMessage` compares with the task that is there now: a deleted one counts as none, and its own ID fits as well, because the record still has it. A task that R does not see is not none, so it is not overwritten.
 - "Make a task of this message" is `CreateTask` and `LinkMessage` with `only_if` = none. If somebody was faster, the second task is made and the message stays with the first. Without `only_if` the batch would take the message away from it.
 - `DeleteMessage` and `DeleteTask` leave the link in the table, so both can come back. Passing on a message that shares a task shares it again, if whoever passes it on sees the task; otherwise only its words and files go on, and without any it is `unavailable`. `shares` in the same command wins over that. A link that was made by hand is not passed on.
+- `shares_doc` shows a document in the same way (section 90). A message shows a task or a document, never both: together they are `invalid`. When a message is passed on, either of them in the command wins over what the message shows. A message that shows a document can still be linked to a task by hand.
 - A private task is never linked, shared, or passed on: `unavailable`, and a trigger looks again.
 
 **What a reader gets** (`named_in`, `for_reader`): `Message.task` only if its project is in `V(R)`. Without it, nothing of the ID, the project, the key, or the title is in the message. `shares_task` stays, because the message may have no words, and the application says "a task that you cannot see". With it, the card shows the task of the copy, and if that is deleted, `was`. A plain link to a deleted task shows nothing.
@@ -1957,8 +1962,9 @@ Own comments that wait stand at the end without a position, like messages. `file
 | `LatestChanges` | | `changes` |
 | `Talk` | the messages and the heads of their threads | `messages`, `count` on the first page |
 | `TasksIn` | | `tasks`, at most `TASKS_IN` |
+| `DocVersions` | | `versions`, at most `DOC_VERSIONS_PAGE`, and `has_older` (section 93) |
 
-A page with fewer than its most is the last one. What is out of sight, deleted, or not there is an empty page: for `Comments` without a stretch. They count as loads in section 27.
+A page with fewer than its most is the last one, but for `DocVersions`, which says so itself. What is out of sight, deleted, or not there is an empty page: for `Comments` without a stretch. They count as loads in section 27.
 
 | Race | Why it is right |
 | --- | --- |
@@ -1976,7 +1982,7 @@ A page with fewer than its most is the last one. What is out of sight, deleted, 
 
 ## 45. Removed for good
 
-`src/tasks/forget.rs` is the step for tasks and comments, `Events::store` writes its events, and the readers are woken once the workspace is done. The files are in `files/cleaning.rs`.
+`src/tasks/forget.rs` is the step for tasks and comments, `src/docs/forget.rs` the one for documents and comments on them, `Events::store` writes its events, and the readers are woken once the workspace is done. The files are in `files/cleaning.rs`.
 
 30 days after it was deleted, a thing can no longer be restored, whether it is gone yet or not. `src/cleaning.rs` removes it once an hour, in steps of 500 under the lock, as in section 24. A step that takes something out of a record that people hold is a change like any other: a `seq`, and events for those records.
 
@@ -1987,6 +1993,8 @@ A page with fewer than its most is the last one. What is out of sight, deleted, 
 | comment | the row with its files and reactions. Its answers no longer name it | living answers |
 | field | the row, its options, and all values | none: neither is in a record |
 | template | the row | none |
+| document | in messages the link and `shared_doc_title`; then the row with its versions, comments, answers, and items of the inbox. `shares_doc` stays | living messages |
+| comment on a document | the row with its answers and items | none |
 
 Names stay for good: statuses, options, tags, and the numbers of a removed task (`last_number` only goes up). They are small, and tasks or other names point to them. A file whose last use went is cleaned a day later as in section 24.
 
@@ -2028,7 +2036,7 @@ The views look at `TaskDetails` for everything today. They have to ask for `Comm
 
 **An older application on this server** works as before. It skips the new kinds and fields, and sees a message that only shares a task as an empty one. **This application on an older server** gets no new capability and shows nothing new. The new epoch in `0004` makes every copy load again once, and `RECORDS` 3 does the same for the new application. The queue stays in both, and what was accepted before is sent again and recognised by its ID.
 
-**Still hidden** in step 4: the inbox and its badge, reasons for notices, reminders, scheduled messages, teams, documents, calls, meetings, goals, approvals, automation, apps, the office. Saved views, stars, drafts, and muting stay on the device. Section 63 says what changes with step 5.
+**Still hidden** in step 4: the inbox and its badge, reasons for notices, reminders, scheduled messages, teams, documents, calls, meetings, goals, approvals, automation, apps, the office. Saved views, stars, drafts, and muting stay on the device. Section 63 says what changes with step 5, and section 89 what does for documents.
 
 ## 47. Who builds what in step 4
 
@@ -2102,7 +2110,7 @@ Sections 48 to 62 are step 5: the inbox, messages that go out later, teams, and 
 | `Approval` | own, of whoever asked and of each approver | a personal event for each of them (section 85) |
 | `ChatChoice` | its conversation, so it goes and comes with the sight of it | a personal event |
 | `InboxCounts` | own | no event: derived, like `ReadMark.unread` (section 52) |
-| `InboxItem` | that of its source: the conversation, the project where the task is now, or `own` for a request for approval | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
+| `InboxItem` | that of its source: the conversation, the project where the task is now, the channel or project of the document, or `own` for a request for approval | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
 | `Team` | workspace | an event for everyone |
 | `Profile.is_quiet` | the member, workspace | the event of the member |
 
@@ -2140,8 +2148,9 @@ A removal that takes away a record which the reader can hold notes a personal ev
 | 08:00 of the day after it | its owner | `overdue` | the same |
 | a request for approval, or the yes before in one that goes in order | the approvers whose turn it is, from whoever asked (section 87) | `approval` | `ask_approval` |
 | an answer to one | whoever asked | `answered` | `answer_approval_by` |
+| a comment on a document, or an answer to one | section 92 | `mention`, `reply`, `doc_comment` | `note_doc_comment` |
 
-None of these makes an item: a line of the conversation, a quote (its words were said elsewhere), the card of a task, becoming a helper or the owner of a step, a relation, a move, a next task of a series, a template, bringing something back, and every undo (`only_if`).
+None of these makes an item: a line of the conversation, a quote (its words were said elsewhere), the card of a task or a document, the text of a document, becoming a helper or the owner of a step, a relation, a move, a next task of a series, a template, bringing something back, and every undo (`only_if`).
 
 **Words are judged once, at the time they are written**, with the names, teams, and keywords of that moment. A name that is given later calls nobody in old messages.
 
@@ -2151,7 +2160,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 ### One item, although several reasons fit
 
-`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, and `answered`. In `words` the first reason wins in the order mention, reply, comment. So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
+`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment, doc_comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, and `answered`. In `words` the first reason wins in the order mention, reply, comment. A comment on a document is raised again by each answer (section 92). So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
 
 ### What later changes do
 
@@ -2159,10 +2168,11 @@ None of these makes an item: a line of the conversation, a quote (its words were
 | --- | --- |
 | an edit calls someone new | they get a `mention`. If they had a `reply` or `comment` for these words, that one becomes the mention and is raised |
 | an edit takes a name out, or calls someone again | stays as it is. People may have read it already |
-| message, comment, or task deleted | the row stays and is no record: gone from pages, counts, and badges |
+| message, comment, task, document, or comment on one deleted | the row stays and is no record: gone from pages, counts, and badges |
 | restored | there again as it was, read or cleared or not. Not raised |
 | the last reaction of someone else is taken back | the same as deleted. The next reaction raises it |
 | one of several reactions is taken back | `from` is whoever of the others reacted last. Not raised |
+| a further answer to a comment on a document | the same item, raised. An unread mention stays one (section 92) |
 | a further reaction | the same item: `from`, `at`, `shown_at`, unread, not cleared, not put off, raised. If the same member raised it three times within the hour (section 27): only `from`, so switching a reaction on and off is no news without end. A try that is refused for the limit on items does not count |
 | the owner changes | the new one gets `assigned`. That of the old one stays: it happened. The same owner again later: the same item, raised |
 | the date changes, the task is finished, deleted, or gets another owner | section 53 |
@@ -2182,7 +2192,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 ## 50. Reading, clearing, putting off
 
-A row of the inbox is an `InboxSubject`: a message with its replies, a task with its comments, or a request for approval. The four commands name items and not rows, because a row can get a new item at any time.
+A row of the inbox is an `InboxSubject`: a message with its replies, a task with its comments, a document with all that is said about it, or a request for approval. The four commands name items and not rows, because a row can get a new item at any time.
 
 **`up_to`** is the cursor of the copy on the screen when the person acted. Every command changes only items of R with `raised` <= `up_to`. Items that are not there, not of R, or out of sight are passed over without a word. If nothing is left: nothing.
 
@@ -2224,16 +2234,16 @@ A row of the inbox is an `InboxSubject`: a message with its replies, a task with
 
 **`Load::Inbox { filter, before }`** answers at the cursor with `records` and `Page.inbox`. It counts as a load (section 27), and has its order from `InboxPlace`. With 981 items a page took 9 to 24 ms and about 12 KB.
 
-1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment, and not those about a request for approval. The words of the filter decide which items are in a row, as in `inbox_rows`.
+1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment, and not those about a request for approval or a document. The words of the filter decide which items are in a row, as in `inbox_rows`.
 2. Rows by subject. The place of a row is that of its first item. At most `INBOX_ROWS`, each with all of its items. No page can hold more than `INBOX_KEPT`.
-3. For each row, the message or comment of its lead as records, and the root of its thread. The lead is the first item that is no reaction, or else the first. The rest is loaded as pieces when it is needed. Words are read here with the rights of now, never from the item.
+3. For each row, the message or comment of its lead as records, and the root of its thread. The lead is the first item that is no reaction, or else the first. The rest is loaded as pieces when it is needed. A comment on a document is in the copy already. Words are read here with the rights of now, never from the item.
 4. `next` is the place of the last row, if there are more.
 
 **The view `known_items`** in the database has each item with the place of its source, and `is_living`: whether it is a record as far as deletion, reactions, and dates go. It is the only place with this rule, and pages, counts, deliveries, and commands all ask it. Sight is not in it: that is `visible()`, as everywhere.
 
 **What a delivery says about items.** One reader R, events `E`:
 
-- For each event of a message, comment, task, or request for approval in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
+- For each event of a message, comment, task, document, comment on one, or request for approval in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
 - `lost` takes all items in the scope along, without naming them.
 - `gained` brings none. The application throws its stretches away and asks for the first page again.
 - With each item that is told as a record, every other living item of R about the same subject. A row that stood below the end of the page comes up when something new happens in it, and the page never brought its older items. Without them the row would look shorter than it is until the next page.
@@ -2332,7 +2342,7 @@ A second window is the same process and the same `told_to`. A second device has 
 
 | Command | Needs | Does | Events |
 | --- | --- | --- | --- |
-| `Schedule` | everything that `SendMessage` needs now (section 3), without `forwards`, else `invalid`; `at` at most `LATER_DAYS` ahead, else `invalid`; at most `SCHEDULED` not deleted, else `full`; section 62 | the row, and its files in `scheduled_files` | scheduled |
+| `Schedule` | everything that `SendMessage` needs now (section 3), without `forwards` and `shares_doc`, else `invalid`; `at` at most `LATER_DAYS` ahead, else `invalid`; at most `SCHEDULED` not deleted, else `full`; section 62 | the row, and its files in `scheduled_files` | scheduled |
 | `EditScheduled` | R wrote it, it waits, not deleted. The body fits, and is not blank unless it has files or a task | the words. The same: nothing | scheduled |
 | `MoveScheduled` | the same, `at` as above | the time, and clears `problem`, so it is tried again. The same without a problem: nothing | scheduled |
 | `SendScheduled` | R wrote it, it waits, not deleted; everything `SendMessage` needs now, else its refusal | sends it. **Sent already, by R: nothing, accepted** | scheduled, and those of `SendMessage` |
@@ -2528,16 +2538,16 @@ Tasks and all that is in `own` come with every snapshot, so they need a ceiling.
 
 | Part | Most | What counts |
 | --- | --- | --- |
-| all shared projects together | `SHARED_BYTES`, 128 MiB | living tasks, their steps, values, helpers, tags, relations, and files; living templates |
-| each member alone | `OWN_BYTES`, 32 MiB | the same of their private project; drafts, waiting messages, views |
+| all shared projects together | `SHARED_BYTES`, 128 MiB, with the documents of channels | living tasks, their steps, values, helpers, tags, relations, and files; living templates; living documents with their comments, also those of channels (section 89) |
+| each member alone | `OWN_BYTES`, 32 MiB | the same of their private project, with its documents; drafts, waiting messages, views |
 | texts of messages | `SNAPSHOT_MESSAGES`, 64 MiB | each conversation gets an equal part, but not more than `PAGE_BYTES` |
-| above a ceiling by tasks that repeat | 4 MiB each | see the check below |
+| above a ceiling by tasks that repeat and by comments whose line went | 4 MiB each | see the check below |
 | requests for approval | 8 MiB for each reader | what is loaded of them ends there (section 85). Others decide how much is asked of someone, so nothing is refused for it |
 | the rest | 16 MiB | people, conversations, tags, marks, settings, each with a limit of its own |
 
 - **`held_bytes`** has one row for the shared projects (`keeper_id` 0) and one for each member. Triggers change it by the difference, for each statement, so no command adds anything up. `wire_bytes` counts a text as at least what it needs in JSON, and every row with a fixed size on top. 100,000 short tasks are about 100 MiB.
-- Not in it: comments, history, and items, which are never in a snapshot. Those have their own numbers: `COMMENTS`, `INBOX_KEPT`.
-- **The check** is after each command that can add, in `change.rs`: refused as `full` if the row is above its ceiling **and** higher than before this command. So deleting, shortening, and moving out always work, also in a workspace that was above it when `0005` ran. Changing the status of a task may go 4 MiB above the ceiling: nobody must be kept from finishing one that repeats, but each time copies its texts, so without an end it would be a way around the ceiling. After that it is `full` until someone makes room or takes the repeat away. What does not repeat can always be finished.
+- Not in it: comments on tasks, older versions of documents, history, and items, which are never in a snapshot. Those have their own numbers: `COMMENTS`, `INBOX_KEPT`.
+- **The check** is after each command that can add, in `change.rs`, and for `WriteDoc` in `docs/writing.rs`, where the text decides how much room there is: refused as `full` if the row is above its ceiling **and** higher than before this command. So deleting, shortening, and moving out always work, also in a workspace that was above it when `0005` ran. Changing the status of a task may go 4 MiB above the ceiling: nobody must be kept from finishing one that repeats, but each time copies its texts, so without an end it would be a way around the ceiling. After that it is `full` until someone makes room or takes the repeat away. The same 4 MiB are there for a `WriteDoc` whose text needs no more than before, because its comments can keep more words of lines that went than the text lost. What does not repeat can always be finished.
 - What is deleted counts no longer, at once. Restoring counts, and can be `full`.
 - Moving a task out of Pribadi moves its bytes to the shared row.
 
@@ -2583,7 +2593,7 @@ As sections 29 and 46. A workspace without a server stays exactly as it is.
 
 **A copy stays readable** (fault c). A file with `records` from `SHOWN_FROM` on keeps its base: it is read, shown, and worked with offline, and `needs_snapshot` is true until one came. That is right because new fields are missing and not wrong: no counts, no items, and `only` missing means that a task cannot be hidden yet. A lower number, or one above `RECORDS`, is loaded again before anything is shown, and then the application says that it needs a connection once. Whoever raises `RECORDS` decides whether `SHOWN_FROM` can stay.
 
-**Still hidden:** goals, approvals, documents, meetings, calls, automation, apps, the office, sample colleagues, with their reasons in the inbox and their switches in the settings.
+**Still hidden:** goals, approvals, documents, meetings, calls, automation, apps, the office, sample colleagues, with their reasons in the inbox and their switches in the settings. Calls came with section 71, meetings with 81, approvals with 85, and documents with 89, each with a capability of its own.
 
 ## 64. Who builds what in step 5
 
@@ -2987,7 +2997,7 @@ Only macOS has calls so far: `Media::CAN_CALL` together with `offers(Capability:
 | `call_seat` | the one rule for the session: it exists exactly while this is its seat |
 | `hear_callers`, `hear_speakers`, `show_reaction` | put facts of the media onto the people. Whoever is in the record and not in the facts is still connecting |
 | `toggle_mute` and the like | change the own part at once. The application passes the new value on to the `Session`, whose facts correct it |
-| `can_note_call`, rooms | hidden, until documents and the office are on the server |
+| `can_note_call`, rooms | hidden, until the record of a call names its notes, and the office is on the server |
 
 **The connection to this server** may break without ending the call. `set_connection(Offline)` leaves it alone, joining and starting wait for `Online`. When the session itself ends (`Ended`) the call ends too.
 
@@ -3139,3 +3149,92 @@ The card itself makes no item of its own that says more than any message without
 - `Message.asked` comes from the record that names the message as its card. Without one, a message with `asks_approval` shows the neutral card.
 - On a server only whoever asked can withdraw, also for someone who manages members.
 - What somebody typed for a request or an answer that the server refuses is kept for them like every other text.
+
+## 89. Documents
+
+Sections 89 to 94. Tables: `migrations/0009_docs.sql`. Types: `protocol/src/docs.rs`.
+
+A document belongs to one channel or one project for good, and is in the scope of that. **Whoever sees the home reads the document with its comments, versions, and answers.** Nobody else learns that it exists. One in a private project is there for its keeper alone. "May write" below means: **write in C** for the channel, or **work in P** for the project, both as in section 3. A direct conversation and a group have none.
+
+**Offered** as the capability `shared_documents`, always. An older application knows the name `documents` and has the simulation behind it. It skips the records, and shows a message that only shares a document without anything in it. As with approvals, `InboxCounts` can have a number without a row for it. `RECORDS` is 8.
+
+**The whole text comes with the scope,** and so do the comments: that is what makes a document readable and findable without a connection, with no search on the server. Only the older versions are loaded when somebody looks (section 93). Documents count in `held_bytes` (section 62) while they live: those of a channel or a shared project in the shared row, those of a private project in the row of its keeper. What goes above is `full`. Versions are never in a snapshot and have their own ends, `DOC_VERSIONS` and `DOC_VERSIONS_BYTES`.
+
+**`Doc.places`** says which line each living comment is about. When a line moves, only the document changes and no comment does. `DocComment.passage` is what the line said when it was last there, and changes only when the line goes. While `places` has the comment, the line itself says it.
+
+**Gone for good** 30 days after it was deleted, with all that hangs on it, as section 45 says. The messages that shared it lose the link and the title, and are events. A comment that was deleted goes with its answers.
+
+## 90. Commands about documents
+
+Whoever does not see the document gets `unavailable` for all of them, the same as for one that is not there, is deleted, or may not be written.
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `CreateDoc` | may write there, the ID is free. `full`: `DOCS` living ones in this home | version 1. It may be empty | doc |
+| `WriteDoc` | may write | section 91 | doc, and comments whose line went |
+| `DeleteDoc` | may write. With `only_if_blank` only if it has no word, one version, and no living comment; otherwise it is accepted and does nothing | `deleted_at` | doc |
+| `RestoreDoc` | may write, deleted at most 30 days ago. `full`: `DOCS` | clears it | doc, and its living comments |
+| `CommentDoc` | may write, the ID is free. `full`: `DOC_COMMENTS` living ones | the comment. A `passage` whose part does not say its text any more is looked for by its text; if it is nowhere, the comment keeps the words without a place | comment, and doc if it has a place |
+| `AnswerDocComment` | may write, the comment is there. `full`: `DOC_ANSWERS` | the answer, and opens it again | comment |
+| `ResolveDocComment` | may write, the comment is there | who said so. Already so: nothing | comment |
+| `DeleteDocComment`, `RestoreDocComment` | may write, R wrote it; to restore, at most 30 days ago, and `full`: `DOC_COMMENTS` | `deleted_at`. Answers and place stay | comment, and doc if it has a place |
+| `SendMessage` with `shares_doc` | what it needs without; the document is there, in `V(R)`, and not in a private project. Not together with `shares` (`invalid`) | the message with the link, and the title of now | as before |
+
+**`invalid`:** a title that is not one clean line of at most `DOC_TITLE` characters, a body above `DOC`, a comment or an answer that is blank or above `COMMENT`, a home that is unknown, and what is refused in every text. The same holds for `from`.
+
+**A shared document** is as a shared task (section 42). `Message.doc` is there only for a reader who sees the home. `shares_doc` stays for everybody, and the application says "a document that you cannot see". Nothing of the ID, the home, or the title is in it. `was` is the title of when it was shared, for after it is deleted. Passing such a message on shares the document again if whoever passes it on sees it, else only its words and files go on, and without any it is `unavailable`.
+
+## 91. Two people write in one document
+
+Nobody waits for anybody, and no document is ever locked. A `WriteDoc` says what the person had (`from`) and what they made of it (`to`). The document may say something else by then (`now`). The new text is `inupm_domain::merge::write(from, to, now)`, on both sides the same function:
+
+- Changes in different places both stay, word by word.
+- In one place whoever comes last wins, but takes away nothing that was written there meanwhile and that they never saw: deleting a line that somebody just went on with leaves it.
+- If somebody's words went for that reason (`is_over`), they stay in the version before, which anyone can bring back.
+- If both together are longer than a document may be, `to` alone is left, and the rest is in the version before.
+
+**Versions.** The new text goes on in the version of now if the same person wrote it, it brought nothing back, its sitting began less than `DOC_SITTING` minutes ago, nothing is `is_over`, and the command has no `restores`. Otherwise the version of now goes into `doc_versions`, and a new one begins with the next number. After that some go, if there are more than `DOC_VERSIONS` or `DOC_VERSIONS_BYTES`: the newest within half of each always stay, and of the older ones those whose text stood longest until the next. Two people who take turns make a version every few seconds, and must not push out what stood for days. A text that comes out as it was changes nothing: no version, no event.
+
+**`restores`** names the version whose text `to` is. `restored` becomes the time that one was made. If it is not there any more, the text still counts, without it. Taking a restore back is a `WriteDoc` like any other, from what is there to what was there before, so the history has both.
+
+**`guessed`.** A line that became a task names its key, and the application only guesses that before the server made the task (section 35). For each one, if the task is in `V(R)`, `correct_key(from, to, key, real)` puts the real key where `to` added the guessed one. At most 20, the rest is `invalid`. It comes before the merge.
+
+**Places of comments** follow `page::follow` from the text before to the text after, for deleted comments too. One without a place gets one again when a line says exactly its passage. A comment whose line went keeps the last words of that line, cut at `PASSAGE`.
+
+| Race | Why it is right |
+| --- | --- |
+| two save at the same time | the lock. The second is merged into the first |
+| one writes, the other deletes the document | written first: it goes and comes back with the words. After: `unavailable`, and the application keeps the words in `unsent` |
+| one brings a version back while another writes | both are changes from what each had. What the other wrote stays, or is in the version before |
+| the same command twice | its first answer, as always |
+
+This is not writing together letter by letter: others see the words after a pause of the writer, not while they type.
+
+## 92. Documents in the inbox
+
+One item for each comment and person, class `words`, about the comment or its last answer. Only members who see the home, never for what they did themselves.
+
+| Happened | Who | Reason |
+| --- | --- | --- |
+| a comment or an answer | who is called in it as in section 49, where "in the conversation" is "sees the home" | `mention` |
+| an answer | who wrote the comment or an answer to it, and is not called | `reply` |
+| a comment or an answer | who began the document, and has none of the two above | `doc_comment` |
+
+A further answer raises the same item for everybody it concerns, with whoever answered as `from`. Its reason is the new one, except that a `mention` that is unread stays one. The text of a document itself calls nobody.
+
+The subject is the document: everything said about it is one row. In `known_items` an item is there as long as its document and its comment are not deleted. The lists `All` and `Mentions` have it, `Tasks` does not.
+
+## 93. Older versions
+
+`Load::DocVersions` gives the versions downwards by number, the one of now first, at most `DOC_VERSIONS_PAGE`, and ends after the one whose texts go above `PAGE_BYTES`. `before` goes on from a number. `has_older` says whether there are more. Out of sight or deleted: an empty page.
+
+A page belongs to the panel that is open. The application keeps the older versions apart from its base, and never in a file. When `now.number` changes while the panel is open, it asks for the first page again. When nobody looks, they go. Without a connection the panel says that they cannot be loaded now.
+
+## 94. Documents in the application
+
+- `DocId` and `DocCommentId` are made by the application like the ID of a message. `DocVersionId` is the number of the version.
+- `diff` compares title and body of each document with the view and says the difference with one `WriteDoc`. One that waits and was not sent takes the next one in: its `from`, and the `to` of the later one. A document that the person began and left without a word is `DeleteDoc` with `only_if_blank`.
+- The page that is open holds what somebody types. When the document changes under it, the field becomes `merge(known, typed, now)`, `known` becomes `now`, and the cursor follows with `follow_place`. Nothing that is typed waits for the server, and nothing is thrown away.
+- On a server the page saves 2 seconds after the last key, and when it loses the focus or is left.
+- What was typed and is refused stays in `unsent`: the text of a document, a comment, an answer.
+- Notes of a call stay hidden, see section 78. They would need a place in the record of the call.

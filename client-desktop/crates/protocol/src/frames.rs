@@ -177,6 +177,8 @@ pub enum Capability {
     /// Items, reading, putting off, and due tasks.
     #[serde(rename = "inbox_items")]
     Inbox,
+    // An application of step 7 has only the simulation behind `documents`.
+    #[serde(rename = "shared_documents")]
     Documents,
     Goals,
     // An application of step 6 has only the simulation behind `approvals`.
@@ -349,4 +351,5 @@ impl Capability {
     /// What came after step 5. Calls are not in here, because they need LiveKit.
     pub const STEP_6: [Self; 1] = [Self::Meetings];
     pub const STEP_7: [Self; 1] = [Self::Approvals];
+    pub const STEP_8: [Self; 1] = [Self::Documents];
 }

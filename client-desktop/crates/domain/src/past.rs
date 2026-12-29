@@ -8,8 +8,8 @@ use std::{
 };
 
 use crate::{
-    ChangeKind, ConversationId, FieldValue, KeyIn, MemberId, Message, MessageId, MessagePath,
-    Moment, ProjectId, Repeat, TaskId, TaskStatus, Workspace,
+    ChangeKind, ConversationId, DocId, DocVersion, FieldValue, KeyIn, MemberId, Message, MessageId,
+    MessagePath, Moment, ProjectId, Repeat, TaskId, TaskStatus, Workspace,
 };
 
 /// One entry in the history of a task.
@@ -114,6 +114,8 @@ pub(crate) struct Sheets {
     /// The newest entry first.
     pub histories: HashMap<TaskId, Paged<PastChange>>,
     pub latest: HashMap<ProjectId, Vec<PastChange>>,
+    /// The versions of documents before the one of now, the newest first.
+    pub doc_versions: HashMap<DocId, Paged<DocVersion>>,
     /// The messages about a task, the newest first.
     pub talks: HashMap<TaskId, Paged<MessageId>>,
     pub tasks_in: HashMap<ConversationId, HashSet<TaskId>>,
@@ -126,6 +128,19 @@ impl Workspace {
     /// the first part came, or without a server.
     pub fn past_of(&self, id: TaskId) -> Option<&Paged<PastChange>> {
         self.windows.sheets.histories.get(&id)
+    }
+
+    /// How far the older versions of a document on a server are here, for
+    /// [`Doc::versions`](crate::Doc::versions). Nothing before the first part
+    /// came, or without a server.
+    pub fn past_versions(&self, id: DocId) -> Option<&Paged<DocVersion>> {
+        self.windows.sheets.doc_versions.get(&id)
+    }
+
+    /// Whether the text of a document is only on this device so far. Without a
+    /// server it never is.
+    pub fn is_doc_waiting(&self, id: DocId) -> bool {
+        self.doc(id).is_some_and(|doc| doc.loaded.is_waiting)
     }
 
     /// The latest changes in a project on a server.

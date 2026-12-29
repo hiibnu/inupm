@@ -113,6 +113,9 @@ impl View {
                 has_task(task) && (!is_date || known.is_none_or(is_open))
             }
             InboxSource::Approval { approval } => self.has_approval(approval, item.reason),
+            InboxSource::DocComment { doc, comment, .. } => {
+                !self.gone_docs.contains_key(&doc) && !self.gone_doc_comments.contains_key(&comment)
+            }
             InboxSource::Unknown => false,
         }
     }

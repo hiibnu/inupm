@@ -4,8 +4,8 @@ mod list;
 
 use gpui_kit::{Context, Entity, SharedString, Window, component::WindowExt};
 use inupm_domain::{
-    ConversationId, MessageId, MessagePath, Project, ProjectId, Scheduled, SendProblem, TaskId,
-    Workspace,
+    ConversationId, DocHome, DocId, MessageId, MessagePath, Project, ProjectId, Scheduled,
+    SendProblem, TaskId, Workspace,
     sync::{Refused, Unsent, UnsentPlace},
 };
 use inupm_protocol::{
@@ -16,7 +16,7 @@ use inupm_ui::{notice, text, text_with};
 pub(super) use list::Untaken;
 
 use super::Shell;
-use crate::remote::Remote;
+use crate::remote::{self, Remote};
 
 impl Shell {
     pub(super) fn tell_refused(
@@ -79,6 +79,26 @@ impl Shell {
             self.tell_not_done(title, window, cx);
         } else {
             self.tell_words(title, words.to_vec(), remote, window, cx);
+        }
+    }
+
+    /// A document went away while somebody wrote in it.
+    pub(super) fn tell_lost(
+        &mut self,
+        doc: DocId,
+        words: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = || text("doc.words_left");
+        let place = doc.on_wire().map(|doc| UnsentPlace::Doc { doc });
+        let kept = remote::current(cx).zip(place).and_then(|(remote, place)| {
+            let words = remote.update(cx, |it, cx| it.keep_unsent(place, words.to_string(), cx));
+            Some((words?, remote))
+        });
+        match kept {
+            Some((words, remote)) => self.tell_words(title, vec![words], &remote, window, cx),
+            None => self.tell_left(title, words.to_string(), window, cx),
         }
     }
 
@@ -160,6 +180,14 @@ fn archived_place(
             .then_some("project.is_archived")
     };
     let of_task = |id: TaskId| of_project(data.task(id)?.project);
+    let of_doc = |id: wire::DocId| match data.doc(id.into())?.home {
+        DocHome::Channel(chat) => {
+            let chat = data.conversation(chat);
+            chat.is_some_and(|it| it.is_archived)
+                .then_some("channel.is_archived")
+        }
+        DocHome::Project(project) => of_project(project),
+    };
     match words.first().map(|it| it.place) {
         Some(
             UnsentPlace::Message { conversation }
@@ -174,6 +202,7 @@ fn archived_place(
             | UnsentPlace::Comment { task }
             | UnsentPlace::TaskFiles { task },
         ) => return of_task(task.into()),
+        Some(UnsentPlace::Doc { doc } | UnsentPlace::DocComment { doc }) => return of_doc(doc),
         _ => {}
     }
     match command? {
@@ -182,6 +211,9 @@ fn archived_place(
         | Command::DeleteTask { task }
         | Command::TagTask { task, .. }
         | Command::SetHelper { task, .. } => of_task(TaskId::from(*task)),
+        Command::WriteDoc { doc, .. }
+        | Command::DeleteDoc { doc, .. }
+        | Command::RestoreDoc { doc } => of_doc(*doc),
         _ => None,
     }
 }
@@ -315,7 +347,8 @@ fn what_of_work(command: &Command) -> SharedString {
     })
 }
 
-/// The same for messages that wait, meetings, approvals, teams, the sidebar, and saved views.
+/// The same for messages that wait, meetings, approvals, teams, the sidebar,
+/// saved views, and documents.
 fn what_of_ones_own(command: &Command) -> SharedString {
     text(match command {
         Command::Schedule(_) => "server.refused_later",
@@ -358,6 +391,13 @@ fn what_of_ones_own(command: &Command) -> SharedString {
         | Command::ChangeView { .. }
         | Command::DeleteView { .. }
         | Command::RestoreView { .. } => "server.refused_view_change",
+        Command::CreateDoc { .. } => "server.refused_doc",
+        Command::WriteDoc { .. } => "server.refused_doc_change",
+        Command::DeleteDoc { .. } | Command::RestoreDoc { .. } => "server.refused_doc_move",
+        Command::CommentDoc { .. } | Command::AnswerDocComment { .. } => "server.refused_comment",
+        Command::ResolveDocComment { .. }
+        | Command::DeleteDocComment { .. }
+        | Command::RestoreDocComment { .. } => "server.refused_doc_comment",
         _ => "server.refused_change",
     })
 }
@@ -377,8 +417,36 @@ fn needs_room(command: &Command) -> bool {
     )
 }
 
+/// Why there is no room for one more, where people are told how many fit.
+fn why_no_more(command: &Command) -> Option<SharedString> {
+    let (key, most) = match command {
+        Command::PinMessage { .. } => ("server.why_pins", limits::PINS),
+        Command::SaveMessage { .. } => ("server.why_saved", limits::SAVED),
+        Command::PlanMeeting(_) | Command::RestoreMeeting { .. } => {
+            ("server.why_meetings", limits::MEETINGS)
+        }
+        Command::AskApproval(_) => ("server.why_approvals", limits::APPROVALS),
+        Command::SaveTemplate(_) => ("server.why_templates", limits::TEMPLATES),
+        Command::CreateSection { .. } | Command::RestoreSection { .. } => {
+            ("server.why_sections", limits::SECTIONS)
+        }
+        Command::CreateDoc { .. } | Command::RestoreDoc { .. } => ("server.why_docs", limits::DOCS),
+        Command::CommentDoc { .. } | Command::RestoreDocComment { .. } => {
+            ("server.why_doc_comments", limits::DOC_COMMENTS)
+        }
+        Command::AnswerDocComment { .. } => ("server.why_doc_answers", limits::DOC_ANSWERS),
+        Command::WriteDoc { .. } => return Some(text("server.why_doc_room")),
+        _ => return None,
+    };
+    Some(text_with(key, "count", &most.to_string()))
+}
+
 /// `is_own` says that it is about something that only this person has.
 fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> SharedString {
+    let full = command.filter(|_| reason == RefusalReason::Full);
+    if let Some(words) = full.and_then(why_no_more) {
+        return words;
+    }
     let is_about_access = matches!(
         command,
         Some(
@@ -425,40 +493,6 @@ fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> Shared
         }
         (RefusalReason::Invalid, _) => "server.why_invalid",
         (RefusalReason::Taken, _) => "server.why_taken",
-        (RefusalReason::Full, Some(Command::PinMessage { .. })) => {
-            return text_with("server.why_pins", "count", &limits::PINS.to_string());
-        }
-        (RefusalReason::Full, Some(Command::SaveMessage { .. })) => {
-            return text_with("server.why_saved", "count", &limits::SAVED.to_string());
-        }
-        (RefusalReason::Full, Some(Command::PlanMeeting(_) | Command::RestoreMeeting { .. })) => {
-            return text_with(
-                "server.why_meetings",
-                "count",
-                &limits::MEETINGS.to_string(),
-            );
-        }
-        (RefusalReason::Full, Some(Command::AskApproval(_))) => {
-            let most = limits::APPROVALS.to_string();
-            return text_with("server.why_approvals", "count", &most);
-        }
-        (RefusalReason::Full, Some(Command::SaveTemplate(_))) => {
-            return text_with(
-                "server.why_templates",
-                "count",
-                &limits::TEMPLATES.to_string(),
-            );
-        }
-        (
-            RefusalReason::Full,
-            Some(Command::CreateSection { .. } | Command::RestoreSection { .. }),
-        ) => {
-            return text_with(
-                "server.why_sections",
-                "count",
-                &limits::SECTIONS.to_string(),
-            );
-        }
         (
             RefusalReason::Full,
             Some(
@@ -649,6 +683,52 @@ mod tests {
             let gone = why(Some(&command), RefusalReason::Unavailable, false);
             assert_eq!(gone, text("server.why_approval"));
         }
+    }
+
+    #[test]
+    fn a_refused_document_says_what_and_why() {
+        let doc = 9_u64.try_into().expect("an ID");
+        let comment = 8_u64.try_into().expect("an ID");
+        let words = wire::DocText::default;
+        let write = Command::WriteDoc {
+            doc,
+            from: words(),
+            to: words(),
+            guessed: Vec::new(),
+            restores: None,
+        };
+        let create = Command::CreateDoc {
+            id: doc,
+            home: wire::DocHome::Project {
+                project: 5_u64.try_into().expect("an ID"),
+            },
+            text: words(),
+        };
+        let say = Command::CommentDoc {
+            id: comment,
+            doc,
+            passage: None,
+            body: "Halo".into(),
+        };
+        let answer = Command::AnswerDocComment {
+            comment,
+            body: "Halo".into(),
+        };
+        for (command, most) in [
+            (create, limits::DOCS),
+            (Command::RestoreDoc { doc }, limits::DOCS),
+            (say, limits::DOC_COMMENTS),
+            (Command::RestoreDocComment { comment }, limits::DOC_COMMENTS),
+            (answer, limits::DOC_ANSWERS),
+        ] {
+            assert_ne!(what(Some(&command)), text("server.refused_change"));
+            let full = why(Some(&command), RefusalReason::Full, false);
+            assert!(full.contains(&most.to_string()), "{full}");
+        }
+        assert_eq!(what(Some(&write)), text("server.refused_doc_change"));
+        let full = why(Some(&write), RefusalReason::Full, false);
+        assert_eq!(full, text("server.why_doc_room"));
+        assert!(!full.starts_with("server."), "{full}");
     }
 
     #[test]

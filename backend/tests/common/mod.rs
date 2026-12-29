@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod calls;
 pub mod copy;
 pub mod device;
+pub mod docs;
 pub mod files;
 pub mod google;
 pub mod inbox;

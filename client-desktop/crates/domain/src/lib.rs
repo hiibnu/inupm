@@ -42,6 +42,7 @@ pub mod markup;
 mod meetings;
 mod member;
 mod mentions;
+pub mod merge;
 mod messages;
 pub mod mock;
 mod news;

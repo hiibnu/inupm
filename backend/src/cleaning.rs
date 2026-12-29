@@ -1,13 +1,13 @@
 //! Removes for good what was deleted long ago. Mostly without an event: nobody
 //! can restore it by then, and nothing shows a deleted emoji that a copy still
-//! has. Only of tasks, comments, and
-//! cards something still stands in other records.
+//! has. Only of tasks, comments,
+//! documents, and cards something still stands in other records.
 
 use inupm_protocol::{MemberId, WorkspaceId};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
-use crate::{Result, approvals, inbox, own, sync::Events, tasks, workspaces::lock};
+use crate::{Result, approvals, docs, inbox, own, sync::Events, tasks, workspaces::lock};
 
 /// Messages in one step, so that nobody waits long for the lock.
 const STEP: i64 = 500;
@@ -28,7 +28,7 @@ const EMPTY: &str = "
             quote_author_id = NULL, quote_sent_at = NULL, quote_body = NULL,
             source_conversation_id = NULL, source_message_id = NULL, source_thread_id = NULL,
             task_id = NULL, shares_task = false, shared_key = NULL, shared_title = NULL,
-            asks_approval = false
+            asks_approval = false, shares_doc = false, doc_id = NULL, shared_doc_title = NULL
         WHERE workspace_id = $1 AND id IN (
             SELECT id FROM messages
             WHERE workspace_id = $1 AND emptied_at IS NULL
@@ -119,6 +119,9 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM tasks WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM task_steps WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM comments WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM docs WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM doc_comments
+            WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM fields WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM templates WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM sections WHERE deleted_at < now() - interval '30 days'
@@ -150,6 +153,7 @@ async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     while forget_messages(pool, workspace.try_into()?).await? {}
     while step(pool, workspace, EMPTY).await? {}
     while forget_tasks(pool, workspace.try_into()?).await? {}
+    while forget_docs(pool, workspace.try_into()?).await? {}
     for statement in [
         STEPS, FIELDS, TEMPLATES, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
     ] {
@@ -229,6 +233,17 @@ async fn forget_tasks(pool: &PgPool, workspace: WorkspaceId) -> Result<bool> {
     };
     let now = OffsetDateTime::now_utc();
     let is_more = tasks::forget(&mut tx, workspace, seq, now, STEP).await?;
+    tx.commit().await?;
+    Ok(is_more)
+}
+
+async fn forget_docs(pool: &PgPool, workspace: WorkspaceId) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let Some(seq) = lock(&mut tx, workspace).await? else {
+        return Ok(false);
+    };
+    let now = OffsetDateTime::now_utc();
+    let is_more = docs::forget(&mut tx, workspace, seq, now, STEP).await?;
     tx.commit().await?;
     Ok(is_more)
 }
