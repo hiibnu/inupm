@@ -8,3 +8,4 @@ __pycache__/
 /backend/deploy/ssh/
 /backend/deploy/.lock
 /backend/deploy/.before-update
+/projecthub/
