@@ -9,7 +9,7 @@ from two_apps import expect
 def direct(stage):
     rani = stage.person("Rani", "id", "light")
     laptop = stage.start_laptop("en", "dark")
-    dewi = stage.person("Dewi", "id", "dark")
+    dewi = stage.person("Dewi", "id", "dark", picks=True)
     people = (rani, laptop, dewi)
     for scene in (answering, muting, camera, sharing, hand_and_reactions, moving, hanging_up,
                   idle_again, declining, giving_up, ringing_out):
@@ -94,8 +94,13 @@ def camera(stage, rani, laptop, dewi):
 
 
 def sharing(stage, rani, laptop, dewi):
-    """A shared screen arrives in full size, next to the camera."""
+    """A shared window arrives in full size, next to the camera. Dewi picks it in the
+    application, and nothing is shared before that."""
     dewi.press("id:call-share")
+    dewi.until("id:share-window-0")
+    dewi.picture("pilih-yang-dibagikan")
+    expect(not dewi.has("id:shared-screen"), "nothing is shared yet")
+    dewi.press("id:share-window-0")
     rani.pictures_of(dewi, "Screen", least=8, size="1920x1080")
     rani.until("id:shared-screen role:image")
     rani.moves("id:shared-screen")

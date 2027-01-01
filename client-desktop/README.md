@@ -2,11 +2,11 @@
 
 Team chat and project management in one native desktop app, with a virtual office you can walk through. Working name.
 
-Without a server it runs on sample data. With the address of one (`INUPM_SERVER`, see [AGENTS.md](AGENTS.md)) accounts, chat, tasks, and the inbox are real. There is no real audio yet.
+Without a server it runs on sample data. With the address of one (`INUPM_SERVER`, see [AGENTS.md](AGENTS.md)) accounts, chat, tasks, and the inbox are real. So are calls, with sound, cameras, and a shared screen.
 
 ## Run
 
-Needs Rust 1.100 or newer on macOS. Xcode is not required.
+Needs Rust 1.100 or newer. On macOS Xcode is not required. What Windows and Linux need is in [INSTALL.md](../backend/docs/INSTALL.md#by-yourself).
 
 ```bash
 cargo run --release

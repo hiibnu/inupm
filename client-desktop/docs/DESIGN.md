@@ -156,6 +156,8 @@ Below 1240 the right panel covers the work card. Below 1080 the sidebar collapse
 
 **Page of a call.** Tiles of one size on the sheet, at most four in a row. A camera that is on shows the whole figure on the pastel of the person, one that is off the portrait on grey. Whoever speaks has an accent outline and the bars from the office. A shared screen takes the page and the people move into one row below it. Leaving is the one filled button. It is not red, because red means blocked, overdue, or mentioned.
 
+**What to share.** Where the system does not ask by itself. Screens, then windows, under quiet headings, each a plain icon and its title on one line, cut in the middle because the program stands at the end. About six rows before it scrolls. No row is active at first, so a second Enter shares nothing, and there is no confirm button, because picking a row is the answer.
+
 **Call that rings.** A notice like the others, except that it stays. Answering is filled, declining outlined.
 
 **Meeting in the calendar.** A row without a surface below the raised tasks: a small calendar, the time, the title, all in secondary text. At most two per day of a month.

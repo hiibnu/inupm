@@ -463,11 +463,13 @@ In a workspace on this computer alone calls are only played: no camera is opened
 - **Afterwards:** the line says how long it took and who was there, with **Panggil lagi**. An unanswered call also offers to ask for a call back.
 - Status becomes "Sedang mengobrol" during a call, and returns to what it was.
 
-**In a workspace on a server**, on macOS, if the server offers calls:
+**In a workspace on a server**, if the server offers calls. Proven with real devices only on macOS, not yet on Windows 10 and 11 and on Linux (X11 and Wayland):
 
 - Sound, cameras, and one shared screen are real, for up to 25 people. The server decides who is in a call, so the page opens at once, says "Menghubungkan…" with **Batalkan**, and goes away with one sentence if the call cannot begin.
-- The microphone is on from the start, the camera is off. macOS asks for each permission when it is first needed. One that was refused is named on the page, with the place in the system settings that allows it, and the call goes on without it.
+- The microphone is on from the start, the camera is off. macOS asks for each permission when it is first needed; Windows has a switch for it in its settings, and Linux asks for nothing. One that was refused is named on the page, with the place in the system settings that allows it, and the call goes on without it.
 - Cameras fill their tiles. A shared screen of someone else is large, with everyone else in one row below. Only pictures on the screen are received, and none while the window or the page is hidden.
+- What to share is asked by the system on macOS and Wayland. On Windows and X11 the app shows a list of screens and windows. If the chosen one is gone by then, nothing is shared, and the page says so.
+- Limits of the systems: on X11 a shared screen has no pointer, Windows 10 draws a yellow frame around what is shared, and on Linux a camera that only the portal offers is not listed.
 - A menu beside the controls chooses the microphone, the speaker, and the camera. This device remembers it.
 - A direct call rings for 30 seconds, and only in an application that runs. A missed one is told by its line, not as unread or in the inbox.
 - Leaving never ends the call of a channel or a group for the others. A direct call ends with either of the two.

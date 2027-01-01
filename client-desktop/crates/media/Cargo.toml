@@ -10,19 +10,17 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+# LiveKit hands pictures over as its `Stream`, and has no other way.
+futures-util = { version = "0.3", default-features = false }
 inupm-protocol.workspace = true
+# Without the default features, which bring another TLS.
+livekit = { version = "0.15", default-features = false, features = ["native", "rustls-tls-webpki-roots", "tokio"] }
 thiserror.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
-# Calls are only possible on macOS so far, and nothing else builds any of this but
-# what the bell needs.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 dispatch2 = "0.3"
-# LiveKit hands pictures over as its `Stream`, and has no other way.
-futures-util = { version = "0.3", default-features = false }
-# Without the default features, which bring another TLS.
-livekit = { version = "0.15", default-features = false, features = ["native", "rustls-tls-webpki-roots", "tokio"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSSound", "std"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = [
@@ -54,7 +52,32 @@ objc2-core-video = "0.3"
 objc2-foundation = "0.3"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Graphics_Capture",
+    "Security_Authorization_AppCapabilityAccess",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# What `windows::core::implement` writes names it.
+windows-core = "0.62.2"
 windows-sys = { version = "0.61", features = ["Win32_Media_Audio"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+linuxvideo = "0.3.5"
+# The portal for screens answers through GLib, and nothing else here runs its loop.
+livekit = { version = "0.15", default-features = false, features = ["glib-main-loop"] }
+rustix = { version = "1.1", features = ["event"] }
+zune-jpeg = "0.5.19"
+
+# The pictures of cameras on Linux are tested on every system.
+[dev-dependencies]
+zune-jpeg = "0.5.19"
 
 [lints]
 workspace = true

@@ -129,10 +129,16 @@ class CallServer(Server):
 
 
 class Caller(Owner):
-    """Someone who calls. The application writes to its log what arrives."""
+    """Someone who calls. The application writes to its log what arrives. It asks by
+    itself what to share if `picks`, as on Windows and X11."""
+
+    def __init__(self, *about, picks=False):
+        super().__init__(*about)
+        self.picks = picks
 
     def env(self):
-        return {**super().env(), "INUPM_MEDIA": "made", "INUPM_FRAMES": "1"}
+        more = {"INUPM_MEDIA_PICKS": "1"} if self.picks else {}
+        return {**super().env(), "INUPM_MEDIA": "made", "INUPM_FRAMES": "1", **more}
 
     @property
     def member(self):

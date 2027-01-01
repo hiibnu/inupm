@@ -12,7 +12,6 @@ use inupm_protocol::{Answer, CommandId, GoodbyeReason, Hello, ServerFrame, Sessi
 
 use super::{
     Failure, Phase, Remote, RemoteEvent, Sending, Stop,
-    calls::leave_out,
     network::{News, Request},
     random,
 };
@@ -373,10 +372,7 @@ impl Remote {
             }
             News::Session(Ok(session)) => self.learn_who(&session, cx),
             News::Session(Err(failure)) => self.fail(failure, cx),
-            News::Snapshot(whose, mut all) => {
-                if let Ok(all) = &mut all {
-                    leave_out(&mut all.capabilities);
-                }
+            News::Snapshot(whose, all) => {
                 let is_open = |it: &Replica| it.id_on_server() == whose;
                 match (self.replica.as_ref().is_some_and(is_open), all) {
                     (true, Ok(all)) => self.load(all, cx),
@@ -509,10 +505,7 @@ impl Remote {
             return;
         }
         match frame {
-            ServerFrame::Hello(mut hello) => {
-                leave_out(&mut hello.capabilities);
-                self.greet(number, &hello, cx);
-            }
+            ServerFrame::Hello(hello) => self.greet(number, &hello, cx),
             ServerFrame::Delivery(news) => {
                 let to = news.to.0;
                 let is_less = !news.lost.is_empty()

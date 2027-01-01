@@ -2,6 +2,7 @@
 //! hand, because no test may open a microphone.
 
 mod meetings;
+mod sharing;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -10,7 +11,10 @@ use inupm_media::{End, Fact, Line, Person, Quality, Trouble};
 use inupm_protocol::{CallSeat, CallState as Wire};
 
 use super::{super::server::CALL, *};
-use crate::remote::{CallNews, CallPlace, RemoteEvent};
+use crate::{
+    calls::trouble_words,
+    remote::{CallNews, CallPlace, RemoteEvent},
+};
 
 const DEWI_HERE: u64 = 2;
 const HERE: CallPlace = CallPlace {
@@ -285,7 +289,7 @@ async fn a_click_is_not_undone_by_what_was_said_before_it(cx: &mut TestAppContex
     run.hear(seat, Fact::People(vec![me]));
     assert!(!run.is_muted(), "and this is from after it");
 
-    // A camera that macOS refuses is off again, and the page says where to go.
+    // A camera that the system refuses is off again, and the page says where to go.
     run.click("call-camera");
     run.hear(seat, Fact::Trouble(Trouble::CameraRefused));
     let has_camera = run.data(|data| {
@@ -293,7 +297,10 @@ async fn a_click_is_not_undone_by_what_was_said_before_it(cx: &mut TestAppContex
         me.expect("in a call").has_camera
     });
     assert!(!has_camera);
-    assert_eq!(run.label("call-state"), *text("call.camera_refused"));
+    assert_eq!(
+        run.label("call-state"),
+        *text(trouble_words(Trouble::CameraRefused))
+    );
 
     // One that is not muted any more but was not taken is muted again, also if
     // nothing else says that it did not work.

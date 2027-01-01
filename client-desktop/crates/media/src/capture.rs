@@ -9,13 +9,13 @@ use std::{
 
 use livekit::webrtc::{
     prelude::{VideoFrame, VideoRotation},
-    video_frame::native::NativeBuffer,
     video_source::native::NativeVideoSource,
 };
-use objc2_core_foundation::CFRetained;
 use tokio::sync::oneshot;
 
-use crate::{Frame, Tile, TileKind, camera, frames::Pictures, made, screen};
+use crate::{
+    Frame, Source, Tile, TileKind, camera, frames::Pictures, made, publish::Failure, screen,
+};
 
 /// Where the thread of a camera or screen puts its pictures.
 pub(crate) struct Sink {
@@ -44,11 +44,7 @@ impl Sink {
             *last = Some(Instant::now());
         }
         if let Some(source) = self.source.get() {
-            let pixels = CFRetained::into_raw(frame.pixels()).as_ptr().cast();
-            // SAFETY: A valid picture, and the reference that was just taken out
-            // of `CFRetained` goes over to the buffer.
-            #[expect(unsafe_code, reason = "hands a picture of the system over")]
-            let buffer = unsafe { NativeBuffer::from_cv_pixel_buffer(pixels) };
+            let buffer = frame.to_buffer();
             source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
         } else if let Some(first) = {
             let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
@@ -79,18 +75,20 @@ pub(crate) struct Opening {
     pub capture: Capture,
     /// Comes with the first picture.
     pub size: oneshot::Receiver<(usize, usize)>,
-    /// Ends when the thread does.
-    pub over: oneshot::Receiver<()>,
+    /// Ends when the thread does, and says why if something did not work.
+    pub over: oneshot::Receiver<Failure>,
 }
 
 /// How many are open now, for the tests.
 #[cfg(test)]
 pub(crate) static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Opens it on a thread of its own.
+/// Opens it on a thread of its own. Without a `source` the system asks which
+/// screen or window it is.
 pub(crate) fn open(
     tile: Tile,
     camera: Option<Arc<str>>,
+    source: Option<Source>,
     is_made: bool,
     pictures: Arc<Pictures>,
 ) -> Option<Opening> {
@@ -111,16 +109,20 @@ pub(crate) fn open(
     let feed = Arc::clone(&sink);
     let run = move || {
         // Goes with the thread, however that ends.
-        let _running: oneshot::Sender<()> = running;
+        let running: oneshot::Sender<Failure> = running;
         #[cfg(test)]
         OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        match tile.kind {
-            _ if is_made => made::pattern(&feed, &stopped),
+        let ended = match tile.kind {
+            _ if is_made => made::pattern(source.as_ref(), &feed, &stopped),
             TileKind::Camera => camera::run(camera.as_deref(), &feed, &stopped),
-            TileKind::Screen => screen::run(&feed, &stopped),
-        }
+            TileKind::Screen => screen::run(source.as_ref(), &feed, &stopped),
+        };
         #[cfg(test)]
         OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        if let Err(failure) = ended {
+            // An error means that nobody waits for it any more.
+            _ = running.send(failure);
+        }
     };
     thread::Builder::new().name(name.into()).spawn(run).ok()?;
     Some(Opening {

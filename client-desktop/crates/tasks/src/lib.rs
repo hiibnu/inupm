@@ -129,7 +129,8 @@ pub fn init(cx: &mut App) {
     // More specific than the bindings of the field itself.
     let tags = format!("{TAGS_CONTEXT} > Input");
     let tags = Some(tags.as_str());
-    cx.bind_keys([
+    // On the heap: as an array it is too large for the stack of Windows.
+    cx.bind_keys(vec![
         KeyBinding::new("down", SelectNext, tasks),
         KeyBinding::new("up", SelectPrevious, tasks),
         KeyBinding::new("left", SelectLeft, tasks),

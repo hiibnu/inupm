@@ -29,8 +29,14 @@ thiserror.workspace = true
 tungstenite.workspace = true
 ureq.workspace = true
 
+# GPUI takes the pictures of calls as its `RgbaImage`. On macOS they are surfaces.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+image = { version = "0.25", default-features = false }
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+# macOS tests the pictures of the others too.
+image = { version = "0.25", default-features = false }
 
 [features]
 driver = ["gpui-kit/driver"]

@@ -128,7 +128,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
-| Voice and video calls with screen sharing | Yes | No | Partial | Needed | The whole interface: ringing, tiles, mute, reactions, chat, notes, tasks, and planned meetings with reminders. Sound, picture, and screen are real in a workspace on a server, on macOS. Missing: the same on Windows and Linux. Office rooms are the same calls. Swit relies on Google Meet and Microsoft Teams; its 2023 blog said it had no built-in calls. |
+| Voice and video calls with screen sharing | Yes | No | Partial | Needed | The whole interface: ringing, tiles, mute, reactions, chat, notes, tasks, and planned meetings with reminders. Sound, picture, and screen are real in a workspace on a server. Built for macOS, Windows, and Linux, and proven with real devices only on macOS. Office rooms are the same calls. Swit relies on Google Meet and Microsoft Teams; its 2023 blog said it had no built-in calls. |
 
 ## Office
 

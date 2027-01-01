@@ -9,7 +9,7 @@ use tokio::{
 };
 
 use crate::{
-    DeviceChoice, End, Fact, Facts, Frames, Line, Person, Quality, Reaction, Tile,
+    DeviceChoice, End, Fact, Facts, Frames, Line, Person, Quality, Reaction, Source, Tile,
     frames::Pictures, room::stay,
 };
 
@@ -18,14 +18,12 @@ use crate::{
 pub(crate) struct Wanted {
     pub me: Person,
     pub choice: DeviceChoice,
+    /// What is shared, if the application asked the person and not the system.
+    pub source: Option<Source>,
     pub tiles: Vec<Tile>,
 }
 
 /// What the room has of its session.
-#[cfg_attr(
-    not(target_os = "macos"),
-    expect(dead_code, reason = "there is no room elsewhere")
-)]
 pub(crate) struct Place {
     pub seat: CallSeat,
     pub wants: watch::Receiver<Wanted>,
@@ -65,9 +63,18 @@ impl Session {
     }
 
     /// Opens the picker of the system, where people choose a screen or a window.
-    /// [`Person::is_sharing`] says when it began, also that nobody chose.
+    /// [`Person::is_sharing`] says when it began, also that nobody chose. Where
+    /// [`Media::picks_source`](crate::Media::picks_source) is true there is no such
+    /// picker, and only [`Self::share`] begins it. `false` ends both.
     pub fn set_sharing(&self, is_on: bool) {
-        self.want(|it| &mut it.me.is_sharing, is_on);
+        self.want_screen(is_on, None);
+    }
+
+    /// Shares one of [`Media::sources`](crate::Media::sources). If it is gone
+    /// meanwhile, nothing is shared and [`Trouble::ScreenGone`](crate::Trouble::ScreenGone)
+    /// comes.
+    pub fn share(&self, source: Source) {
+        self.want_screen(true, Some(source));
     }
 
     pub fn set_hand(&self, is_up: bool) {
@@ -98,6 +105,15 @@ impl Session {
         self.pictures.frames(tile)
     }
 
+    fn want_screen(&self, is_on: bool, source: Option<Source>) {
+        self.wanted.send_if_modified(|wanted| {
+            let is_new = wanted.me.is_sharing != is_on || wanted.source != source;
+            wanted.me.is_sharing = is_on;
+            wanted.source = source;
+            is_new
+        });
+    }
+
     fn want<T: PartialEq>(&self, field: fn(&mut Wanted) -> &mut T, value: T) {
         self.wanted.send_if_modified(|wanted| {
             let field = field(wanted);
@@ -126,6 +142,7 @@ pub(crate) fn start(
             quality: Quality::Unknown,
         },
         choice: choice.clone(),
+        source: None,
         tiles: Vec::new(),
     };
     let (wanted, wants) = watch::channel(wanted);
@@ -216,10 +233,8 @@ mod tests {
         let (session, facts) = media.join(&pass, &DeviceChoice::default());
         let mut facts = facts;
         assert_eq!(session.seat(), pass.seat);
-        if Media::CAN_CALL {
-            let first = facts.0.blocking_recv();
-            assert_eq!(first, Some(Fact::Line(Line::Connecting)));
-        }
+        let first = facts.0.blocking_recv();
+        assert_eq!(first, Some(Fact::Line(Line::Connecting)));
         let last = facts.0.blocking_recv();
         assert_eq!(last, Some(Fact::Line(Line::Ended(End::Lost))));
         assert_eq!(facts.0.blocking_recv(), None);

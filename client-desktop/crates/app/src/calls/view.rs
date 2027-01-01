@@ -8,7 +8,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, WeakEntity, Window,
     assets::IconName as AppIcon,
     component::{
-        ActiveTheme, FocusTrapElement, Icon, Selectable,
+        ActiveTheme, FocusTrapElement, Icon, Selectable, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
         popover::{Popover, PopoverState},
@@ -19,7 +19,7 @@ use gpui_kit::{
 use inupm_domain::{
     Call, CallState, Caller, ConversationKind, MemberId, Message, ReactionKind, Workspace,
 };
-use inupm_media::{Tile, TileKind, Trouble};
+use inupm_media::{Media, Tile, TileKind, Trouble};
 use inupm_protocol::{CallSeat, limits};
 use inupm_ui::{
     IconTile, PersonToken, ReactionGlyph, Talk, TokenSize, TypeScale, app_tokens, reaction_label,
@@ -31,6 +31,7 @@ use super::{
     devices::device_menu,
     line_words,
     picture::{Live, Picture},
+    sources::ask_source,
     tile::{shown_people, tiles},
 };
 use crate::{
@@ -51,6 +52,8 @@ pub struct CallView {
     looks_at: Option<(CallSeat, Vec<Tile>)>,
     pictures: HashMap<Tile, Entity<Picture>>,
     focus: FocusHandle,
+    /// Closes the dialog that asks what to share with the call it is for.
+    asks: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -92,6 +95,7 @@ impl CallView {
             looks_at: None,
             pictures: HashMap::new(),
             focus: cx.focus_handle(),
+            asks: None,
         }
     }
 
@@ -185,11 +189,44 @@ impl CallView {
         });
     }
 
-    fn toggle_sharing(&self, cx: &mut Context<Self>) {
-        match self.server(cx) {
-            Some(server) => server.read(cx).toggle_sharing(),
-            None => self.change(cx, Workspace::toggle_sharing),
+    fn toggle_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = self.server(cx).cloned() else {
+            self.change(cx, Workspace::toggle_sharing);
+            return;
+        };
+        let stay = server.read(cx).stay().filter(|it| !it.is_sharing());
+        // The tests play a system that leaves the question to the application.
+        let is_asked = cfg!(test) || Media::picks_source();
+        if let Some(seat) = stay.map(Stay::seat).filter(|_| is_asked) {
+            self.ask_what_to_share(&server, seat, window, cx);
+        } else {
+            server.read(cx).toggle_sharing();
         }
+    }
+
+    fn ask_what_to_share(
+        &mut self,
+        server: &Entity<Remote>,
+        seat: CallSeat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let looking = server.update(cx, Remote::sources);
+        let found = async {
+            let all = looking.await.into_iter();
+            all.map(|it| (it.kind, it.title.clone(), it)).collect()
+        };
+        let remote = server.downgrade();
+        let pick = move |source, _: &mut Window, cx: &mut App| {
+            // An error means that the application ends.
+            _ = remote.update(cx, |remote, _| remote.share(seat, source));
+        };
+        let dialog = ask_source(found, pick, window, cx);
+        self.asks = Some(window.observe(server, cx, move |server, window, cx| {
+            if server.read(cx).stay().map(Stay::seat) != Some(seat) {
+                window.close_dialog_by_id(dialog, cx);
+            }
+        }));
     }
 
     fn render_header(&self, call: &Call, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -411,7 +448,7 @@ impl CallView {
             .children(is_running.then(|| {
                 control("call-share", screen, share, is_sharing)
                     .tooltip(text(share))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sharing(cx)))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_sharing(window, cx)))
             }))
             .children(self.server(cx).map(|server| {
                 let button = control("call-devices", AppIcon::Settings2, "call.devices", false);
@@ -510,11 +547,32 @@ fn waiting(
         )
 }
 
-fn trouble_words(trouble: Trouble) -> &'static str {
+pub fn trouble_words(trouble: Trouble) -> &'static str {
+    // Every system has another place where that is allowed.
+    let here = |mac, windows, linux| {
+        if cfg!(target_os = "macos") {
+            mac
+        } else if cfg!(windows) {
+            windows
+        } else {
+            linux
+        }
+    };
     match trouble {
-        Trouble::MicrophoneRefused => "call.microphone_refused",
-        Trouble::CameraRefused => "call.camera_refused",
-        Trouble::ScreenRefused => "call.screen_refused",
+        Trouble::MicrophoneRefused => here(
+            "call.microphone_refused",
+            "call.microphone_refused_windows",
+            "call.microphone_refused_linux",
+        ),
+        Trouble::CameraRefused => here(
+            "call.camera_refused",
+            "call.camera_refused_windows",
+            "call.camera_refused_linux",
+        ),
+        // Only macOS has a permission for it.
+        Trouble::ScreenRefused => here("call.screen_refused", "call.no_sharing", "call.no_sharing"),
+        Trouble::ScreenGone => "call.screen_gone",
+        Trouble::NoSharing => "call.no_sharing",
         Trouble::NoMicrophone => "call.no_microphone",
         Trouble::NoSpeaker => "call.no_speaker",
         Trouble::NoCamera => "call.no_camera",

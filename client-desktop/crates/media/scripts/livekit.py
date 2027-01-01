@@ -2,7 +2,7 @@
 """Runs the tests of this crate that need a LiveKit, against one in a container.
 
     scripts/livekit.py                 all of them, about ten minutes
-    scripts/livekit.py some_test       only those with this in their name
+    scripts/livekit.py some_test ...   only those with one of these in their name
 
 Nothing real is opened or played: the tests use a made tone and pattern. They call
 this script again for tokens, for removing someone, and for stopping the server.
@@ -108,8 +108,8 @@ def run(tests):
         wait()
         crate = pathlib.Path(__file__).resolve().parent.parent
         return subprocess.run(
-            ["cargo", "test", "--locked", "--package", "inupm-media", *tests, "--",
-             "--ignored", "--test-threads=1", "--nocapture"], cwd=crate).returncode
+            ["cargo", "test", "--locked", "--package", "inupm-media", "--",
+             "--ignored", "--test-threads=1", "--nocapture", *tests], cwd=crate).returncode
     finally:
         docker("rm", "--force", "--volumes", NAME)
 

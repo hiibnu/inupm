@@ -4,6 +4,7 @@
 mod bar;
 mod devices;
 mod picture;
+mod sources;
 mod tile;
 mod view;
 
@@ -14,6 +15,8 @@ use inupm_ui::{cmd, length_label, text, text_with};
 
 pub use bar::call_bar;
 pub use view::CallView;
+#[cfg(test)]
+pub use {sources::ask_source, view::trouble_words};
 
 /// Around the page of a call.
 pub const CALL_CONTEXT: &str = "Call";

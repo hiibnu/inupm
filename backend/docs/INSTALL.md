@@ -199,9 +199,29 @@ The app has the address of its server built in, so it is built for your domain.
 | --- | --- |
 | `inupm-macos-arm64` | unpack it, also the `inupm.zip` inside, and move `inupm.app` to Applications. Without an [Apple certificate](#without-a-warning-on-macos) macOS says that it cannot check the app for malware: System Settings, Privacy & Security, "Open Anyway" |
 | `inupm-windows-x64` | unpack it and open `inupm.exe`. If Windows warns: "More info", "Run anyway" |
-| `inupm-linux-x64` | unpack it, then `mkdir -p ~/.local && tar -xzf inupm.tar.gz -C ~/.local`. inupm then stands among the applications. Built on Ubuntu 24.04, so an older system may refuse it |
+| `inupm-linux-x64` | unpack it, then `mkdir -p ~/.local && tar -xzf inupm.tar.gz -C ~/.local`. inupm then stands among the applications. It needs Ubuntu 24.04, Debian 13, or something as new, and [a few libraries](#what-linux-needs) |
 
-**By yourself**, on each system that someone uses, with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository.
+### What Linux needs
+
+Most desktops have all of it. On Ubuntu 24.04 or newer and Debian 13, this installs what may be missing:
+
+```bash
+sudo apt install libfontconfig1 libfreetype6 libglib2.0-0t64 libxcb1 libxkbcommon0 libxkbcommon-x11-0 \
+  mesa-vulkan-drivers libpulse0 libx11-6 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 \
+  libdrm2 libgbm1 libpipewire-0.3-0t64 xdg-desktop-portal
+```
+
+| For | Needs |
+| --- | --- |
+| starting at all | fontconfig, freetype, GLib, xcb, and xkbcommon, and a driver for Vulkan or OpenGL |
+| sound of calls | `libpulse`, with PulseAudio or PipeWire running |
+| sharing a screen, also on Wayland | the libraries of X11, `libdrm`, and `libgbm`. Without one of them the app says that it cannot share |
+| sharing a screen on Wayland | also PipeWire, `xdg-desktop-portal`, and the part of it for the desktop: `xdg-desktop-portal-gnome`, `-kde`, or `-wlr` |
+| a camera | the right to read `/dev/video*`, which whoever sits at the computer usually has |
+
+### By yourself
+
+On each system that someone uses, with [Rust](https://rustup.rs) 1.100 or newer and a copy of the repository.
 
 On a Mac or on Linux:
 
@@ -246,13 +266,24 @@ xcrun notarytool store-credentials inupm --apple-id you@example.com --team-id AB
 
 From then on `scripts/mac_app.sh --release` does the same. The check usually takes a few minutes.
 
-**Only macOS is proven.** The app was not built or started on Windows or Linux yet, so try it on one computer before you promise it to anyone.
+**Only macOS is proven.** Nobody has started the app on Windows or Linux yet, so try it on one computer before you promise it to anyone.
 
-Ubuntu and Debian need these first: `sudo apt install build-essential libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev`. If something is missing, GPUI Kit has [a longer list](https://github.com/longbridge/gpui-kit/blob/main/website/docs/installation.md). Windows needs the "Desktop development with C++" of the Visual Studio Build Tools, which the installer of Rust offers.
+Ubuntu and Debian need these first: `sudo apt install build-essential pkg-config libfontconfig-dev libglib2.0-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev`, and clang 21 or newer. Debian 13 has `clang-22` and Ubuntu 26.04 `clang-21`. Ubuntu 24.04 has neither: `.github/workflows/client-release.yml` shows how to get it from apt.llvm.org. Name it when you build, such as `CC=clang-22 CXX=clang++-22 cargo build --release`. If something is missing, GPUI Kit has [a longer list](https://github.com/longbridge/gpui-kit/blob/main/website/docs/installation.md). Windows needs the "Desktop development with C++" of the Visual Studio Build Tools, which the installer of Rust offers.
 
 The program is then `target/release/inupm`, or `inupm.exe`. It needs no variable any more, and everyone needs one that was built like this. It is not signed, so another computer warns before it opens it the first time.
 
-**Calls work only in the app for macOS.** On Windows and Linux a meeting can be planned, but nothing there leads into its call.
+**Calls are made for macOS, Windows 10 and 11, and Linux, and only macOS is proven with real devices.** What is different elsewhere:
+
+| System | Different |
+| --- | --- |
+| Windows and Linux | video is encoded by the processor, so a call takes more of it than on a Mac |
+| Windows 10 | a yellow frame stands around a shared screen or window. Windows 11 may show it too |
+| Windows before 10 version 2004 | sharing a screen ends when any screen is plugged in or out, so that the wrong one is never sent |
+| Windows | some changes of a speaker during a call, such as spatial sound, may silence it until another speaker is chosen |
+| Windows N | no camera until the Media Feature Pack of Microsoft is installed |
+| Linux with X11 | the others do not see the pointer in a shared screen |
+| Linux with Wayland | the desktop asks what to share. Cancelling there and a missing portal look the same: nothing happens |
+| Linux | cameras are opened directly (V4L2), not through the portal. One that only PipeWire or the portal offers is not listed |
 
 **First sign in.** Enter your address, take the code from the mail, and make a workspace. You own it. Invite others from the settings of the workspace. If no code comes: `./inupm logs server`.
 

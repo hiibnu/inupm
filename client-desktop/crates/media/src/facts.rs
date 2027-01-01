@@ -84,10 +84,16 @@ pub enum Reaction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
-    /// macOS does not allow it. The person can change that in its settings.
+    /// The system does not allow it. The person can change that in its settings.
     MicrophoneRefused,
     CameraRefused,
     ScreenRefused,
+    /// The screen or window that the person chose was closed or unplugged before it
+    /// was shared. Nothing else is shared in its place.
+    ScreenGone,
+    /// This system cannot share a screen: on Linux a library is missing, or the
+    /// session does not say that it is one of Wayland.
+    NoSharing,
     NoMicrophone,
     NoSpeaker,
     NoCamera,
@@ -101,6 +107,22 @@ pub struct Device {
     /// Stays the same after a restart, so it can be remembered.
     pub id: Text,
     pub name: Text,
+}
+
+/// A screen or window that can be shared, see [`Media::sources`](crate::Media::sources).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub kind: SourceKind,
+    /// Empty for a screen without a name, as all of them are on Windows.
+    pub title: String,
+    /// Only good for as long as the screen or window is there.
+    pub(crate) id: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    Screen,
+    Window,
 }
 
 /// Everything that can be chosen, with the usual one of the system first.

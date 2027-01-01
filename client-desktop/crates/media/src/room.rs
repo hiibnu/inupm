@@ -29,8 +29,8 @@ use tokio::{
 };
 
 use crate::{
-    DeviceChoice, Devices, End, Fact, Line, Person, Reaction, Text, Tile, TileKind, Trouble,
-    awake::Awake,
+    DeviceChoice, Devices, End, Fact, Line, Person, Reaction, Source, Text, Tile, TileKind,
+    Trouble, camera,
     capture::Capture,
     frames::Pictures,
     made,
@@ -52,7 +52,15 @@ pub(crate) fn devices(is_made: bool) -> Devices {
     if is_made {
         return Devices::default();
     }
-    Sound::new().map_or_else(Devices::default, |it| it.devices())
+    with_cameras(Sound::new().map(|it| it.devices()))
+}
+
+/// A computer without sound has its cameras all the same.
+fn with_cameras(sound: Option<Devices>) -> Devices {
+    Devices {
+        cameras: camera::all(),
+        ..sound.unwrap_or_default()
+    }
 }
 
 /// Stays until the application lets go of its session, or LiveKit ends it.
@@ -62,7 +70,9 @@ pub(crate) async fn stay((url, token): (&str, &str), place: Place) -> End {
         mut reacted,
         ..
     } = place;
-    let _awake = Awake::new();
+    // Elsewhere the application keeps the computer awake, by GPUI.
+    #[cfg(target_os = "macos")]
+    let _awake = crate::awake::Awake::new();
     // An error means that nobody listens any more, and then the session goes too.
     _ = place.tell.send(Fact::Line(Line::Connecting));
     let mut options = RoomOptions::default();
@@ -115,7 +125,7 @@ pub(crate) async fn stay((url, token): (&str, &str), place: Place) -> End {
     if let Some(first) = first_look {
         inside
             .jobs
-            .spawn(async { Done::Looked(first.await.ok().flatten()) });
+            .spawn(async { Done::Looked(first.await.unwrap_or_default()) });
     }
     let mut look = interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -168,10 +178,11 @@ fn why(reason: DisconnectReason) -> End {
 /// What a job brings back.
 enum Done {
     Microphone(Result<Microphone, Failure>),
-    Picture(TileKind, Result<Opened, Failure>),
+    /// With the source that was wanted when it began.
+    Picture(TileKind, Option<Source>, Result<Opened, Failure>),
     /// The thread with this number has ended, also after it was told to.
     Over(TileKind, u64),
-    Looked(Option<(Sound, Devices)>),
+    Looked((Option<Sound>, Devices)),
     Hand {
         is_up: bool,
         is_done: bool,
@@ -189,6 +200,7 @@ enum Own<T> {
 struct Filming {
     _capture: Capture,
     camera: Option<Text>,
+    source: Option<Source>,
     number: u64,
 }
 
@@ -279,7 +291,9 @@ impl Inside<'_> {
     fn settle_picture(&mut self, kind: TileKind, wanted: &Wanted) {
         let is_wanted = is_wanted(wanted, kind);
         let own = self.own(kind);
-        if matches!(own, Own::On(_)) && !is_wanted {
+        // Another source that was chosen meanwhile opens next.
+        let is_right = |it: &Filming| kind == TileKind::Camera || it.source == wanted.source;
+        if matches!(own, Own::On(it) if !is_wanted || !is_right(it)) {
             *own = Own::Off;
         }
         if !matches!(own, Own::Off) {
@@ -302,9 +316,11 @@ impl Inside<'_> {
             };
             let me = self.room.local_participant();
             let pictures = Arc::clone(&self.pictures);
-            let opening = publish::picture(me, tile, self.is_made, pictures, self.wants.clone());
+            let (wants, source) = (self.wants.clone(), wanted.source.clone());
+            let wanted = wanted.clone();
+            let opening = publish::picture(me, tile, self.is_made, pictures, wanted, wants);
             self.jobs
-                .spawn(async move { Done::Picture(kind, opening.await) });
+                .spawn(async move { Done::Picture(kind, source, opening.await) });
         }
     }
 
@@ -346,16 +362,17 @@ impl Inside<'_> {
                 match failure {
                     Failure::Refused => self.trouble(Trouble::MicrophoneRefused),
                     Failure::Missing => self.trouble(Trouble::NoMicrophone),
-                    Failure::Dropped if is_wanted => self.trouble(Trouble::MicrophoneFailed),
-                    Failure::Dropped => {}
+                    _ if is_wanted => self.trouble(Trouble::MicrophoneFailed),
+                    _ => {}
                 }
             }
-            Done::Picture(kind, Ok(opened)) => {
+            Done::Picture(kind, _, Ok(opened)) => {
                 self.number += 1;
                 let number = self.number;
                 *self.own(kind) = Own::On(Filming {
                     _capture: opened.capture,
                     camera: opened.camera,
+                    source: opened.source,
                     number,
                 });
                 let over = opened.over;
@@ -365,9 +382,15 @@ impl Inside<'_> {
                     Done::Over(kind, number)
                 });
             }
-            Done::Picture(kind, Err(failure)) => {
+            // What is wanted by now opens next.
+            Done::Picture(kind, _, Err(Failure::Unwanted)) => *self.own(kind) = Own::Off,
+            Done::Picture(kind, source, Err(failure)) => {
                 *self.own(kind) = Own::Off;
                 let is_wanted = is_wanted(&self.wants.borrow(), kind);
+                // Another one was chosen meanwhile, and opens next.
+                if is_wanted && kind == TileKind::Screen && self.wants.borrow().source != source {
+                    return;
+                }
                 self.take_back_picture(kind);
                 match (kind, failure) {
                     (TileKind::Camera, Failure::Refused) => self.trouble(Trouble::CameraRefused),
@@ -375,6 +398,8 @@ impl Inside<'_> {
                     (TileKind::Camera, Failure::Dropped) if is_wanted => {
                         self.trouble(Trouble::CameraFailed);
                     }
+                    (TileKind::Screen, Failure::Gone) => self.trouble(Trouble::ScreenGone),
+                    (TileKind::Screen, Failure::Impossible) => self.trouble(Trouble::NoSharing),
                     _ => {}
                 }
             }
@@ -384,11 +409,10 @@ impl Inside<'_> {
                     self.take_back_picture(kind);
                 }
             }
-            Done::Looked(looked) => {
+            Done::Looked((sound, devices)) => {
                 self.is_looking = false;
-                let (sound, devices) = looked.unzip();
                 self.sound = sound;
-                self.found(devices.unwrap_or_default());
+                self.found(devices);
                 self.replace_camera();
             }
             Done::Hand { is_up, is_done } => {
@@ -505,8 +529,9 @@ impl Inside<'_> {
                 let seat = people::seat_of(&participant);
                 if let Some(tile) = seat.and_then(|it| people::tile_of(it, &publication)) {
                     let count = self.is_made.then(made::Count::default);
+                    let is_wide = people::is_wide(&publication.name());
                     let pictures = Arc::clone(&self.pictures);
-                    let frames = tokio::spawn(show(track, tile, pictures, count));
+                    let frames = tokio::spawn(show(track, tile, is_wide, pictures, count));
                     self.received
                         .insert(tile, (publication.sid(), Task(frames)));
                     self.qualities.remove(&tile);
@@ -518,7 +543,7 @@ impl Inside<'_> {
                 participant,
                 ..
             } if self.is_made => {
-                #[cfg(test)]
+                #[cfg(all(test, unix))]
                 crate::tests::heard(self.seat, track.clone());
                 if let Some(seat) = people::seat_of(&participant) {
                     self.jobs.spawn(async move {
@@ -659,15 +684,15 @@ impl Inside<'_> {
     }
 }
 
-/// Waits for the system. `None` if it has no sound at all.
+/// Waits for the system. There is no [`Sound`] if that has none at all.
 fn look_for(
     sound: Option<Sound>,
     choice: &DeviceChoice,
     is_recording: bool,
-) -> Option<(Sound, Devices)> {
-    let mut sound = sound.or_else(Sound::new)?;
-    let devices = sound.settle(choice, is_recording);
-    Some((sound, devices))
+) -> (Option<Sound>, Devices) {
+    let mut sound = sound.or_else(Sound::new);
+    let heard = sound.as_mut().map(|it| it.settle(choice, is_recording));
+    (sound, with_cameras(heard))
 }
 
 fn source_of(kind: TileKind) -> TrackSource {
@@ -680,13 +705,14 @@ fn source_of(kind: TileKind) -> TrackSource {
 async fn show(
     track: RemoteVideoTrack,
     tile: Tile,
+    is_wide: bool,
     pictures: Arc<Pictures>,
     mut count: Option<made::Count>,
 ) {
     // Holds one frame, the latest.
     let mut frames = NativeVideoStream::new(track.rtc_track());
     while let Some(frame) = frames.next().await {
-        if let Some(frame) = pixels::received(&frame.buffer) {
+        if let Some(frame) = pixels::received(&frame.buffer, is_wide) {
             if let Some(count) = &mut count {
                 count.add(tile, frame.size());
             }

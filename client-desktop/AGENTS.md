@@ -64,6 +64,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+Start cargo in this folder: `.cargo/config.toml` is read only here, and without it nothing links on Windows. On Linux, LiveKit needs clang 21 or newer, named in `CC` and `CXX`, and `libglib2.0-dev`. Libraries that only some computers have are loaded when they are needed and never linked; `client-release.yml` checks that.
+
 Look at a visible change in the running app:
 
 ```bash
@@ -96,9 +98,10 @@ INUPM_DATA=/tmp/inupm-rani INUPM_SERVER=http://127.0.0.1:8787 cargo run
 | `INUPM_BROWSER=file` | Debug builds only: writes the address for signing in with Google to `browser-address` in the data folder and opens no browser. For scripts |
 | `INUPM_SYSTEM=folder` | Debug builds only: a script plays the system. Choosing files takes the paths in `chosen` there, one in each line, and the clipboard is the file `clipboard` there. Copying text or a picture out of a message, and links, still use the real clipboard |
 | `INUPM_MEDIA=made` | Debug builds only: calls send a tone and a moving pattern, open no device, and play nothing. What arrives of others is counted on stderr |
+| `INUPM_MEDIA_PICKS=1` | Debug builds only: the app asks what to share, as it does on Windows and X11, also where the system would. Only useful with `INUPM_MEDIA=made`, which makes up a screen and a window |
 | `INUPM_FRAMES=1` | With the feature `driver`: every second in which the main window painted, how many frames and what they cost, on stderr |
 
-`backend/scripts/two_apps.py` runs two applications against one server, through lost connections, kills, refusals, and a new epoch. Run it after a change of `sync/`, `remote/`, or the server. `backend/scripts/accounts.py` does the same for signing in, invitations, several workspaces, and signing out, and leaves a picture of every step. `backend/scripts/chat.py` does it for everything in a conversation, files, and search. `backend/scripts/tasks.py` does it for projects and tasks, and `backend/scripts/inbox.py` for the inbox, planned messages, teams, and what is the same on every device of a person. `backend/scripts/calls.py` does it for calls. The tests of `crates/media` that need a LiveKit run with `crates/media/scripts/livekit.py`.
+`backend/scripts/two_apps.py` runs two applications against one server, through lost connections, kills, refusals, and a new epoch. Run it after a change of `sync/`, `remote/`, or the server. `backend/scripts/accounts.py` does the same for signing in, invitations, several workspaces, and signing out, and leaves a picture of every step. `backend/scripts/chat.py` does it for everything in a conversation, files, and search. `backend/scripts/tasks.py` does it for projects and tasks, and `backend/scripts/inbox.py` for the inbox, planned messages, teams, and what is the same on every device of a person. `backend/scripts/calls.py` does it for calls. The tests of `crates/media` that need a LiveKit run with `crates/media/scripts/livekit.py`. On Linux, CI runs those of them that a slow computer can pass.
 
 Measure performance in a release build:
 

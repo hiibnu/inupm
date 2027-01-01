@@ -6,20 +6,20 @@
 //! away (leaving, another workspace, the server) ends the session with the next
 //! change that is noticed.
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, pin::Pin, time::Duration};
 
-use gpui_kit::{Context, Task};
+use gpui_kit::{ActivityGuard, Context, Result, Task};
 use inupm_domain::{
     Call, CallEnd, CallId, CallState, CallerFacts, ConversationId, Delivery, MeetingId, MemberId,
     MessageId, ReactionKind, Workspace, sync::Replica,
 };
 use inupm_media::{
-    DeviceChoice, Devices, End, Fact, Facts, Frames, Line, Media, Person, Reaction, Session, Tile,
-    TileKind, Trouble,
+    DeviceChoice, Devices, End, Fact, Facts, Frames, Line, Media, Person, Reaction, Session,
+    Source, Tile, TileKind, Trouble,
 };
 use inupm_protocol::{
-    self as wire, CallAnswer, CallPass, CallSeat, Capability, DeclineCall, Done, JoinCall,
-    LeaveCall, Secret, StartCall, calls,
+    self as wire, CallAnswer, CallPass, CallSeat, DeclineCall, Done, JoinCall, LeaveCall, Secret,
+    StartCall, calls,
 };
 use inupm_ui::Preferences;
 use serde::Serialize;
@@ -35,6 +35,8 @@ const LONGEST: Duration = Duration::from_secs(20);
 const TRIES: u32 = 5;
 /// LiveKit can say that a stay is over before the server says why.
 const HEARS_WHY: Duration = Duration::from_millis(1500);
+/// How long the page says that what someone chose to share is gone.
+pub const GONE: Duration = Duration::from_secs(8);
 
 /// What the window says about a call that did not begin or that ended without
 /// the person.
@@ -140,11 +142,16 @@ pub struct Stay {
     tiles: Vec<Tile>,
     devices: Devices,
     troubles: Vec<Trouble>,
+    /// Takes [`Trouble::ScreenGone`] away, which is about one choice only.
+    forgets_gone: Task<()>,
     shown: Own,
     wished: Wished,
     /// Each takes a reaction away again.
     reactions: HashMap<MemberId, Task<()>>,
     _facts: Task<()>,
+    /// While it is there, the computer does not fall asleep by itself. `None` on
+    /// macOS, where the media keep it awake in a way that also prevents App Nap.
+    _awake: Option<Task<Result<ActivityGuard>>>,
 }
 
 /// Settles one part of what the person wished with what the media say.
@@ -231,7 +238,9 @@ impl Stay {
                 Trouble::CameraRefused | Trouble::NoCamera | Trouble::CameraFailed => {
                     !mine.has_camera
                 }
-                Trouble::ScreenRefused => !mine.is_sharing,
+                Trouble::ScreenRefused | Trouble::ScreenGone | Trouble::NoSharing => {
+                    !mine.is_sharing
+                }
                 Trouble::NoSpeaker => true,
             });
         }
@@ -273,7 +282,10 @@ impl Stay {
                 self.wished.has_camera = None;
                 self.shown.has_camera = false;
             }
-            Trouble::ScreenRefused | Trouble::NoSpeaker => {}
+            Trouble::ScreenRefused
+            | Trouble::ScreenGone
+            | Trouble::NoSharing
+            | Trouble::NoSpeaker => {}
         }
         if !self.troubles.contains(&trouble) {
             self.troubles.push(trouble);
@@ -356,14 +368,6 @@ fn choice(cx: &gpui_kit::App) -> DeviceChoice {
         microphone: chosen.microphone.clone(),
         speaker: chosen.speaker.clone(),
         camera: chosen.camera.clone(),
-    }
-}
-
-/// The one place that says whether this build can call: everything else asks
-/// what the workspace offers.
-pub(super) fn leave_out(capabilities: &mut Vec<Capability>) {
-    if !Media::CAN_CALL {
-        capabilities.retain(|it| *it != Capability::Calls);
     }
 }
 
@@ -643,8 +647,11 @@ impl Remote {
             troubles: Vec::new(),
             shown: Own::default(),
             wished: Wished::default(),
+            forgets_gone: Task::ready(()),
             reactions: HashMap::new(),
             _facts: hearing,
+            _awake: (cfg!(test) || !cfg!(target_os = "macos"))
+                .then(|| cx.prevent_idle_sleep("A call")),
         };
         if let Some(before) = self.calls.stay.replace(stay) {
             self.let_go_of(before, cx);
@@ -653,9 +660,13 @@ impl Remote {
         true
     }
 
+    fn connect_media(&mut self, pass: &CallPass, cx: &Context<Self>) -> Option<(Session, Facts)> {
+        Some(self.media()?.join(pass, &choice(cx)))
+    }
+
     /// Never in a unit test: those play the facts themselves, and no test may
     /// open a microphone.
-    fn connect_media(&mut self, pass: &CallPass, cx: &Context<Self>) -> Option<(Session, Facts)> {
+    fn media(&mut self) -> Option<&Media> {
         if cfg!(test) {
             return None;
         }
@@ -665,7 +676,7 @@ impl Remote {
                 Err(error) => eprintln!("{APP_NAME}: {error}"),
             }
         }
-        Some(self.calls.media.as_ref()?.join(pass, &choice(cx)))
+        self.calls.media.as_ref()
     }
 
     // During a call
@@ -734,6 +745,13 @@ impl Remote {
             Fact::Devices(devices) => stay.devices = devices,
             Fact::Trouble(trouble) => {
                 stay.hear_trouble(trouble);
+                if trouble == Trouble::ScreenGone {
+                    stay.forgets_gone = cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(GONE).await;
+                        // An error means that the application ends.
+                        _ = this.update(cx, Self::forget_gone);
+                    });
+                }
                 self.show_callers(cx);
             }
         }
@@ -830,10 +848,38 @@ impl Remote {
     }
 
     /// The screen only says so once it is so: the person still has to choose
-    /// what to show.
+    /// what to show. Where the system does not ask them, [`Self::share`] begins it.
     pub fn toggle_sharing(&self) {
         if let Some(stay) = self.stay() {
             stay.share(!stay.is_sharing());
+        }
+    }
+
+    fn forget_gone(&mut self, cx: &mut Context<Self>) {
+        if let Some(stay) = &mut self.calls.stay {
+            stay.troubles.retain(|it| *it != Trouble::ScreenGone);
+            cx.notify();
+        }
+    }
+
+    /// What [`Self::share`] can share now, for someone who chooses anew.
+    pub fn sources(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Pin<Box<dyn Future<Output = Vec<Source>>>> {
+        self.forget_gone(cx);
+        let looking = self.media().map(Media::sources);
+        match looking {
+            Some(looking) => Box::pin(looking),
+            None => Box::pin(async { Vec::new() }),
+        }
+    }
+
+    /// Shares what was chosen during the stay on `seat`, and nothing after it.
+    pub fn share(&self, seat: CallSeat, source: Source) {
+        let stay = self.stay().filter(|it| it.seat == seat);
+        if let Some(session) = stay.and_then(|it| it.session.as_ref()) {
+            session.share(source);
         }
     }
 

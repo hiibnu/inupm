@@ -16,6 +16,10 @@ use crate::{Person, Quality, Reaction, Tile, TileKind};
 pub(crate) const HAND: &str = "hand";
 pub(crate) const REACTION: &str = "reaction";
 const LONGEST_REACTION: usize = 16;
+/// Ends the names of the pictures that keep to 16 to 235, as those of Windows and
+/// Linux do. Macs use all 256 steps and have never said so. The decoder of a Mac
+/// reads it in the stream, and the one in software says nothing about it.
+pub(crate) const NARROW: &str = "-16-235";
 
 pub(crate) fn seat_of(participant: &RemoteParticipant) -> Option<CallSeat> {
     participant.identity().as_str().parse().ok()
@@ -67,6 +71,11 @@ pub(crate) fn tile_of(seat: CallSeat, track: &RemoteTrackPublication) -> Option<
         _ => return None,
     };
     Some(Tile { seat, kind })
+}
+
+/// Whether its pictures use all 256 steps.
+pub(crate) fn is_wide(name: &str) -> bool {
+    !name.ends_with(NARROW)
 }
 
 /// At most so many as may be received. The rest of the list is ignored.

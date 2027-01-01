@@ -46,14 +46,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the libraries of GPUI
+      # The C++ of LiveKit needs clang 21, and Ubuntu 24.04 has none. Without libva-dev
+      # and CUDA on purpose: video is encoded in software, the same on every computer.
+      - name: Install clang and the libraries of GPUI and of calls
         if: runner.os == 'Linux'
         run: |
+          key=/etc/apt/keyrings/apt.llvm.org.asc
+          sudo curl --fail --silent --show-error --location --retry 5 --create-dirs \
+            --output $key https://apt.llvm.org/llvm-snapshot.gpg.key
+          sudo chmod 644 $key
+          echo "deb [arch=amd64 signed-by=$key] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev
+            clang-21 libfontconfig-dev libglib2.0-dev libwayland-dev libx11-xcb-dev \
+            libxkbcommon-x11-dev
+          echo "CC=clang-21" >> "$GITHUB_ENV"
+          echo "CXX=clang++-21" >> "$GITHUB_ENV"
       - name: Install Rust
-        run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: client-desktop
@@ -101,10 +112,29 @@ jobs:
       - name: Build for Windows
         if: runner.os == 'Windows'
         run: cargo build --release --locked
+      # Windows N has no Media Foundation, and not every computer has the C runtime:
+      # a program that names them there does not even start.
+      - name: Check what the program for Windows needs
+        if: runner.os == 'Windows'
+        run: |
+          needs=$(llvm-readobj --coff-imports target/release/inupm.exe | sed -n 's/^ *Name: //p')
+          echo "$needs"
+          if grep -iE '^(mf|mfplat|mfreadwrite|vcruntime.*|msvcp.*)\.dll' <<< "$needs"; then
+            echo "::error::The program must not need the libraries above"
+            exit 1
+          fi
       - name: Build for Linux
         if: runner.os == 'Linux'
         run: |
           cargo build --release --locked
+          # backend/docs/INSTALL.md names them to people. One more, and the app does
+          # not start where it is missing.
+          needs=$(readelf -d target/release/inupm | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p')
+          echo "$needs"
+          if grep -vxE 'lib(c|m|stdc\+\+)\.so\.6|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2|lib(glib|gobject|gio)-2\.0\.so\.0|libfontconfig\.so\.1|libfreetype\.so\.6|libxcb\.so\.1|libxkbcommon(-x11)?\.so\.0' <<< "$needs"; then
+            echo "::error::The program needs the libraries above, which nobody was told of"
+            exit 1
+          fi
           install -D target/release/inupm target/linux/bin/inupm
           install -Dm644 crates/app/inupm.desktop target/linux/share/applications/inupm.desktop
           install -Dm644 crates/app/icon/icon.png \

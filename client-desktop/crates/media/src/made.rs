@@ -20,9 +20,10 @@ use livekit::{
 };
 
 use crate::{
-    Tile, TileKind,
+    Source, SourceKind, Tile, TileKind,
     capture::{Sink, every},
     pixels,
+    publish::Failure,
 };
 
 const RATE: u32 = 48_000;
@@ -62,8 +63,31 @@ pub(crate) async fn tone(source: NativeAudioSource) {
     }
 }
 
-/// A bright bar that moves to the right over the colour of the member.
-pub(crate) fn pattern(sink: &Sink, stopped: &Receiver<()>) {
+/// What can be shared, in place of the screens and windows of this computer.
+pub(crate) fn sources() -> Vec<Source> {
+    let source = |kind, title: &str, id| Source {
+        kind,
+        title: title.into(),
+        id,
+    };
+    vec![
+        source(SourceKind::Screen, "", 1),
+        source(SourceKind::Window, "Made window", 2),
+    ]
+}
+
+/// A bright bar that moves to the right over the colour of the member. As with a
+/// real one, a source that is gone is not replaced.
+pub(crate) fn pattern(
+    source: Option<&Source>,
+    sink: &Sink,
+    stopped: &Receiver<()>,
+) -> Result<(), Failure> {
+    if source.is_some_and(|it| !sources().contains(it)) {
+        // Windows takes a moment too, in which people may choose another one.
+        _ = stopped.recv_timeout(Duration::from_millis(50));
+        return Err(Failure::Gone);
+    }
     let tile = sink.tile();
     let size = match tile.kind {
         TileKind::Camera => (1280, 720),
@@ -89,7 +113,7 @@ pub(crate) fn pattern(sink: &Sink, stopped: &Receiver<()>) {
         next += every(tile.kind);
         let rest = next.saturating_duration_since(Instant::now());
         if stopped.recv_timeout(rest) != Err(RecvTimeoutError::Timeout) {
-            return;
+            return Ok(());
         }
     }
 }

@@ -32,7 +32,7 @@ jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       # What fails on one system says nothing about the others.
       fail-fast: false
@@ -45,14 +45,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the libraries of GPUI
+      # Every test program holds a WebRTC of its own, and there are about fifty.
+      - name: Make room on the disk
         if: runner.os == 'Linux'
         run: |
+          sudo rm -rf /usr/local/lib/android
+          df -h /
+      # The C++ of LiveKit needs clang 21, and Ubuntu 24.04 has none. Without libva-dev
+      # and CUDA on purpose: video is encoded in software, the same on every computer.
+      - name: Install clang and the libraries of GPUI and of calls
+        if: runner.os == 'Linux'
+        run: |
+          key=/etc/apt/keyrings/apt.llvm.org.asc
+          sudo curl --fail --silent --show-error --location --retry 5 --create-dirs \
+            --output $key https://apt.llvm.org/llvm-snapshot.gpg.key
+          sudo chmod 644 $key
+          echo "deb [arch=amd64 signed-by=$key] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev
+            clang-21 libfontconfig-dev libglib2.0-dev libwayland-dev libx11-xcb-dev \
+            libxkbcommon-x11-dev
+          echo "CC=clang-21" >> "$GITHUB_ENV"
+          echo "CXX=clang++-21" >> "$GITHUB_ENV"
       - name: Install Rust
-        run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component clippy,rustfmt
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
         shell: bash
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -65,3 +82,22 @@ jobs:
       - name: Test
         # Without --no-fail-fast, one run shows only the first broken test file.
         run: cargo test --workspace --locked --no-fail-fast
+      # Windows writes a PDB beside every test program, whatever the profile says.
+      - name: Say how much room is left on the disk
+        if: always()
+        run: df -h .
+        shell: bash
+      # Made sound and pictures, no device. The tests that are left out want more
+      # pictures a second than a runner may manage, or wait for minutes.
+      - name: Test calls against a LiveKit
+        if: runner.os == 'Linux'
+        timeout-minutes: 40
+        run: |
+          crates/media/scripts/livekit.py \
+            lists_what_is_plugged_in \
+            a_server_that_is_killed_and_comes_back \
+            a_camera_goes_off_at_once_without_a_connection \
+            whoever_comes_and_goes_quickly_leaves_nothing \
+            whoever_looks_away_and_back_sees_everyone_again \
+            a_chosen_window_is_shared_and_one_that_is_gone_is_not \
+            what_livekit_does_not_take_is_said

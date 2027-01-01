@@ -16,15 +16,11 @@ use livekit::{
     prelude::{RemoteAudioTrack, RemoteTrack},
     webrtc::{audio_stream::native::NativeAudioStream, stats::RtcStats},
 };
-use objc2_core_video::{
-    CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
-    CVPixelBufferUnlockBaseAddress,
-};
 use tokio::time::{sleep, timeout};
 
 use crate::{
-    DeviceChoice, End, Fact, Facts, Frame, Line, Media, Person, Reaction, Session, Tile, TileKind,
-    Trouble,
+    DeviceChoice, End, Fact, Facts, Frame, Line, Media, Person, Reaction, Session, Source,
+    SourceKind, Tile, TileKind, Trouble,
     made::{ROUND_MS, now_ms},
 };
 
@@ -200,23 +196,41 @@ impl App {
 
 /// How long ago the made pattern was drawn, by the place of its bar. `None` if
 /// there is hardly anything left of it at the edge.
-#[expect(unsafe_code, reason = "reads one row of the picture")]
 fn age(frame: &Frame) -> Option<u128> {
     let now = now_ms();
+    let row = first_row(frame);
+    let bar = row.iter().position(|it| *it > 150)?;
+    let drawn = bar as u128 * ROUND_MS / row.len() as u128;
+    Some((now % ROUND_MS + ROUND_MS - drawn) % ROUND_MS)
+}
+
+/// How bright it is.
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "reads one row of the picture")]
+fn first_row(frame: &Frame) -> Vec<u8> {
+    use objc2_core_video::{
+        CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+        CVPixelBufferUnlockBaseAddress,
+    };
+
     let pixels = frame.pixels();
     let (width, _) = frame.size();
     let flags = CVPixelBufferLockFlags::ReadOnly;
     // SAFETY: Locked while it is read, and the first row is as long as it is wide.
-    let bar = unsafe {
+    unsafe {
         assert_eq!(CVPixelBufferLockBaseAddress(&pixels, flags), 0);
         let row = CVPixelBufferGetBaseAddressOfPlane(&pixels, 0).cast::<u8>();
-        let row = std::slice::from_raw_parts(row, width);
-        let bar = row.iter().position(|it| *it > 150);
+        let row = std::slice::from_raw_parts(row, width).to_vec();
         CVPixelBufferUnlockBaseAddress(&pixels, flags);
-        bar?
-    };
-    let drawn = bar as u128 * ROUND_MS / width as u128;
-    Some((now % ROUND_MS + ROUND_MS - drawn) % ROUND_MS)
+        row
+    }
+}
+
+/// How bright it is.
+#[cfg(not(target_os = "macos"))]
+fn first_row(frame: &Frame) -> Vec<u8> {
+    let (width, _) = frame.size();
+    frame.buffer.to_i420().data().0[..width].to_vec()
 }
 
 /// The sound that each session receives, the latest last.
@@ -317,7 +331,13 @@ fn threads_and_memory() -> (usize, usize) {
         String::from_utf8(output.expect("ps").stdout).expect("text")
     };
     let memory: usize = ps(&["-o", "rss=", "-p"]).trim().parse().expect("a number");
-    (ps(&["-M"]).lines().count() - 1, memory / 1024)
+    // One line for each, after a heading.
+    let threads = if cfg!(target_os = "macos") {
+        "-M"
+    } else {
+        "-Lp"
+    };
+    (ps(&[threads]).lines().count() - 1, memory / 1024)
 }
 
 fn run(test: impl Future<Output = ()>) {
@@ -838,6 +858,50 @@ fn whoever_comes_and_goes_quickly_leaves_nothing() {
         sleep(Duration::from_secs(1)).await;
         println!("threads and MB: {left:?}");
         assert_eq!(open(), 0);
+    });
+}
+
+#[test]
+#[ignore = "needs a LiveKit, scripts/livekit.py runs it"]
+fn a_chosen_window_is_shared_and_one_that_is_gone_is_not() {
+    run(async {
+        let media = Media::made().expect("threads");
+        let rani = App::join(&media, "window", 1);
+        let is_sharing = |it: &Person| it.is_sharing;
+        let all = media.sources().await;
+        rani.session.share(all[1].clone());
+        rani.until_person(seat(1), is_sharing).await;
+        assert_eq!(open(), 1);
+
+        // What was shared before does not go on in its place.
+        let gone = Source {
+            kind: SourceKind::Window,
+            title: "Closed".into(),
+            id: 99,
+        };
+        for _ in 0..2 {
+            rani.told.lock().expect("a lock").clear();
+            rani.session.share(gone.clone());
+            let is_it = |it: &Fact| (*it == Fact::Trouble(Trouble::ScreenGone)).then_some(());
+            rani.until("a trouble", is_it).await;
+            rani.until_person(seat(1), |it| !it.is_sharing).await;
+            assert_eq!(open(), 0);
+        }
+
+        // What is chosen while another one still opens counts, also if that one fails.
+        rani.told.lock().expect("a lock").clear();
+        rani.session.share(gone);
+        sleep(Duration::from_millis(10)).await;
+        rani.session.share(all[0].clone());
+        rani.until_person(seat(1), is_sharing).await;
+        let is_gone = |it: &(Instant, Fact)| it.1 == Fact::Trouble(Trouble::ScreenGone);
+        assert!(!rani.told.lock().expect("a lock").iter().any(is_gone));
+
+        rani.session.set_sharing(false);
+        rani.until_person(seat(1), |it| !it.is_sharing).await;
+        // Without a source the system asks, and the made one answers at once.
+        rani.session.set_sharing(true);
+        rani.until_person(seat(1), is_sharing).await;
     });
 }
 

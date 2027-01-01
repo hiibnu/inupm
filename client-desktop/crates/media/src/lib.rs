@@ -11,35 +11,27 @@
 //!
 //! No device is opened and no permission is asked for before it is needed: the
 //! microphone with [`Media::join`], the camera with [`Session::set_camera`], and
-//! the screen with [`Session::set_sharing`].
+//! the screen with [`Session::set_sharing`] or [`Session::share`].
 //!
 //! Section 77 of `backend/docs/ARCHITECTURE.md`.
 
 #[cfg(target_os = "macos")]
 mod awake;
 mod bell;
-#[cfg(target_os = "macos")]
 mod camera;
-#[cfg(target_os = "macos")]
 mod capture;
 mod facts;
 mod frames;
-#[cfg(target_os = "macos")]
 mod made;
-#[cfg(target_os = "macos")]
 mod people;
-#[cfg(target_os = "macos")]
 mod pixels;
-#[cfg(target_os = "macos")]
 mod publish;
-#[cfg_attr(not(target_os = "macos"), path = "nowhere.rs")]
 mod room;
-#[cfg(target_os = "macos")]
 mod screen;
 mod session;
-#[cfg(target_os = "macos")]
 mod sound;
-#[cfg(all(test, target_os = "macos"))]
+// They play with signals, `sh`, and `ps`.
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::sync::Arc;
@@ -49,9 +41,11 @@ use tokio::runtime::{Builder, Runtime};
 
 pub use bell::Bell;
 pub use facts::{
-    Device, DeviceChoice, Devices, End, Fact, Facts, Line, Person, Quality, Reaction, Trouble,
+    Device, DeviceChoice, Devices, End, Fact, Facts, Line, Person, Quality, Reaction, Source,
+    SourceKind, Trouble,
 };
-pub use frames::{Frame, Frames, Tile, TileKind};
+pub use frames::{Frames, Tile, TileKind};
+pub use pixels::Frame;
 pub use session::Session;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -69,10 +63,6 @@ pub struct Media {
 }
 
 impl Media {
-    /// Whether calls are possible on this system. Elsewhere every session ends at
-    /// once, so nothing may offer one.
-    pub const CAN_CALL: bool = cfg!(target_os = "macos");
-
     /// Starts the threads, and nothing else. Meant for the first call and not for
     /// the start of the application.
     pub fn new() -> Result<Self, MediaError> {
@@ -83,9 +73,7 @@ impl Media {
             .build();
         Ok(Self {
             runtime: Some(threads.map_err(|_| MediaError::NoThreads)?),
-            // A release build does not even read it.
-            is_made: cfg!(debug_assertions)
-                && std::env::var("INUPM_MEDIA").is_ok_and(|it| it == "made"),
+            is_made: is_set("INUPM_MEDIA", "made"),
         })
     }
 
@@ -98,7 +86,7 @@ impl Media {
     }
 
     /// What is plugged in now. During a call [`Fact::Devices`] tells of changes.
-    /// It asks for no permission: macOS may hide names until it was given.
+    /// It asks for no permission: a system may hide names until it was given.
     /// A future without a runtime, as the system takes a second or two the first
     /// time.
     pub fn devices(&self) -> impl Future<Output = Devices> + Send + 'static {
@@ -109,6 +97,35 @@ impl Media {
             match looking {
                 Some(looking) => looking.await.unwrap_or_default(),
                 None => Devices::default(),
+            }
+        }
+    }
+
+    /// Whether the application asks the person what to share, with
+    /// [`Self::sources`] and [`Session::share`]. Otherwise the system does, with
+    /// [`Session::set_sharing`].
+    pub fn picks_source() -> bool {
+        screen::picks_source() || is_set("INUPM_MEDIA_PICKS", "1")
+    }
+
+    /// The screens and windows that can be shared now, each kind in the order of the
+    /// system. Nothing is captured and no permission is asked for. Empty where the
+    /// system asks by itself. A future without a runtime, as a window that does not
+    /// answer takes a moment.
+    pub fn sources(&self) -> impl Future<Output = Vec<Source>> + Send + 'static {
+        let is_made = self.is_made;
+        let list = move || {
+            if is_made {
+                made::sources()
+            } else {
+                screen::sources()
+            }
+        };
+        let looking = self.runtime.as_ref().map(|it| it.spawn_blocking(list));
+        async {
+            match looking {
+                Some(looking) => looking.await.unwrap_or_default(),
+                None => Vec::new(),
             }
         }
     }
@@ -129,6 +146,11 @@ impl Drop for Media {
             runtime.shutdown_background();
         }
     }
+}
+
+/// For scripts and for trying something out. A release build does not even read it.
+fn is_set(name: &str, value: &str) -> bool {
+    cfg!(debug_assertions) && std::env::var(name).is_ok_and(|it| it == value)
 }
 
 /// A name of a device or a person that many hold.

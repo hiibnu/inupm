@@ -97,6 +97,7 @@ icon_assets!(
         MessagesSquare,
         Mic,
         MicOff,
+        Monitor,
         Moon,
         NotebookText,
         Palette,

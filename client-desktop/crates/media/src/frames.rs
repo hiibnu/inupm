@@ -6,11 +6,9 @@ use std::{
 };
 
 use inupm_protocol::CallSeat;
-#[cfg(target_os = "macos")]
-use objc2_core_foundation::CFRetained;
-#[cfg(target_os = "macos")]
-use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetWidth};
 use tokio::sync::watch;
+
+use crate::Frame;
 
 /// One picture that someone sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -24,41 +22,6 @@ pub enum TileKind {
     /// That of this device is not mirrored here.
     Camera,
     Screen,
-}
-
-/// One picture in the memory of the graphics card, in the format 420f that
-/// `gpui::surface` draws without a copy.
-#[derive(Clone)]
-pub struct Frame {
-    #[cfg(target_os = "macos")]
-    pub(crate) pixels: CFRetained<CVPixelBuffer>,
-}
-
-// SAFETY: Core Foundation counts references to it atomically, and nobody writes
-// into the pixels after the frame was made.
-#[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "the type is only not marked as sendable")]
-unsafe impl Send for Frame {}
-// SAFETY: As above. Everything that reads it takes it by a shared reference.
-#[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "the type is only not marked as sendable")]
-unsafe impl Sync for Frame {}
-
-#[cfg(target_os = "macos")]
-impl Frame {
-    /// For `gpui::surface`. The one thing here that only macOS has.
-    pub fn pixels(&self) -> CFRetained<CVPixelBuffer> {
-        self.pixels.clone()
-    }
-
-    /// Width and height in pixels.
-    pub fn size(&self) -> (usize, usize) {
-        let pixels = &self.pixels;
-        (
-            CVPixelBufferGetWidth(pixels),
-            CVPixelBufferGetHeight(pixels),
-        )
-    }
 }
 
 /// The latest frame of one tile.
@@ -88,7 +51,6 @@ pub(crate) struct Pictures(Mutex<HashMap<Tile, Picture>>);
 
 struct Picture {
     latest: watch::Sender<Option<Frame>>,
-    #[cfg(target_os = "macos")]
     is_looked_at: bool,
 }
 
@@ -103,10 +65,7 @@ impl Pictures {
     fn all(&self) -> MutexGuard<'_, HashMap<Tile, Picture>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
 
-#[cfg(target_os = "macos")]
-impl Pictures {
     /// Whoever waits for a frame of a tile that is gone gets `None`.
     pub fn keep(&self, tiles: &[Tile]) {
         let mut all = self.all();

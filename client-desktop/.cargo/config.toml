@@ -1,0 +1,4 @@
+# WebRTC is built with the static C runtime, and nothing links with both. Cargo
+# reads this only when it is started in this folder, and `RUSTFLAGS` replaces it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
