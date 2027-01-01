@@ -418,3 +418,107 @@ fn two_hundred_documents() {
     assert!(nothing < MOST && usual < MOST, "{nothing:?} {usual:?}");
     println!("{longest:?} for the longest");
 }
+
+#[test]
+#[ignore = "a measurement, which means something only in a release build"]
+fn a_thousand_goals() {
+    const GOALS: u64 = 1_000;
+    const EACH: u64 = 20;
+    at(0);
+    let mut server = Server::with_goals();
+    let mut client = Client::new(RANI, &server);
+    client.settle(&mut server);
+    let result = |ix| wire::ResultId::new((1 << 46) + ix).expect("an ID");
+    let goal = |ix: u64, title: String| {
+        Record::Goal(wire::Goal {
+            id: wire::GoalId::new((1 << 45) + ix).expect("an ID"),
+            title,
+            owner: server::member(DEWI),
+            quarter: wire::Quarter {
+                year: 2027,
+                number: 1,
+            },
+            results: (0..3)
+                .map(|nth| wire::KeyResult {
+                    id: result(ix * 3 + nth),
+                    title: format!("Hasil {nth}"),
+                    measure: wire::Measure::Number {
+                        from: 0,
+                        to: 9_000,
+                        unit: "gudang".into(),
+                    },
+                })
+                .collect(),
+            projects: vec![server::project(STORE)],
+            tasks: Vec::new(),
+        })
+    };
+    let news = |ix: u64| {
+        Record::CheckIn(wire::CheckIn {
+            id: wire::CheckInId::new((1 << 47) + ix).expect("an ID"),
+            goal: wire::GoalId::new((1 << 45) + ix / EACH).expect("an ID"),
+            by: server::member(if ix.is_multiple_of(2) { RANI } else { DEWI }),
+            at: Timestamp::from_unix_millis(MORNING + i64::try_from(ix).expect("small")),
+            status: wire::GoalStatus::OnTrack,
+            note: "Hitung isi rak, lalu tulis hasilnya di sini.".into(),
+            values: vec![wire::ResultValue {
+                result: result(ix / EACH * 3),
+                value: 1_000,
+            }],
+        })
+    };
+    let mut all = server.snapshot(RANI);
+    let mut scopes = all.scopes.iter_mut();
+    let scope = scopes.find(|it| it.scope == Scope::Goals);
+    let records = &mut scope.expect("in sight").records;
+    records.extend((0..GOALS).map(|ix| goal(ix, format!("Target {ix}"))));
+    records.extend((0..GOALS * EACH).map(news));
+    let loaded = timed(|| {
+        let step = client.replica.load(&mut client.root, all);
+        assert!(step.expect("a sound snapshot").is_changed);
+    });
+    println!("all of them at once: {loaded:?}");
+
+    let (root, replica) = (&mut client.root, &mut client.replica);
+    let ids: Vec<_> = root.setup.goals.items.iter().map(|it| it.id).collect();
+    assert_eq!(ids.len() as u64, GOALS);
+    let nothing = measure("nothing changed", || timed(|| _ = replica.notice(root)));
+    let message = measure("one new message", || {
+        root.post(chat(GENERAL), "halo").expect("a message");
+        timed(|| _ = replica.notice(root))
+    });
+    let mut round = 0;
+    let said = measure("one check-in", || {
+        round += 1;
+        let said = root.check_in(ids[round], crate::GoalStatus::AtRisk, "halo", &[]);
+        assert!(said.is_some());
+        timed(|| _ = replica.notice(root))
+    });
+    let titled = measure("one title", || {
+        round += 1;
+        let mut plan = root.goal(ids[round]).expect("it").plan.clone();
+        plan.title = format!("Judul {round}").into();
+        assert!(root.save_goal(Some(ids[round]), plan).is_ok());
+        timed(|| _ = replica.notice(root))
+    });
+    println!("{} batches waited", replica.waiting());
+    let mut seq = replica.cursor.0;
+    measure("a delivery with one goal", || {
+        let delivery = Delivery {
+            from: Seq(seq),
+            to: Seq(seq + 1),
+            records: vec![goal(seq % GOALS, format!("Baru {seq}"))],
+            ..Delivery::default()
+        };
+        seq += 1;
+        timed(|| _ = replica.deliver(root, delivery).expect("no gap"))
+    });
+    let mut bytes = 0;
+    measure("the content of the file", || {
+        timed(|| bytes = replica.to_bytes().expect("a file").len())
+    });
+    println!("{bytes} bytes");
+    for time in [nothing, message, said, titled] {
+        assert!(time < MOST, "{time:?} is too much");
+    }
+}

@@ -3,12 +3,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Access, ApprovalId, Attention, Availability, CommandId, CommentId, Contact, ConversationId,
-    DocCommentId, DocHome, DocId, DocText, DraftPlace, Emoji, EmojiId, Epoch, FieldId, FieldTrait,
-    FileId, GuessedKey, InboxItemId, InboxSubject, Kept, LabelField, LinkIs, Look, MeetingPlan,
-    MemberId, MessageId, NewApproval, NewComment, NewField, NewMeeting, NewOption, NewProject,
-    NewScheduled, NewStage, NewStep, NewTask, NewTeam, NewTemplate, OptionId, Passage, Position,
-    Posting, ProjectField, ProjectId, QuietHours, RelationIs, RelationKind, RowOrder, SavedView,
+    Access, ApprovalId, Attention, Availability, CheckInId, CommandId, CommentId, Contact,
+    ConversationId, DocCommentId, DocHome, DocId, DocText, DraftPlace, Emoji, EmojiId, Epoch,
+    FieldId, FieldTrait, FileId, GoalChange, GoalId, GoalStatus, GuessedKey, InboxItemId,
+    InboxSubject, Kept, KeyResult, LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId,
+    NewApproval, NewComment, NewField, NewMeeting, NewOption, NewProject, NewScheduled, NewStage,
+    NewStep, NewTask, NewTeam, NewTemplate, OptionId, Passage, Position, Posting, ProjectField,
+    ProjectId, Quarter, QuietHours, RelationIs, RelationKind, ResultValue, RowOrder, SavedView,
     SectionId, Seq, Shelf, StageField, StageId, Status, StepField, StepId, TagId, TaskField,
     TaskId, TeamId, TemplateId, Timestamp, ViewId,
 };
@@ -568,6 +569,52 @@ pub enum Command {
     },
     RestoreDocComment {
         comment: DocCommentId,
+    },
+
+    // Goals, by everyone but guests. Nobody else is told that there are any.
+    CreateGoal {
+        id: GoalId,
+        title: String,
+        owner: MemberId,
+        quarter: Quarter,
+        results: Vec<KeyResult>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        projects: Vec<ProjectId>,
+    },
+    /// All of it or nothing.
+    ChangeGoal {
+        goal: GoalId,
+        #[serde(flatten)]
+        change: GoalChange,
+    },
+    /// Lets a task count towards a goal by itself, or no longer.
+    LinkGoalTask {
+        goal: GoalId,
+        task: TaskId,
+        is_linked: bool,
+    },
+    DeleteGoal {
+        goal: GoalId,
+    },
+    RestoreGoal {
+        goal: GoalId,
+    },
+    CheckInGoal {
+        id: CheckInId,
+        goal: GoalId,
+        status: GoalStatus,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// Only of results that are a number. Those of others are left out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        values: Vec<ResultValue>,
+    },
+    /// One's own.
+    DeleteCheckIn {
+        check_in: CheckInId,
+    },
+    RestoreCheckIn {
+        check_in: CheckInId,
     },
 
     // Teams

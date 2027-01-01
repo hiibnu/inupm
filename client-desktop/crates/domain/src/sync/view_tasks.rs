@@ -242,6 +242,9 @@ impl View {
                 })
             }),
             Command::RemoveTaskFile { task, file } => self.file_that_goes(*task, *file),
+            Command::DeleteGoal { goal } => {
+                self.goals.get(*goal).map(|it| it.news_that_goes(*goal))
+            }
             _ => None,
         }
     }

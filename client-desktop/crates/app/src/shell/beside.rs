@@ -4,7 +4,10 @@
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Pixels, Styled, Window,
-    component::resizable::{ResizableState, h_resizable, resizable_panel},
+    component::{
+        WindowExt,
+        resizable::{ResizableState, h_resizable, resizable_panel},
+    },
     div, px,
 };
 use inupm_chat::{ChatEvent, ChatView};
@@ -331,6 +334,18 @@ impl Shell {
             && (!self.is_apart() || self.is_panel_open)
         {
             self.turn_from(id, window, cx);
+        }
+        // Whoever is a guest from now on sees no goals.
+        if self.mode == Mode::Work
+            && self.place == Place::Goals
+            && !self.is_open_to_me(Place::Goals, cx)
+        {
+            let writing = window.focused(cx).filter(|_| window.has_active_dialog(cx));
+            self.leave_page(window, cx);
+            // What is typed in a form can still be copied.
+            if let Some(writing) = writing {
+                writing.focus(window, cx);
+            }
         }
     }
 

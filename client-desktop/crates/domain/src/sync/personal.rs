@@ -76,7 +76,7 @@ impl Personal {
                 self.scheduled.clear();
                 self.approvals.clear();
             }
-            Scope::Project { .. } | Scope::Unknown => {}
+            Scope::Project { .. } | Scope::Goals | Scope::Unknown => {}
         }
     }
 

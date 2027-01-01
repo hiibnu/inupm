@@ -5,11 +5,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Approval, ApprovalId, Call, ChatChoice, Comment, CommentId, ConversationId, CustomEmoji, Doc,
-    DocComment, DocCommentId, DocId, Draft, DraftPlace, EmojiId, InboxCounts, InboxItem,
-    InboxItemId, Meeting, Member, MemberId, Message, MessageId, Pin, Position, Project, ProjectId,
-    ReadMark, Saved, SavedView, Scheduled, Section, SectionId, Settings, Tag, TagId, Task, TaskId,
-    Team, TeamId, Template, TemplateId, ThreadMark, ViewId, WorkspaceId,
+    Approval, ApprovalId, Call, ChatChoice, CheckIn, CheckInId, Comment, CommentId, ConversationId,
+    CustomEmoji, Doc, DocComment, DocCommentId, DocId, Draft, DraftPlace, EmojiId, Goal, GoalId,
+    InboxCounts, InboxItem, InboxItemId, Meeting, Member, MemberId, Message, MessageId, Pin,
+    Position, Project, ProjectId, ReadMark, Saved, SavedView, Scheduled, Section, SectionId,
+    Settings, Tag, TagId, Task, TaskId, Team, TeamId, Template, TemplateId, ThreadMark, ViewId,
+    WorkspaceId,
 };
 
 /// A part of the workspace that someone sees as a whole or not at all.
@@ -25,6 +26,8 @@ pub enum Scope {
     /// A project with everything that is set up in it, its templates, its
     /// documents, and its tasks. For a private one also the tags that only its keeper has.
     Project { id: ProjectId },
+    /// The goals with what is said about them. Everyone but guests sees this.
+    Goals,
     /// What belongs to the reader alone and to no place, or outlives their sight
     /// of it: settings, sections, views, drafts, messages that wait, requests for
     /// approval, and the counts of the inbox. Everyone in the workspace sees their own.
@@ -77,6 +80,8 @@ pub enum Record {
     Meeting(Meeting),
     Doc(Doc),
     DocComment(DocComment),
+    Goal(Goal),
+    CheckIn(CheckIn),
     /// Personal, like all that follow.
     ChatChoice(ChatChoice),
     Settings(Settings),
@@ -153,6 +158,12 @@ pub enum RecordKey {
     DocComment {
         id: DocCommentId,
     },
+    Goal {
+        id: GoalId,
+    },
+    CheckIn {
+        id: CheckInId,
+    },
     ChatChoice {
         conversation: ConversationId,
     },
@@ -209,6 +220,8 @@ impl Record {
             Self::Meeting(it) => RecordKey::Meeting { id: it.id },
             Self::Doc(it) => RecordKey::Doc { id: it.id },
             Self::DocComment(it) => RecordKey::DocComment { id: it.id },
+            Self::Goal(it) => RecordKey::Goal { id: it.id },
+            Self::CheckIn(it) => RecordKey::CheckIn { id: it.id },
             Self::ChatChoice(it) => RecordKey::ChatChoice {
                 conversation: it.conversation,
             },
@@ -249,6 +262,7 @@ impl Record {
             Self::Template(it) => project(it.project),
             Self::Doc(it) => it.home.scope(),
             Self::DocComment(it) => it.home.scope(),
+            Self::Goal(_) | Self::CheckIn(_) => Scope::Goals,
             Self::ChatChoice(it) => conversation(it.conversation),
             Self::InboxItem(it) => it.source.scope(),
             Self::Settings(_)

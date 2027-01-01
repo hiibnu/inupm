@@ -15,7 +15,7 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 | --- | --- |
 | batch | what one action of a person changes, accepted or refused as a whole |
 | record | one thing with an ID as one reader sees it, always complete |
-| scope | what someone sees as a whole or not at all: the workspace, a conversation, a project |
+| scope | what someone sees as a whole or not at all: the workspace, a conversation, a project, the goals |
 | cursor | the `seq` up to which the base of a reader is complete |
 | epoch | one history of the database |
 
@@ -29,6 +29,7 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 | conversation | R is in it, or it is not private and R is no guest. Direct conversations and groups are always private |
 | project with a keeper | R is the keeper |
 | project without a keeper | R is no guest, or R is in any conversation linked to it |
+| goals | R is no guest. One for the workspace, with all goals and check-ins (section 95) |
 | own | always, and nobody else ever does (section 48). A request for approval is in that of several people (section 85) |
 
 A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43). A channel and a project also hold their documents, whose comments do come with them (section 89).
@@ -39,7 +40,7 @@ No role gives access to a private channel or a private project, not even owner. 
 
 `protocol::ids` has the limits and the mint. Three rules besides:
 
-- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, a template, a team, a section, a saved view, a document, and a comment on one before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
+- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, a template, a team, a section, a saved view, a document, a comment on one, a goal, a result of one, and a check-in before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
 - The database key is always `(workspace_id, id)`. An ID that is used in another workspace is free here.
 - The server uses its own `IdMint` for lines in a conversation, for private projects, and for the next task of a series with its steps. On a collision (`INSERT ... ON CONFLICT DO NOTHING` adds no row) it takes the next one.
 
@@ -137,6 +138,7 @@ An event says that a record changed, and who could see it. It never holds conten
 - `team` names the team, in the workspace. `chat_choice`, `settings`, `section`, `saved_view`, `chat_draft`, `thread_draft`, `task_draft`, `scheduled`, and `inbox_item` have the owner in `member_id`, and only the owner hears of them (section 48). `approval` has one event for each person who may read it (section 85). `settings` has the member as its record. Counts have no events.
 - `tag`, `comment`, and `template` name what they say. A tag is in the workspace, or in the private project of its keeper; one that becomes shared moves from there to the workspace.
 - `doc` and `doc_comment` are in the scope of the channel or project of the document. Deleting a document notes only the document, bringing it back also its living comments (section 90).
+- `goal` and `check_in` are in the scope `goals`, which has the number of the workspace in `events`. Deleting a goal and bringing it back also note its living check-ins (section 96).
 - A comment that is added, deleted, or restored notes its task as changed, because the count in it did. Moving or deleting a task notes none of its comments (section 36).
 - What a task says about others changes with them: section 38 lists what a move notes, 37 what a relation does.
 - A reply that is sent, deleted, or restored notes its root as changed, because `replies` in it did.
@@ -144,7 +146,7 @@ An event says that a record changed, and who could see it. It never holds conten
 
 ### Commands
 
-`unavailable` is the one answer for missing, deleted, taken, and forbidden. Write each check as one query or one function that returns only yes or no, so the difference cannot leak. `invalid` depends on the command alone and never on the data. A value or command that reads as `Unknown` is `unsupported`. Check `unsupported` and `invalid` first, then `unavailable`.
+`unavailable` is the one answer for missing, deleted, taken, and forbidden. Write each check as one query or one function that returns only yes or no, so the difference cannot leak. `invalid` depends on the command alone and never on the data. A value or command that reads as `Unknown` is `unsupported`. Check `unsupported` and `invalid` first, then `unavailable`. Only commands about goals differ (section 96).
 
 - **write in C**: R is in C and C is not archived. **post in C**: write, and everyone may post or R is a manager.
 - **work in P**: P is in `V(R)` and not archived.
@@ -201,6 +203,7 @@ An event says that a record changed, and who could see it. It never holds conten
 | `PlanMeeting` .. `RestoreMeeting` | section 82 | | meeting, message |
 | `AskApproval` .. `DeleteApproval` | section 86 | | approval, message, inbox_item |
 | `CreateDoc` .. `RestoreDocComment`, `SendMessage` with `shares_doc` | section 90 | | doc, doc_comment, message |
+| `CreateGoal` .. `RestoreCheckIn` | section 96. For a guest `unavailable` comes before every other check, also before `invalid` | | goal, check_in, inbox_item |
 | teams | section 58 | | team |
 | `SetAttention`, keywords, do not disturb | section 54 | | chat_choice, settings, member |
 | `SetStar` .. `SortShelf` | section 59 | | chat_choice, section, settings |
@@ -320,7 +323,7 @@ What "all" of a conversation is, in a snapshot and in `gained`:
 | --- | --- | --- |
 | the conversation; its pins; what R saved there; if R is in it, the `ReadMark` of R and the `ThreadMark`s of R there: the 50 with the newest replies, and those that are followed and unread, together at most 200 | the last `PAGE` messages of its timeline, with `from`; the root of each reply among them | no message. `from` = `last_position` + 1, so the application knows that it holds the end and nothing before it |
 
-What "all" of a project is: the project with its living stages and fields, its living templates, and its living tasks with all their details. No comments and no history (section 43). All of the workspace has the shared tags too, also deleted and merged ones, because tasks keep their IDs, and the living teams. All of a conversation has the `ChatChoice` of R too. All of `own` is everything in section 48 with that scope. No items of the inbox: they are loaded (section 51). All of a conversation and all of a project has its living documents with their living comments too, whoever is in it and also if it is archived, but never their older versions (section 89).
+What "all" of a project is: the project with its living stages and fields, its living templates, and its living tasks with all their details. No comments and no history (section 43). All of the workspace has the shared tags too, also deleted and merged ones, because tasks keep their IDs, and the living teams. All of a conversation has the `ChatChoice` of R too. All of `own` is everything in section 48 with that scope. No items of the inbox: they are loaded (section 51). All of a conversation and all of a project has its living documents with their living comments too, whoever is in it and also if it is archived, but never their older versions (section 89). All of `goals` is every living goal with every living check-in about one that is there (section 95).
 
 Pins and saved messages are marks. Their messages come only if they are among the others; the application asks for them when it shows them.
 
@@ -1506,7 +1509,7 @@ What each side of a feature is called in `crates/domain`, and what changes there
 | profile | `set_my_look`, `set_my_contact`, `set_my_photo`, `remove_my_photo` | `ChangeProfile` | wishes. `Member.photo` is a `Picture` with bytes: from the cache, by file ID |
 | files | `Attachment { id, name, size, source }`, `FileSource`, `remove_file`, `restore_file`, `find_files` | `File`, `RemoveFile`, `RestoreFile`, `FileSearch` | `FileSource::Server`, and an optional path in the cache. `ui/files/access.rs` opens through `Remote` |
 | emoji | `CustomEmoji`, `add_emoji`, `delete_emoji`, `restore_emoji` | `CustomEmoji`, `AddEmoji`, `DeleteEmoji`, `RestoreEmoji` | `Permission::ManageTeams` and `Permission::ManageEmoji` have the same access and a capability each |
-| search | `Query`, `MessageFilter`, `find_messages`, `find_shared_files`, `Conversation::find` | `MessageSearch`, `FileSearch` | days become times in the zone of the workspace. Documents and goals are looked for only in a local workspace, comments as section 44 says |
+| search | `Query`, `MessageFilter`, `find_messages`, `find_shared_files`, `Conversation::find` | `MessageSearch`, `FileSearch` | days become times in the zone of the workspace. Documents are looked for only in a local workspace. So are goals by the server: the application holds all of them and looks itself (section 99). Comments as section 44 says |
 
 **IDs.** `ConversationId`, `FileId`, and `EmojiId` in a server workspace come from the mint, like messages. The counters stay for local ones.
 
@@ -1982,19 +1985,21 @@ A page with fewer than its most is the last one, but for `DocVersions`, which sa
 
 ## 45. Removed for good
 
-`src/tasks/forget.rs` is the step for tasks and comments, `src/docs/forget.rs` the one for documents and comments on them, `Events::store` writes its events, and the readers are woken once the workspace is done. The files are in `files/cleaning.rs`.
+`src/tasks/forget.rs` is the step for tasks and comments, `src/docs/forget.rs` the one for documents and comments on them, `src/goals/forget.rs` takes tasks out of goals, `Events::store` writes its events, and the readers are woken once the workspace is done. The files are in `files/cleaning.rs`.
 
 30 days after it was deleted, a thing can no longer be restored, whether it is gone yet or not. `src/cleaning.rs` removes it once an hour, in steps of 500 under the lock, as in section 24. A step that takes something out of a record that people hold is a change like any other: a `seq`, and events for those records.
 
 | Thing | What goes | Records that change |
 | --- | --- | --- |
-| task | first `whole_id` of its parts, and in messages the link, `shared_key`, `shared_title`; then the row with everything that hangs on it | living parts, living related tasks, living messages. Not the finished one before it: its `next` went when the task was deleted |
+| task | first `whole_id` of its parts, and in messages the link, `shared_key`, `shared_title`; its number in goals; then the row with everything that hangs on it | living parts, living related tasks, living messages, living goals. Not the finished one before it: its `next` went when the task was deleted |
 | step, file of a task or comment | the row | none |
 | comment | the row with its files and reactions. Its answers no longer name it | living answers |
 | field | the row, its options, and all values | none: neither is in a record |
 | template | the row | none |
 | document | in messages the link and `shared_doc_title`; then the row with its versions, comments, answers, and items of the inbox. `shares_doc` stays | living messages |
 | comment on a document | the row with its answers and items | none |
+| goal | the row with its results, links, check-ins, and items | none |
+| check-in | the row with its values and items | none |
 
 Names stay for good: statuses, options, tags, and the numbers of a removed task (`last_number` only goes up). They are small, and tasks or other names point to them. A file whose last use went is cleaned a day later as in section 24.
 
@@ -2110,7 +2115,7 @@ Sections 48 to 62 are step 5: the inbox, messages that go out later, teams, and 
 | `Approval` | own, of whoever asked and of each approver | a personal event for each of them (section 85) |
 | `ChatChoice` | its conversation, so it goes and comes with the sight of it | a personal event |
 | `InboxCounts` | own | no event: derived, like `ReadMark.unread` (section 52) |
-| `InboxItem` | that of its source: the conversation, the project where the task is now, the channel or project of the document, or `own` for a request for approval | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
+| `InboxItem` | that of its source: the conversation, the project where the task is now, the channel or project of the document, `goals` for a check-in, or `own` for a request for approval | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
 | `Team` | workspace | an event for everyone |
 | `Profile.is_quiet` | the member, workspace | the event of the member |
 
@@ -2149,6 +2154,7 @@ A removal that takes away a record which the reader can hold notes a personal ev
 | a request for approval, or the yes before in one that goes in order | the approvers whose turn it is, from whoever asked (section 87) | `approval` | `ask_approval` |
 | an answer to one | whoever asked | `answered` | `answer_approval_by` |
 | a comment on a document, or an answer to one | section 92 | `mention`, `reply`, `doc_comment` | `note_doc_comment` |
+| a check-in about a goal | who has a part in it (section 97) | `check_in` | `has_part_in` |
 
 None of these makes an item: a line of the conversation, a quote (its words were said elsewhere), the card of a task or a document, the text of a document, becoming a helper or the owner of a step, a relation, a move, a next task of a series, a template, bringing something back, and every undo (`only_if`).
 
@@ -2160,7 +2166,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 ### One item, although several reasons fit
 
-`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment, doc_comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, and `answered`. In `words` the first reason wins in the order mention, reply, comment. A comment on a document is raised again by each answer (section 92). So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
+`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment, doc_comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, `answered`, and `check_in`. In `words` the first reason wins in the order mention, reply, comment. A comment on a document is raised again by each answer (section 92). So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
 
 ### What later changes do
 
@@ -2234,16 +2240,16 @@ A row of the inbox is an `InboxSubject`: a message with its replies, a task with
 
 **`Load::Inbox { filter, before }`** answers at the cursor with `records` and `Page.inbox`. It counts as a load (section 27), and has its order from `InboxPlace`. With 981 items a page took 9 to 24 ms and about 12 KB.
 
-1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment, and not those about a request for approval or a document. The words of the filter decide which items are in a row, as in `inbox_rows`.
+1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment, and not those about a request for approval, a document, or a check-in. The words of the filter decide which items are in a row, as in `inbox_rows`.
 2. Rows by subject. The place of a row is that of its first item. At most `INBOX_ROWS`, each with all of its items. No page can hold more than `INBOX_KEPT`.
-3. For each row, the message or comment of its lead as records, and the root of its thread. The lead is the first item that is no reaction, or else the first. The rest is loaded as pieces when it is needed. A comment on a document is in the copy already. Words are read here with the rights of now, never from the item.
+3. For each row, the message or comment of its lead as records, and the root of its thread. The lead is the first item that is no reaction, or else the first. The rest is loaded as pieces when it is needed. A comment on a document and a check-in are in the copy already. Words are read here with the rights of now, never from the item.
 4. `next` is the place of the last row, if there are more.
 
-**The view `known_items`** in the database has each item with the place of its source, and `is_living`: whether it is a record as far as deletion, reactions, and dates go. It is the only place with this rule, and pages, counts, deliveries, and commands all ask it. Sight is not in it: that is `visible()`, as everywhere.
+**The view `known_items`** in the database has each item with the place of its source, and `is_living`: whether it is a record as far as deletion, reactions, and dates go. It is the only place with this rule, and pages, counts, deliveries, and commands all ask it. Sight is not in it: that is `visible()`, as everywhere. It joins seven tables and must not join more: with an eighth, PostgreSQL reads every item to find a few (`join_collapse_limit`). What else decides about an item is an `EXISTS`.
 
 **What a delivery says about items.** One reader R, events `E`:
 
-- For each event of a message, comment, task, document, comment on one, or request for approval in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
+- For each event of a message, comment, task, document, comment on one, check-in, or request for approval in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
 - `lost` takes all items in the scope along, without naming them.
 - `gained` brings none. The application throws its stretches away and asks for the first page again.
 - With each item that is told as a record, every other living item of R about the same subject. A row that stood below the end of the page comes up when something new happens in it, and the page never brought its older items. Without them the row would look shorter than it is until the next page.
@@ -2538,7 +2544,7 @@ Tasks and all that is in `own` come with every snapshot, so they need a ceiling.
 
 | Part | Most | What counts |
 | --- | --- | --- |
-| all shared projects together | `SHARED_BYTES`, 128 MiB, with the documents of channels | living tasks, their steps, values, helpers, tags, relations, and files; living templates; living documents with their comments, also those of channels (section 89) |
+| all shared projects together | `SHARED_BYTES`, 128 MiB, with the documents of channels | living tasks, their steps, values, helpers, tags, relations, and files; living templates; living documents with their comments, also those of channels (section 89); living goals with their check-ins (section 95) |
 | each member alone | `OWN_BYTES`, 32 MiB | the same of their private project, with its documents; drafts, waiting messages, views |
 | texts of messages | `SNAPSHOT_MESSAGES`, 64 MiB | each conversation gets an equal part, but not more than `PAGE_BYTES` |
 | above a ceiling by tasks that repeat and by comments whose line went | 4 MiB each | see the check below |
@@ -2593,7 +2599,7 @@ As sections 29 and 46. A workspace without a server stays exactly as it is.
 
 **A copy stays readable** (fault c). A file with `records` from `SHOWN_FROM` on keeps its base: it is read, shown, and worked with offline, and `needs_snapshot` is true until one came. That is right because new fields are missing and not wrong: no counts, no items, and `only` missing means that a task cannot be hidden yet. A lower number, or one above `RECORDS`, is loaded again before anything is shown, and then the application says that it needs a connection once. Whoever raises `RECORDS` decides whether `SHOWN_FROM` can stay.
 
-**Still hidden:** goals, approvals, documents, meetings, calls, automation, apps, the office, sample colleagues, with their reasons in the inbox and their switches in the settings. Calls came with section 71, meetings with 81, approvals with 85, and documents with 89, each with a capability of its own.
+**Still hidden:** goals, approvals, documents, meetings, calls, automation, apps, the office, sample colleagues, with their reasons in the inbox and their switches in the settings. Calls came with section 71, meetings with 81, approvals with 85, documents with 89, and goals with 95, each with a capability of its own.
 
 ## 64. Who builds what in step 5
 
@@ -3238,3 +3244,72 @@ A page belongs to the panel that is open. The application keeps the older versio
 - On a server the page saves 2 seconds after the last key, and when it loses the focus or is left.
 - What was typed and is refused stays in `unsent`: the text of a document, a comment, an answer.
 - Notes of a call stay hidden, see section 78. They would need a place in the record of the call.
+
+## 95. Goals
+
+Sections 95 to 99. Tables: `migrations/0010_goals.sql`. Types: `protocol/src/goals.rs`.
+
+**Who sees them: everybody but guests,** all goals with all check-ins. Not through `Scope::Workspace`, which guests have too, but through a scope of their own, `goals`. It is one for the workspace. In `events` it has the number of the workspace, and `visible` gives it to active members whose access is not `guest`. So `SetAccess` from or to a guest, `DeactivateMember`, and `RestoreMember` make it `lost` or `gained` like any other scope.
+
+**Offered** as the capability `shared_goals`, always, also to guests. An older application knows the name `goals` and has the simulation behind it. It skips the scope, the records, and the items, but `InboxCounts.all` has them, as with approvals. `RECORDS` is 9.
+
+**How far a goal is, is never sent.** The reader computes it from the check-ins and from the tasks that they hold. Everyone but guests holds all tasks of all shared projects, so everyone gets the same number.
+
+- The living check-in with the latest `at`, and then the highest ID, says the status. A goal without one has none.
+- A result that is a number stands where the last living check-in that names it put it, or at `from`.
+- A task counts if it is linked itself or its project is, if it is there, and if its project is not private.
+
+**`Goal.tasks` are numbers only,** as with `Approval.task`: one that is deleted or went into a private project stays in the list, and counts again when it comes back. When it goes for good, the number goes out, and everyone who sees goals hears so. `Goal.projects` never has a private one, and a project never becomes private.
+
+**A result that was taken out stays in the table** as `is_gone`, and in no record. Check-ins go on naming it. When it comes back with the same ID, its values are there again.
+
+**What is loaded:** every living goal of every quarter with every living check-in. They count against `SHARED_BYTES` (section 62). Deleted goals and check-ins go for good after 30 days, and nobody hears of it. A result goes only with its goal.
+
+## 96. Commands about goals
+
+A guest gets `unavailable` for all of them, the same as for a goal that is not there. Everybody else may do all of it, as in the application, but takes back only their own check-ins.
+
+| Command | Checks | Events |
+| --- | --- | --- |
+| `CreateGoal` | see below; the ID is free, as everywhere also among deleted ones; `full` at `GOALS` | goal |
+| `ChangeGoal` | the goal is there; see below | goal |
+| `LinkGoalTask` | the goal is there. To link: the task is in sight, not deleted, and not in a private project; `full` at `GOAL_TASKS`. As it is already: nothing, before any check of the task | goal |
+| `DeleteGoal` | deleted already: nothing | goal, each living check-in |
+| `RestoreGoal` | for 30 days; not deleted: nothing; `full` at `GOALS` | the same |
+| `CheckInGoal` | the goal is there; the ID is free; the note at most `CHECK_IN_NOTE`, cleaned with `clean_text`; `full` at `CHECK_INS` | check_in, items |
+| `DeleteCheckIn` | one's own, of a goal that is there. Deleted already: nothing | check_in |
+| `RestoreCheckIn` | the same, for 30 days; `full` at `CHECK_INS` | check_in |
+
+- **Texts.** Titles and units are cleaned with `clean_title`. An empty title, or one above `GOAL_TITLE` or `GOAL_UNIT`, is `invalid`. So are a quarter that is not valid, an unknown measure or status, `from` equal to `to`, the same ID twice in one list or in both lists of a pair, and a list longer than its limit: `GOAL_PROJECTS` for projects, `GOAL_RESULTS` for the others.
+- **The owner** is an active member and no guest, who would not see it. Checked only when the command names one. An owner who leaves or becomes a guest stays, until somebody names another.
+- **Projects** that are added exist and are not private. Archived ones are fine.
+- **A result** in a command is new, or one of this goal. It is replaced as a whole. If it was taken out, it is there again. The ID of a result of another goal is `unavailable`. At the end of the command there are 1 to `GOAL_RESULTS`: none is `unavailable`, more is `full`. With those taken out there are at most `GOAL_RESULTS_EVER` (`full`).
+- To take out a result, a project, or a link that is not there does nothing. A command that changes nothing has no event.
+- **Values** of a check-in are kept if their result belongs to the goal, is there, and is a number. The others are left out without a word: somebody can have taken the result out while the check-in waited in a queue.
+
+**Two people at once.** `ChangeGoal` says only what the person changed, so a new title does not undo a new owner. Of the same title, owner, quarter, or result, the later one stays. If one takes a result out while the other changes it, the later of the two counts: changing it brings it back. What an undo sends is the same command with what was there before, and only for what the undone change touched.
+
+## 97. Check-ins in the inbox
+
+`CheckInGoal` makes one item for everyone who has a part in the goal and sees it, but not for whoever said it. Reason `check_in`, class `check_in`. A part has:
+
+- the owner of the goal,
+- whoever has a living check-in about it,
+- the owner of a task that counts towards it, also of a finished one.
+
+Who that is, is decided when it is said. Its subject is `goal`, so all check-ins of a goal are one row. `InboxSource::CheckIn` is in the scope `goals`, and so a guest has none of them, and has them again when they are no guest any more. In `known_items` one is there while its check-in and its goal are. Nothing that happens to it later raises it. It is in `all`, not in `tasks`.
+
+## 98. Goals over time
+
+- `at` is the time of the server. The application shows its own until the answer is there, and both only to the minute where people read them.
+- A check-in that waited in a queue is the latest one when it arrives, whatever was said in between. Its numbers are what that person saw last.
+- Deleting one puts the numbers back to what the one before says, for everyone.
+
+## 99. Goals in the application
+
+- `GoalId`, `ResultId`, and `CheckInId` are made by the application like the ID of a message, in the order of the results in the form.
+- `diff` compares `Workspace::setup.goals` with the view. A new goal is `CreateGoal`, with a `LinkGoalTask` for each task. A plan that differs is one `ChangeGoal` with what differs, where lists are compared as sets.
+- Only values that moved are sent with a check-in. They are compared with what the person saw when they said it.
+- On a server the words of a title, a unit, and a note end at the limits of the protocol while somebody types, and only active members who are no guests can be chosen as owner. A local workspace follows the same rules.
+- What was typed and is refused stays in `unsent`: the title of a goal, a note.
+- Goals are looked for in the application itself, because it holds all of them.

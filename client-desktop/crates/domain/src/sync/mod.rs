@@ -25,6 +25,7 @@ mod docs;
 mod drafts;
 mod facts;
 mod file;
+mod goals;
 mod inbox;
 mod lanes;
 mod link;
@@ -86,6 +87,7 @@ use telling::Telling;
 use view::{Aliases, TagAliases, View};
 
 pub use file::{CopyDamage, pasted_for};
+pub(crate) use goals::KnownGoal;
 pub(crate) use link::Link;
 pub use queue::{Refused, Unsent, UnsentPlace};
 pub use uploads::Upload;

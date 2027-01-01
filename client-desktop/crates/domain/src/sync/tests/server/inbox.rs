@@ -2,9 +2,9 @@
 //! the clock. Written from the contract alone.
 
 use inupm_protocol::{
-    ApprovalId, CommentId, DocCommentId, InboxCount, InboxCounts, InboxFilter, InboxItem,
-    InboxItemId, InboxPlace, InboxReason, InboxSource, InboxStretch, InboxSubject, Load, Page,
-    Timestamp,
+    ApprovalId, CheckInId, CommentId, DocCommentId, InboxCount, InboxCounts, InboxFilter,
+    InboxItem, InboxItemId, InboxPlace, InboxReason, InboxSource, InboxStretch, InboxSubject, Load,
+    Page, Timestamp,
 };
 
 use super::*;
@@ -21,6 +21,7 @@ pub(super) enum Class {
     Date,
     Asked,
     Answered,
+    CheckIn,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,6 +31,7 @@ pub(super) enum About {
     Comment(CommentId),
     Approval(ApprovalId),
     DocComment(DocCommentId),
+    CheckIn(CheckInId),
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +76,7 @@ fn subject(source: InboxSource) -> InboxSubject {
         }
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
+        InboxSource::CheckIn { goal, .. } => InboxSubject::Goal { goal },
         InboxSource::Unknown => unreachable!("the server makes none"),
     }
 }
@@ -180,6 +183,7 @@ impl Server {
             About::Comment(id) => id.get(),
             About::Approval(id) => id.get(),
             About::DocComment(id) => id.get(),
+            About::CheckIn(id) => id.get(),
         };
         all.filter(|it| (it.0, id(it.1)) == (member(of), about))
             .count()
@@ -214,6 +218,10 @@ impl Server {
                 RecordKey::Doc { id } => {
                     let about = |it| data.doc_comment(it).doc == id;
                     matches!(row.about, About::DocComment(it) if about(it))
+                }
+                RecordKey::CheckIn { id } => row.about == About::CheckIn(id),
+                RecordKey::Goal { id } => {
+                    matches!(row.about, About::CheckIn(it) if data.check_in(it).goal == id)
                 }
                 RecordKey::InboxItem { id } => row.it.id == id,
                 _ => false,
@@ -367,6 +375,10 @@ impl Data {
                     comment,
                 }
             }
+            About::CheckIn(check_in) => InboxSource::CheckIn {
+                goal: self.check_in(check_in).goal,
+                check_in,
+            },
             About::Task(task) => InboxSource::Task {
                 task,
                 project: project(task),
@@ -397,6 +409,7 @@ impl Data {
             About::Task(id) => !self.tasks[&id].is_deleted,
             About::Approval(id) => self.asked.all.contains_key(&id),
             About::DocComment(id) => self.has_doc_comment(id),
+            About::CheckIn(id) => self.has_check_in(id),
             About::Comment(id) => {
                 !self.comment_row(id).is_deleted && !self.tasks[&self.comment_task(id)].is_deleted
             }

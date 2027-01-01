@@ -22,8 +22,8 @@ use inupm_domain::{
     markup::one_line,
 };
 use inupm_ui::{
-    Actor, IconTile, StatusGlyph, Tint, TokenSize, TypeScale, app_tokens, doc_title, message_words,
-    text, text_count, text_with, text_with_all, when_label,
+    Actor, IconTile, StatusGlyph, Tint, TokenSize, TypeScale, app_tokens, doc_title,
+    goal_status_label, message_words, text, text_count, text_with, text_with_all, when_label,
 };
 
 /// What a row says, from left to right and top to bottom.
@@ -211,10 +211,11 @@ fn describe(
             let goal = data.goal(id);
             let title = goal.map_or("", |goal| &goal.plan.title);
             let said = goal.and_then(|goal| goal.check_ins().find(|it| it.id == check_in));
-            (
-                text_with("inbox.checked_in", "goal", title),
-                said.map_or_default(|said| one_line(&said.note).into()),
-            )
+            let words = said.map_or_default(|said| match one_line(&said.note) {
+                note if note.is_empty() => goal_status_label(Some(said.status)),
+                note => note.into(),
+            });
+            (text_with("inbox.checked_in", "goal", title), words)
         }
         InboxSource::DocComment(id, comment) => {
             let doc = data.doc(id);
@@ -354,4 +355,29 @@ pub fn note_corner(corner: &Rc<Cell<Point<Pixels>>>) -> impl IntoElement + use<>
     )
     .absolute()
     .inset_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use inupm_domain::{GoalStatus, Quarter, mock};
+    use inupm_ui::goal_status_label;
+
+    use super::*;
+
+    #[test]
+    fn a_check_in_without_a_note_says_how_it_goes() {
+        let mut data = mock::workspace();
+        let quarter = Quarter::of(data.now());
+        let id = data.goals(quarter).next().expect("a goal").id;
+        for (note, wanted) in [
+            ("Pelan", "Pelan".into()),
+            ("", goal_status_label(Some(GoalStatus::Behind))),
+        ] {
+            data.check_in(id, GoalStatus::Behind, note, &[]);
+            let news = data.goal(id).expect("it").check_ins().next();
+            let source = InboxSource::CheckIn(id, news.expect("news").id);
+            let words = describe(InboxReason::CheckIn, (source, None), data.me(), &data);
+            assert_eq!(words.1, wanted);
+        }
+    }
 }

@@ -5,6 +5,7 @@
 mod approvals;
 mod commands;
 mod docs;
+mod goals;
 mod inbox;
 mod own;
 mod parts;
@@ -106,6 +107,7 @@ struct Data {
     post: inbox::Post,
     asked: Asked,
     docs: docs::Docs,
+    goals: goals::Goals,
     follows: BTreeMap<(MessageId, MemberId), threads::Mark>,
 }
 
@@ -449,6 +451,7 @@ impl Data {
                 keeper.map_or(is_open, |keeper| keeper == me)
             }
             Scope::Own => self.own.is_on,
+            Scope::Goals => self.goals.is_on && !self.is_guest(me),
             Scope::Unknown => false,
         }
     }
@@ -456,7 +459,7 @@ impl Data {
     fn scopes(&self, me: MemberId) -> BTreeSet<Scope> {
         let chats = self.chats.keys().map(|id| Scope::Conversation { id: *id });
         let projects = self.projects.keys().map(|id| Scope::Project { id: *id });
-        let all = [Scope::Workspace, Scope::Own]
+        let all = [Scope::Workspace, Scope::Goals, Scope::Own]
             .into_iter()
             .chain(chats)
             .chain(projects);
@@ -528,6 +531,8 @@ impl Data {
             RecordKey::Approval { id } => self.approval_record(me, id)?,
             RecordKey::Doc { id } => Record::Doc(self.doc_record(id)?),
             RecordKey::DocComment { id } => Record::DocComment(self.doc_comment_record(id)?),
+            RecordKey::Goal { id } => Record::Goal(self.goal_record(id)?),
+            RecordKey::CheckIn { id } => Record::CheckIn(self.check_in_record(id)?),
             _ => return self.own_record(me, key),
         })
     }
@@ -562,6 +567,7 @@ impl Data {
                 let approvals = self.asked.read_by(me);
                 keys.extend(approvals.map(|it| RecordKey::Approval { id: it.id }));
             }
+            Scope::Goals => keys.extend(self.goal_keys()),
             Scope::Unknown => {}
         }
         keys.extend(self.doc_keys(scope));

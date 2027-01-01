@@ -361,7 +361,11 @@ impl Workspace {
 
     /// Marks everything about a goal as read.
     pub fn read_goal(&mut self, id: GoalId) -> bool {
-        self.read_inbox(true, |item| item.source.subject() == InboxSubject::Goal(id))
+        let more = self.opens_goal(id);
+        let is_changed =
+            self.read_inbox(true, |item| item.source.subject() == InboxSubject::Goal(id));
+        let about = id.on_wire().map(|goal| Subject::Goal { goal });
+        self.read_whole(is_changed, more, about)
     }
 
     /// Marks everything about a document as read.

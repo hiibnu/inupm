@@ -2,27 +2,53 @@
 
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     component::{
         ActiveTheme, h_flex,
-        input::{Input, InputState, Textarea, TextareaState},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
         v_flex,
     },
     div,
     prelude::FluentBuilder,
-    rems,
+    relative, rems,
 };
-use inupm_domain::{Amount, Goal, GoalStatus, Measure, ResultId};
+use inupm_domain::{Amount, Goal, GoalId, GoalStatus, KeyResult, Measure, ResultId, Workspace};
+use inupm_protocol::limits;
 use inupm_ui::{
     TypeScale, decimal_mark, goal_status_icon, goal_status_label, switch_option, text, text_with,
 };
+
+use super::{closed, complaint, end_at, form::follow_field, full_note};
 
 struct Value {
     id: ResultId,
     title: SharedString,
     /// What it should become, such as "dari 12 gudang".
     aim: SharedString,
+    /// Where the result stands, as the field last followed it.
+    now: String,
     field: Entity<InputState>,
+    _typed: Subscription,
+}
+
+/// What the form says of a result that is a number.
+fn words_of(goal: &Goal, result: &KeyResult) -> Option<(String, SharedString)> {
+    let Measure::Number { from, to, unit } = &result.measure else {
+        return None;
+    };
+    let now = goal.value(result)?.label(decimal_mark());
+    let key = if to < from {
+        "goal.falls_to"
+    } else {
+        "goal.out_of"
+    };
+    let aim = text_with(key, "to", &to.label(decimal_mark()));
+    let aim = format!("{aim} {unit}");
+    Some((now, aim.trim_end().to_owned().into()))
+}
+
+fn status_of(goal: &Goal) -> GoalStatus {
+    goal.status().unwrap_or(GoalStatus::OnTrack)
 }
 
 /// What someone says about a goal.
@@ -33,50 +59,99 @@ pub struct News {
 }
 
 pub struct CheckInForm {
+    workspace: Entity<Workspace>,
+    goal: GoalId,
     status: GoalStatus,
+    /// What the last check-in says, as the choice last followed it.
+    known_status: GoalStatus,
     values: Vec<Value>,
     note: Entity<TextareaState>,
     /// The first value that cannot be read.
     unclear: Option<ResultId>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl CheckInForm {
-    pub fn new(goal: &Goal, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let results = goal.plan.results.iter();
-        let values = results.filter_map(|result| {
-            let Measure::Number { from, to, unit } = &result.measure else {
-                return None;
-            };
-            let now = goal.value(result)?.label(decimal_mark());
-            let field = cx.new(|cx| InputState::new(window, cx).default_value(now));
-            let aim = text_with(
-                if to < from {
-                    "goal.falls_to"
-                } else {
-                    "goal.out_of"
-                },
-                "to",
-                &to.label(decimal_mark()),
-            );
-            Some(Value {
-                id: result.id,
-                title: (&result.title).into(),
-                aim: format!("{aim} {unit}").trim_end().to_owned().into(),
-                field,
-            })
-        });
-        let values = values.collect();
+    pub fn new(
+        workspace: Entity<Workspace>,
+        goal: &Goal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let note = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 8)
                 .placeholder(text("goal.note_hint"))
         });
-        Self {
-            status: goal.status().unwrap_or(GoalStatus::OnTrack),
-            values,
+        let subscriptions = [
+            cx.observe_in(&workspace, window, |this, _, window, cx| {
+                this.follow(window, cx);
+            }),
+            end_at(&note, limits::CHECK_IN_NOTE, window, cx),
+        ];
+        let mut this = Self {
+            workspace,
+            goal: goal.id,
+            status: status_of(goal),
+            known_status: status_of(goal),
+            values: Vec::new(),
             note,
             unclear: None,
+            _subscriptions: subscriptions,
+        };
+        this.take_over(goal, window, cx);
+        this
+    }
+
+    /// Shows what others said meanwhile, so that saving does not put it back.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(goal) = self.workspace.read(cx).goal(self.goal).cloned() {
+            self.take_over(&goal, window, cx);
         }
+    }
+
+    /// What this person typed or chose stays.
+    fn take_over(&mut self, goal: &Goal, window: &mut Window, cx: &mut Context<Self>) {
+        let status = status_of(goal);
+        if self.status == self.known_status {
+            (self.status, self.known_status) = (status, status);
+        }
+        let mut old = std::mem::take(&mut self.values);
+        for result in &goal.plan.results {
+            let Some((now, aim)) = words_of(goal, result) else {
+                continue;
+            };
+            let title = (&result.title).into();
+            if let Some(ix) = old.iter().position(|it| it.id == result.id) {
+                let mut value = old.swap_remove(ix);
+                follow_field(&value.field, &mut value.now, &now, window, cx);
+                (value.title, value.aim) = (title, aim);
+                self.values.push(value);
+                continue;
+            }
+            let field = cx.new(|cx| InputState::new(window, cx).default_value(now.clone()));
+            let typed = cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.unclear = None;
+                    cx.notify();
+                }
+            });
+            self.values.push(Value {
+                id: result.id,
+                title,
+                aim,
+                now,
+                field,
+                _typed: typed,
+            });
+        }
+    }
+
+    /// The goal took nothing, and the form says why.
+    pub fn refuse(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note.update(cx, |note, cx| note.focus(window, cx));
+        cx.notify();
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -124,6 +199,7 @@ impl CheckInForm {
                         div()
                             .flex_none()
                             .min_w(rems(6.5))
+                            .max_w(relative(0.4))
                             .type_meta()
                             .text_color(theme.muted_foreground)
                             .child(value.aim.clone()),
@@ -163,10 +239,13 @@ impl Render for CheckInForm {
         let options: Vec<_> = options.collect();
         let values = self.values.iter();
         let values: Vec<_> = values.map(|value| self.render_value(value, cx)).collect();
+        let note = self.note.read(cx).value();
+        let closed = closed(Some(self.goal), self.workspace.read(cx));
         v_flex()
             .id("check-in-form")
             .pt_2()
             .gap_5()
+            .children(closed.map(|words| complaint(words, cx)))
             .child(
                 h_flex().child(
                     h_flex()
@@ -183,6 +262,11 @@ impl Render for CheckInForm {
             .when(!values.is_empty(), |form| {
                 form.child(v_flex().gap_3().children(values))
             })
-            .child(Textarea::new(&self.note).aria_label(text("goal.note")))
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(Textarea::new(&self.note).aria_label(text("goal.note")))
+                    .children(full_note(&note, limits::CHECK_IN_NOTE, cx)),
+            )
     }
 }

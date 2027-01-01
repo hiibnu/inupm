@@ -335,6 +335,7 @@ impl Shell {
         let is_there = |place: &Place| match *place {
             Place::Conversation(id) => data.is_visible(id),
             Place::Doc(id) => data.doc(id).is_some(),
+            Place::Goals => data.can_set_goals(),
             _ => true,
         };
         self.visited.retain(is_there);

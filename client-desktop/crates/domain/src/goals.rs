@@ -3,16 +3,17 @@
 use crate::codec::stored;
 use std::sync::Arc;
 
+use inupm_protocol::{Capability, Quarter as WireQuarter, limits};
+
 use crate::{
-    Amount, CheckInId, GoalId, InboxReason, InboxSource, MemberId, Moment, Month, Permission,
-    ProjectId, Query, ResultId, SetupChange, Task, TaskId, TaskStatus, Workspace,
+    Amount, CheckInId, GoalId, InboxReason, InboxSource, Member, MemberId, Moment, Month,
+    Permission, ProjectId, Query, ResultId, SetupChange, Task, TaskId, TaskStatus, Workspace,
     setup::{Entry, check_name},
+    sync::KnownGoal,
 };
 
-/// In characters. A goal has to fit on two lines of its page.
-const LONGEST_TITLE: usize = 120;
 /// More than this is a plan, not a goal.
-pub const MOST_RESULTS: usize = 5;
+pub const MOST_RESULTS: usize = limits::GOAL_RESULTS;
 
 /// Three months, counted from January.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -57,6 +58,15 @@ impl Quarter {
                 ..self
             },
         }
+    }
+
+    /// Nothing if a server would not take it.
+    pub(crate) fn on_wire(self) -> Option<WireQuarter> {
+        let quarter = WireQuarter {
+            year: self.year.try_into().ok()?,
+            number: self.number.try_into().ok()?,
+        };
+        quarter.is_valid().then_some(quarter)
     }
 }
 
@@ -119,25 +129,50 @@ pub struct CheckIn {
     pub note: Arc<str>,
     /// The results that moved, with where they stand now.
     pub values: Vec<(ResultId, Amount)>,
-    is_gone: bool,
+    pub(crate) is_gone: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Goal {
     pub id: GoalId,
     pub plan: GoalPlan,
-    /// Also those that were taken back. Ask [`Goal::check_ins`].
-    check_ins: Vec<CheckIn>,
-    is_gone: bool,
+    /// Also those that were taken back, the oldest first. Ask
+    /// [`Goal::check_ins`].
+    pub(crate) check_ins: Vec<CheckIn>,
+    pub(crate) is_gone: bool,
+    pub(crate) loaded: Loaded,
 }
+
+/// What a goal on a server was written from, with the time zone, as long as
+/// nobody changed it here since. It is not in a file, and two goals are equal
+/// whatever it says.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Loaded(pub Option<(Arc<KnownGoal>, i64)>);
+
+impl PartialEq for Loaded {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Loaded {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GoalProblem {
     NoTitle,
     LongTitle,
     NoResult,
-    /// The result with this place has no words, or its number goes nowhere.
+    /// The result with this place has no words or too many, or its number goes
+    /// nowhere.
     UnclearResult(usize),
+    ManyResults,
+    ManyProjects,
+    /// Too long ago, or too far away.
+    WrongQuarter,
+    /// Only [`Workspace::goal_owners`] can be chosen.
+    WrongOwner,
+    /// The goal is gone, or the current member sees none any more.
+    NotAllowed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,7 +188,7 @@ pub(crate) enum GoalTrait {
 /// links are equal in any place, because other tasks move them.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Link {
-    place: Option<usize>,
+    pub place: Option<usize>,
 }
 
 impl PartialEq for Link {
@@ -164,8 +199,10 @@ impl PartialEq for Link {
 
 impl Eq for Link {}
 
+/// The aspect of [`GoalTrait::Plan`].
+pub(crate) const PLAN: u64 = 0;
 /// Tells tasks from check-ins, which count from the bottom.
-const LINKS: u64 = 1 << 63;
+pub(crate) const LINKS: u64 = 1 << 63;
 
 impl Entry for Goal {
     type Id = GoalId;
@@ -177,7 +214,7 @@ impl Entry for Goal {
 
     fn aspect(of: &GoalTrait) -> u64 {
         match of {
-            GoalTrait::Plan(_) => 0,
+            GoalTrait::Plan(_) => PLAN,
             GoalTrait::IsGone(_) => 1,
             GoalTrait::IsCheckInGone(id, _) => 2 + id.0,
             GoalTrait::Link(task, _) => LINKS | task.0,
@@ -185,6 +222,7 @@ impl Entry for Goal {
     }
 
     fn swap(&mut self, to: GoalTrait) -> Option<GoalTrait> {
+        self.loaded = Loaded::default();
         Some(match to {
             GoalTrait::Plan(mut to) => {
                 to.tasks = std::mem::take(&mut self.plan.tasks);
@@ -260,14 +298,32 @@ impl Workspace {
     }
 
     pub(crate) fn living_goals(&self) -> impl Iterator<Item = &Goal> {
-        let may_see = self.may(Permission::SeeOpenPlaces);
+        let may_see = self.can_set_goals();
         let goals = self.setup.goals.items.iter();
         goals.filter(move |goal| may_see && !goal.is_gone)
     }
 
     pub fn goal(&self, id: GoalId) -> Option<&Goal> {
         let goal = self.setup.goals.get(id)?;
-        (!goal.is_gone && self.may(Permission::SeeOpenPlaces)).then_some(goal)
+        (!goal.is_gone && self.can_set_goals()).then_some(goal)
+    }
+
+    /// Whether the current member sees goals, and so may do everything with
+    /// them.
+    pub fn can_set_goals(&self) -> bool {
+        self.may(Permission::SeeOpenPlaces) && self.offers(Capability::Goals)
+    }
+
+    /// The people who can be chosen as the owner of a goal. A guest would not
+    /// see it.
+    pub fn goal_owners(&self) -> impl Iterator<Item = &Member> {
+        let members = self.members.iter();
+        members.filter(|it| it.access.may(Permission::SeeOpenPlaces))
+    }
+
+    /// Whether a task can count towards a goal for everybody who sees goals.
+    pub(crate) fn can_count(&self, task: TaskId) -> bool {
+        self.task(task).is_some() && !self.is_private_task(task)
     }
 
     /// The tasks that count towards a goal, each once. Those of a private or
@@ -310,15 +366,66 @@ impl Workspace {
         sum.checked_div(count).unwrap_or(0)
     }
 
-    /// Writes a new goal down, or changes one, which keeps the linked tasks of a
-    /// goal as they are. Nothing to take back means that
-    /// nothing changed.
+    /// Writes a new goal down, or changes one, which keeps its linked tasks as
+    /// they are. Nothing to take back means that nothing changed.
     pub fn save_goal(
         &mut self,
         id: Option<GoalId>,
-        mut plan: GoalPlan,
+        plan: GoalPlan,
     ) -> Result<(GoalId, Option<SetupChange>), GoalProblem> {
-        let title = check_name(&plan.title, LONGEST_TITLE);
+        if !self.can_set_goals() {
+            return Err(GoalProblem::NotAllowed);
+        }
+        let known = match id {
+            Some(id) => Some(self.goal(id).ok_or(GoalProblem::NotAllowed)?.plan.clone()),
+            None => None,
+        };
+        let mut plan = self.check_plan(plan, known.as_ref())?;
+        for result in &mut plan.results {
+            if result.id == ResultId::NEW {
+                result.id = ResultId(self.next_goal_id());
+            }
+        }
+        self.sort_plan(&mut plan);
+        if let Some(id) = id {
+            plan.tasks.clear();
+            let change = self.setup.goals.change(id, GoalTrait::Plan(plan));
+            return Ok((id, change.map(SetupChange::Goal)));
+        }
+        let id = GoalId(self.next_goal_id());
+        self.setup.goals.items.push(Goal {
+            id,
+            plan,
+            check_ins: Vec::new(),
+            is_gone: true,
+            loaded: Loaded::default(),
+        });
+        let made = self.setup.goals.change(id, GoalTrait::IsGone(false));
+        Ok((id, made.map(SetupChange::Goal)))
+    }
+
+    fn next_goal_id(&mut self) -> u64 {
+        let id = self.mint_id();
+        id.unwrap_or_else(|| self.setup.goals.next_id())
+    }
+
+    /// A server keeps lists in the order of their IDs.
+    pub(crate) fn sort_plan(&self, plan: &mut GoalPlan) {
+        if self.is_on_server() {
+            plan.results.sort_by_key(|it| it.id);
+            plan.projects.sort_unstable();
+            plan.tasks.sort_unstable();
+        }
+    }
+
+    /// Cleans a plan. What it has in common with the one from before stays as
+    /// it is, because a file can hold more than is allowed today.
+    fn check_plan(
+        &self,
+        mut plan: GoalPlan,
+        known: Option<&GoalPlan>,
+    ) -> Result<GoalPlan, GoalProblem> {
+        let title = check_name(&plan.title.replace('\0', ""), limits::GOAL_TITLE);
         plan.title = title
             .map_err(|problem| match problem {
                 crate::NameProblem::TooLong => GoalProblem::LongTitle,
@@ -328,33 +435,51 @@ impl Workspace {
         if plan.results.is_empty() {
             return Err(GoalProblem::NoResult);
         }
+        if plan.results.len() > known.map_or(0, |it| it.results.len()).max(MOST_RESULTS) {
+            return Err(GoalProblem::ManyResults);
+        }
         for (ix, result) in plan.results.iter_mut().enumerate() {
-            let name = check_name(&result.title, LONGEST_TITLE);
-            let name = name.map_err(|_| GoalProblem::UnclearResult(ix))?;
-            result.title = name.into();
-            if matches!(&result.measure, Measure::Number { from, to, .. } if from == to) {
-                return Err(GoalProblem::UnclearResult(ix));
+            if !known.is_some_and(|it| it.results.contains(result)) {
+                clean_result(result).ok_or(GoalProblem::UnclearResult(ix))?;
             }
         }
-        for result in &mut plan.results {
-            if result.id == ResultId::NEW {
-                result.id = ResultId(self.setup.goals.next_id());
+        let wanted = std::mem::take(&mut plan.projects);
+        for id in wanted {
+            let was_there = known.is_some_and(|it| it.projects.contains(&id));
+            let can_count = self.project(id).is_some_and(|it| !it.is_private());
+            if (was_there || can_count) && !plan.projects.contains(&id) {
+                plan.projects.push(id);
             }
         }
-        if let Some(id) = id {
-            plan.tasks.clear();
-            let change = self.setup.goals.change(id, GoalTrait::Plan(plan));
-            return Ok((id, change.map(SetupChange::Goal)));
+        if let Some(known) = known {
+            let before = known.projects.len();
+            if plan.projects.len() > before.max(limits::GOAL_PROJECTS) {
+                return Err(GoalProblem::ManyProjects);
+            }
+            // The same ones in another order are no change.
+            if plan.projects.len() == before
+                && plan.projects.iter().all(|it| known.projects.contains(it))
+            {
+                plan.projects.clone_from(&known.projects);
+            }
+        } else if plan.projects.len() > limits::GOAL_PROJECTS {
+            return Err(GoalProblem::ManyProjects);
         }
-        let id = GoalId(self.setup.goals.next_id());
-        self.setup.goals.items.push(Goal {
-            id,
-            plan,
-            check_ins: Vec::new(),
-            is_gone: true,
-        });
-        let made = self.setup.goals.change(id, GoalTrait::IsGone(false));
-        Ok((id, made.map(SetupChange::Goal)))
+        let mut tasks = Vec::new();
+        for id in plan.tasks {
+            if self.can_count(id) && !tasks.contains(&id) {
+                tasks.push(id);
+            }
+        }
+        plan.tasks = tasks;
+        if known.is_none_or(|it| it.quarter != plan.quarter) && plan.quarter.on_wire().is_none() {
+            return Err(GoalProblem::WrongQuarter);
+        }
+        let is_owner = || self.goal_owners().any(|it| it.id == plan.owner);
+        if known.is_none_or(|it| it.owner != plan.owner) && !is_owner() {
+            return Err(GoalProblem::WrongOwner);
+        }
+        Ok(plan)
     }
 
     pub fn delete_goal(&mut self, id: GoalId) -> Option<SetupChange> {
@@ -382,11 +507,10 @@ impl Workspace {
         task: TaskId,
         is_linked: bool,
     ) -> Option<SetupChange> {
-        if is_linked && (self.task(task).is_none() || self.is_private_task(task)) {
-            return None;
-        }
         let tasks = &self.goal(id)?.plan.tasks;
-        if tasks.contains(&task) == is_linked {
+        if tasks.contains(&task) == is_linked
+            || is_linked && (!self.can_count(task) || tasks.len() >= limits::GOAL_TASKS)
+        {
             return None;
         }
         let to = Link {
@@ -396,7 +520,8 @@ impl Workspace {
         change.map(SetupChange::Goal)
     }
 
-    /// Says how a goal goes. Only values that moved are kept.
+    /// Says how a goal goes. Only values that moved are kept. A note that is
+    /// longer than `limits::CHECK_IN_NOTE` says nothing.
     pub fn check_in(
         &mut self,
         id: GoalId,
@@ -417,20 +542,25 @@ impl Workspace {
         values: &[(ResultId, Amount)],
     ) -> Option<SetupChange> {
         let goal = self.goal(id)?;
+        let note = note.replace('\0', "");
+        let note = limits::clean_text(&note);
+        if !limits::fits(note, limits::CHECK_IN_NOTE) {
+            return None;
+        }
         let moved = |(result, value): &&(ResultId, Amount)| {
             let result = goal.plan.results.iter().find(|it| it.id == *result);
             let now = result.and_then(|result| goal.value(result));
             now.is_some_and(|now| now != *value)
         };
         let values = values.iter().filter(moved).copied().collect();
-        let news = CheckInId(self.setup.goals.next_id());
+        let news = CheckInId(self.next_goal_id());
         let goal = self.setup.goals.items.iter_mut().find(|it| it.id == id)?;
         goal.check_ins.push(CheckIn {
             id: news,
             by,
             at,
             status,
-            note: note.trim().into(),
+            note: note.into(),
             values,
             is_gone: true,
         });
@@ -454,8 +584,24 @@ impl Workspace {
     }
 }
 
+/// Gives a result clean words, if it says something.
+fn clean_result(result: &mut KeyResult) -> Option<()> {
+    let title = check_name(&result.title.replace('\0', ""), limits::GOAL_TITLE);
+    result.title = title.ok()?.into();
+    if let Measure::Number { from, to, unit } = &mut result.measure {
+        let clean = limits::clean_title(&unit.replace('\0', ""));
+        if from == to || !limits::fits(&clean, limits::GOAL_UNIT) {
+            return None;
+        }
+        *unit = clean.into();
+    }
+    Some(())
+}
+
 stored! {
-    struct Goal { id, plan, check_ins, is_gone }
+    struct Goal {
+        id, plan, check_ins, is_gone,
+    } except { loaded = Loaded::default() }
     struct Link { place }
     struct GoalPlan { title, owner, quarter, results, projects, tasks }
     struct Quarter { year, number } if (|it| it.year < 10_000 && (1..=4).contains(&it.number))

@@ -15,6 +15,7 @@ pub mod docs;
 pub mod emoji;
 pub mod files;
 pub mod frames;
+pub mod goals;
 pub mod http;
 pub mod ids;
 pub mod inbox;
@@ -51,12 +52,13 @@ pub use docs::{
 pub use emoji::{Drawn, Emoji, is_emoji};
 pub use files::{File, FileKind, FilePurpose, FileState, NewFile, PictureSize};
 pub use frames::{Capability, ClientFrame, Delivery, GoodbyeReason, Hello, Resume, ServerFrame};
+pub use goals::{CheckIn, Goal, GoalChange, GoalStatus, KeyResult, Measure, Quarter, ResultValue};
 pub use http::{AccountInfo, ErrorBody, ErrorCode, Membership, SessionInfo, Snapshot};
 pub use ids::{
-    ApprovalId, CommandId, CommentId, ContentId, ConversationId, DocCommentId, DocId, EmojiId,
-    Epoch, FieldId, FileId, IdMint, InboxItemId, InviteId, MemberId, MessageId, NotAnId, OptionId,
-    ProjectId, ReturnTag, Secret, SectionId, StageId, StepId, TagId, TaskId, TeamId, TemplateId,
-    ViewId, WorkspaceId,
+    ApprovalId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DocCommentId, DocId,
+    EmojiId, Epoch, FieldId, FileId, GoalId, IdMint, InboxItemId, InviteId, MemberId, MessageId,
+    NotAnId, OptionId, ProjectId, ResultId, ReturnTag, Secret, SectionId, StageId, StepId, TagId,
+    TaskId, TeamId, TemplateId, ViewId, WorkspaceId,
 };
 pub use inbox::{
     InboxCount, InboxCounts, InboxFilter, InboxItem, InboxPlace, InboxReason, InboxSource,
@@ -112,12 +114,12 @@ pub use workspaces::{
 /// 2: a copy holds only a part of the messages, and replies are among them. An
 /// application that knows neither would show replies as messages, and take the
 /// part for everything. Still 2 with steps 4 and 5, with calls,
-/// meetings, approvals, and documents, whose records an older one can skip.
+/// meetings, approvals, documents, and goals, whose records an older one can skip.
 pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 8;
+pub const RECORDS: u32 = 9;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

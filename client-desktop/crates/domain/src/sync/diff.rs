@@ -67,6 +67,7 @@ impl Diff<'_> {
         self.talk(screen);
         self.meetings(screen);
         self.approvals(screen);
+        self.goals(screen);
         self.own_things(screen);
         for step in std::mem::take(&mut self.gone_steps) {
             self.push(Command::DeleteStep { step });
@@ -87,6 +88,8 @@ impl Diff<'_> {
             Command::DeleteTemplate { template } => Some(RecordKey::Template { id: *template }),
             Command::DeleteDoc { doc, .. } => Some(RecordKey::Doc { id: *doc }),
             Command::DeleteDocComment { comment } => Some(RecordKey::DocComment { id: *comment }),
+            Command::DeleteGoal { goal } => Some(RecordKey::Goal { id: *goal }),
+            Command::DeleteCheckIn { check_in } => Some(RecordKey::CheckIn { id: *check_in }),
             Command::DeleteTeam { team } => Some(RecordKey::Team { id: *team }),
             Command::DeleteSection { section } => Some(RecordKey::Section { id: *section }),
             Command::DeleteView { view } => Some(RecordKey::SavedView { id: *view }),
@@ -401,7 +404,7 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
 }
 
 /// For teams, messages that wait, meetings, requests for approval, documents,
-/// and what a member sets up for themselves.
+/// goals, and what a member sets up for themselves.
 pub(super) fn own_needs(command: &Command) -> Option<Capability> {
     Some(match command {
         Command::Schedule(_)
@@ -458,6 +461,14 @@ pub(super) fn own_needs(command: &Command) -> Option<Capability> {
         | Command::ResolveDocComment { .. }
         | Command::DeleteDocComment { .. }
         | Command::RestoreDocComment { .. } => Capability::Documents,
+        Command::CreateGoal { .. }
+        | Command::ChangeGoal { .. }
+        | Command::LinkGoalTask { .. }
+        | Command::DeleteGoal { .. }
+        | Command::RestoreGoal { .. }
+        | Command::CheckInGoal { .. }
+        | Command::DeleteCheckIn { .. }
+        | Command::RestoreCheckIn { .. } => Capability::Goals,
         _ => return None,
     })
 }

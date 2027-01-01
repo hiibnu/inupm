@@ -10,6 +10,7 @@ use crate::{
     Approval, Field, Goal, NameProblem, NextTask, Project, ProjectId, SavedView, Stage, TaskId,
     TaskStatus, Template, Workspace,
     fields::FieldTrait,
+    goals::GoalTrait,
     ledger::Ledger,
     stages::{Fate, StageEnd, StageTrait, standard_stages},
 };
@@ -35,7 +36,7 @@ pub(crate) trait Entry {
 pub(crate) struct Register<T: Entry> {
     pub items: Vec<T>,
     next: u64,
-    log: Ledger<(T::Id, u64), T::Trait>,
+    pub log: Ledger<(T::Id, u64), T::Trait>,
 }
 
 impl<T: Entry> Register<T> {
@@ -81,7 +82,7 @@ impl<T: Entry> Register<T> {
     }
 
     /// Forgets what was changed about entries that are out of sight by now.
-    fn forget_absent(&mut self, blank: &T::Trait) {
+    pub fn forget_absent(&mut self, blank: &T::Trait) {
         let items = &self.items;
         let is_here = |(id, _): (T::Id, u64)| items.iter().any(|it| it.id() == id);
         self.log.blur(is_here, blank);
@@ -159,13 +160,15 @@ pub enum SetupChange {
 }
 
 impl Workspace {
-    /// The names of statuses and fields that a server does not show any more.
+    /// The names of statuses, fields, and goals that a server does not show any
+    /// more.
     pub(crate) fn forget_setup(&mut self) {
         let setup = &mut self.setup;
         setup.stages.forget_absent(&StageTrait::Fate(Fate::Live));
         setup.fields.forget_absent(&FieldTrait::IsGone(false));
         let blank = crate::templates::TemplateTrait::IsGone(false);
         setup.templates.forget_absent(&blank);
+        setup.goals.forget_absent(&GoalTrait::IsGone(false));
     }
 
     /// Takes a change back, once and in any order. What finds its name taken
@@ -191,7 +194,7 @@ impl Workspace {
             SetupChange::Approval(ticket) => self.undo_approval(ticket),
             SetupChange::Rule(ticket) => self.undo_rule(ticket),
             SetupChange::App(ticket) => self.undo_app(ticket),
-            SetupChange::Goal(ticket) => self.setup.goals.undo(ticket).is_some(),
+            SetupChange::Goal(ticket) => self.undo_goal(ticket),
             SetupChange::Template(ticket) => self.undo_template(ticket),
         }
     }

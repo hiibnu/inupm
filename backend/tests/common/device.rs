@@ -11,7 +11,7 @@ use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::timeout;
 
-use super::{PATIENCE, Person, fresh, mailbox};
+use super::{PATIENCE, Person, World, fresh, mailbox};
 
 /// The status and what stands in the body of an answer that is not 200.
 pub type Refusal = (u16, ErrorCode);
@@ -161,6 +161,19 @@ impl Device {
             email: String::new(),
         }
     }
+}
+
+/// Signs in without a mail.
+pub async fn known(world: &World, email: &str) -> Device {
+    let mut token = [0x5a; 32];
+    token[..8].copy_from_slice(&fresh().to_be_bytes());
+    let token = Secret::from_bytes(token);
+    let hash = <sha2::Sha256 as sha2::Digest>::digest(token.as_bytes());
+    let insert = "WITH made AS (INSERT INTO accounts (email) VALUES ($1) RETURNING id)
+        INSERT INTO sessions (account_id, token_hash) SELECT id, $2 FROM made";
+    let query = sqlx::query(insert).bind(email).bind(&hash[..]);
+    query.execute(&world.pool).await.unwrap();
+    world.device().with(&token)
 }
 
 pub fn new_workspace(name: &str) -> NewWorkspace {

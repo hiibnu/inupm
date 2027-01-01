@@ -17,6 +17,7 @@ struct Counted {
     conversation_id: Option<i64>,
     project_id: Option<i64>,
     is_task: bool,
+    is_goal: bool,
     rows: i64,
     unread: i64,
     mentions: i64,
@@ -29,6 +30,7 @@ impl Counted {
         Ok(match (self.conversation_id, self.project_id) {
             (Some(id), _) => Scope::Conversation { id: id.try_into()? },
             (None, Some(id)) => Scope::Project { id: id.try_into()? },
+            (None, None) if self.is_goal => Scope::Goals,
             // Requests for approval are in no place.
             (None, None) => Scope::Own,
         })
@@ -58,7 +60,7 @@ pub async fn load(
         return Ok(counts);
     }
     let count = "
-        SELECT member_id, conversation_id, project_id, is_task,
+        SELECT member_id, conversation_id, project_id, is_task, is_goal,
             count(*) FILTER (WHERE is_there) AS rows,
             count(*) FILTER (WHERE is_new) AS unread,
             count(*) FILTER (WHERE calls) AS mentions,
@@ -66,6 +68,7 @@ pub async fn load(
             count(*) FILTER (WHERE waits) AS later
         FROM (
             SELECT member_id, conversation_id, project_id, task_id IS NOT NULL AS is_task,
+                goal_id IS NOT NULL AS is_goal,
                 bool_or(later_until IS NULL) AS is_there,
                 bool_or(later_until IS NULL AND NOT is_read) AS is_new,
                 bool_or(later_until IS NULL AND reason = 'mention') AS calls,
@@ -74,9 +77,9 @@ pub async fn load(
             FROM known_items
             WHERE workspace_id = $1 AND member_id = ANY($2) AND NOT is_cleared AND is_living
             GROUP BY member_id, conversation_id, project_id,
-                coalesce(thread_id, message_id), task_id, approval_id, doc_id
+                coalesce(thread_id, message_id), task_id, approval_id, doc_id, goal_id
         ) AS row
-        GROUP BY member_id, conversation_id, project_id, is_task
+        GROUP BY member_id, conversation_id, project_id, is_task, is_goal
     ";
     let query = sqlx::query_as::<_, Counted>(count).bind(i64::from(workspace));
     let ids: Vec<_> = members.iter().copied().map(i64::from).collect();

@@ -348,7 +348,7 @@ fn what_of_work(command: &Command) -> SharedString {
 }
 
 /// The same for messages that wait, meetings, approvals, teams, the sidebar,
-/// saved views, and documents.
+/// saved views, documents, and goals.
 fn what_of_ones_own(command: &Command) -> SharedString {
     text(match command {
         Command::Schedule(_) => "server.refused_later",
@@ -398,6 +398,16 @@ fn what_of_ones_own(command: &Command) -> SharedString {
         Command::ResolveDocComment { .. }
         | Command::DeleteDocComment { .. }
         | Command::RestoreDocComment { .. } => "server.refused_doc_comment",
+        Command::CreateGoal { title, .. } => {
+            return text_with("server.refused_goal", "title", title);
+        }
+        Command::ChangeGoal { .. } => "server.refused_goal_change",
+        Command::LinkGoalTask { .. } => "server.refused_goal_link",
+        Command::DeleteGoal { .. } | Command::RestoreGoal { .. } => "server.refused_goal_move",
+        Command::CheckInGoal { .. } => "server.refused_check_in",
+        Command::DeleteCheckIn { .. } | Command::RestoreCheckIn { .. } => {
+            "server.refused_check_in_move"
+        }
         _ => "server.refused_change",
     })
 }
@@ -436,6 +446,14 @@ fn why_no_more(command: &Command) -> Option<SharedString> {
         }
         Command::AnswerDocComment { .. } => ("server.why_doc_answers", limits::DOC_ANSWERS),
         Command::WriteDoc { .. } => return Some(text("server.why_doc_room")),
+        Command::CreateGoal { .. } | Command::RestoreGoal { .. } => {
+            ("server.why_goals", limits::GOALS)
+        }
+        Command::ChangeGoal { .. } => ("server.why_goal_results", limits::GOAL_RESULTS),
+        Command::LinkGoalTask { .. } => ("server.why_goal_tasks", limits::GOAL_TASKS),
+        Command::CheckInGoal { .. } | Command::RestoreCheckIn { .. } => {
+            ("server.why_check_ins", limits::CHECK_INS)
+        }
         _ => return None,
     };
     Some(text_with(key, "count", &most.to_string()))
@@ -486,6 +504,24 @@ fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> Shared
                 | Command::DeleteApproval { .. },
             ),
         ) => "server.why_approval",
+        (
+            RefusalReason::Unavailable,
+            Some(
+                Command::CreateGoal { .. }
+                | Command::ChangeGoal { .. }
+                | Command::LinkGoalTask { .. },
+            ),
+        ) => "server.why_goal_parts",
+        (
+            RefusalReason::Unavailable,
+            Some(
+                Command::DeleteGoal { .. }
+                | Command::RestoreGoal { .. }
+                | Command::CheckInGoal { .. }
+                | Command::DeleteCheckIn { .. }
+                | Command::RestoreCheckIn { .. },
+            ),
+        ) => "server.why_goal",
         (RefusalReason::Unavailable, _) => "server.why_unavailable",
         // The form checked the rest. Only the time goes on while a plan waits.
         (RefusalReason::Invalid, Some(Command::PlanMeeting(_) | Command::ChangeMeeting { .. })) => {
@@ -729,6 +765,65 @@ mod tests {
         let full = why(Some(&write), RefusalReason::Full, false);
         assert_eq!(full, text("server.why_doc_room"));
         assert!(!full.starts_with("server."), "{full}");
+    }
+
+    #[test]
+    fn a_refused_goal_says_what_and_why() {
+        let goal = 9_u64.try_into().expect("an ID");
+        let check_in = 8_u64.try_into().expect("an ID");
+        let member = 2_u64.try_into().expect("an ID");
+        let task = 7_u64.try_into().expect("an ID");
+        let quarter = wire::Quarter {
+            year: 2027,
+            number: 1,
+        };
+        let create = Command::CreateGoal {
+            id: goal,
+            title: "Semua toko".into(),
+            owner: member,
+            quarter,
+            results: Vec::new(),
+            projects: Vec::new(),
+        };
+        let change = Command::ChangeGoal {
+            goal,
+            change: wire::GoalChange::default(),
+        };
+        let link = Command::LinkGoalTask {
+            goal,
+            task,
+            is_linked: true,
+        };
+        let say = Command::CheckInGoal {
+            id: check_in,
+            goal,
+            status: wire::GoalStatus::Behind,
+            note: String::new(),
+            values: Vec::new(),
+        };
+        assert!(what(Some(&create)).contains("Semua toko"));
+        for (command, most) in [
+            (create, limits::GOALS),
+            (Command::RestoreGoal { goal }, limits::GOALS),
+            (change, limits::GOAL_RESULTS),
+            (link, limits::GOAL_TASKS),
+            (say, limits::CHECK_INS),
+            (Command::RestoreCheckIn { check_in }, limits::CHECK_INS),
+        ] {
+            assert_ne!(what(Some(&command)), text("server.refused_change"));
+            let full = why(Some(&command), RefusalReason::Full, false);
+            assert!(full.contains(&most.to_string()), "{full}");
+            let gone = why(Some(&command), RefusalReason::Unavailable, false);
+            assert!(gone.to_lowercase().contains("target"), "{gone}");
+        }
+        for command in [
+            Command::DeleteGoal { goal },
+            Command::DeleteCheckIn { check_in },
+        ] {
+            assert_ne!(what(Some(&command)), text("server.refused_change"));
+            let gone = why(Some(&command), RefusalReason::Unavailable, false);
+            assert_eq!(gone, text("server.why_goal"));
+        }
     }
 
     #[test]

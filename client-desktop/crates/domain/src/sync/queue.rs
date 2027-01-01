@@ -103,6 +103,8 @@ pub(super) fn brings(command: &Command) -> Option<wire::RecordKey> {
         Command::AskApproval(new) => wire::RecordKey::Approval { id: new.id },
         Command::AddComment(comment) => wire::RecordKey::Comment { id: comment.id },
         Command::RestoreComment { comment } => wire::RecordKey::Comment { id: *comment },
+        Command::CreateGoal { id, .. } => wire::RecordKey::Goal { id: *id },
+        Command::CheckInGoal { id, .. } => wire::RecordKey::CheckIn { id: *id },
         _ => return None,
     })
 }
@@ -211,6 +213,14 @@ pub enum UnsentPlace {
     DocAnswer {
         comment: wire::DocCommentId,
     },
+    /// The title of a goal, which may be a new one that nobody has.
+    Goal {
+        goal: wire::GoalId,
+    },
+    /// What someone said about a goal.
+    CheckIn {
+        goal: wire::GoalId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -246,7 +256,8 @@ impl Entry {
 
     /// Everything that someone typed for it. What they changed about a meeting is
     /// in `Replica::words_about_meetings`, because only the rest tells what is new.
-    /// So it is with the reasons of answers and with everything in documents.
+    /// So it is with the reasons of answers, and with everything in documents and
+    /// about goals.
     pub fn texts(&self) -> Vec<Unsent> {
         let mut texts = Vec::new();
         let mut keep_all = |place, text: &String, files: Vec<Upload>| {
@@ -426,11 +437,14 @@ enum Row {
     /// What someone sets up for themselves.
     Setup,
     Docs,
+    Goals,
 }
 
 fn row_of(command: &Command) -> Option<Row> {
     if is_for_docs(command) {
         Some(Row::Docs)
+    } else if own_needs(command) == Some(Capability::Goals) {
+        Some(Row::Goals)
     } else {
         is_setup(command).then_some(Row::Setup)
     }
@@ -559,7 +573,10 @@ fn is_beside_tasks(command: &Command) -> bool {
             }) | Command::CreateDoc {
                 home: wire::DocHome::Project { .. },
                 ..
-            } | Command::TakeOver(_)
+            } | Command::CreateGoal { .. }
+                | Command::ChangeGoal { .. }
+                | Command::LinkGoalTask { .. }
+                | Command::TakeOver(_)
         )
 }
 

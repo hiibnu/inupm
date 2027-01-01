@@ -9,7 +9,7 @@ use crate::Result;
 /// Bytes as they go over the wire, at least.
 #[derive(Clone, Copy)]
 pub struct Held {
-    /// By all shared projects and all documents of channels together.
+    /// By all shared projects, all documents of channels, and all goals together.
     shared: i64,
     /// By whoever changes something, alone.
     pub own: i64,
@@ -56,6 +56,12 @@ impl Held {
                 | Command::DeleteDoc { .. }
                 | Command::ResolveDocComment { .. }
                 | Command::DeleteDocComment { .. }
+                | Command::LinkGoalTask {
+                    is_linked: false,
+                    ..
+                }
+                | Command::DeleteGoal { .. }
+                | Command::DeleteCheckIn { .. }
                 | Command::ReadInbox { .. }
                 | Command::MarkInbox { .. }
                 | Command::ClearInbox { .. }

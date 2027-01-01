@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApprovalId, CommentId, ConversationId, DocCommentId, DocHome, DocId, InboxItemId, MemberId,
-    MessageId, ProjectId, Scope, Seq, TaskId, Timestamp,
+    ApprovalId, CheckInId, CommentId, ConversationId, DocCommentId, DocHome, DocId, GoalId,
+    InboxItemId, MemberId, MessageId, ProjectId, Scope, Seq, TaskId, Timestamp,
 };
 
 /// Why something is in the inbox. For the words of one message or one comment
@@ -29,6 +29,8 @@ pub enum InboxReason {
     Answered,
     /// Someone commented on a document that the reader began.
     DocComment,
+    /// Someone said how a goal goes that the reader has a part in.
+    CheckIn,
     /// The application leaves out the item.
     #[serde(other)]
     Unknown,
@@ -65,6 +67,10 @@ pub enum InboxSource {
         home: DocHome,
         comment: DocCommentId,
     },
+    CheckIn {
+        goal: GoalId,
+        check_in: CheckInId,
+    },
     /// The application leaves out the item.
     #[serde(other)]
     Unknown,
@@ -79,6 +85,7 @@ impl InboxSource {
             }
             Self::Approval { .. } => Scope::Own,
             Self::DocComment { home, .. } => home.scope(),
+            Self::CheckIn { .. } => Scope::Goals,
             Self::Unknown => Scope::Unknown,
         }
     }
@@ -130,6 +137,10 @@ pub enum InboxSubject {
     /// A document with all that is said about it.
     Doc {
         doc: DocId,
+    },
+    /// A goal with its check-ins.
+    Goal {
+        goal: GoalId,
     },
     #[serde(other)]
     Unknown,

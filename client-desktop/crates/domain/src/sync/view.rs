@@ -14,6 +14,7 @@ use super::{
     bin::Bin,
     convert,
     docs::ViewDoc,
+    goals::{Goals, KnownGoal},
     inbox::Inbox,
     personal::Personal,
     talk::{Chat, Line},
@@ -45,6 +46,7 @@ pub(super) struct View {
     pub tags: BTreeMap<wire::TagId, Arc<wire::Tag>>,
     pub templates: BTreeMap<wire::TemplateId, Arc<wire::Template>>,
     pub docs: BTreeMap<wire::DocId, ViewDoc>,
+    pub goals: Arc<Goals>,
     /// Those that live.
     pub calls: BTreeMap<wire::MessageId, wire::Call>,
     /// Also cancelled ones, as far as a line here or the bin tells of them.
@@ -71,6 +73,8 @@ pub(super) struct View {
     pub(super) gone_approvals: HashSet<wire::ApprovalId>,
     pub(super) gone_docs: HashMap<wire::DocId, ViewDoc>,
     pub(super) gone_doc_comments: HashMap<wire::DocCommentId, Arc<wire::DocComment>>,
+    pub(super) gone_goals: HashMap<wire::GoalId, Arc<KnownGoal>>,
+    pub(super) gone_check_ins: HashMap<wire::CheckInId, Arc<wire::CheckIn>>,
     /// When the versions were made that the queue brings back.
     pub(super) doc_times: HashMap<(wire::DocId, u32), Timestamp>,
     /// How many messages and comments the queue sent.
@@ -114,6 +118,7 @@ impl View {
             tags: base.tags.clone(),
             templates: base.templates.clone(),
             docs: ViewDoc::all(base),
+            goals: Arc::clone(&base.goals),
             calls: base.calls.clone(),
             meetings,
             comments: Talk::all(base),
@@ -132,6 +137,8 @@ impl View {
             gone_approvals: HashSet::new(),
             gone_docs: HashMap::new(),
             gone_doc_comments: HashMap::new(),
+            gone_goals: HashMap::new(),
+            gone_check_ins: HashMap::new(),
             doc_times: HashMap::new(),
             sent: 0,
         }
@@ -198,6 +205,7 @@ impl View {
             _ if self.apply_meeting(command, made) => {}
             _ if self.apply_approval(command, made, bin) => {}
             _ if self.apply_doc(command, made, bin) => {}
+            _ if self.apply_goal(command, made, bin) => {}
             _ if self.apply_work(command, made, bin) => {}
             _ if self.apply_comments(command, made, bin) => {}
             _ => self.apply_talk(command, made, bin),
@@ -365,6 +373,14 @@ impl View {
             RecordKey::DocComment { id } => {
                 let comment = self.doc_comment(id)?;
                 Some(wire::Record::DocComment(comment))
+            }
+            RecordKey::Goal { id } => {
+                let goal = self.goals.get(id)?.goal.clone()?;
+                Some(wire::Record::Goal(goal))
+            }
+            RecordKey::CheckIn { id } => {
+                let news = self.goals.check_in(id)?;
+                Some(wire::Record::CheckIn(wire::CheckIn::clone(news)))
             }
             RecordKey::Team { id } => {
                 let team = self.personal.teams.get(&id)?;

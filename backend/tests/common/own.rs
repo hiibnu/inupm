@@ -210,6 +210,19 @@ const DRIFTED: &str = "
             ON p.workspace_id = d.workspace_id AND p.id = d.project_id
         WHERE d.deleted_at IS NULL
         UNION ALL
+        SELECT g.workspace_id, 0, 400 + wire_bytes(g.title)
+            + coalesce((SELECT sum(200 + wire_bytes(r.title) + wire_bytes(r.unit))
+                FROM goal_results r WHERE r.workspace_id = g.workspace_id AND r.goal_id = g.id
+                    AND NOT r.is_gone), 0)
+            + coalesce((SELECT sum(700 + wire_bytes(c.note)) FROM check_ins c
+                WHERE c.workspace_id = g.workspace_id AND c.goal_id = g.id
+                    AND c.deleted_at IS NULL), 0)
+            + 20 * (SELECT count(*) FROM goal_projects l
+                WHERE l.workspace_id = g.workspace_id AND l.goal_id = g.id)
+            + 20 * (SELECT count(*) FROM goal_tasks l
+                WHERE l.workspace_id = g.workspace_id AND l.goal_id = g.id)
+        FROM goals g WHERE g.deleted_at IS NULL
+        UNION ALL
         SELECT workspace_id, member_id, own_bytes('drafts', to_jsonb(d)) FROM drafts d
         UNION ALL
         SELECT workspace_id, author_id, own_bytes('scheduled_messages', to_jsonb(m))

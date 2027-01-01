@@ -68,22 +68,36 @@ impl<K: Copy + PartialEq, V: Clone + PartialEq> Ledger<K, V> {
         (!was_undone).then_some(entry.of)
     }
 
+    /// Lets a change stand again that could not be taken back after all.
+    pub fn redo(&mut self, ticket: usize) {
+        if let Some(entry) = self.entries.get_mut(ticket) {
+            entry.is_undone = false;
+        }
+    }
+
     /// What something should be after everything that was taken back. A newer
     /// change that still stands decides alone.
     pub fn outcome(&self, of: K) -> Option<V> {
-        let mut entries = self.entries.iter().rev().filter(|entry| entry.of == of);
-        let mut first = entries.next()?;
-        if !first.is_undone {
-            return Some(first.after.clone());
+        self.outcome_in(of, V::clone)
+    }
+
+    /// The same for one part of it, where only changes of that part count.
+    pub fn outcome_in<P: PartialEq>(&self, of: K, part: impl Fn(&V) -> P) -> Option<P> {
+        let entries = self.entries.iter().rev().filter(|entry| entry.of == of);
+        let parts = entries.map(|it| (part(&it.before), part(&it.after), it.is_undone));
+        let mut parts = parts.filter(|(before, after, _)| before != after);
+        let (mut first, after, is_undone) = parts.next()?;
+        if !is_undone {
+            return Some(after);
         }
-        for entry in entries {
+        for (before, after, is_undone) in parts {
             // Only a change that the next one was made on top of.
-            if !entry.is_undone || entry.after != first.before {
+            if !is_undone || after != first {
                 break;
             }
-            first = entry;
+            first = before;
         }
-        Some(first.before.clone())
+        Some(first)
     }
 }
 

@@ -15,7 +15,7 @@ use super::events::{self, Event, What};
 use crate::{
     Result, calls,
     chat::{self, Of, Threads},
-    docs,
+    docs, goals,
     inbox::{self, About, Items},
     meetings,
     own::{self, Asked},
@@ -82,7 +82,7 @@ fn places_in(scopes: &BTreeSet<Scope>) -> [Vec<i64>; 2] {
         match *scope {
             Scope::Conversation { id } => conversations.push(id.into()),
             Scope::Project { id } => projects.push(id.into()),
-            Scope::Workspace | Scope::Own | Scope::Unknown => {}
+            Scope::Workspace | Scope::Goals | Scope::Own | Scope::Unknown => {}
         }
     }
     [conversations, projects]
@@ -101,6 +101,7 @@ impl Records {
         let [mut pins, mut emoji] = [const { Vec::new() }; 2];
         let [mut comments, mut templates, mut teams] = [const { Vec::new() }; 3];
         let [mut docs, mut doc_comments] = [const { Vec::new() }; 2];
+        let [mut single_goals, mut check_ins] = [const { Vec::new() }; 2];
         let [mut calls, mut meetings] = [const { Vec::new() }; 2];
         let mut with_workspace = false;
         for key in keys {
@@ -121,6 +122,8 @@ impl Records {
                 RecordKey::Meeting { id } => meetings.push(id.into()),
                 RecordKey::Doc { id } => docs.push(id.into()),
                 RecordKey::DocComment { id } => doc_comments.push(id.into()),
+                RecordKey::Goal { id } => single_goals.push(id.into()),
+                RecordKey::CheckIn { id } => check_ins.push(id.into()),
                 // Personal ones are asked for in another way.
                 RecordKey::ReadMark { .. }
                 | RecordKey::ThreadMark { .. }
@@ -164,6 +167,8 @@ impl Records {
         found.extend(meetings::load(conn, workspace, &meetings, &whole_conversations).await?);
         let whole = [&whole_conversations[..], &whole_projects[..]];
         found.extend(docs::load(conn, workspace, [&docs, &doc_comments], whole).await?);
+        let is_all = scopes.contains(&Scope::Goals);
+        found.extend(goals::load(conn, workspace, [&single_goals, &check_ins], is_all).await?);
         let conversations = chat::load(conn, workspace, &conversations).await?;
 
         let mut records = Self::default();
@@ -179,11 +184,8 @@ impl Records {
         records
             .load_personal(conn, workspace, readers, wanted, whole_conversations)
             .await?;
-        found.extend(
-            conversations
-                .into_iter()
-                .map(|(it, _)| Record::Conversation(it)),
-        );
+        let conversations = conversations.into_iter().map(|(it, _)| it);
+        found.extend(conversations.map(Record::Conversation));
         for record in found {
             let scope = record.scope();
             if keys.contains(&record.key()) {

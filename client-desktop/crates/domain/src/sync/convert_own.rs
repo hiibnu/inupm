@@ -167,6 +167,7 @@ pub(super) fn inbox_reason(of: wire::InboxReason) -> Option<InboxReason> {
         wire::InboxReason::Approval => InboxReason::Approval,
         wire::InboxReason::Answered => InboxReason::Answered,
         wire::InboxReason::DocComment => InboxReason::DocComment,
+        wire::InboxReason::CheckIn => InboxReason::CheckIn,
         wire::InboxReason::Unknown => return None,
     })
 }
@@ -189,6 +190,9 @@ pub(super) fn inbox_source(of: wire::InboxSource) -> Option<InboxSource> {
         wire::InboxSource::Approval { approval } => InboxSource::Approval(approval.into()),
         wire::InboxSource::DocComment { doc, comment, .. } => {
             InboxSource::DocComment(doc.into(), comment.into())
+        }
+        wire::InboxSource::CheckIn { goal, check_in } => {
+            InboxSource::CheckIn(goal.into(), check_in.into())
         }
         wire::InboxSource::Unknown => return None,
     })

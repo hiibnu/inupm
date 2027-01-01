@@ -406,6 +406,12 @@ impl Client {
                 writeln!(out, "  {comment:?}").expect("room");
             }
         }
+        for goal in data.living_goals() {
+            writeln!(out, "{:?} {:?}", goal.id, goal.plan).expect("room");
+            for news in goal.check_ins() {
+                writeln!(out, "  {news:?}").expect("room");
+            }
+        }
         let mut chats: Vec<_> = data.conversations.iter().collect();
         chats.sort_by_key(|chat| chat.id);
         for chat in chats {

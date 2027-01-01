@@ -50,10 +50,18 @@ pub async fn visible(
     let members: Vec<_> = members.iter().copied().map(i64::from).collect();
     let mut visible = Visible::default();
 
-    let active = "SELECT id FROM members WHERE workspace_id = $1 AND id = ANY($2) AND is_active";
-    let query = sqlx::query_scalar::<_, i64>(active).bind(workspace);
-    for id in query.bind(&members).fetch_all(&mut *conn).await? {
-        visible.active.insert(id.try_into()?);
+    let with_goals = scopes.is_none_or(|it| it.contains(&Scope::Goals));
+    let active = "
+        SELECT id, access <> 'guest' FROM members
+        WHERE workspace_id = $1 AND id = ANY($2) AND is_active
+    ";
+    let query = sqlx::query_as::<_, (i64, bool)>(active).bind(workspace);
+    for (id, sees_goals) in query.bind(&members).fetch_all(&mut *conn).await? {
+        let id = id.try_into()?;
+        visible.active.insert(id);
+        if with_goals && sees_goals {
+            visible.scopes.insert((id, Scope::Goals));
+        }
     }
 
     let wanted = scopes.map(|scopes| {

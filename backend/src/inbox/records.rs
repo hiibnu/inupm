@@ -26,6 +26,8 @@ pub struct Row {
     approval_id: Option<i64>,
     doc_id: Option<i64>,
     doc_comment_id: Option<i64>,
+    goal_id: Option<i64>,
+    check_in_id: Option<i64>,
     from_id: i64,
     at: OffsetDateTime,
     raised: i64,
@@ -53,6 +55,12 @@ impl Row {
                 doc: doc.try_into()?,
                 home: docs::home(self.conversation_id, self.project_id)?,
                 comment: comment.try_into()?,
+            });
+        }
+        if let (Some(goal), Some(check_in)) = (self.goal_id, self.check_in_id) {
+            return Ok(InboxSource::CheckIn {
+                goal: goal.try_into()?,
+                check_in: check_in.try_into()?,
             });
         }
         if let Some(approval) = self.approval_id {
@@ -109,6 +117,7 @@ fn subject(source: InboxSource) -> InboxSubject {
         }
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
+        InboxSource::CheckIn { goal, .. } => InboxSubject::Goal { goal },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }
@@ -128,6 +137,8 @@ fn causes(row: &Row, id: InboxItemId, source: InboxSource) -> Vec<RecordKey> {
             causes.push(RecordKey::Doc { id: doc });
             causes.push(RecordKey::DocComment { id: comment });
         }
+        // A goal goes and comes with an event for each of its check-ins.
+        InboxSource::CheckIn { check_in, .. } => causes.push(RecordKey::CheckIn { id: check_in }),
         InboxSource::Unknown => {}
     }
     if row.for_day.is_some()
@@ -149,6 +160,7 @@ pub struct About {
     pub approvals: BTreeSet<i64>,
     pub docs: BTreeSet<i64>,
     pub doc_comments: BTreeSet<i64>,
+    pub check_ins: BTreeSet<i64>,
     pub items: BTreeSet<i64>,
 }
 
@@ -162,11 +174,64 @@ impl About {
             RecordKey::Approval { id } => self.approvals.insert(id.into()),
             RecordKey::Doc { id } => self.docs.insert(id.into()),
             RecordKey::DocComment { id } => self.doc_comments.insert(id.into()),
+            RecordKey::CheckIn { id } => self.check_ins.insert(id.into()),
             RecordKey::InboxItem { id } => self.items.insert(id.into()),
             _ => false,
         };
     }
 }
+
+/// Items of some people that are about what happened, also those that are no
+/// record.
+const DIRECT: &str = "
+    SELECT * FROM known_items WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND member_id = ANY($2) AND message_id = ANY($3)
+        UNION SELECT i.id FROM comments c JOIN inbox_items i
+            ON i.workspace_id = c.workspace_id AND i.task_id = c.task_id
+                AND i.comment_id = c.id
+        WHERE c.workspace_id = $1 AND c.id = ANY($4) AND i.member_id = ANY($2)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND member_id = ANY($2) AND task_id = ANY($5)
+        UNION SELECT i.id FROM tasks t JOIN inbox_items i
+            ON i.workspace_id = t.workspace_id AND i.task_id = t.id
+        WHERE t.workspace_id = $1 AND t.project_id = ANY($6) AND i.for_day IS NOT NULL
+            AND i.member_id = ANY($2)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND member_id = ANY($2) AND id = ANY($7)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND member_id = ANY($2) AND approval_id = ANY($8)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND member_id = ANY($2) AND doc_id = ANY($9)
+        UNION SELECT i.id FROM doc_comments c JOIN inbox_items i
+            ON i.workspace_id = c.workspace_id AND i.doc_id = c.doc_id
+                AND i.doc_comment_id = c.id
+        WHERE c.workspace_id = $1 AND c.id = ANY($10) AND i.member_id = ANY($2)
+        UNION SELECT i.id FROM check_ins c JOIN inbox_items i
+            ON i.workspace_id = c.workspace_id AND i.goal_id = c.goal_id
+                AND i.check_in_id = c.id
+        WHERE c.workspace_id = $1 AND c.id = ANY($11) AND i.member_id = ANY($2)
+    )
+";
+/// Everything about the same subjects that is a record.
+const BESIDE: &str = "
+    SELECT * FROM known_items WHERE workspace_id = $1 AND is_living AND id IN (
+        SELECT i.id FROM messages m JOIN inbox_items i
+            ON i.workspace_id = m.workspace_id AND i.message_id = m.id
+        WHERE m.workspace_id = $1 AND m.id = ANY($3) AND i.member_id = ANY($2)
+        UNION SELECT i.id FROM messages m JOIN inbox_items i
+            ON i.workspace_id = m.workspace_id AND i.message_id = m.id
+        WHERE m.workspace_id = $1 AND m.thread_id = ANY($3) AND i.member_id = ANY($2)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND task_id = ANY($4) AND member_id = ANY($2)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND approval_id = ANY($5) AND member_id = ANY($2)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND doc_id = ANY($6) AND member_id = ANY($2)
+        UNION SELECT id FROM inbox_items
+        WHERE workspace_id = $1 AND goal_id = ANY($7) AND member_id = ANY($2)
+    )
+";
 
 /// Items of several people, found by what happened.
 #[derive(Default)]
@@ -198,45 +263,23 @@ impl Items {
             &about.approvals,
             &about.docs,
             &about.doc_comments,
+            &about.check_ins,
             &about.items,
         ];
         if is_none.iter().all(|it| it.is_empty()) {
             return Ok(found);
         }
-        let direct = "
-            SELECT * FROM known_items WHERE workspace_id = $1 AND id IN (
-                SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND member_id = ANY($2) AND message_id = ANY($3)
-                UNION SELECT i.id FROM comments c JOIN inbox_items i
-                    ON i.workspace_id = c.workspace_id AND i.task_id = c.task_id
-                        AND i.comment_id = c.id
-                WHERE c.workspace_id = $1 AND c.id = ANY($4) AND i.member_id = ANY($2)
-                UNION SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND member_id = ANY($2) AND task_id = ANY($5)
-                UNION SELECT i.id FROM tasks t JOIN inbox_items i
-                    ON i.workspace_id = t.workspace_id AND i.task_id = t.id
-                WHERE t.workspace_id = $1 AND t.project_id = ANY($6) AND i.for_day IS NOT NULL
-                    AND i.member_id = ANY($2)
-                UNION SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND member_id = ANY($2) AND id = ANY($7)
-                UNION SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND member_id = ANY($2) AND approval_id = ANY($8)
-                UNION SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND member_id = ANY($2) AND doc_id = ANY($9)
-                UNION SELECT i.id FROM doc_comments c JOIN inbox_items i
-                    ON i.workspace_id = c.workspace_id AND i.doc_id = c.doc_id
-                        AND i.doc_comment_id = c.id
-                WHERE c.workspace_id = $1 AND c.id = ANY($10) AND i.member_id = ANY($2)
-            )
-        ";
-        let query = sqlx::query_as::<_, Row>(direct).bind(i64::from(workspace));
+        let query = sqlx::query_as::<_, Row>(DIRECT).bind(i64::from(workspace));
         let query = query.bind(&readers).bind(ids(&about.messages));
         let query = query.bind(ids(&about.comments)).bind(ids(&about.tasks));
         let query = query.bind(ids(&about.projects)).bind(ids(&about.items));
         let query = query.bind(ids(&about.approvals)).bind(ids(&about.docs));
-        let query = query.bind(ids(&about.doc_comments));
+        let query = query
+            .bind(ids(&about.doc_comments))
+            .bind(ids(&about.check_ins));
         let direct = query.fetch_all(&mut *conn).await?;
-        let [mut threads, mut tasks, mut approvals, mut docs] = [const { BTreeSet::new() }; 4];
+        let [mut threads, mut tasks, mut approvals] = [const { BTreeSet::new() }; 3];
+        let [mut docs, mut goals] = [const { BTreeSet::new() }; 2];
         for row in &direct {
             let (member, id) = (row.member_id.try_into()?, row.id.try_into()?);
             let source = row.source()?;
@@ -246,6 +289,7 @@ impl Items {
                 InboxSubject::Task { task } => tasks.insert(i64::from(task)),
                 InboxSubject::Approval { approval } => approvals.insert(i64::from(approval)),
                 InboxSubject::Doc { doc } => docs.insert(i64::from(doc)),
+                InboxSubject::Goal { goal } => goals.insert(i64::from(goal)),
                 InboxSubject::Unknown => false,
             };
             for cause in causes(row, id, source) {
@@ -257,25 +301,12 @@ impl Items {
         if direct.is_empty() {
             return Ok(found);
         }
-        let beside = "
-            SELECT * FROM known_items WHERE workspace_id = $1 AND is_living AND id IN (
-                SELECT i.id FROM messages m JOIN inbox_items i
-                    ON i.workspace_id = m.workspace_id AND i.message_id = m.id
-                WHERE m.workspace_id = $1 AND m.id = ANY($3) AND i.member_id = ANY($2)
-                UNION SELECT i.id FROM messages m JOIN inbox_items i
-                    ON i.workspace_id = m.workspace_id AND i.message_id = m.id
-                WHERE m.workspace_id = $1 AND m.thread_id = ANY($3) AND i.member_id = ANY($2)
-                UNION SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND task_id = ANY($4) AND member_id = ANY($2)
-                UNION SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND approval_id = ANY($5) AND member_id = ANY($2)
-                UNION SELECT id FROM inbox_items
-                WHERE workspace_id = $1 AND doc_id = ANY($6) AND member_id = ANY($2)
-            )
-        ";
-        let query = sqlx::query_as::<_, Row>(beside).bind(i64::from(workspace));
+        let query = sqlx::query_as::<_, Row>(BESIDE).bind(i64::from(workspace));
         let query = query.bind(&readers).bind(ids(&threads)).bind(ids(&tasks));
-        let query = query.bind(ids(&approvals)).bind(ids(&docs));
+        let query = query
+            .bind(ids(&approvals))
+            .bind(ids(&docs))
+            .bind(ids(&goals));
         for row in query.fetch_all(conn).await? {
             let member = row.member_id.try_into()?;
             let item = row.item()?;
@@ -387,10 +418,12 @@ pub async fn page(
         match group.iter().find(is_said).unwrap_or(&group[0]).source {
             InboxSource::Message { message, .. } => listed.messages.push(message.into()),
             InboxSource::Comment { comment, .. } => listed.comments.push(comment.into()),
-            // A document comes with its place, and its comments with it.
+            // A document comes with its place, and its comments with it. So do
+            // the goals.
             InboxSource::Task { .. }
             | InboxSource::Approval { .. }
             | InboxSource::DocComment { .. }
+            | InboxSource::CheckIn { .. }
             | InboxSource::Unknown => {}
         }
         listed.items.extend(group);

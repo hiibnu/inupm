@@ -320,7 +320,7 @@ async fn is_last_owner(change: &mut Change<'_>) -> Result<bool> {
 
 /// Whatever someone is, decides about every place in the workspace.
 async fn note_everything(change: &mut Change<'_>, member: MemberId) -> Result<()> {
-    let mut scopes = vec![Scope::Workspace, Scope::Own];
+    let mut scopes = vec![Scope::Workspace, Scope::Own, Scope::Goals];
     let conversations = "SELECT id FROM conversations WHERE workspace_id = $1";
     let query = sqlx::query_scalar::<_, i64>(conversations).bind(i64::from(change.workspace));
     for id in query.fetch_all(&mut *change.conn).await? {

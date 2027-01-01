@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use inupm_protocol::{
-    ApprovalId, CommentId, ConversationId, DocCommentId, DocId, MemberId, MessageId, ProjectId,
-    RecordKey, Scope, TaskId,
+    ApprovalId, CheckInId, CommentId, ConversationId, DocCommentId, DocId, GoalId, MemberId,
+    MessageId, ProjectId, RecordKey, Scope, TaskId,
 };
 use sqlx::FromRow;
 
@@ -31,6 +31,7 @@ enum Source {
     Comment(TaskId, CommentId),
     Approval(ApprovalId),
     DocComment(DocId, DocCommentId),
+    CheckIn(GoalId, CheckInId),
 }
 
 const MENTION: &str = "mention";
@@ -62,18 +63,20 @@ async fn tell_from(
     }
     change.may_tell()?;
     let [mut message, mut task, mut comment, mut approval] = [None::<i64>; 4];
-    let [mut doc, mut doc_comment] = [None::<i64>; 2];
+    let [mut doc, mut doc_comment, mut goal, mut check_in] = [None::<i64>; 4];
     match source {
         Source::Message(id) => message = Some(id.into()),
         Source::Task(id) => task = Some(id.into()),
         Source::Comment(on, id) => (task, comment) = (Some(on.into()), Some(id.into())),
         Source::Approval(id) => approval = Some(id.into()),
         Source::DocComment(on, id) => (doc, doc_comment) = (Some(on.into()), Some(id.into())),
+        Source::CheckIn(on, id) => (goal, check_in) = (Some(on.into()), Some(id.into())),
     }
     let insert = "
         INSERT INTO inbox_items AS known (workspace_id, member_id, reason, message_id, task_id,
-            comment_id, approval_id, from_id, at, raised, shown_at, doc_id, doc_comment_id)
-        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $10, $9, $11, $12
+            comment_id, approval_id, from_id, at, raised, shown_at, doc_id, doc_comment_id,
+            goal_id, check_in_id)
+        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $10, $9, $11, $12, $13, $14
         FROM unnest($2::bigint[], $3::text[]) AS it (who, why)
         ON CONFLICT ON CONSTRAINT one_item_for_one_thing DO UPDATE
             SET reason = CASE
@@ -91,6 +94,7 @@ async fn tell_from(
     let query = query.bind(approval).bind(from);
     let query = query.bind(change.now).bind(change.next_seq);
     let query = query.bind(doc).bind(doc_comment);
+    let query = query.bind(goal).bind(check_in);
     let done = query.execute(&mut *change.conn).await?;
     // At once, so that a batch which is taken back costs as much.
     let told = u32::try_from(done.rows_affected())?;
@@ -120,7 +124,7 @@ async fn people_in(change: &mut Change<'_>, id: ConversationId) -> Result<Vec<Pe
         .await?)
 }
 
-/// Who works here and sees a project or a channel.
+/// Who works here and sees a project, a channel, or the goals.
 async fn people_at(change: &mut Change<'_>, scope: Scope) -> Result<Vec<Person>> {
     let people = "
         SELECT id, availability = 'away' AS is_away FROM members WHERE workspace_id = $1 AND is_active
@@ -291,6 +295,32 @@ pub async fn commented_doc(
     let mentioned = mentioned(change, body, &people).await?;
     reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
     tell(change, &reasons, Source::DocComment(doc, id)).await
+}
+
+/// Someone said how a goal goes. Whoever has a part in it hears so: its owner,
+/// whoever said something about it, and the owners of the tasks that count.
+pub async fn checked_in(change: &mut Change<'_>, goal: GoalId, id: CheckInId) -> Step {
+    let people = people_at(change, Scope::Goals).await?;
+    let take_part = "
+        SELECT owner_id FROM goals WHERE workspace_id = $1 AND id = $2
+        UNION SELECT by_id FROM check_ins
+        WHERE workspace_id = $1 AND goal_id = $2 AND deleted_at IS NULL
+        UNION SELECT t.owner_id FROM goal_tasks l
+            JOIN tasks t ON t.workspace_id = l.workspace_id AND t.id = l.task_id
+            JOIN projects p ON p.workspace_id = t.workspace_id AND p.id = t.project_id
+        WHERE l.workspace_id = $1 AND l.goal_id = $2 AND t.deleted_at IS NULL
+            AND p.keeper_id IS NULL
+        UNION SELECT t.owner_id FROM goal_projects l
+            JOIN tasks t ON t.workspace_id = l.workspace_id AND t.project_id = l.project_id
+        WHERE l.workspace_id = $1 AND l.goal_id = $2 AND t.deleted_at IS NULL
+    ";
+    let query = sqlx::query_scalar::<_, i64>(take_part).bind(change.workspace_id());
+    let query = query.bind(i64::from(goal));
+    let take_part = query.fetch_all(&mut *change.conn).await?;
+    let take_part: HashSet<_> = take_part.into_iter().collect();
+    let people = people.iter().filter(|it| take_part.contains(&it.id));
+    let reasons = people.map(|it| (it.id, "check_in")).collect();
+    tell(change, &reasons, Source::CheckIn(goal, id)).await
 }
 
 /// What someone reacted to.

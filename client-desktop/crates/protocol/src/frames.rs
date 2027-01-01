@@ -180,6 +180,8 @@ pub enum Capability {
     // An application of step 7 has only the simulation behind `documents`.
     #[serde(rename = "shared_documents")]
     Documents,
+    // An application of step 8 has only the simulation behind `goals`.
+    #[serde(rename = "shared_goals")]
     Goals,
     // An application of step 6 has only the simulation behind `approvals`.
     #[serde(rename = "approval_requests")]
@@ -352,4 +354,5 @@ impl Capability {
     pub const STEP_6: [Self; 1] = [Self::Meetings];
     pub const STEP_7: [Self; 1] = [Self::Approvals];
     pub const STEP_8: [Self; 1] = [Self::Documents];
+    pub const STEP_9: [Self; 1] = [Self::Goals];
 }

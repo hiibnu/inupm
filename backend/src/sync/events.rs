@@ -135,6 +135,8 @@ impl Columns {
             Some(RecordKey::Meeting { id }) => ("meeting", Some(id.into())),
             Some(RecordKey::Doc { id }) => ("doc", Some(id.into())),
             Some(RecordKey::DocComment { id }) => ("doc_comment", Some(id.into())),
+            Some(RecordKey::Goal { id }) => ("goal", Some(id.into())),
+            Some(RecordKey::CheckIn { id }) => ("check_in", Some(id.into())),
             Some(RecordKey::ChatChoice { conversation }) => {
                 ("chat_choice", Some(conversation.into()))
             }
@@ -178,6 +180,7 @@ fn scope_columns(
         Some(Scope::Workspace) => (Some("workspace"), Some(workspace.into())),
         Some(Scope::Conversation { id }) => (Some("conversation"), Some(id.into())),
         Some(Scope::Project { id }) => (Some("project"), Some(id.into())),
+        Some(Scope::Goals) => (Some("goals"), Some(workspace.into())),
         Some(Scope::Own) => {
             let member = member.ok_or(Error::Bug("something of nobody"))?;
             (Some("own"), Some(member.into()))
@@ -257,6 +260,8 @@ fn event(row: &EventRow) -> Result<Event> {
         ("doc_comment", Some(id), None) => {
             What::Record(RecordKey::DocComment { id: id.try_into()? })
         }
+        ("goal", Some(id), None) => What::Record(RecordKey::Goal { id: id.try_into()? }),
+        ("check_in", Some(id), None) => What::Record(RecordKey::CheckIn { id: id.try_into()? }),
         ("team", Some(id), None) => What::Record(RecordKey::Team { id: id.try_into()? }),
         ("template", Some(id), None) => What::Record(RecordKey::Template { id: id.try_into()? }),
         _ => return Err(Error::Bug("an event of an unknown kind")),
@@ -308,6 +313,7 @@ fn scope(kind: Option<&str>, id: Option<i64>) -> Result<Option<Scope>> {
         (Some("workspace"), Some(_)) => Some(Scope::Workspace),
         (Some("conversation"), Some(id)) => Some(Scope::Conversation { id: id.try_into()? }),
         (Some("own"), Some(_)) => Some(Scope::Own),
+        (Some("goals"), Some(_)) => Some(Scope::Goals),
         (Some("project"), Some(id)) => Some(Scope::Project { id: id.try_into()? }),
         _ => return Err(Error::Bug("an event in an unknown scope")),
     })

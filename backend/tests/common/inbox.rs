@@ -38,6 +38,7 @@ pub fn subject(source: InboxSource) -> InboxSubject {
         }
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
+        InboxSource::CheckIn { goal, .. } => InboxSubject::Goal { goal },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }

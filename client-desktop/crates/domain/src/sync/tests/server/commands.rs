@@ -57,6 +57,9 @@ impl Data {
         if let Some(done) = self.docs(by, command) {
             return done;
         }
+        if let Some(done) = self.aim(by, command) {
+            return done;
+        }
         let (dates, events) = (self.dates(), self.events.len());
         match self.one(by, command) {
             Err(Unsupported) => self.talk(by, command)?,

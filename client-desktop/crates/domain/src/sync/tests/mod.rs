@@ -4,6 +4,7 @@ mod client;
 mod cost;
 mod docs;
 mod files;
+mod goals;
 mod inbox;
 mod leftovers;
 mod own;

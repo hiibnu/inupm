@@ -40,6 +40,7 @@ async fn a_server_says_only_what_it_can_do(pool: PgPool) {
     let expected = Capability::STEP_5.into_iter().chain(Capability::STEP_6);
     let expected = expected.chain(Capability::STEP_7);
     let expected = expected.chain(Capability::STEP_8);
+    let expected = expected.chain(Capability::STEP_9);
     assert_eq!(known, expected.collect::<Vec<_>>());
     // What nobody knows is refused, and leaves nothing of its batch behind.
     let gudang = world.rani.project("Gudang").await;

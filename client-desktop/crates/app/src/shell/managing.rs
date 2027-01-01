@@ -262,6 +262,12 @@ impl Shell {
             self.focus_main(window, cx);
             return;
         }
+        self.leave_page(window, cx);
+    }
+
+    /// Goes to the conversation that was open last, because what is on screen
+    /// is out of reach.
+    pub(super) fn leave_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut visited = self.visited.iter().copied();
         let next = visited.find(|place| matches!(place, Place::Conversation(_)));
         let next = next.or_else(|| {

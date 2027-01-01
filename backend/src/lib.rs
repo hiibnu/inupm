@@ -14,6 +14,7 @@ mod docs;
 mod door;
 mod error;
 mod files;
+mod goals;
 mod inbox;
 mod jobs;
 mod limits;

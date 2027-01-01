@@ -16,9 +16,9 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder,
-    rems,
+    relative, rems,
 };
-use inupm_domain::{Goal, GoalId, KeyResult, Member, Permission, Quarter, Workspace};
+use inupm_domain::{Goal, GoalId, KeyResult, Member, Quarter, Workspace};
 use inupm_ui::{
     Chosen, Elevation, Marks, PersonToken, ProgressLine, Returns, Sight, StartRing, TokenSize,
     TypeScale, app_tokens, goal_status_label, goal_status_mark, quarter_label, result_label, text,
@@ -219,7 +219,7 @@ impl GoalsView {
         };
         let tint = app_tokens(cx).pastel(3);
         let quarter = self.quarter;
-        let may_make = self.workspace.read(cx).may(Permission::SeeOpenPlaces);
+        let may_make = self.workspace.read(cx).can_set_goals();
         pages::header(AppIcon::Target, tint, text("goal.title"), below, cx)
             .child(quarter_stepper(quarter, turn))
             .children(may_make.then(|| {
@@ -363,6 +363,8 @@ fn render_result(goal: &Goal, result: &KeyResult, data: &Workspace, cx: &App) ->
         .child(
             div()
                 .flex_none()
+                .max_w(relative(0.5))
+                .truncate()
                 .tabular()
                 .text_color(cx.theme().muted_foreground)
                 .child(result_label(goal, result, data)),

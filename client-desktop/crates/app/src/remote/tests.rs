@@ -4,6 +4,7 @@
 mod account;
 mod approvals;
 mod docs;
+mod goals;
 mod inbox;
 mod own;
 mod screen;

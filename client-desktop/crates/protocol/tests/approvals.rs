@@ -122,5 +122,5 @@ fn an_older_application_does_not_know_the_capability() {
     for older in [&Capability::STEP_5[..], &Capability::STEP_6[..]] {
         assert!(!older.contains(&Capability::Approvals));
     }
-    assert_eq!(RECORDS, 8);
+    assert_eq!(RECORDS, 9);
 }

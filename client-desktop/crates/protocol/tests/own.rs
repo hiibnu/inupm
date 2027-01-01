@@ -567,9 +567,9 @@ fn unknown_things_do_not_break_anything() {
     reads(new(), &Attention::All);
     reads(new(), &RowOrder::Manual);
     reads(new(), &SendProblem::Gone);
-    reads(json!({ "about": "goal", "goal": 1 }), &InboxSource::Unknown);
+    reads(json!({ "about": "room", "room": 1 }), &InboxSource::Unknown);
     reads(
-        json!({ "subject": "goal", "goal": 1 }),
+        json!({ "subject": "room", "room": 1 }),
         &InboxSubject::Unknown,
     );
     reads(json!({ "shelf": "apps", "id": 1 }), &Shelf::Unknown);

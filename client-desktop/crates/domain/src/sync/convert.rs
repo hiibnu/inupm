@@ -5,11 +5,11 @@ use std::{collections::HashMap, sync::Arc};
 use inupm_protocol as wire;
 
 use crate::{
-    Access, Amount, ApprovalId, ApprovalKind, Attachment, CallId, ChatLine, Contact,
+    Access, Amount, ApprovalId, ApprovalKind, Attachment, CallId, ChatLine, CheckInId, Contact,
     ConversationId, ConversationKind, Dates, DocCommentId, DocId, Due, Emoji, EmojiId, FileId,
-    FileSource, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId,
-    MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote, ReactionKind, SectionId,
-    Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId, WorkspaceId, Zone,
+    FileSource, GoalId, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId,
+    MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote, ReactionKind, ResultId,
+    SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId, WorkspaceId, Zone,
     forward::NOWHERE,
 };
 
@@ -28,15 +28,18 @@ macro_rules! from_wire {
 
 from_wire!(
     ApprovalId,
+    CheckInId,
     ConversationId,
     DocCommentId,
     DocId,
     EmojiId,
     FileId,
+    GoalId,
     InviteId,
     MemberId,
     MessageId,
     ProjectId,
+    ResultId,
     SectionId,
     StageId,
     TaskId,
@@ -58,15 +61,18 @@ macro_rules! on_wire {
 
 on_wire!(
     ApprovalId,
+    CheckInId,
     ConversationId,
     DocCommentId,
     DocId,
     EmojiId,
     FileId,
+    GoalId,
     InviteId,
     MemberId,
     MessageId,
     ProjectId,
+    ResultId,
     SectionId,
     StageId,
     TaskId,

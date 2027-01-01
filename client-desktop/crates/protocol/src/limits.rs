@@ -237,6 +237,24 @@ pub const DOC_ANSWERS: usize = 100;
 /// What a comment keeps of its line, in characters.
 pub const PASSAGE: usize = 2_000;
 
+/// Of a goal and of a result, in characters.
+pub const GOAL_TITLE: usize = 120;
+/// What a result counts, in characters.
+pub const GOAL_UNIT: usize = 40;
+/// Of one goal.
+pub const GOAL_RESULTS: usize = 5;
+/// The same with those that were taken out, which are kept.
+pub const GOAL_RESULTS_EVER: usize = 50;
+/// Projects that one goal is linked to.
+pub const GOAL_PROJECTS: usize = 50;
+/// Tasks that are linked to one goal by themselves.
+pub const GOAL_TASKS: usize = 200;
+/// Living ones in a workspace, of all quarters.
+pub const GOALS: usize = 1_000;
+/// Living ones about one goal.
+pub const CHECK_INS: usize = 500;
+/// Of a check-in, in characters.
+pub const CHECK_IN_NOTE: usize = 2_000;
 /// Addresses in one [`Invite`](crate::Invite).
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.

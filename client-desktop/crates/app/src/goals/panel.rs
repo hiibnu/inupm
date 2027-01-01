@@ -258,10 +258,10 @@ fn task_row(
         .on_click(tell(shell, move |shell, window, cx| {
             shell.unlink_goal_task(goal, id, window, cx);
         }));
-    div()
+    h_flex()
         .group(group.clone())
-        .relative()
-        .child(slip)
+        .gap_1()
+        .child(div().flex_1().min_w_0().child(slip))
         .child(Tools::new(("goal-task-tools", id.0), group, unlink))
 }
 

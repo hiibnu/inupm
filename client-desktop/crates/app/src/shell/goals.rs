@@ -4,11 +4,10 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{App, AppContext, Context, Entity, SharedString, Window, component::WindowExt, px};
 use inupm_chat::TaskFinder;
-use inupm_domain::{
-    CheckInId, GoalId, GoalPlan, Permission, Quarter, SetupChange, TaskId, Workspace,
-};
+use inupm_domain::{CheckInId, GoalId, GoalPlan, Quarter, SetupChange, TaskId, Workspace};
+use inupm_protocol::limits;
 use inupm_tasks::offer_setup_undo;
-use inupm_ui::{RoomyDialog, text};
+use inupm_ui::{RoomyDialog, notice, text, text_with};
 
 use super::{Panel, Place, Shell, conversations::Form};
 use crate::goals::{CheckInForm, GoalForm, GoalsEvent, GoalsView};
@@ -100,20 +99,23 @@ impl Shell {
         }
     }
 
-    /// Changes something about goals and offers to undo it.
+    /// Changes something about goals and offers to undo it. False if nothing
+    /// changed.
     fn change_goals(
         &self,
         words: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Workspace) -> Option<SetupChange>,
-    ) {
+    ) -> bool {
         let change = self.workspace.update(cx, |workspace, cx| {
             cx.notify();
             change(workspace)
         });
+        let is_changed = change.is_some();
         let changes = change.into_iter().collect();
         offer_setup_undo(&self.workspace, words, changes, window, cx);
+        is_changed
     }
 
     /// Opens the form for a new goal in the quarter on the page, or in this one.
@@ -125,7 +127,7 @@ impl Shell {
     }
 
     fn new_goal(&mut self, quarter: Quarter, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.workspace.read(cx).may(Permission::SeeOpenPlaces) {
+        if !self.workspace.read(cx).can_set_goals() {
             return;
         }
         self.open_goal_form(None, quarter, window, cx);
@@ -148,8 +150,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let workspace = self.workspace.clone();
-        let (id, plan) = goal.unzip();
-        let form = cx.new(|cx| GoalForm::new(workspace.clone(), quarter, plan, window, cx));
+        let id = goal.as_ref().map(|(id, _)| *id);
+        let form = cx.new(|cx| GoalForm::new(workspace.clone(), quarter, goal, window, cx));
         let (field, page) = (form.clone(), self.goals.clone());
         let [title, confirm, done] = if id.is_some() {
             ["goal.edit_title", "goal.save", "goal.saved"]
@@ -198,7 +200,7 @@ impl Shell {
         let Some(goal) = self.workspace.read(cx).goal(id).cloned() else {
             return;
         };
-        let form = cx.new(|cx| CheckInForm::new(&goal, window, cx));
+        let form = cx.new(|cx| CheckInForm::new(self.workspace.clone(), &goal, window, cx));
         let (field, workspace) = (form.clone(), self.workspace.clone());
         Form {
             title: (&goal.plan.title).into(),
@@ -216,8 +218,11 @@ impl Shell {
                     cx.notify();
                     workspace.check_in(id, news.status, &news.note, &news.values)
                 });
-                let changes = change.into_iter().collect();
-                offer_setup_undo(&workspace, text("goal.said"), changes, window, cx);
+                let Some(change) = change else {
+                    form.update(cx, |form, cx| form.refuse(window, cx));
+                    return false;
+                };
+                offer_setup_undo(&workspace, text("goal.said"), vec![change], window, cx);
                 true
             }),
         }
@@ -249,9 +254,14 @@ impl Shell {
                 window.close_dialog(cx);
                 // An error means the window closed.
                 _ = shell.update(cx, |shell, cx| {
-                    shell.change_goals(text("goal.linked"), window, cx, |workspace| {
-                        workspace.link_goal_task(id, task, true)
+                    let is_linked = shell.change_goals(text("goal.linked"), window, cx, |data| {
+                        data.link_goal_task(id, task, true)
                     });
+                    if !is_linked {
+                        let most = limits::GOAL_TASKS.to_string();
+                        let sorry = notice(move || text_with("goal.not_linked", "count", &most));
+                        window.push_notification(sorry.autohide(true), cx);
+                    }
                 });
             };
             TaskFinder::new(workspace, find, pick, window, cx)

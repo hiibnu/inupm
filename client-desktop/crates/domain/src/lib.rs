@@ -26,6 +26,7 @@ mod fields;
 mod files;
 mod finds;
 mod forward;
+mod goal_undo;
 mod goals;
 mod held_tasks;
 mod helpers;

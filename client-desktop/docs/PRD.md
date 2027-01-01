@@ -391,6 +391,11 @@ People set their own state. The product has no idle timer, activity history, or 
 - A check-in holds the status, a note, and the numbers that moved. Numbers change only there, so the history always explains them. Everyone deletes only their own check-ins, and the values go back with them.
 - Goals link to projects and to tasks. Private projects and tasks cannot be linked, because they would count for one person only.
 - Creating, changing, linking, and deleting offer undo.
+- Titles, units, and notes end at their limits while someone types, and the form says how long they may be.
+- All of it also works in a workspace on a server, for everybody but guests. Guests find no goals anywhere: not in the sidebar, Cmd+K, the search page, or the shortcuts. Someone who becomes a guest leaves the page.
+- While a form or a check-in is open, it follows what others change, field by field. What someone typed or chose stays, and saving changes only that. If the goal is deleted meanwhile, the words stay there to copy.
+- What the server refuses gives the typed title or note back, and says why.
+- Missing on a server: nothing marks a goal or a check-in that still waits for the connection.
 
 ### 6.13 Approval requests
 

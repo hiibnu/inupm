@@ -56,7 +56,7 @@ impl SearchKind {
             Self::Files => data.offers(Capability::Files),
             Self::Docs => data.offers(Capability::Documents),
             Self::Comments => data.offers(Capability::Comments),
-            Self::Goals => data.offers(Capability::Goals),
+            Self::Goals => data.can_set_goals(),
         }
     }
 
@@ -364,6 +364,10 @@ impl SearchView {
         let data = self.workspace.read(cx);
         self.filter.place = self.filter.place.filter(|id| data.is_visible(*id));
         let data = self.workspace.read(cx);
+        // Someone who becomes a guest has no goals to look for.
+        if !self.kind.is_offered(data) {
+            self.kind = SearchKind::Messages;
+        }
         let lists = SearchKind::ALL.map(|kind| {
             // Without a question the tabs show no counts, so one list is enough.
             let is_needed = !self.is_idle() || kind == self.kind;

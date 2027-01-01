@@ -46,6 +46,11 @@ pub(super) enum Gone {
         file: wire::TaskFile,
         comment: Option<wire::CommentId>,
     },
+    /// What people had said about a goal, and nobody had taken back.
+    CheckIns {
+        goal: wire::GoalId,
+        check_ins: Vec<wire::CheckIn>,
+    },
 }
 
 impl Gone {
@@ -57,16 +62,18 @@ impl Gone {
             Self::Option { option, .. } => option.id.get(),
             Self::Step { step, .. } => step.id.get(),
             Self::TaskFile { file, .. } => file.file.id.get(),
+            Self::CheckIns { goal, .. } => goal.get(),
         }
     }
 
-    fn project(&self) -> ProjectId {
+    fn scope(&self) -> Scope {
         match self {
             Self::Stage { project, .. }
             | Self::Field { project, .. }
             | Self::Option { project, .. }
             | Self::Step { project, .. }
-            | Self::TaskFile { project, .. } => *project,
+            | Self::TaskFile { project, .. } => Scope::Project { id: *project },
+            Self::CheckIns { .. } => Scope::Goals,
         }
     }
 
@@ -188,6 +195,20 @@ impl Bin {
         }
     }
 
+    pub fn goal(&self, id: wire::GoalId) -> Option<&wire::Goal> {
+        match self.get(RecordKey::Goal { id })? {
+            Record::Goal(goal) => Some(goal),
+            _ => None,
+        }
+    }
+
+    pub fn check_in(&self, id: wire::CheckInId) -> Option<&wire::CheckIn> {
+        match self.get(RecordKey::CheckIn { id })? {
+            Record::CheckIn(news) => Some(news),
+            _ => None,
+        }
+    }
+
     /// Meetings that were cancelled here. Their lines may be too far up to be
     /// held.
     pub fn meetings(&self) -> impl Iterator<Item = &wire::Meeting> {
@@ -200,8 +221,7 @@ impl Bin {
     /// Forgets the content of everything that is no longer in sight, and where
     /// something came from that was passed on or is about.
     pub fn keep_only(&mut self, is_in_sight: impl Fn(Scope) -> bool) {
-        self.parts
-            .retain(|it| is_in_sight(Scope::Project { id: it.project() }));
+        self.parts.retain(|it| is_in_sight(it.scope()));
         for (_, record) in &mut self.items {
             record.take_if(|record| !is_in_sight(record.scope()));
             let is_hidden = |id: ProjectId| !is_in_sight(Scope::Project { id });

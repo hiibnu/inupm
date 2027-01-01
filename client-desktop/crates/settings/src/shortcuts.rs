@@ -25,7 +25,6 @@ fn needed(key: &str) -> Option<Capability> {
         "shortcuts.send_now" | "shortcuts.move_waiting" => Capability::ScheduledMessages,
         "shortcuts.call" => Capability::Calls,
         "tabs.docs" => Capability::Documents,
-        "shortcuts.goals" => Capability::Goals,
         "rule.page" => Capability::Automation,
         _ => return None,
     })
@@ -36,7 +35,11 @@ pub fn render(
     data: &Workspace,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let is_there = |key: &str| needed(key).is_none_or(|it| data.offers(it));
+    let is_there = |key: &str| match key {
+        // A server has them, and guests see none.
+        "shortcuts.goals" => data.can_set_goals(),
+        _ => needed(key).is_none_or(|it| data.offers(it)),
+    };
     let groups = groups.iter().filter(|group| is_there(group.title));
     v_flex().gap_10().children(groups.map(|group| {
         let items = group.items.iter().filter(|(label, _)| is_there(label));

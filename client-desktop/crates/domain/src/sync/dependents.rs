@@ -32,6 +32,8 @@ pub(super) struct Work {
     /// Documents with a text that was not taken. The next one goes on from it.
     texts: HashSet<wire::DocId>,
     doc_comments: HashSet<wire::DocCommentId>,
+    goals: HashSet<wire::GoalId>,
+    check_ins: HashSet<wire::CheckInId>,
     /// They never arrived.
     files: HashSet<wire::FileId>,
 }
@@ -71,6 +73,12 @@ impl Work {
             Command::WriteDoc { doc, .. } => _ = self.texts.insert(*doc),
             Command::CommentDoc { id, .. } | Command::RestoreDocComment { comment: id } => {
                 self.doc_comments.insert(*id);
+            }
+            Command::CreateGoal { id, .. } | Command::RestoreGoal { goal: id } => {
+                self.goals.insert(*id);
+            }
+            Command::CheckInGoal { id, .. } | Command::RestoreCheckIn { check_in: id } => {
+                self.check_ins.insert(*id);
             }
             Command::CreateTag { id, .. } => _ = self.tags.insert(*id),
             Command::CreateTask(new) => self.add_task(new),
@@ -226,6 +234,14 @@ impl Work {
             | Command::ResolveDocComment { comment, .. }
             | Command::DeleteDocComment { comment }
             | Command::RestoreDocComment { comment } => self.doc_comments.contains(comment),
+            Command::ChangeGoal { goal, .. }
+            | Command::LinkGoalTask { goal, .. }
+            | Command::DeleteGoal { goal }
+            | Command::RestoreGoal { goal }
+            | Command::CheckInGoal { goal, .. } => self.goals.contains(goal),
+            Command::DeleteCheckIn { check_in } | Command::RestoreCheckIn { check_in } => {
+                self.check_ins.contains(check_in)
+            }
             Command::SetDraft {
                 place: wire::DraftPlace::Task { id },
                 ..
@@ -234,7 +250,7 @@ impl Work {
         }
     }
 
-    /// Takes a tag, a value, or a place that is no more out of commands that do
+    /// Takes a tag, a value, a place, or what counts towards a goal and is no more out of commands that do
     /// without it. Returns whether that changed anything.
     pub fn leave_out(&self, commands: &mut Vec<Command>) -> bool {
         let count = commands.len();
@@ -285,9 +301,26 @@ impl Work {
                 is_changed |= gone.is_some();
                 true
             }
+            Command::CreateGoal { projects, .. } => {
+                is_changed |= self.forget_projects(projects);
+                true
+            }
+            Command::ChangeGoal { change, .. } => {
+                let is_less = self.forget_projects(&mut change.projects)
+                    | self.forget_projects(&mut change.without_projects);
+                is_changed |= is_less;
+                !is_less || *change != wire::GoalChange::default()
+            }
+            Command::LinkGoalTask { task, .. } => !self.tasks.contains_key(task),
             _ => true,
         });
         is_changed || commands.len() != count
+    }
+
+    fn forget_projects(&self, projects: &mut Vec<wire::ProjectId>) -> bool {
+        let count = projects.len();
+        projects.retain(|it| !self.projects.contains(it));
+        projects.len() != count
     }
 
     fn has_value(&self, field: wire::FieldId, value: Option<&FieldValue>) -> bool {

@@ -84,6 +84,20 @@ const TEMPLATES: &str = "
     )
 ";
 
+/// With everything that hangs on them, also items of the inbox.
+const GOALS: &str = "
+    DELETE FROM goals WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM goals
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
+const CHECK_INS: &str = "
+    DELETE FROM check_ins WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM check_ins
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
+
 const SECTIONS: &str = "
     DELETE FROM sections WHERE workspace_id = $1 AND id IN (
         SELECT id FROM sections
@@ -122,6 +136,8 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM docs WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM doc_comments
             WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM goals WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM check_ins WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM fields WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM templates WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM sections WHERE deleted_at < now() - interval '30 days'
@@ -155,7 +171,7 @@ async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     while forget_tasks(pool, workspace.try_into()?).await? {}
     while forget_docs(pool, workspace.try_into()?).await? {}
     for statement in [
-        STEPS, FIELDS, TEMPLATES, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
+        STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
     ] {
         while step(pool, workspace, statement).await? {}
     }

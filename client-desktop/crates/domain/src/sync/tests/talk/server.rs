@@ -516,7 +516,7 @@ impl Data {
                 .chats
                 .get(&id)
                 .is_some_and(|chat| chat.members.contains(&me) || !chat.is_private),
-            Scope::Project { .. } | Scope::Unknown => false,
+            Scope::Project { .. } | Scope::Goals | Scope::Unknown => false,
         }
     }
 

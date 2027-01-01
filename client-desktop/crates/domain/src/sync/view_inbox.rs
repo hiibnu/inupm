@@ -116,6 +116,9 @@ impl View {
             InboxSource::DocComment { doc, comment, .. } => {
                 !self.gone_docs.contains_key(&doc) && !self.gone_doc_comments.contains_key(&comment)
             }
+            InboxSource::CheckIn { goal, check_in } => {
+                !self.gone_goals.contains_key(&goal) && !self.gone_check_ins.contains_key(&check_in)
+            }
             InboxSource::Unknown => false,
         }
     }

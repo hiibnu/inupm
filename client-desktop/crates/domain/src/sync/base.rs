@@ -16,6 +16,7 @@ use wire::{
 use super::{
     comments::Comments,
     files_with,
+    goals::Goals,
     inbox::Inbox,
     lanes::{Held, KEPT_LINES, KEPT_MARKED, KEPT_THREADS, MOST_LINES},
     personal::Personal,
@@ -131,6 +132,7 @@ pub(super) struct Base {
     pub templates: BTreeMap<TemplateId, Arc<Template>>,
     pub docs: BTreeMap<DocId, Arc<Doc>>,
     pub doc_comments: BTreeMap<DocCommentId, Arc<DocComment>>,
+    pub goals: Arc<Goals>,
     /// Those that live.
     pub calls: BTreeMap<MessageId, wire::Call>,
     /// Those that stand and are not long over.
@@ -208,6 +210,7 @@ impl Base {
         all.extend(docs.map(|it| Record::Doc(Doc::clone(it))));
         let said = self.doc_comments.values();
         all.extend(said.map(|it| Record::DocComment(DocComment::clone(it))));
+        all.extend(self.goals.records());
         all.extend(self.calls.values().cloned().map(Record::Call));
         all.extend(self.meetings.values().cloned().map(Record::Meeting));
         all.extend(self.personal.records());
@@ -247,7 +250,7 @@ impl Base {
             match scope {
                 Scope::Conversation { id } => lost.push(id),
                 Scope::Project { id } => self.forget_project(id),
-                Scope::Workspace | Scope::Own | Scope::Unknown => {}
+                Scope::Workspace | Scope::Goals | Scope::Own | Scope::Unknown => {}
             }
             self.lose(scope);
         }
@@ -564,6 +567,7 @@ impl Base {
                 let tasks = &self.tasks;
                 self.comments.keep_only(|id| tasks.contains_key(&id));
             }
+            Scope::Goals => self.goals = Arc::default(),
             Scope::Own | Scope::Unknown => {}
         }
     }
@@ -624,6 +628,10 @@ impl Base {
                 self.doc_comments.retain(|_, it| it.doc != id);
             }
             RecordKey::DocComment { id } => _ = self.doc_comments.remove(&id),
+            RecordKey::Goal { id } => _ = Arc::make_mut(&mut self.goals).remove(id),
+            RecordKey::CheckIn { id } => {
+                _ = Arc::make_mut(&mut self.goals).remove_check_in(id);
+            }
             RecordKey::Workspace | RecordKey::InboxCounts | RecordKey::Unknown => {}
         }
     }
@@ -678,6 +686,8 @@ impl Base {
             Record::DocComment(it) if it.home == DocHome::Unknown => {}
             Record::Doc(it) => _ = self.docs.insert(it.id, Arc::new(it)),
             Record::DocComment(it) => _ = self.doc_comments.insert(it.id, Arc::new(it)),
+            Record::Goal(it) => Arc::make_mut(&mut self.goals).put(it),
+            Record::CheckIn(it) => Arc::make_mut(&mut self.goals).put_check_in(Arc::new(it)),
             Record::Call(it) => _ = self.calls.insert(it.id, it),
             Record::Meeting(it) => _ = self.meetings.insert(it.id, it),
             Record::InboxCounts(it) => Arc::make_mut(&mut self.inbox).counts = Some(it),
