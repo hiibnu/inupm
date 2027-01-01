@@ -66,7 +66,7 @@ impl Asked {
 
     pub fn ask(&mut self, by: MemberId, at: Timestamp, new: &NewApproval) -> Outcomes {
         let is_sound = match new.what {
-            ApprovalKind::Leave { from, to } => from <= to,
+            ApprovalKind::Leave { from, to, .. } => from <= to,
             ApprovalKind::Purchase { amount } => amount > 0,
             ApprovalKind::Unknown => return Err(Unsupported),
             _ => true,

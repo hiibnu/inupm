@@ -2,13 +2,21 @@
 //! colours.
 
 use gpui_kit::{App, SharedString, assets::IconName as AppIcon, component::ActiveTheme};
-use inupm_domain::{Amount, Approval, ApprovalKind, ApprovalState, Moment, Workspace};
+use inupm_domain::{
+    Amount, Approval, ApprovalKind, ApprovalState, LeaveType, Moment, Workspace, work_days,
+};
 
 use crate::{Tint, date_label, days_label, decimal_mark, text, text_count, text_with};
 
 pub fn approval_kind_label(kind: ApprovalKind) -> SharedString {
     text(match kind {
-        ApprovalKind::Leave { .. } => "approval.leave",
+        ApprovalKind::Leave { leave, .. } => match leave {
+            Some(LeaveType::Annual) => "approval.annual",
+            Some(LeaveType::Sick) => "approval.sick",
+            Some(LeaveType::Permit) => "approval.permit",
+            Some(LeaveType::Unpaid) => "approval.unpaid",
+            Some(LeaveType::Unknown) | None => "approval.leave",
+        },
         ApprovalKind::Purchase { .. } => "approval.purchase",
         ApprovalKind::Document => "approval.document",
         ApprovalKind::Other => "approval.other",
@@ -29,20 +37,29 @@ pub fn rupiah_label(amount: Amount) -> SharedString {
     format!("Rp {}", amount.label(decimal_mark())).into()
 }
 
+/// From the first to the last day, or the only one.
+pub fn leave_days_label(from: u32, to: u32, now: Moment) -> SharedString {
+    let day = |day| Moment::new(day, 12, 0);
+    if from == to {
+        date_label(day(from), now)
+    } else {
+        days_label(day(from), day(to), true)
+    }
+}
+
+/// Such as "3 hari kerja".
+pub fn work_days_label(leave: ApprovalKind) -> SharedString {
+    let count = u64::from(work_days(leave));
+    text_count("approval.one_day", "approval.days", count)
+}
+
 /// What the approvers need to know at a glance: how much, or which days.
 pub fn approval_detail(kind: ApprovalKind, now: Moment) -> Option<SharedString> {
     match kind {
         ApprovalKind::Purchase { amount } => Some(rupiah_label(amount)),
-        ApprovalKind::Leave { from, to } => {
-            let day = |day| Moment::new(day, 12, 0);
-            let days = if from == to {
-                date_label(day(from), now)
-            } else {
-                days_label(day(from), day(to), true)
-            };
-            let count = u64::from(to - from) + 1;
-            let length = text_count("approval.one_day", "approval.days", count);
-            Some(format!("{days} · {length}").into())
+        ApprovalKind::Leave { from, to, .. } => {
+            let days = leave_days_label(from, to, now);
+            Some(format!("{days} · {}", work_days_label(kind)).into())
         }
         ApprovalKind::Document | ApprovalKind::Other => None,
     }

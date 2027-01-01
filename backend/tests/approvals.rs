@@ -290,6 +290,7 @@ async fn what_makes_no_sense_is_refused(pool: PgPool) {
             it.what = ApprovalKind::Leave {
                 from: Day::new(20_001).unwrap(),
                 to: Day::new(20_000).unwrap(),
+                leave: None,
             };
         },
         |it| it.approvers.clear(),
@@ -321,6 +322,7 @@ async fn what_makes_no_sense_is_refused(pool: PgPool) {
         what: ApprovalKind::Leave {
             from: day(20_000),
             to: day(20_000),
+            leave: None,
         },
         ..new_approval(&[rani.id])
     };

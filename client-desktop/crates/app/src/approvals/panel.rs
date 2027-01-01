@@ -17,12 +17,12 @@ use gpui_kit::{
     rems,
 };
 use inupm_chat::TaskSlip;
-use inupm_domain::{Approval, ApprovalId, ApprovalState, Approver, Workspace};
+use inupm_domain::{Approval, ApprovalId, ApprovalState, Approver, Moment, Workspace};
 use inupm_protocol::limits;
 use inupm_ui::{
     Actor, IconTile, PersonToken, Reach, TokenSize, TypeScale, actor_name, app_tokens,
     approval_detail, approval_icon, approval_kind_label, approval_state_label, approval_tint,
-    person_link, text, text_with, when_label,
+    date_label, person_link, text, text_with, when_label,
 };
 
 use crate::{
@@ -234,6 +234,32 @@ impl ApprovalPanel {
                 };
                 fact(text(label), div().tabular().child(detail), cx)
             }))
+            .children(Self::render_deadlines(approval, data, cx))
+    }
+
+    /// For a leave: what is due meanwhile and needs this person.
+    fn render_deadlines(approval: &Approval, data: &Workspace, cx: &App) -> Option<AnyElement> {
+        let near = data.deadlines_near(approval).into_iter();
+        let rows = near.filter_map(|project| {
+            let day = Moment::new(project.facts.deadline?, 12, 0);
+            Some(format!(
+                "{} · {}",
+                project.name,
+                date_label(day, data.now())
+            ))
+        });
+        let rows: Vec<_> = rows.collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let rows = rows.into_iter().map(|row| div().truncate().child(row));
+        let value = v_flex()
+            .id("approval-deadlines")
+            .test_support()
+            .tabular()
+            .text_color(cx.theme().warning)
+            .children(rows);
+        Some(fact(text("approval.deadlines_near"), value, cx).into_any_element())
     }
 
     fn render_task(&self, approval: &Approval, data: &Workspace) -> Option<AnyElement> {

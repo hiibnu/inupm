@@ -8,7 +8,12 @@ use inupm_protocol::{
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 
-use crate::{Error, Result, own::Which, rules, workspaces::timestamp};
+use crate::{
+    Error, Result,
+    own::Which,
+    rules,
+    workspaces::{timestamp, word},
+};
 
 /// Bytes over the wire that all requests of one reader may take together. Others
 /// decide how much is asked of someone, so asking cannot be refused for it.
@@ -24,6 +29,7 @@ struct Row {
     kind: String,
     from_day: Option<i32>,
     to_day: Option<i32>,
+    leave_type: Option<String>,
     amount: Option<i64>,
     title: String,
     note: String,
@@ -43,7 +49,8 @@ struct Person {
     answered_at: Option<OffsetDateTime>,
 }
 
-/// Those that wait and those that were asked for not too long ago, each once for
+/// Those that wait, those that were asked for not too long ago, and every leave
+/// that can still take days of this year, each once for
 /// everyone among the readers who asked or approves. Only what a rule asked for
 /// has someone who is both. Of all that a reader has
 /// first those that wait, then the newest, until `LOADED_BYTES`.
@@ -72,6 +79,7 @@ pub async fn load(
                     AND (approval_id = ANY($3) OR member_id = ANY($4))
             ) AS known JOIN approvals q ON q.workspace_id = $1 AND q.id = known.id
             WHERE q.is_waiting OR q.asked_at >= now() - $5 * interval '1 day'
+                OR q.to_day >= (now() AT TIME ZONE 'UTC')::date - date '1970-01-01' - 366
         ) AS sized JOIN approvals q ON q.workspace_id = $1 AND q.id = sized.id
         WHERE sized.bytes <= $6 OR q.id = ANY($3)
     ";
@@ -128,6 +136,7 @@ fn approval(row: Row, approvers: Vec<Approver>, rules: &rules::Names) -> Result<
         ("leave", Some(from), Some(to), None) => ApprovalKind::Leave {
             from: Day::try_from(from)?,
             to: Day::try_from(to)?,
+            leave: row.leave_type.as_deref().map(word).transpose()?,
         },
         ("purchase", None, None, Some(amount)) => ApprovalKind::Purchase { amount },
         ("document", ..) => ApprovalKind::Document,

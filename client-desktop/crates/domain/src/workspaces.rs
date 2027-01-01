@@ -416,6 +416,7 @@ impl Member {
             access: Access::Owner,
             quiet_until: None,
             is_quiet: false,
+            away: Vec::new(),
             status: None,
             ..self
         }

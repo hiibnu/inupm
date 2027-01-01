@@ -23,6 +23,7 @@ pub mod http;
 pub mod ids;
 pub mod inbox;
 pub mod later;
+pub mod leave;
 pub mod limits;
 pub mod meetings;
 pub mod messages;
@@ -74,6 +75,7 @@ pub use inbox::{
     InboxStretch, InboxSubject,
 };
 pub use later::{NewScheduled, Scheduled, SendProblem};
+pub use leave::{Away, Leave, LeaveProblem, LeaveType, annual_left};
 pub use meetings::{Booking, Meeting, MeetingPlan, MeetingRoom, NewMeeting};
 pub use messages::{
     ChatLine, CustomEmoji, Message, MessageContent, MessagePlace, Pin, Quote, Reaction, ReadMark,
@@ -128,7 +130,7 @@ pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 13;
+pub const RECORDS: u32 = 14;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

@@ -393,9 +393,10 @@ pub(super) fn stage(of: &wire::Stage, project: ProjectId) -> Stage {
 
 pub(crate) fn approval_kind(of: wire::ApprovalKind) -> ApprovalKind {
     match of {
-        wire::ApprovalKind::Leave { from, to } => ApprovalKind::Leave {
+        wire::ApprovalKind::Leave { from, to, leave } => ApprovalKind::Leave {
             from: day(from),
             to: day(to),
+            leave,
         },
         wire::ApprovalKind::Purchase { amount } => ApprovalKind::Purchase {
             amount: Amount::thousandths(amount),
@@ -408,9 +409,10 @@ pub(crate) fn approval_kind(of: wire::ApprovalKind) -> ApprovalKind {
 /// Nothing if a day is beyond the calendar of the server.
 pub(super) fn wire_approval_kind(of: ApprovalKind) -> Option<wire::ApprovalKind> {
     Some(match of {
-        ApprovalKind::Leave { from, to } => wire::ApprovalKind::Leave {
+        ApprovalKind::Leave { from, to, leave } => wire::ApprovalKind::Leave {
             from: wire_day(from)?,
             to: wire_day(to)?,
+            leave,
         },
         ApprovalKind::Purchase { amount } => wire::ApprovalKind::Purchase {
             amount: amount.in_thousandths(),
@@ -426,7 +428,7 @@ pub(super) fn day(of: wire::Day) -> u32 {
     u32::try_from(passed).unwrap_or(0)
 }
 
-pub(super) fn wire_day(of: u32) -> Option<wire::Day> {
+pub(crate) fn wire_day(of: u32) -> Option<wire::Day> {
     let day = i32::try_from(of).ok()?;
     wire::Day::new(day.checked_add(wire::Day::FIRST_IN_APP.get())?)
 }

@@ -19,11 +19,11 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Approval, ApprovalId, ApprovalState, Workspace};
+use inupm_domain::{AWAY_DAYS, Approval, ApprovalId, ApprovalState, Away, Workspace};
 use inupm_ui::{
     Actor, IconTile, Marks, Returns, Sight, StartRing, TokenSize, TypeScale, app_tokens,
-    approval_detail, approval_icon, approval_state_label, approval_tint, text, text_count,
-    when_label,
+    approval_detail, approval_icon, approval_state_label, approval_tint, leave_days_label, text,
+    text_count, text_with, when_label,
 };
 
 use crate::pages::{
@@ -219,21 +219,7 @@ impl ApprovalsView {
         let is_calm = rows.is_empty() && part == Part::ForMe;
         v_flex()
             .gap_1()
-            .child(
-                h_flex()
-                    .h(rems(2.25))
-                    .px_3()
-                    .gap_2()
-                    .type_row()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(text(title)))
-                    .child(
-                        div()
-                            .type_meta()
-                            .tabular()
-                            .text_color(muted)
-                            .child(rows.len().to_string()),
-                    ),
-            )
+            .child(part_title(text(title), rows.len(), cx))
             .children(rows)
             .when(is_calm, |part| {
                 part.child(
@@ -245,6 +231,46 @@ impl ApprovalsView {
                 )
             })
             .into_any_element()
+    }
+
+    /// Who is not here soon. The requests behind it are not for everyone, so
+    /// these rows open nothing.
+    fn render_away(&self, away: &[Away], cx: &App) -> impl IntoElement + use<> {
+        let data = self.workspace.read(cx);
+        let muted = cx.theme().muted_foreground;
+        let rows = away.iter().filter_map(|it| {
+            let person = Actor::of(it.member, data)?;
+            let name = person.name();
+            let days = leave_days_label(it.from, it.to, data.now());
+            let id = format!("away-{}-{}", it.member.0, it.from);
+            let row = h_flex()
+                .id(SharedString::from(id))
+                .test_support()
+                .aria_label(format!("{name}, {days}"))
+                .h(rems(2.75))
+                .px_3()
+                .gap_3()
+                .type_row()
+                .child(person.token(TokenSize::Small))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(
+                    div()
+                        .flex_none()
+                        .type_meta()
+                        .tabular()
+                        .text_color(muted)
+                        .child(days),
+                );
+            Some(row)
+        });
+        let rows: Vec<_> = rows.collect();
+        let title = text_with("approval.away", "count", &AWAY_DAYS.to_string());
+        v_flex()
+            .id("away-soon")
+            .test_support()
+            .gap_1()
+            .child(part_title(title, rows.len(), cx))
+            .children(rows)
     }
 
     fn render_row(&self, approval: &Approval, part: Part, cx: &Context<Self>) -> AnyElement {
@@ -339,9 +365,26 @@ impl ApprovalsView {
     }
 }
 
+fn part_title(title: SharedString, count: usize, cx: &App) -> impl IntoElement + use<> {
+    h_flex()
+        .h(rems(2.25))
+        .px_3()
+        .gap_2()
+        .type_row()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(
+            div()
+                .type_meta()
+                .tabular()
+                .text_color(cx.theme().muted_foreground)
+                .child(count.to_string()),
+        )
+}
+
 impl Render for ApprovalsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_empty = self.parts.iter().all(|(_, ids)| ids.is_empty());
+        let away = self.workspace.read(cx).away();
+        let is_empty = away.is_empty() && self.parts.iter().all(|(_, ids)| ids.is_empty());
         let body = if is_empty {
             let tint = app_tokens(cx).pastel(5);
             let words = ["approval.empty", "approval.empty_hint"].map(text);
@@ -358,7 +401,14 @@ impl Render for ApprovalsView {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
-                .child(v_flex().px_3().pb_8().gap_6().children(parts))
+                .child(
+                    v_flex()
+                        .px_3()
+                        .pb_8()
+                        .gap_6()
+                        .children(parts)
+                        .children((!away.is_empty()).then(|| self.render_away(&away, cx))),
+                )
                 .into_any_element()
         };
         v_flex().size_full().child(self.render_header(cx)).child(

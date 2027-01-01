@@ -3,7 +3,7 @@
 use crate::codec::stored;
 use std::{collections::BTreeMap, sync::Arc};
 
-use inupm_protocol::{self as wire, InboxSubject as Subject, limits};
+use inupm_protocol::{self as wire, InboxSubject as Subject, LeaveProblem, LeaveType, limits};
 
 use crate::{
     Amount, ApprovalId, ConversationId, Cue, InboxReason, InboxSource, MemberId, MessageId,
@@ -18,10 +18,12 @@ pub(crate) const LONGEST_TITLE: usize = 120;
 /// What the request is about, with what the approvers need to know about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApprovalKind {
-    /// The first and the last day, as in [`Moment::day`].
+    /// The first and the last day, as in [`Moment::day`]. Without a type if it
+    /// was asked for before there were any.
     Leave {
         from: u32,
         to: u32,
+        leave: Option<LeaveType>,
     },
     /// In rupiah.
     Purchase {
@@ -118,8 +120,7 @@ pub enum ApprovalProblem {
     NoTitle,
     LongTitle,
     NoApprover,
-    /// The leave ends before it starts.
-    WrongDays,
+    Leave(LeaveProblem),
     /// Nothing is bought for nothing.
     NoAmount,
     /// More than a server takes.
@@ -264,7 +265,7 @@ impl Approval {
 }
 
 impl Workspace {
-    fn living_approvals(&self) -> impl Iterator<Item = &Approval> {
+    pub(crate) fn living_approvals(&self) -> impl Iterator<Item = &Approval> {
         let approvals = self.setup.approvals.items.iter();
         approvals.filter(|approval| !approval.is_gone)
     }
@@ -359,8 +360,8 @@ impl Workspace {
             })?
             .into();
         match draft.kind {
-            ApprovalKind::Leave { from, to } if to < from => {
-                return Err(ApprovalProblem::WrongDays);
+            kind @ ApprovalKind::Leave { .. } => {
+                self.check_leave(by, kind).map_err(ApprovalProblem::Leave)?;
             }
             ApprovalKind::Purchase { amount } if amount <= Amount::whole(0) => {
                 return Err(ApprovalProblem::NoAmount);
@@ -673,7 +674,7 @@ stored! {
 }
 
 stored! {
-    enum ApprovalKind { Leave { from, to }, Purchase { amount }, Document, Other }
+    enum ApprovalKind { Leave { from, to, leave }, Purchase { amount }, Document, Other }
     enum ApprovalTrait { Answer(one, two), IsWithdrawn(it), IsGone(it) }
 }
 
@@ -821,8 +822,15 @@ mod tests {
         assert_eq!(blank, Some(ApprovalProblem::NoTitle));
         let alone = check(&|it| it.approvers = vec![me]);
         assert_eq!(alone, Some(ApprovalProblem::NoApprover));
-        let backwards = check(&|it| it.kind = ApprovalKind::Leave { from: 9, to: 8 });
-        assert_eq!(backwards, Some(ApprovalProblem::WrongDays));
+        let backwards = check(&|it| {
+            it.kind = ApprovalKind::Leave {
+                from: 9,
+                to: 8,
+                leave: None,
+            };
+        });
+        let problem = ApprovalProblem::Leave(LeaveProblem::WrongDays);
+        assert_eq!(backwards, Some(problem));
         let amount = Amount::whole(0);
         let free = check(&|it| it.kind = ApprovalKind::Purchase { amount });
         assert_eq!(free, Some(ApprovalProblem::NoAmount));

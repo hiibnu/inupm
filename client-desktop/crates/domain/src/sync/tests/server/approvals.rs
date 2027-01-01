@@ -33,6 +33,7 @@ impl Data {
                     }
                 }
                 self.name_last_answer(id);
+                self.tell_away(before.by);
                 Ok(())
             }
             other => other.map(|_| ()),
@@ -79,6 +80,24 @@ impl Data {
         let people = it.approvers.iter().map(|it| it.member).chain([it.by]);
         for member in people {
             self.note_own(member, RecordKey::Approval { id: it.id });
+        }
+    }
+
+    /// Everybody sees on which days someone is away, and nothing else of it.
+    fn tell_away(&mut self, of: MemberId) {
+        let is_yes = |it: &wire::Approver| it.answer.as_ref().is_some_and(|it| it.is_yes);
+        let all = self.asked.all.values().filter(|it| it.by == of);
+        let approved = all.filter(|it| !it.is_withdrawn && it.approvers.iter().all(is_yes));
+        let away = approved.filter_map(|it| match it.what {
+            wire::ApprovalKind::Leave { from, to, .. } => Some(wire::Away { from, to }),
+            _ => None,
+        });
+        let away: Vec<_> = away.collect();
+        let profile = &mut self.members.get_mut(&of).expect("one").profile;
+        if profile.away != away {
+            profile.away = away;
+            let scope = Some(Scope::Workspace);
+            self.note(RecordKey::Member { id: of }, scope, scope);
         }
     }
 

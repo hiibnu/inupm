@@ -5,7 +5,7 @@ use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 
 use super::{timestamp, word};
-use crate::Result;
+use crate::{Result, approvals};
 
 #[derive(FromRow)]
 struct MemberRow {
@@ -56,7 +56,9 @@ pub async fn load(
     ";
     let query = sqlx::query_as::<_, MemberRow>(query);
     let query = query.bind(i64::from(workspace)).bind(members);
-    for row in query.fetch_all(conn).await? {
+    let rows = query.fetch_all(&mut *conn).await?;
+    let mut away = approvals::away(conn, workspace, members).await?;
+    for row in rows {
         let until = row.status_until.map(timestamp);
         records.push(Record::Member(Member {
             id: MemberId::try_from(row.id)?,
@@ -71,6 +73,7 @@ pub async fn load(
                 look: row.look.map(|Json(it)| it),
                 photo: row.photo_id.map(TryInto::try_into).transpose()?,
                 is_quiet: row.is_quiet,
+                away: away.remove(&row.id).unwrap_or_default(),
             },
         }));
     }

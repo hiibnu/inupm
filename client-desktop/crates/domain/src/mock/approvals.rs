@@ -2,8 +2,8 @@
 
 use super::{ME, TODAY};
 use crate::{
-    Amount, Answer, ApprovalDraft, ApprovalKind, ApprovalProblem, ConversationId, MemberId, Moment,
-    TaskId, Workspace,
+    Amount, Answer, ApprovalDraft, ApprovalKind, ApprovalProblem, ConversationId, LeaveType,
+    MemberId, Moment, TaskId, Workspace,
 };
 
 const FINANCE: ConversationId = ConversationId(4);
@@ -71,6 +71,7 @@ fn ask_me(workspace: &mut Workspace) -> Result<(), ApprovalProblem> {
     let leave = ApprovalKind::Leave {
         from: TODAY + 10,
         to: TODAY + 12,
+        leave: Some(LeaveType::Annual),
     };
     let leave = draft(
         leave,
@@ -98,10 +99,11 @@ fn ask_others(workspace: &mut Workspace) -> Result<(), ApprovalProblem> {
     let leave = ApprovalKind::Leave {
         from: TODAY + 17,
         to: TODAY + 18,
+        leave: Some(LeaveType::Annual),
     };
     let leave = draft(leave, "Cuti acara keluarga", "", &[9, 16]);
     let answers = [
-        yes(day(3, 9, 15), "Sisa cuti Anda 8 hari."),
+        yes(day(3, 9, 15), "Sisa cuti Anda masih cukup."),
         yes(day(2, 17, 30), ""),
     ];
     workspace.note_approval((ME, day(4, 13, 0)), leave, answers)?;

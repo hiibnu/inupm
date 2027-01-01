@@ -6,8 +6,8 @@ use gpui_kit::{
 };
 use inupm::Shell;
 use inupm_domain::{
-    Amount, Approval, ApprovalId, ApprovalKind, ApprovalState, ConversationId, InboxSource, TaskId,
-    Workspace, mock,
+    Amount, Approval, ApprovalId, ApprovalKind, ApprovalState, ConversationId, InboxSource,
+    LeaveType, TaskId, Workspace, mock,
 };
 
 struct TestApp<'a> {
@@ -274,6 +274,37 @@ async fn a_purchase_asks_for_an_amount_and_a_person(cx: &mut TestAppContext) {
 
     app.click("undo-setup");
     assert_eq!(app.mine().len(), before);
+}
+
+#[gpui_kit::test]
+async fn a_leave_has_a_type_and_free_days(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.shell(Shell::open_approvals);
+    assert!(app.is_shown("away-soon"));
+    let before = app.mine().len();
+    app.press("c");
+    assert!(app.is_shown("leave-facts"));
+    app.click("leave-sick");
+    app.click("confirm-form");
+    // The keyboard is on the title now, then where people are found.
+    app.input("Periksa ke dokter");
+    app.click("confirm-form");
+    app.input("Hendra");
+    app.press("enter");
+    app.click("confirm-form");
+    let mine = app.mine();
+    assert_eq!(mine.len(), before + 1);
+    let kind = app.approval(mine[0]).kind;
+    let sick = Some(LeaveType::Sick);
+    assert!(matches!(kind, ApprovalKind::Leave { leave, .. } if leave == sick));
+
+    // The form offers the same day again, which is taken now.
+    app.press("c");
+    app.click("confirm-form");
+    app.input("Liburan");
+    app.click("confirm-form");
+    assert!(app.is_shown("approval-problem"));
+    assert_eq!(app.mine().len(), before + 1);
 }
 
 #[gpui_kit::test]

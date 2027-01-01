@@ -9,7 +9,7 @@ use sqlx::types::Json;
 
 use super::{Change, Step, Stop, invitations::end_link, time_of, word};
 use crate::{
-    Error, Result, audit, auth, chat,
+    Error, Result, approvals, audit, auth, chat,
     inbox::{self, Whose},
     projects,
 };
@@ -239,6 +239,7 @@ pub async fn set_access(
     }
     if (person.access == Access::Guest) != (to == Access::Guest) {
         projects::tell_facts_again(change).await?;
+        approvals::tell_away_again(change).await?;
     }
     if is_manager(person.access) && !is_manager(to) {
         end_link(change.conn, change.workspace).await?;

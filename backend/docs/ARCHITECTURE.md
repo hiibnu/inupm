@@ -3128,7 +3128,7 @@ The call of a meeting **never rings and does not end when one of two is left**, 
 
 Sections 85 to 88. Tables: `migrations/0008_approvals.sql`. Types: `protocol/src/approvals.rs`.
 
-**Who may read one: whoever asked and the approvers, and nobody else.** Not the owner of the workspace, not who manages members, and not the others in the channel where the card stands. So `Record::Approval` is personal, in the scope `own`, although several people have the same one. Every change makes one personal event for each of them, and nobody else hears that something happened.
+**Who may read one: whoever asked and the approvers, and nobody else.** Not the owner of the workspace, not who manages members, and not the others in the channel where the card stands. So `Record::Approval` is personal, in the scope `own`, although several people have the same one. Every change makes one personal event for each of them, and nobody else hears that something happened. The one exception is the days of an approved leave (section 113).
 
 **Offered** as the capability `approval_requests`, always. An older application knows the name `approvals` and has the simulation behind it. It skips the items about requests, but `InboxCounts.all` has them, so until it is updated its inbox can show a number without a row. `RECORDS` is 7.
 
@@ -3138,7 +3138,7 @@ Sections 85 to 88. Tables: `migrations/0008_approvals.sql`. Types: `protocol/src
 
 **When its task or its card goes for good** (30 days after it was deleted), the number goes out of the request, and those who may read it hear so. A card with living replies keeps its place and its number.
 
-**What is loaded:** every request that waits, and those asked for in the last 365 days (`APPROVAL_DAYS`), but for one reader at most 8 MiB as they go over the wire: first those that wait, then the newest. `wire_size` in both tables counts them. One that is left out comes when something happens to it. The card of one that is not loaded looks to everyone as it does to the others.
+**What is loaded:** every request that waits, and those asked for in the last 365 days (`APPROVAL_DAYS`), and every leave that ended at most 366 days ago or is ahead, because it can take days of this year (section 113). But for one reader at most 8 MiB as they go over the wire: first those that wait, then the newest. `wire_size` in both tables counts them. One that is left out comes when something happens to it. The card of one that is not loaded looks to everyone as it does to the others.
 
 ## 86. Commands about approvals
 
@@ -3148,11 +3148,11 @@ Whoever may not read a request gets `unavailable` for all of them, the same as f
 | --- | --- | --- |
 | `AskApproval` | every member | Makes the card in the same step |
 | `AnswerApproval` | an approver, while it waits and it is their turn | A no needs a reason. The same answer again is `unavailable`, because it is nobody's turn twice |
-| `TakeBackAnswer` | the approver who gave it | Not while it is withdrawn, and in order not once somebody after them answered. Without an answer it does nothing |
-| `WithdrawApproval` | whoever asked | While it waits, or to take the withdrawal back. Without a difference it does nothing |
+| `TakeBackAnswer` | the approver who gave it | Not while it is withdrawn, and in order not once somebody after them answered. A no to a leave only if its days are still free (section 113). Without an answer it does nothing |
+| `WithdrawApproval` | whoever asked | While it waits, or to take the withdrawal back, if a leave still fits (section 113). Without a difference it does nothing |
 | `DeleteApproval` | whoever asked | The undo of asking. For good, and only until the first answer |
 
-**What is checked when asking:** the title as one clean line of 1 to 120 characters, the note of at most 2,000, a leave that does not end before it starts, an amount above 0, and 1 to 20 approvers, each once and not whoever asks: else `invalid`. All approvers must work here. If one does not any more, all of it is `unavailable`: leaving one out without a word could turn a yes of two people into a yes of one. The task must be in sight, not deleted, and not in a private project. For the card the rights are those of sending a message there. One person has at most 1,000 that are loaded (`full`). What rules asked as them does not count (section 103).
+**What is checked when asking:** the title as one clean line of 1 to 120 characters, the note of at most 2,000, a leave as in section 113, an amount above 0, and 1 to 20 approvers, each once and not whoever asks: else `invalid`. All approvers must work here. If one does not any more, all of it is `unavailable`: leaving one out without a word could turn a yes of two people into a yes of one. The task must be in sight, not deleted, and not in a private project. For the card the rights are those of sending a message there. One person has at most 1,000 that are loaded (`full`). What rules asked as them does not count (section 103).
 
 **Where one stands** follows from the answers: one no declines it, all yes approve it. In order, the turn is with the first who has not answered. `approvals.is_waiting` holds that for the queries, and only `src/approvals/` writes it.
 
@@ -3553,3 +3553,32 @@ Each is a field of its own, so two people who change different ones at once both
 **In the application** the page of all projects counts tasks as the page of the project does. A project is overdue from the day after its deadline, unless it has tasks and all of them are finished. The private project is not on that page, and guests do not have the page.
 
 **Offered** as the capability `project_facts`, always. An older application skips the field and never sends these commands. `RECORDS` is 13.
+
+## 113. Leave
+
+Columns and the view `leaves_ahead`: `migrations/0015_leave.sql`. Rules: `protocol/src/leave.rs`, one implementation for the server and the application. Code: `approvals/leave.rs`.
+
+A leave is a request for approval (sections 85 to 88) with a first and a last day, and a type: `annual`, `sick`, `permit`, or `unpaid`. An older application asks without a type.
+
+| Checked | Refused with |
+| --- | --- |
+| It does not end before it starts, takes at most `LEAVE_DAYS` from the first to the last day, and has a work day | `invalid` |
+| The type is known | `unsupported` |
+| The person has no other leave on one of the days | `taken` |
+| Annual leave: enough of the `ANNUAL_LEAVE` work days of the year are left | `full` |
+
+- **The others that count** are those of the same person that wait or are approved. One that was declined or withdrawn does not.
+- **Work days** are Monday to Friday. Nobody here knows the national holidays, so they count as work days.
+- **All days belong to the year of the first one,** also if the leave ends in the next. Unused days do not move on.
+- A leave without a type blocks its days, but takes none of the year.
+- A first day in the past is fine: people report being ill afterwards.
+
+The changes of a workspace wait for each other, so two requests at once cannot both take the last days. The same is checked when a withdrawal or a no is taken back. There the approver gets `unavailable` whatever the reason is, because other requests of that person are not for them to know.
+
+**What others see: who is away, and on which days.** `Profile.away` has the approved leaves of a member that are not over, at most the next `AWAY`. Never the type, the title, or the reason, and nothing while it waits or after a no. The form says so before somebody asks. A leave without a type is left out, because an older form did not say it. Only when a leave becomes approved, or is not any more, `Member` is noted as changed for the workspace.
+
+**No guest is told,** in the way of section 112: `for_reader` empties the field, and `SetAccess` notes the members who have leave ahead.
+
+**In the application** the page of approvals lists who is away today or in the next 30 days. An approver sees the projects that are due from the first day of a leave to three days after the last, if whoever asks holds or helps with an unfinished task there, among those the approver sees. Nothing is refused for it.
+
+**Offered** as the capability `leave_types`, always. Without it the form asks for a leave without a type, and says nothing of colleagues. An older application skips the type and the field. `RECORDS` is 14.

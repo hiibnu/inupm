@@ -406,14 +406,17 @@ People set their own state. The product has no idle timer, activity history, or 
 "Persetujuan", asked from a task, from a message, or on its own page.
 
 - Four types: leave with its first and last day, a purchase with an amount in rupiah, a document, and anything else. All take a note.
+- Leave is annual leave, sick leave, a permit, or unpaid leave. Only Monday to Friday count; national holidays are not known. Everyone has 12 days of annual leave a year, from which requests that still wait are taken too. A leave counts for the year in which it starts. The form says how many days are left.
+- Nobody can have two leaves on one day. An approver sees which projects are due during the leave or up to three days after it, if that person still has work there.
+- The page shows who is away in the next 30 days. Colleagues see the dates of approved leave, never the type or the reason, and the form says so. Guests see nothing of it.
 - One or several people approve, all at once or one after the other. One no declines the request, and a no needs a reason. Nobody answers before their turn, and nobody asks themselves.
 - The card in the chat, the section in the task, and the page read the same request, so all show the same state.
 - The page lists what waits for you, what you asked for, and what you answered. The sidebar counts what waits for you.
 - Whoever asked can withdraw a request while it waits. Sending, answering, and withdrawing offer undo.
 - A private task cannot ask for approval, because nobody else sees it.
-- All of it also works in a workspace on a server, where only whoever asked and the approvers can read a request, not even the owner of the workspace. Everybody else in the chat sees a card that says "Permintaan persetujuan" and nothing about it: it opens nothing, and threads, pins, saved messages, and notices say the same words.
+- All of it also works in a workspace on a server, where only whoever asked and the approvers can read a request, not even the owner of the workspace. Only the dates of approved leave are for everyone but guests. Everybody else in the chat sees a card that says "Permintaan persetujuan" and nothing about it: it opens nothing, and threads, pins, saved messages, and notices say the same words.
 - On a server an answer counts when the server takes it. A request that somebody answered can no longer be undone, and what the server refuses gives the typed words back.
-- A server brings every request that still waits, and those of the last 365 days.
+- A server brings every request that still waits, those of the last 365 days, and every leave that can still count for this year.
 
 ### 6.14 Sides of a channel
 

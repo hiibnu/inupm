@@ -1,5 +1,6 @@
 //! What someone reads when the server did not take a change of theirs.
 
+mod leave;
 mod list;
 mod rules;
 
@@ -474,6 +475,9 @@ fn why_no_more(command: &Command) -> Option<SharedString> {
 
 /// `is_own` says that it is about something that only this person has.
 fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> SharedString {
+    if let Some(words) = command.and_then(|it| leave::why(it, reason)) {
+        return words;
+    }
     let full = command.filter(|_| reason == RefusalReason::Full);
     if let Some(words) = full.and_then(why_no_more) {
         return words;

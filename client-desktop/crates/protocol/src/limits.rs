@@ -222,6 +222,12 @@ pub const APPROVERS: usize = 20;
 pub const APPROVAL_DAYS: i64 = 365;
 /// Those of one person that are loaded, for them and for the approvers.
 pub const APPROVALS: usize = 1_000;
+/// From the first to the last day of one leave.
+pub const LEAVE_DAYS: i32 = 366;
+/// Work days of annual leave that everyone has in a year.
+pub const ANNUAL_LEAVE: u32 = 12;
+/// Leaves of one person that others are told of, the next ones.
+pub const AWAY: usize = 20;
 
 /// Of a document, in characters.
 pub const DOC_TITLE: usize = 200;

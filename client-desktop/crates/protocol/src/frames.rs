@@ -250,6 +250,8 @@ pub enum Capability {
     MeetingRooms,
     /// The client, the deadline, and the health of a project.
     ProjectFacts,
+    /// Types of leave, their rules, and who is away.
+    LeaveTypes,
     #[serde(other)]
     Unknown,
 }
@@ -371,4 +373,5 @@ impl Capability {
     pub const STEP_11: [Self; 1] = [Self::Apps];
     pub const STEP_12: [Self; 1] = [Self::MeetingRooms];
     pub const STEP_13: [Self; 1] = [Self::ProjectFacts];
+    pub const STEP_14: [Self; 1] = [Self::LeaveTypes];
 }

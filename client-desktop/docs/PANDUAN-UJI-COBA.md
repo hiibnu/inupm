@@ -231,6 +231,17 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
 4. Klik **Permintaan baru**, lalu pilih **Lainnya**. Tulis yang perlu disetujui, pilih Rani Anggraini, dan klik **Kirim permintaan**.
    Beberapa detik kemudian Rani menjawab. Kadang jawabannya penolakan.
 
+### Cuti
+
+1. Klik **Permintaan baru** dan biarkan **Cuti** terpilih.
+   Di bawah tanggal tampil jumlah hari kerja dan sisa cuti tahunan Anda.
+2. Pilih **Sakit**, **Izin**, atau **Tanpa gaji**.
+   Sisa cuti tahunan hilang, karena jenis itu tidak memakai jatah.
+3. Kirim satu permintaan, lalu minta cuti lagi pada tanggal yang sama.
+   Permintaan kedua ditolak, karena tanggalnya sudah terpakai.
+4. Gulir halaman **Persetujuan** ke bawah.
+   **Yang cuti 30 hari ke depan** hanya berisi cuti yang sudah disetujui.
+
 ## Inbox dan notifikasi
 
 1. Klik **Inbox** di sisi kiri.

@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::{
-    ApprovalDraft, ApprovalId, ApprovalKind, ConversationId, DraftPlace, InboxReason, MemberId,
-    MessageId, SetupChange,
+    ApprovalDraft, ApprovalId, ApprovalKind, Away, ConversationId, DraftPlace, InboxReason,
+    LeaveType, MemberId, MessageId, SetupChange,
 };
 
 const REQUEST: (InboxReason, u64) = (InboxReason::Approval, RANI);
@@ -137,4 +137,46 @@ fn a_draft_below_the_card_of_a_refused_request_is_handed_back() {
     let words = dewi.replica.unsent().iter();
     let words: Vec<_> = words.map(|it| it.text.as_str()).collect();
     assert_eq!(words, ["Timbangan", "kata penting"]);
+}
+
+#[test]
+fn everyone_sees_who_is_away_once_it_is_approved() {
+    let (mut server, mut clients) = company();
+    // The Monday after next, so that it is soon whatever day it is.
+    let now = clients[0].root.now();
+    let from = now.day() + 14 - now.weekday();
+    let draft = ApprovalDraft {
+        kind: ApprovalKind::Leave {
+            from,
+            to: from + 1,
+            leave: Some(LeaveType::Sick),
+        },
+        title: "Kontrol ke dokter".into(),
+        note: String::new(),
+        approvers: vec![MemberId(DEWI)],
+        is_in_order: false,
+        task: None,
+        chat: None,
+    };
+    let asked = clients[0].act(|it| it.ask_approval(draft));
+    let (id, _) = asked.expect("complete");
+    meet(&mut server, &mut clients);
+    assert_eq!(clients[3].root.away().len(), 0);
+
+    let yes = answer(&mut clients[2], id);
+    meet(&mut server, &mut clients);
+    let expected = Away {
+        member: MemberId(RANI),
+        from,
+        to: from + 1,
+    };
+    for client in &clients {
+        assert_eq!(client.root.away(), [expected], "member {}", client.me);
+    }
+    // He learns the days, and nothing of the request.
+    assert!(clients[3].root.approval(id).is_none());
+
+    assert!(clients[2].act(|it| it.undo_setup(yes)));
+    meet(&mut server, &mut clients);
+    assert_eq!(clients[3].root.away().len(), 0);
 }

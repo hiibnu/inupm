@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ApprovalId, ByRule, ConversationId, Day, MemberId, MessageId, TaskId, Timestamp};
+use crate::{
+    ApprovalId, ByRule, ConversationId, Day, LeaveType, MemberId, MessageId, TaskId, Timestamp,
+};
 
 /// Personal: only whoever asked and the approvers ever get it, each the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,10 +40,13 @@ pub struct Approval {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ApprovalKind {
-    /// The first and the last day.
+    /// The first and the last day. The type is not there if an application
+    /// asked that knows none.
     Leave {
         from: Day,
         to: Day,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leave: Option<LeaveType>,
     },
     /// In thousandths of a rupiah, above 0.
     Purchase {

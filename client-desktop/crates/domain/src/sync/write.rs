@@ -192,6 +192,9 @@ fn write_members(screen: &mut Workspace, view: &View, pictures: &Pictures) -> bo
             // The own one has a time, see `write_own.rs`.
             let is_quiet = profile.is_quiet && shown.id != view.me;
             is_changed |= put(&mut shown.is_quiet, is_quiet);
+            let away = profile.away.iter();
+            let away = away.map(|it| (convert::day(it.from), convert::day(it.to)));
+            is_changed |= put(&mut shown.away, away.collect());
         }
     }
     is_changed
@@ -207,6 +210,7 @@ fn stranger(id: MemberId) -> Member {
         status: None,
         quiet_until: None,
         is_quiet: false,
+        away: Vec::new(),
         look: convert::look(None, id),
         photo: None,
         contact: Contact::default(),

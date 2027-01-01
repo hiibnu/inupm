@@ -1,9 +1,9 @@
 //! The form that asks for an approval.
 
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, TestSupportExt, Window,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Subscription, TestSupportExt, Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, IconName, Sizable,
@@ -19,13 +19,14 @@ use gpui_kit::{
 };
 use inupm_channels::PeoplePicker;
 use inupm_domain::{
-    Amount, ApprovalDraft, ApprovalKind, ApprovalProblem, ConversationId, Dates, Due, MessageId,
-    Moment, TaskId, Workspace,
+    Amount, ApprovalDraft, ApprovalKind, ApprovalProblem, Capability, ConversationId, Dates, Due,
+    LeaveProblem, LeaveType, MessageId, Moment, TaskId, Workspace,
 };
+use inupm_protocol::limits;
 use inupm_tasks::{Calendar, DateField, Spot, menus::Floating, note_bounds};
 use inupm_ui::{
     TypeScale, approval_icon, approval_kind_label, decimal_mark, full_date_label, switch_option,
-    text,
+    text, text_with_all, work_days_label,
 };
 
 /// Where a request comes from, which it stays tied to.
@@ -46,6 +47,7 @@ pub struct ApprovalForm {
     /// Holds the days while another kind is chosen too.
     kind: ApprovalKind,
     days: [u32; 2],
+    leave: LeaveType,
     title: Entity<InputState>,
     amount: Entity<InputState>,
     note: Entity<TextareaState>,
@@ -99,10 +101,12 @@ impl ApprovalForm {
                 ApprovalKind::Leave {
                     from: first,
                     to: first,
+                    leave: None,
                 }
             },
             origin,
             days: [first; 2],
+            leave: LeaveType::Annual,
             title,
             amount,
             note,
@@ -123,10 +127,7 @@ impl ApprovalForm {
     pub fn draft(&self, cx: &App) -> ApprovalDraft {
         let typed = self.amount.read(cx).value();
         let kind = match self.kind {
-            ApprovalKind::Leave { .. } => {
-                let [from, to] = self.days;
-                ApprovalKind::Leave { from, to }
-            }
+            ApprovalKind::Leave { .. } => self.leave(cx),
             ApprovalKind::Purchase { .. } => {
                 let typed = typed.trim().trim_start_matches("Rp").trim();
                 // What cannot be read is worth nothing, which the rules refuse.
@@ -143,6 +144,17 @@ impl ApprovalForm {
             is_in_order: self.is_in_order,
             task: self.origin.task,
             chat: self.origin.chat,
+        }
+    }
+
+    /// An older server would forget the type, so there it has none.
+    fn leave(&self, cx: &App) -> ApprovalKind {
+        let [from, to] = self.days;
+        let has_types = self.workspace.read(cx).offers(Capability::LeaveTypes);
+        ApprovalKind::Leave {
+            from,
+            to,
+            leave: has_types.then_some(self.leave),
         }
     }
 
@@ -165,7 +177,7 @@ impl ApprovalForm {
             ApprovalProblem::ManyApprovers => {
                 self.people.update(cx, |it, cx| it.focus(window, cx));
             }
-            ApprovalProblem::WrongDays => self.day_focus[LAST].focus(window, cx),
+            ApprovalProblem::Leave(_) => self.day_focus[LAST].focus(window, cx),
             ApprovalProblem::NoApprover => {
                 self.people.update(cx, |people, cx| {
                     // This also says there who is missing.
@@ -185,7 +197,13 @@ impl ApprovalForm {
         } else {
             self.days[FIRST] = self.days[FIRST].min(day);
         }
+        self.forget_leave_problem();
         cx.notify();
+    }
+
+    fn forget_leave_problem(&mut self) {
+        self.problem
+            .take_if(|it| matches!(it, ApprovalProblem::Leave(_)));
     }
 
     fn open_calendar(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -218,7 +236,14 @@ impl ApprovalForm {
         let [from, to] = self.days;
         let amount = Amount::whole(0);
         let kinds = [
-            ("ask-leave", ApprovalKind::Leave { from, to }),
+            (
+                "ask-leave",
+                ApprovalKind::Leave {
+                    from,
+                    to,
+                    leave: None,
+                },
+            ),
             ("ask-purchase", ApprovalKind::Purchase { amount }),
             ("ask-document", ApprovalKind::Document),
             ("ask-other", ApprovalKind::Other),
@@ -243,17 +268,73 @@ impl ApprovalForm {
                 }),
             )
         });
-        h_flex().child(
-            h_flex()
-                .id("approval-kinds")
-                .role(Role::TabList)
-                .aria_label(text("approval.kind"))
-                .p(rems(0.1875))
-                .gap(rems(0.1875))
-                .rounded(rems(0.8125))
-                .bg(cx.theme().tab_bar_segmented)
-                .children(kinds),
-        )
+        switch_row("approval-kinds", text("approval.kind"), cx).children(kinds)
+    }
+
+    fn render_leave_types(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let types = [
+            (
+                "leave-annual",
+                LeaveType::Annual,
+                "approval.annual_short",
+                AppIcon::TreePalm,
+            ),
+            (
+                "leave-sick",
+                LeaveType::Sick,
+                "approval.sick",
+                AppIcon::Thermometer,
+            ),
+            (
+                "leave-permit",
+                LeaveType::Permit,
+                "approval.permit",
+                AppIcon::Clock,
+            ),
+            (
+                "leave-unpaid",
+                LeaveType::Unpaid,
+                "approval.unpaid_short",
+                AppIcon::WalletMinimal,
+            ),
+        ];
+        let types = types.map(|(id, leave, label, icon)| {
+            let choose = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.leave = leave;
+                this.forget_leave_problem();
+                cx.notify();
+            });
+            switch_option(id, text(label), icon, self.leave == leave, true, cx, choose)
+        });
+        switch_row("leave-types", text("approval.leave_type"), cx).children(types)
+    }
+
+    /// How long it is, what is left of the year, and who will see it.
+    fn render_leave_facts(&self, cx: &App) -> impl IntoElement + use<> {
+        let (kind, data) = (self.leave(cx), self.workspace.read(cx));
+        let length = work_days_label(kind);
+        let left = data.annual_leave_left(kind).map(|left| {
+            let (month, _) = Moment::new(self.days[FIRST], 12, 0).date();
+            let (year, left) = (month.year.to_string(), left.to_string());
+            let all = limits::ANNUAL_LEAVE.to_string();
+            let values = [("year", &*year), ("left", &*left), ("all", &*all)];
+            text_with_all("approval.annual_left", &values)
+        });
+        let counted = [Some(length), left].into_iter().flatten();
+        let counted = counted.collect::<Vec<_>>().join(" · ");
+        let is_told = data.offers(Capability::LeaveTypes);
+        v_flex()
+            .gap_0p5()
+            .type_meta()
+            .text_color(cx.theme().muted_foreground)
+            .child(
+                div()
+                    .id("leave-facts")
+                    .test_support()
+                    .tabular()
+                    .child(counted),
+            )
+            .children(is_told.then(|| text("approval.leave_told")))
     }
 
     fn render_day(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -294,7 +375,21 @@ impl ApprovalForm {
         match self.kind {
             ApprovalKind::Leave { .. } => {
                 let days = [FIRST, LAST].map(|ix| self.render_day(ix, cx).into_any_element());
-                Some(v_flex().children(days).into_any_element())
+                let has_types = self.workspace.read(cx).offers(Capability::LeaveTypes);
+                let types = has_types.then(|| self.render_leave_types(cx));
+                let problem = match self.problem {
+                    Some(ApprovalProblem::Leave(problem)) => Some(leave_problem(problem)),
+                    _ => None,
+                };
+                Some(
+                    v_flex()
+                        .gap_1p5()
+                        .children(types)
+                        .children(days)
+                        .child(self.render_leave_facts(cx))
+                        .children(problem.map(|words| complaint(words, cx)))
+                        .into_any_element(),
+                )
             }
             ApprovalKind::Purchase { .. } => {
                 let muted = cx.theme().muted_foreground;
@@ -315,6 +410,29 @@ impl ApprovalForm {
             }
             ApprovalKind::Document | ApprovalKind::Other => None,
         }
+    }
+}
+
+/// Where one of several is chosen with [`switch_option`].
+fn switch_row(id: &'static str, label: SharedString, cx: &App) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .role(Role::TabList)
+        .aria_label(label)
+        .self_start()
+        .p(rems(0.1875))
+        .gap(rems(0.1875))
+        .rounded(rems(0.8125))
+        .bg(cx.theme().tab_bar_segmented)
+}
+
+fn leave_problem(problem: LeaveProblem) -> &'static str {
+    match problem {
+        LeaveProblem::WrongDays => "approval.wrong_days",
+        LeaveProblem::TooLong => "approval.leave_long",
+        LeaveProblem::NoWorkDay => "approval.no_work_day",
+        LeaveProblem::Clash => "approval.leave_clash",
+        LeaveProblem::NoneLeft => "approval.none_left",
     }
 }
 

@@ -2,11 +2,14 @@
 //! `docs/ARCHITECTURE.md`. Only whoever asked and the approvers hear of one.
 
 mod forget;
+mod leave;
 mod records;
 
 use std::collections::BTreeSet;
 
-use inupm_protocol::{ApprovalId, ApprovalKind, MemberId, NewApproval, RecordKey, limits};
+use inupm_protocol::{
+    ApprovalId, ApprovalKind, Leave, MemberId, NewApproval, RecordKey, Scope, limits,
+};
 
 use crate::{
     Result, chat, inbox,
@@ -16,12 +19,13 @@ use crate::{
 };
 
 pub use forget::{Gone, forget_of};
+pub use leave::{away, tell_away_again};
 pub use records::load;
 
 /// The columns that say what one is about.
 struct Kind {
     name: &'static str,
-    days: Option<(i32, i32)>,
+    leave: Option<Leave>,
     amount: Option<i64>,
 }
 
@@ -29,21 +33,23 @@ impl Kind {
     fn checked(what: ApprovalKind) -> Step<Self> {
         let kind = |name| Self {
             name,
-            days: None,
+            leave: None,
             amount: None,
         };
         Ok(match what {
-            ApprovalKind::Leave { from, to } if from <= to => Self {
-                days: Some((from.get(), to.get())),
-                ..kind("leave")
-            },
+            ApprovalKind::Leave { from, to, leave } => {
+                let leave = Leave { from, to, leave };
+                leave::is_possible(leave)?;
+                Self {
+                    leave: Some(leave),
+                    ..kind("leave")
+                }
+            }
             ApprovalKind::Purchase { amount } if amount > 0 => Self {
                 amount: Some(amount),
                 ..kind("purchase")
             },
-            ApprovalKind::Leave { .. } | ApprovalKind::Purchase { .. } => {
-                return Err(Stop::INVALID);
-            }
+            ApprovalKind::Purchase { .. } => return Err(Stop::INVALID),
             ApprovalKind::Document => kind("document"),
             ApprovalKind::Other => kind("other"),
             ApprovalKind::Unknown => return Err(Stop::UNSUPPORTED),
@@ -77,21 +83,26 @@ pub async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
         chat::send_card(change, card).await?;
     }
     has_room(change).await?;
+    if let Some(new_leave) = kind.leave {
+        leave::check(change, change.me, new.id, new_leave).await?;
+    }
+    let word = kind.leave.and_then(|it| it.leave);
+    let word = word.map(leave::type_word).transpose()?;
 
     let insert = "
         INSERT INTO approvals (workspace_id, id, asked_by, asked_at, kind, from_day, to_day, amount,
-            title, note, is_in_order, task_id, card_id, rule_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            title, note, is_in_order, task_id, card_id, rule_id, leave_type)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
     ";
     let query = sqlx::query(insert).bind(change.workspace_id());
     let query = query.bind(i64::from(new.id)).bind(i64::from(change.me));
     let query = query.bind(change.now).bind(kind.name);
-    let query = query.bind(kind.days.map(|it| it.0));
-    let query = query.bind(kind.days.map(|it| it.1));
+    let query = query.bind(kind.leave.map(|it| it.from.get()));
+    let query = query.bind(kind.leave.map(|it| it.to.get()));
     let query = query.bind(kind.amount).bind(title).bind(note);
     let query = query.bind(new.is_in_order).bind(new.task.map(i64::from));
     let query = query.bind(new.card.map(|it| i64::from(it.id)));
-    let query = query.bind(change.rule_id());
+    let query = query.bind(change.rule_id()).bind(word);
     query.execute(&mut *change.conn).await?;
     let insert = "
         INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
@@ -128,6 +139,10 @@ pub async fn answer(change: &mut Change<'_>, id: ApprovalId, is_yes: bool, reaso
     query.execute(&mut *change.conn).await?;
     settle(change, id, false).await?;
     asked.note(change, id, [true, true]);
+    let mut people = asked.people.iter();
+    if is_yes && people.all(|it| it.id == change.me || it.has_answered()) {
+        asked.note_away(change);
+    }
     // Also for who does not work here now: nothing makes the item up later.
     inbox::answered(change, id, asked.by).await?;
     let next = asked.people.get(place + 1);
@@ -140,12 +155,21 @@ pub async fn answer(change: &mut Change<'_>, id: ApprovalId, is_yes: bool, reaso
 pub async fn take_back(change: &mut Change<'_>, id: ApprovalId) -> Step {
     let asked = Asked::find(change, id).await?;
     let place = asked.place_of(change.me)?;
-    if !asked.people[place].has_answered {
+    if !asked.people[place].has_answered() {
         return Ok(());
     }
     let mut after = asked.people[place + 1..].iter();
-    if asked.is_withdrawn || asked.is_in_order && after.any(|it| it.has_answered) {
+    if asked.is_withdrawn || asked.is_in_order && after.any(Approver::has_answered) {
         return Err(Stop::UNAVAILABLE);
+    }
+    let was_approved = asked.is_approved();
+    if asked.people[place].is_yes == Some(false) {
+        // Whoever asked may have asked again for these days since the no. That
+        // is not for this person to know.
+        match asked.check_leave(change, id).await {
+            Err(Stop::Refused(_)) => return Err(Stop::UNAVAILABLE),
+            checked => checked?,
+        }
     }
     let update = "
         UPDATE approval_people SET is_yes = NULL, reason = NULL, answered_at = NULL
@@ -156,6 +180,9 @@ pub async fn take_back(change: &mut Change<'_>, id: ApprovalId) -> Step {
     query.execute(&mut *change.conn).await?;
     settle(change, id, false).await?;
     asked.note(change, id, [true, true]);
+    if was_approved {
+        asked.note_away(change);
+    }
     Ok(inbox::answer_taken_back(change, id).await?)
 }
 
@@ -167,6 +194,9 @@ pub async fn withdraw(change: &mut Change<'_>, id: ApprovalId, is_withdrawn: boo
     if is_withdrawn && !asked.is_waiting {
         return Err(Stop::UNAVAILABLE);
     }
+    if !is_withdrawn {
+        asked.check_leave(change, id).await?;
+    }
     settle(change, id, is_withdrawn).await?;
     asked.note(change, id, [true, true]);
     Ok(())
@@ -174,7 +204,7 @@ pub async fn withdraw(change: &mut Change<'_>, id: ApprovalId, is_withdrawn: boo
 
 pub async fn delete(change: &mut Change<'_>, id: ApprovalId) -> Step {
     let asked = Asked::find_mine(change, id).await?;
-    if asked.people.iter().any(|it| it.has_answered) {
+    if asked.people.iter().any(Approver::has_answered) {
         return Err(Stop::UNAVAILABLE);
     }
     inbox::forget_approval(change, id).await?;
@@ -187,8 +217,26 @@ pub async fn delete(change: &mut Change<'_>, id: ApprovalId) -> Step {
 
 struct Approver {
     id: MemberId,
-    has_answered: bool,
+    is_yes: Option<bool>,
 }
+
+impl Approver {
+    fn has_answered(&self) -> bool {
+        self.is_yes.is_some()
+    }
+}
+
+/// Who asked, whether in order, withdrawn, or waiting, and the days and the type
+/// of a leave.
+type AskedRow = (
+    i64,
+    bool,
+    bool,
+    bool,
+    Option<i32>,
+    Option<i32>,
+    Option<String>,
+);
 
 /// One as commands look at it.
 struct Asked {
@@ -196,6 +244,7 @@ struct Asked {
     is_in_order: bool,
     is_withdrawn: bool,
     is_waiting: bool,
+    leave: Option<Leave>,
     people: Vec<Approver>,
 }
 
@@ -203,24 +252,26 @@ impl Asked {
     /// One that whoever changes something may read.
     async fn find(change: &mut Change<'_>, id: ApprovalId) -> Step<Self> {
         let find = "
-            SELECT asked_by, is_in_order, is_withdrawn, is_waiting FROM approvals
+            SELECT asked_by, is_in_order, is_withdrawn, is_waiting, from_day, to_day, leave_type
+            FROM approvals
             WHERE workspace_id = $1 AND id = $2
         ";
-        let query = sqlx::query_as::<_, (i64, bool, bool, bool)>(find).bind(change.workspace_id());
+        let query = sqlx::query_as::<_, AskedRow>(find).bind(change.workspace_id());
         let query = query.bind(i64::from(id));
         let found = query.fetch_optional(&mut *change.conn).await?;
-        let (by, is_in_order, is_withdrawn, is_waiting) = found.ok_or(Stop::UNAVAILABLE)?;
+        let (by, is_in_order, is_withdrawn, is_waiting, from, to, word) =
+            found.ok_or(Stop::UNAVAILABLE)?;
         let people = "
-            SELECT member_id, answered_at IS NOT NULL FROM approval_people
+            SELECT member_id, is_yes FROM approval_people
             WHERE workspace_id = $1 AND approval_id = $2 ORDER BY place
         ";
-        let query = sqlx::query_as::<_, (i64, bool)>(people).bind(change.workspace_id());
+        let query = sqlx::query_as::<_, (i64, Option<bool>)>(people).bind(change.workspace_id());
         let people = query.bind(i64::from(id)).fetch_all(&mut *change.conn);
         let people = people.await?.into_iter();
-        let people = people.map(|(member, has_answered)| {
+        let people = people.map(|(member, is_yes)| {
             Ok(Approver {
                 id: member.try_into()?,
-                has_answered,
+                is_yes,
             })
         });
         let asked = Self {
@@ -228,6 +279,7 @@ impl Asked {
             is_in_order,
             is_withdrawn,
             is_waiting,
+            leave: leave::read(from, to, word.as_deref())?,
             people: people.collect::<Result<_>>()?,
         };
         let is_known = asked.by == change.me || asked.place_of(change.me).is_ok();
@@ -247,8 +299,27 @@ impl Asked {
 
     /// If it waits. Then nobody said no.
     fn is_turn(&self, place: usize) -> bool {
-        !self.people[place].has_answered
-            && (!self.is_in_order || self.people[..place].iter().all(|it| it.has_answered))
+        !self.people[place].has_answered()
+            && (!self.is_in_order || self.people[..place].iter().all(Approver::has_answered))
+    }
+
+    fn is_approved(&self) -> bool {
+        !self.is_withdrawn && self.people.iter().all(|it| it.is_yes == Some(true))
+    }
+
+    /// Whether it can wait again: only if its days are still free.
+    async fn check_leave(&self, change: &mut Change<'_>, id: ApprovalId) -> Step {
+        match self.leave {
+            Some(leave) => leave::check(change, self.by, id, leave).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Everyone hears on which days somebody is away, or is not any more.
+    fn note_away(&self, change: &mut Change<'_>) {
+        if self.leave.is_some_and(|it| it.leave.is_some()) {
+            change.changed(RecordKey::Member { id: self.by }, Scope::Workspace);
+        }
     }
 
     fn note(&self, change: &mut Change<'_>, id: ApprovalId, was_and_is: [bool; 2]) {
@@ -306,7 +377,8 @@ async fn has_room(change: &mut Change<'_>) -> Step {
         let count = "
             SELECT count(*) FROM approvals
             WHERE workspace_id = $1 AND asked_by = $2 AND rule_id IS NULL
-                AND (is_waiting OR asked_at >= now() - $3 * interval '1 day')
+                AND (is_waiting OR asked_at >= now() - $3 * interval '1 day'
+                    OR to_day >= (now() AT TIME ZONE 'UTC')::date - date '1970-01-01' - 366)
         ";
         let query = sqlx::query_scalar(count).bind(change.workspace_id());
         let query = query.bind(i64::from(change.me));

@@ -1,7 +1,7 @@
 //! Sections 85 to 88 of the contract: requests that only whoever asked and the
 //! approvers can read.
 
-use inupm_protocol::{Command, InboxReason, RefusalReason, limits};
+use inupm_protocol::{Command, InboxReason, LeaveType, RefusalReason, limits};
 
 use super::{device::Device, oracle, server::Server};
 use crate::{
@@ -82,7 +82,7 @@ impl Team {
 
     fn draft(&self, approvers: &[u64], is_in_order: bool) -> ApprovalDraft {
         ApprovalDraft {
-            kind: ApprovalKind::Leave { from: 40, to: 41 },
+            kind: ApprovalKind::Document,
             title: format!(" {TITLE}\0 "),
             note: format!("{NOTE}\n"),
             approvers: approvers.iter().copied().map(MemberId).collect(),
@@ -139,7 +139,17 @@ fn talk_on(team: &mut Team) {
 #[test]
 fn only_whoever_asked_and_the_approvers_read_it() {
     let mut team = Team::new();
-    let (id, _) = team.ask(&[DEWI, BUDI], false);
+    let kind = ApprovalKind::Leave {
+        from: 40,
+        to: 41,
+        leave: Some(LeaveType::Sick),
+    };
+    let draft = ApprovalDraft {
+        kind,
+        ..team.draft(&[DEWI, BUDI], false)
+    };
+    let asked = team.rani.act(|it| it.ask_approval(draft));
+    let (id, _) = asked.expect("complete");
     assert!(matches!(
         waiting(&team.rani)[..],
         [Command::AskApproval(new)] if new.title == TITLE && new.note == NOTE && new.card.is_some()
@@ -150,7 +160,7 @@ fn only_whoever_asked_and_the_approvers_read_it() {
     for device in [&team.rani, &team.dewi, &team.budi, &team.tablet] {
         let approval = device.root.approval(id).expect("they may");
         assert_eq!((&*approval.title, &*approval.note), (TITLE, NOTE));
-        assert_eq!(approval.kind, ApprovalKind::Leave { from: 40, to: 41 });
+        assert_eq!(approval.kind, kind);
         assert_eq!(approval.card, Some(team.card(id)));
         assert_eq!(&*last(device, team.chat).text(), TITLE);
     }

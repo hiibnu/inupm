@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FileId, MemberId, Timestamp};
+use crate::{Away, FileId, MemberId, Timestamp};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +48,10 @@ pub struct Profile {
     /// when, nor the hours that they set for every week.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_quiet: bool,
+    /// The next days on which they have leave that was approved. Empty for a
+    /// guest, who is not told of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<Away>,
 }
 
 /// How a character is drawn. The numbers pick from palettes of the application,

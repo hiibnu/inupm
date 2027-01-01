@@ -48,7 +48,7 @@ rust_i18n::i18n!("../../locales", fallback = "en");
 pub use actor::{Actor, ActorToken, actor_name, robot_tint, service_icon};
 pub use approval::{
     approval_detail, approval_icon, approval_kind_label, approval_state_label, approval_tint,
-    rupiah_label,
+    leave_days_label, rupiah_label, work_days_label,
 };
 pub use attention::{Hearing, attention_button, attention_label, attention_menu};
 pub use character::{
