@@ -94,6 +94,8 @@ pub struct World {
     pub storage: Storage,
     /// Whether it has LiveKit as well.
     pub has_calls: bool,
+    /// Whether managers can read what people did.
+    pub has_audit: bool,
     /// Whether meetings can be planned.
     pub has_meetings: bool,
     talks: Vec<Talk>,
@@ -635,7 +637,7 @@ impl World {
     }
 
     /// Returns why not.
-    fn obey(&mut self, workspace: u64, me: u64, command: &Value) -> Option<Value> {
+    pub fn obey(&mut self, workspace: u64, me: u64, command: &Value) -> Option<Value> {
         let refusal = |reason: &str| json!({ "result": "refused", "command": 0, "reason": reason });
         let mut files = Vec::new();
         match command["command"].as_str() {
@@ -725,6 +727,10 @@ fn epoch(workspace: u64) -> String {
 
 impl World {
     fn capabilities(&self) -> Value {
+        if self.has_audit {
+            let all = inupm_protocol::Capability::STEP_3.to_vec();
+            return json!([all, vec![inupm_protocol::Capability::Audit]].concat());
+        }
         if self.has_meetings {
             let mut all = inupm_protocol::Capability::STEP_3.to_vec();
             all.push(inupm_protocol::Capability::Meetings);

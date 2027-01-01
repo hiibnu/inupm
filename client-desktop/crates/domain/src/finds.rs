@@ -23,7 +23,7 @@ use crate::{
     Attachment, CommentId, Connection, ConversationId, FileKind, FilePlace, FileScope, FoundFile,
     Has, MemberId, Message, MessageFilter, MessageId, MessagePath, Moment, Query, TaskId,
     Workspace,
-    sync::{convert, files_with},
+    sync::{convert, files_with, named_in},
 };
 
 use tasks::{KeptComment, Tasks};
@@ -778,6 +778,10 @@ impl Workspace {
                 for it in &found.messages {
                     let known = self.finds.files.entry(it.id.into()).or_default();
                     known.extend(files_with(it));
+                    for by in named_in(it) {
+                        let name = by.name.as_str().into();
+                        self.robots.names.insert(by.id.into(), name);
+                    }
                 }
                 find.has_more = found.next.is_some();
                 question.before = found.next;

@@ -194,7 +194,12 @@ pub enum Capability {
     /// Calls with sound and picture. Offered only if the server has LiveKit.
     #[serde(rename = "live_calls")]
     Calls,
+    // An application of step 9 has only the simulation behind `automation`.
+    #[serde(rename = "shared_automation")]
     Automation,
+    /// What people did to run the workspace, for managers.
+    #[serde(rename = "audit_log")]
+    Audit,
     Apps,
     Office,
     // Parts of `People`, which the server has from step 2 on.
@@ -355,4 +360,5 @@ impl Capability {
     pub const STEP_7: [Self; 1] = [Self::Approvals];
     pub const STEP_8: [Self; 1] = [Self::Documents];
     pub const STEP_9: [Self; 1] = [Self::Goals];
+    pub const STEP_10: [Self; 2] = [Self::Automation, Self::Audit];
 }

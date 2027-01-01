@@ -13,8 +13,8 @@ use std::{
 
 use common::{inbox::*, own::*, work::*, *};
 use inupm_protocol::{
-    Command, CommentId, ConversationId, InboxItem, InboxItemId, MemberId, MessageId, NewComment,
-    NewMessage, NewTask, Outcome, ProjectId, TaskField, TaskId, TeamId,
+    Command, CommentId, ConversationId, InboxItemId, MemberId, MessageId, NewComment, NewMessage,
+    NewTask, Outcome, ProjectId, TaskField, TaskId, TeamId,
 };
 use inupm_server::MIGRATOR;
 use sqlx::PgPool;
@@ -159,13 +159,13 @@ impl Device<'_> {
     }
 
     fn inbox(&mut self, copy: &Copy) -> Option<Command> {
-        let all: Vec<InboxItem> = copy.items().copied().collect();
+        let all: Vec<_> = copy.items().map(|it| (it.id, it.source)).collect();
         let first = self.dice.pick(&all)?;
-        let mut items = vec![first.id];
-        items.extend(self.dice.pick(&all).map(|it| it.id));
+        let mut items = vec![first.0];
+        items.extend(self.dice.pick(&all).map(|it| it.0));
         let up_to = copy.cursor;
         Some(match self.dice.roll(12) {
-            0..=2 => reads(subject(first.source), up_to),
+            0..=2 => reads(subject(first.1), up_to),
             3 => marks(&items, self.dice.roll(2) == 0, up_to),
             4 | 5 => {
                 self.put_away.extend(&items);

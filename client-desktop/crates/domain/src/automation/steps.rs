@@ -302,13 +302,6 @@ impl Workspace {
         subject: RuleSubject,
         target: Target,
     ) -> Arc<str> {
-        const ALL: [RuleWord; 5] = [
-            RuleWord::Task,
-            RuleWord::Owner,
-            RuleWord::Message,
-            RuleWord::Person,
-            RuleWord::Place,
-        ];
         if !text.contains('{') {
             return text.trim().into();
         }
@@ -333,27 +326,40 @@ impl Workspace {
             RuleWord::Person => person.and_then(first_name),
             RuleWord::Place => Some(self.rule_place(plan.home).to_string()),
         };
-        let mut words = String::with_capacity(text.len());
-        let mut rest = text.trim();
-        // What was filled in is not looked at again: it may hold such a mark.
-        while let Some((before, after)) = rest.split_once('{') {
-            words.push_str(before);
-            let mark = after.split_once('}');
-            let known = mark.and_then(|(name, after)| {
-                let word = ALL.into_iter().find(|word| word.names().contains(&name))?;
-                Some((word, after))
-            });
-            if let Some((word, after)) = known {
-                words.push_str(&value(word).unwrap_or_default());
-                rest = after;
-            } else {
-                words.push('{');
-                rest = after;
-            }
-        }
-        words.push_str(rest);
-        words.into()
+        fill_in(text, value).into()
     }
+}
+
+/// Writes down what stands for something else in the words of a rule, also for a
+/// server. Nothing stands for what is not known.
+pub fn fill_in(text: &str, value: impl Fn(RuleWord) -> Option<String>) -> String {
+    const ALL: [RuleWord; 5] = [
+        RuleWord::Task,
+        RuleWord::Owner,
+        RuleWord::Message,
+        RuleWord::Person,
+        RuleWord::Place,
+    ];
+    let mut words = String::with_capacity(text.len());
+    let mut rest = text.trim();
+    // What was filled in is not looked at again: it may hold such a mark.
+    while let Some((before, after)) = rest.split_once('{') {
+        words.push_str(before);
+        let mark = after.split_once('}');
+        let known = mark.and_then(|(name, after)| {
+            let word = ALL.into_iter().find(|word| word.names().contains(&name))?;
+            Some((word, after))
+        });
+        if let Some((word, after)) = known {
+            words.push_str(&value(word).unwrap_or_default());
+            rest = after;
+        } else {
+            words.push('{');
+            rest = after;
+        }
+    }
+    words.push_str(rest);
+    words
 }
 
 /// Cuts a text that is too long for its place.

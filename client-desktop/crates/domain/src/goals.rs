@@ -140,22 +140,36 @@ pub struct Goal {
     /// [`Goal::check_ins`].
     pub(crate) check_ins: Vec<CheckIn>,
     pub(crate) is_gone: bool,
-    pub(crate) loaded: Loaded,
+    pub(crate) loaded: Loaded<KnownGoal>,
 }
 
-/// What a goal on a server was written from, with the time zone, as long as
-/// nobody changed it here since. It is not in a file, and two goals are equal
-/// whatever it says.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Loaded(pub Option<(Arc<KnownGoal>, i64)>);
+/// What a goal or a rule on a server was written from, with the time zone, as
+/// long as nobody changed it here since. It is not in a file, and two of them
+/// are equal whatever it says.
+#[derive(Clone, Debug)]
+pub(crate) struct Loaded<T>(pub Option<(Arc<T>, i64)>);
 
-impl PartialEq for Loaded {
+impl<T> Loaded<T> {
+    /// Whether the screen shows just this, and nobody changed it there.
+    pub fn is_from(&self, known: &Arc<T>, utc_offset: i64) -> bool {
+        let from = self.0.as_ref();
+        from.is_some_and(|(from, offset)| Arc::ptr_eq(from, known) && *offset == utc_offset)
+    }
+}
+
+impl<T> Default for Loaded<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> PartialEq for Loaded<T> {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
 
-impl Eq for Loaded {}
+impl<T> Eq for Loaded<T> {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GoalProblem {

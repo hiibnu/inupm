@@ -1,6 +1,7 @@
 //! What someone reads when the server did not take a change of theirs.
 
 mod list;
+mod rules;
 
 use gpui_kit::{Context, Entity, SharedString, Window, component::WindowExt};
 use inupm_domain::{
@@ -206,6 +207,11 @@ fn archived_place(
         _ => {}
     }
     match command? {
+        Command::CreateRule { .. }
+        | Command::ChangeRule { .. }
+        | Command::SwitchRule { .. }
+        | Command::DeleteRule { .. }
+        | Command::RestoreRule { .. } => rules::archived_place(command?, data),
         Command::ChangeTask { task, .. }
         | Command::PlaceTask { task, .. }
         | Command::DeleteTask { task }
@@ -348,7 +354,7 @@ fn what_of_work(command: &Command) -> SharedString {
 }
 
 /// The same for messages that wait, meetings, approvals, teams, the sidebar,
-/// saved views, documents, and goals.
+/// saved views, documents, goals, and rules.
 fn what_of_ones_own(command: &Command) -> SharedString {
     text(match command {
         Command::Schedule(_) => "server.refused_later",
@@ -408,7 +414,7 @@ fn what_of_ones_own(command: &Command) -> SharedString {
         Command::DeleteCheckIn { .. } | Command::RestoreCheckIn { .. } => {
             "server.refused_check_in_move"
         }
-        _ => "server.refused_change",
+        command => return rules::what(command).unwrap_or_else(|| text("server.refused_change")),
     })
 }
 
@@ -454,7 +460,7 @@ fn why_no_more(command: &Command) -> Option<SharedString> {
         Command::CheckInGoal { .. } | Command::RestoreCheckIn { .. } => {
             ("server.why_check_ins", limits::CHECK_INS)
         }
-        _ => return None,
+        command => return rules::why_no_more(command),
     };
     Some(text_with(key, "count", &most.to_string()))
 }
@@ -463,6 +469,10 @@ fn why_no_more(command: &Command) -> Option<SharedString> {
 fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> SharedString {
     let full = command.filter(|_| reason == RefusalReason::Full);
     if let Some(words) = full.and_then(why_no_more) {
+        return words;
+    }
+    let gone = command.filter(|_| reason == RefusalReason::Unavailable);
+    if let Some(words) = gone.and_then(rules::why_not) {
         return words;
     }
     let is_about_access = matches!(

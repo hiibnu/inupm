@@ -60,7 +60,7 @@ pub async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
     if !limits::fits(note, limits::APPROVAL_NOTE)
         || !(1..=limits::APPROVERS).contains(&approvers.len())
         || different.len() < approvers.len()
-        || different.contains(&change.me)
+        || different.contains(&change.me) && change.acting.is_none()
     {
         return Err(Stop::INVALID);
     }
@@ -80,8 +80,8 @@ pub async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
 
     let insert = "
         INSERT INTO approvals (workspace_id, id, asked_by, asked_at, kind, from_day, to_day, amount,
-            title, note, is_in_order, task_id, card_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            title, note, is_in_order, task_id, card_id, rule_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
     ";
     let query = sqlx::query(insert).bind(change.workspace_id());
     let query = query.bind(i64::from(new.id)).bind(i64::from(change.me));
@@ -91,6 +91,7 @@ pub async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
     let query = query.bind(kind.amount).bind(title).bind(note);
     let query = query.bind(new.is_in_order).bind(new.task.map(i64::from));
     let query = query.bind(new.card.map(|it| i64::from(it.id)));
+    let query = query.bind(change.rule_id());
     query.execute(&mut *change.conn).await?;
     let insert = "
         INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
@@ -292,14 +293,24 @@ async fn is_free(change: &mut Change<'_>, id: ApprovalId) -> Result<bool> {
     Ok(query.fetch_one(&mut *change.conn).await?)
 }
 
-/// Those that are loaded for whoever asks.
+/// Those that are loaded for whoever asks. What a rule asked takes no room from
+/// its person: of each rule those count that wait.
 async fn has_room(change: &mut Change<'_>) -> Step {
-    let count = "
-        SELECT count(*) FROM approvals
-        WHERE workspace_id = $1 AND asked_by = $2
-            AND (is_waiting OR asked_at >= now() - $3 * interval '1 day')
-    ";
-    let query = sqlx::query_scalar(count).bind(change.workspace_id());
-    let query = query.bind(i64::from(change.me)).bind(limits::APPROVAL_DAYS);
+    let query = if let Some(rule) = change.rule_id() {
+        let count = "
+            SELECT count(*) FROM approvals WHERE workspace_id = $1 AND rule_id = $2 AND is_waiting
+        ";
+        let query = sqlx::query_scalar(count).bind(change.workspace_id());
+        query.bind(rule)
+    } else {
+        let count = "
+            SELECT count(*) FROM approvals
+            WHERE workspace_id = $1 AND asked_by = $2 AND rule_id IS NULL
+                AND (is_waiting OR asked_at >= now() - $3 * interval '1 day')
+        ";
+        let query = sqlx::query_scalar(count).bind(change.workspace_id());
+        let query = query.bind(i64::from(change.me));
+        query.bind(limits::APPROVAL_DAYS)
+    };
     is_room(query.fetch_one(&mut *change.conn).await?, limits::APPROVALS)
 }

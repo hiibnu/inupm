@@ -4,7 +4,7 @@
 use inupm_protocol::{
     ApprovalId, CheckInId, CommentId, DocCommentId, InboxCount, InboxCounts, InboxFilter,
     InboxItem, InboxItemId, InboxPlace, InboxReason, InboxSource, InboxStretch, InboxSubject, Load,
-    Page, Timestamp,
+    Page, RunId, Timestamp,
 };
 
 use super::*;
@@ -22,6 +22,7 @@ pub(super) enum Class {
     Asked,
     Answered,
     CheckIn,
+    Told,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,6 +33,7 @@ pub(super) enum About {
     Approval(ApprovalId),
     DocComment(DocCommentId),
     CheckIn(CheckInId),
+    Run(RunId),
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +79,7 @@ fn subject(source: InboxSource) -> InboxSubject {
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
         InboxSource::CheckIn { goal, .. } => InboxSubject::Goal { goal },
+        InboxSource::Rule { rule, .. } => InboxSubject::Rule { rule },
         InboxSource::Unknown => unreachable!("the server makes none"),
     }
 }
@@ -111,11 +114,11 @@ fn rows_of(filter: InboxFilter, items: &[InboxItem]) -> Vec<(InboxPlace, Vec<Inb
         let same =
             |row: &&mut (_, Vec<InboxItem>)| subject(row.1[0].source) == subject(item.source);
         if let Some(row) = rows.iter_mut().find(same) {
-            row.1.push(*item);
+            row.1.push(item.clone());
             continue;
         }
         let at = item.later.unwrap_or(item.shown_at);
-        rows.push((InboxPlace { at, item: item.id }, vec![*item]));
+        rows.push((InboxPlace { at, item: item.id }, vec![item.clone()]));
     }
     rows
 }
@@ -184,6 +187,7 @@ impl Server {
             About::Approval(id) => id.get(),
             About::DocComment(id) => id.get(),
             About::CheckIn(id) => id.get(),
+            About::Run(id) => id.get(),
         };
         all.filter(|it| (it.0, id(it.1)) == (member(of), about))
             .count()
@@ -239,7 +243,7 @@ impl Server {
         let subjects: Vec<_> = told.map(|it| subject(it.source)).collect();
         for item in &living {
             if subjects.contains(&subject(item.source)) {
-                delivery.records.push(Record::InboxItem(*item));
+                delivery.records.push(Record::InboxItem(item.clone()));
             }
         }
         let gone = wanted
@@ -311,7 +315,7 @@ impl Server {
                         }
                         _ => {}
                     }
-                    let items = items.iter().copied().map(Record::InboxItem);
+                    let items = items.iter().cloned().map(Record::InboxItem);
                     page.records.extend(items);
                 }
             }
@@ -355,6 +359,22 @@ impl Data {
         self.comment_row(id).it.task
     }
 
+    fn named(&self, row: &Row) -> InboxItem {
+        let mut item = row.it.clone();
+        match row.about {
+            About::Run(run) => {
+                let (_, rule, text) = self.told_in(row.of, run);
+                (item.rule, item.text) = (Some(rule), text);
+            }
+            About::Message(id) => {
+                let rule = self.messages[&id].it.rule.as_ref();
+                item.rule = rule.map(|it| self.by_rule(it.id));
+            }
+            _ => {}
+        }
+        item
+    }
+
     fn source_of(&self, row: &Row) -> InboxSource {
         let project = |task: TaskId| self.tasks[&task].it.project;
         match row.about {
@@ -379,6 +399,7 @@ impl Data {
                 goal: self.check_in(check_in).goal,
                 check_in,
             },
+            About::Run(run) => self.told_in(row.of, run).0,
             About::Task(task) => InboxSource::Task {
                 task,
                 project: project(task),
@@ -410,6 +431,7 @@ impl Data {
             About::Approval(id) => self.asked.all.contains_key(&id),
             About::DocComment(id) => self.has_doc_comment(id),
             About::CheckIn(id) => self.has_check_in(id),
+            About::Run(_) => true,
             About::Comment(id) => {
                 !self.comment_row(id).is_deleted && !self.tasks[&self.comment_task(id)].is_deleted
             }
@@ -447,7 +469,7 @@ impl Data {
         let own = own.filter(|it| it.of == me && self.is_living(it));
         let own = own.map(|row| InboxItem {
             source: self.source_of(row),
-            ..row.it
+            ..self.named(row)
         });
         own.filter(|it| self.sees(me, it.source.scope())).collect()
     }
@@ -524,6 +546,8 @@ impl Data {
                 later: None,
                 is_read: false,
                 is_cleared: false,
+                rule: None,
+                text: String::new(),
             },
         };
         if ix == self.post.rows.len() {
@@ -806,7 +830,7 @@ impl Data {
         let ids: Vec<_> = seen.map(|it| it.id).collect();
         for ix in 0..self.post.rows.len() {
             let row = &mut self.post.rows[ix].it;
-            let old = *row;
+            let old = row.clone();
             if ids.contains(&row.id) {
                 change(row);
                 if *row != old {

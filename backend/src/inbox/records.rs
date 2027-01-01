@@ -4,13 +4,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use inupm_protocol::{
     InboxFilter, InboxItem, InboxItemId, InboxPlace, InboxSource, InboxStretch, InboxSubject,
-    MemberId, Record, RecordKey, Scope, Seq, WorkspaceId, limits,
+    MemberId, Record, RecordKey, RunSubject, Scope, Seq, WorkspaceId, limits,
 };
-use sqlx::{FromRow, PgConnection};
+use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 
 use crate::{
-    Error, Result, docs,
+    Error, Result, docs, rules,
     workspaces::{timestamp, visible, word},
 };
 
@@ -39,10 +39,33 @@ pub struct Row {
     conversation_id: Option<i64>,
     thread_id: Option<i64>,
     project_id: Option<i64>,
+    /// Of the rule that caused it.
+    pub rule_id: Option<i64>,
+    #[sqlx(flatten)]
+    told: FromRule,
+}
+
+/// What a rule told someone, and nothing for every other item.
+#[derive(FromRow)]
+struct FromRule {
+    run_id: Option<i64>,
+    #[sqlx(rename = "told")]
+    text: Option<String>,
+    #[sqlx(rename = "told_about")]
+    about: Option<Json<RunSubject>>,
 }
 
 impl Row {
     fn source(&self) -> Result<InboxSource> {
+        if let (Some(rule), Some(run), Some(Json(subject))) =
+            (self.rule_id, self.told.run_id, self.told.about)
+        {
+            return Ok(InboxSource::Rule {
+                rule: rule.try_into()?,
+                run: run.try_into()?,
+                subject,
+            });
+        }
         if let (Some(message), Some(conversation)) = (self.message_id, self.conversation_id) {
             return Ok(InboxSource::Message {
                 conversation: conversation.try_into()?,
@@ -89,12 +112,14 @@ impl Row {
         Ok(self.source()?.scope())
     }
 
-    fn item(&self) -> Result<InboxItem> {
+    fn item(&self, rules: &rules::Names) -> Result<InboxItem> {
         Ok(InboxItem {
             id: self.id.try_into()?,
             reason: word(&self.reason)?,
             source: self.source()?,
             from: self.from_id.try_into()?,
+            rule: rules::named(rules, self.rule_id)?,
+            text: self.told.text.clone().unwrap_or_default(),
             at: timestamp(self.at),
             raised: Seq(self.raised.try_into()?),
             shown_at: timestamp(self.shown_at),
@@ -118,6 +143,7 @@ fn subject(source: InboxSource) -> InboxSubject {
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
         InboxSource::CheckIn { goal, .. } => InboxSubject::Goal { goal },
+        InboxSource::Rule { rule, .. } => InboxSubject::Rule { rule },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }
@@ -139,7 +165,8 @@ fn causes(row: &Row, id: InboxItemId, source: InboxSource) -> Vec<RecordKey> {
         }
         // A goal goes and comes with an event for each of its check-ins.
         InboxSource::CheckIn { check_in, .. } => causes.push(RecordKey::CheckIn { id: check_in }),
-        InboxSource::Unknown => {}
+        // Nothing else says anything about what a rule told.
+        InboxSource::Rule { .. } | InboxSource::Unknown => {}
     }
     if row.for_day.is_some()
         && let Scope::Project { id } = source.scope()
@@ -213,7 +240,11 @@ const DIRECT: &str = "
         WHERE c.workspace_id = $1 AND c.id = ANY($11) AND i.member_id = ANY($2)
     )
 ";
-/// Everything about the same subjects that is a record.
+/// So many items of one rule come along with one that is told. Each holds its
+/// text, and there is no end to them as there is to what people say in a thread.
+const TOLD_ALONG: i64 = 20;
+/// Everything about the same subjects that is a record. Of a rule what happened
+/// ($10), and the newest that were not cleared.
 const BESIDE: &str = "
     SELECT * FROM known_items WHERE workspace_id = $1 AND is_living AND id IN (
         SELECT i.id FROM messages m JOIN inbox_items i
@@ -230,6 +261,15 @@ const BESIDE: &str = "
         WHERE workspace_id = $1 AND doc_id = ANY($6) AND member_id = ANY($2)
         UNION SELECT id FROM inbox_items
         WHERE workspace_id = $1 AND goal_id = ANY($7) AND member_id = ANY($2)
+        UNION SELECT id FROM (
+            SELECT id, row_number() OVER (
+                PARTITION BY member_id, rule_id ORDER BY shown_at DESC, id DESC
+            ) AS nth
+            FROM inbox_items
+            WHERE workspace_id = $1 AND rule_id = ANY($8) AND member_id = ANY($2)
+                AND run_id IS NOT NULL AND NOT is_cleared
+        ) AS newest WHERE nth <= $9
+        UNION SELECT unnest($10::bigint[])
     )
 ";
 
@@ -279,7 +319,8 @@ impl Items {
             .bind(ids(&about.check_ins));
         let direct = query.fetch_all(&mut *conn).await?;
         let [mut threads, mut tasks, mut approvals] = [const { BTreeSet::new() }; 3];
-        let [mut docs, mut goals] = [const { BTreeSet::new() }; 2];
+        let [mut docs, mut goals, mut rules] = [const { BTreeSet::new() }; 3];
+        let mut told = Vec::new();
         for row in &direct {
             let (member, id) = (row.member_id.try_into()?, row.id.try_into()?);
             let source = row.source()?;
@@ -290,6 +331,10 @@ impl Items {
                 InboxSubject::Approval { approval } => approvals.insert(i64::from(approval)),
                 InboxSubject::Doc { doc } => docs.insert(i64::from(doc)),
                 InboxSubject::Goal { goal } => goals.insert(i64::from(goal)),
+                InboxSubject::Rule { rule } => {
+                    told.push(row.id);
+                    rules.insert(i64::from(rule))
+                }
                 InboxSubject::Unknown => false,
             };
             for cause in causes(row, id, source) {
@@ -306,10 +351,15 @@ impl Items {
         let query = query
             .bind(ids(&approvals))
             .bind(ids(&docs))
-            .bind(ids(&goals));
-        for row in query.fetch_all(conn).await? {
+            .bind(ids(&goals))
+            .bind(ids(&rules));
+        let query = query.bind(TOLD_ALONG).bind(told);
+        let beside = query.fetch_all(&mut *conn).await?;
+        let by = beside.iter().filter_map(|it| it.rule_id);
+        let names = rules::names(conn, workspace, by).await?;
+        for row in beside {
             let member = row.member_id.try_into()?;
-            let item = row.item()?;
+            let item = row.item(&names)?;
             // Only what they hear something of.
             if let Some(living) = found.living.get_mut(&(member, subject(item.source))) {
                 living.push(item.id);
@@ -370,7 +420,9 @@ pub async fn page(
     let query = query.bind(filter == InboxFilter::Mentions);
     let query = query.bind(filter == InboxFilter::Tasks);
     let rows = query.fetch_all(&mut *conn).await?;
-    let items = rows.iter().map(Row::item);
+    let by = rows.iter().filter_map(|it| it.rule_id);
+    let names = rules::names(conn, workspace, by).await?;
+    let items = rows.iter().map(|it| it.item(&names));
     let mut items = items.collect::<Result<Vec<_>>>()?;
     let scopes = items.iter().map(|it| it.source.scope()).collect();
     let visible = visible(conn, workspace, &[reader], Some(&scopes)).await?;
@@ -424,6 +476,7 @@ pub async fn page(
             | InboxSource::Approval { .. }
             | InboxSource::DocComment { .. }
             | InboxSource::CheckIn { .. }
+            | InboxSource::Rule { .. }
             | InboxSource::Unknown => {}
         }
         listed.items.extend(group);
@@ -433,6 +486,6 @@ pub async fn page(
 
 impl Listed {
     pub fn records(&self) -> impl Iterator<Item = Record> {
-        self.items.iter().copied().map(Record::InboxItem)
+        self.items.iter().cloned().map(Record::InboxItem)
     }
 }

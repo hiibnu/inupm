@@ -330,11 +330,9 @@ impl Workspace {
             let Some((home, invite)) = self.take_invitation(&who.email, *id) else {
                 continue;
             };
-            home.audit.push(AuditEntry {
-                by: invite.by,
-                at: home.now(),
-                what: AuditKind::InviteDeclined(invite.email),
-            });
+            let what = AuditKind::InviteDeclined(invite.email);
+            let entry = AuditEntry::new(invite.by, home.now(), what);
+            home.audit.push(entry);
         }
     }
 
@@ -463,11 +461,8 @@ impl Workspace {
             ..person
         });
         self.index_members();
-        self.audit.push(AuditEntry {
-            by: id,
-            at: self.now(),
-            what: AuditKind::Joined(id, invite.access),
-        });
+        let what = AuditKind::Joined(id, invite.access);
+        self.audit.push(AuditEntry::new(id, self.now(), what));
         let chat = invite.chat.and_then(|chat| self.conversation(chat));
         if let Some(chat) = chat.filter(|it| !it.is_archived).map(|it| it.id) {
             let facts = vec![(Fact::Member(id), Value::Is(true))];

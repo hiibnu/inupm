@@ -85,8 +85,8 @@ fn an_item_is_about_the_request_alone() {
         let item: InboxItem = from_value(wire.clone()).expect("it reads");
         assert_eq!(item.reason, reason);
         assert_eq!(item.source, InboxSource::Approval { approval: id() });
+        assert_eq!(to_value(&item).expect("it can be written"), wire);
         assert_eq!(Record::InboxItem(item).scope(), Scope::Own);
-        assert_eq!(to_value(item).expect("it can be written"), wire);
     }
     let subject = InboxSubject::Approval { approval: id() };
     let wire = json!({ "subject": "approval", "approval": 31 });
@@ -122,5 +122,5 @@ fn an_older_application_does_not_know_the_capability() {
     for older in [&Capability::STEP_5[..], &Capability::STEP_6[..]] {
         assert!(!older.contains(&Capability::Approvals));
     }
-    assert_eq!(RECORDS, 9);
+    assert_eq!(RECORDS, 10);
 }

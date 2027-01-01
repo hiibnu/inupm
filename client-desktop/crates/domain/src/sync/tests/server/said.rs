@@ -142,6 +142,7 @@ impl Server {
                 });
                 page.tasks = tasks.copied().collect();
             }
+            Load::RuleRuns { rule } => page.runs = data.runs_for(me, *rule),
             Load::DocVersions { .. } => self.versions_page(me, load, &mut page),
             other if data.post.is_on => self.inbox_page(me, other, &mut page),
             _ => {}
@@ -152,6 +153,14 @@ impl Server {
 
 fn small(count: usize) -> u32 {
     u32::try_from(count).expect("few")
+}
+
+impl Said {
+    /// As if a rule had done the last thing in the history of a task.
+    pub fn credit(&mut self, task: TaskId, by: Option<wire::ByRule>) {
+        let last = self.changes.iter_mut().rfind(|it| it.task == task);
+        last.expect("something happened").rule = by;
+    }
 }
 
 impl Data {
@@ -239,6 +248,9 @@ impl Data {
         message.task.take_if(|it| !sees(it.project));
         message.doc.take_if(|it| !self.sees(me, it.home.scope()));
         if let Some(quote) = &mut message.quote {
+            if let Some(rule) = &mut quote.rule {
+                *rule = self.by_rule(rule.id);
+            }
             quote.source.take_if(|it| {
                 !self.sees(
                     me,
@@ -513,6 +525,7 @@ impl Data {
             by,
             at: real_time(),
             what,
+            rule: None,
         });
     }
 

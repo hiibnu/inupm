@@ -101,7 +101,7 @@ fn note(change: &mut Change<'_>, id: GoalId) {
 }
 
 /// Whether a list has something twice.
-fn is_double<T: Ord>(list: impl IntoIterator<Item = T>) -> bool {
+pub fn is_double<T: Ord>(list: impl IntoIterator<Item = T>) -> bool {
     let mut seen = std::collections::BTreeSet::new();
     !list.into_iter().all(|it| seen.insert(it))
 }

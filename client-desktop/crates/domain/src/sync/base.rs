@@ -20,6 +20,7 @@ use super::{
     inbox::Inbox,
     lanes::{Held, KEPT_LINES, KEPT_MARKED, KEPT_THREADS, MOST_LINES},
     personal::Personal,
+    rules::Rules,
     view::field_of,
 };
 
@@ -107,6 +108,8 @@ pub(super) struct InView {
     pub histories: HashSet<TaskId>,
     /// The documents whose older versions are.
     pub doc_histories: HashSet<DocId>,
+    /// The rules whose runs are.
+    pub rules: HashSet<wire::RuleId>,
     pub overviews: HashSet<ProjectId>,
     /// The tasks that the messages of a conversation are about.
     pub tasks_in: HashSet<ConversationId>,
@@ -133,6 +136,7 @@ pub(super) struct Base {
     pub docs: BTreeMap<DocId, Arc<Doc>>,
     pub doc_comments: BTreeMap<DocCommentId, Arc<DocComment>>,
     pub goals: Arc<Goals>,
+    pub rules: Arc<Rules>,
     /// Those that live.
     pub calls: BTreeMap<MessageId, wire::Call>,
     /// Those that stand and are not long over.
@@ -211,6 +215,8 @@ impl Base {
         let said = self.doc_comments.values();
         all.extend(said.map(|it| Record::DocComment(DocComment::clone(it))));
         all.extend(self.goals.records());
+        let rules = self.rules.values();
+        all.extend(rules.map(|it| Record::Rule(wire::Rule::clone(it))));
         all.extend(self.calls.values().cloned().map(Record::Call));
         all.extend(self.meetings.values().cloned().map(Record::Meeting));
         all.extend(self.personal.records());
@@ -543,6 +549,10 @@ impl Base {
         }
         self.docs.retain(|_, it| it.home.scope() != scope);
         self.doc_comments.retain(|_, it| it.home.scope() != scope);
+        let is_there = |it: &Arc<wire::Rule>| it.plan.home.scope() == scope;
+        if self.rules.values().any(is_there) {
+            Arc::make_mut(&mut self.rules).retain(|_, it| !is_there(it));
+        }
         match scope {
             Scope::Workspace => {
                 self.workspace = None;
@@ -632,6 +642,7 @@ impl Base {
             RecordKey::CheckIn { id } => {
                 _ = Arc::make_mut(&mut self.goals).remove_check_in(id);
             }
+            RecordKey::Rule { id } => _ = Arc::make_mut(&mut self.rules).remove(&id),
             RecordKey::Workspace | RecordKey::InboxCounts | RecordKey::Unknown => {}
         }
     }
@@ -688,6 +699,9 @@ impl Base {
             Record::DocComment(it) => _ = self.doc_comments.insert(it.id, Arc::new(it)),
             Record::Goal(it) => Arc::make_mut(&mut self.goals).put(it),
             Record::CheckIn(it) => Arc::make_mut(&mut self.goals).put_check_in(Arc::new(it)),
+            Record::Rule(it) => {
+                _ = Arc::make_mut(&mut self.rules).insert(it.id, Arc::new(it));
+            }
             Record::Call(it) => _ = self.calls.insert(it.id, it),
             Record::Meeting(it) => _ = self.meetings.insert(it.id, it),
             Record::InboxCounts(it) => Arc::make_mut(&mut self.inbox).counts = Some(it),
@@ -698,7 +712,7 @@ impl Base {
 
     fn put_item(&mut self, record: &Record) {
         if let Record::InboxItem(it) = record {
-            Arc::make_mut(&mut self.inbox).put(*it);
+            Arc::make_mut(&mut self.inbox).put(it.clone());
         }
     }
 

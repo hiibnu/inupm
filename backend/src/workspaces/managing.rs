@@ -2,14 +2,14 @@
 
 use inupm_domain::Permission;
 use inupm_protocol::{
-    Access, Availability, Contact, FileId, Look, MemberId, ProfileField, RecordKey, Scope, Status,
-    limits,
+    Access, Audited, Availability, Contact, FileId, Look, MemberId, ProfileField, RecordKey, Scope,
+    Status, limits,
 };
 use sqlx::types::Json;
 
 use super::{Change, Step, Stop, invitations::end_link, time_of, word};
 use crate::{
-    Error, Result, auth, chat,
+    Error, Result, audit, auth, chat,
     inbox::{self, Whose},
 };
 
@@ -240,7 +240,9 @@ pub async fn set_access(
         end_link(change.conn, change.workspace).await?;
     }
     change.changed(RecordKey::Member { id: member }, Scope::Workspace);
-    Ok(())
+    let from = person.access;
+    let what = Audited::Access { member, from, to };
+    Ok(audit::note(change.conn, change.workspace, change.me, what).await?)
 }
 
 pub async fn deactivate(change: &mut Change<'_>, member: MemberId) -> Step {
@@ -260,7 +262,8 @@ pub async fn deactivate(change: &mut Change<'_>, member: MemberId) -> Step {
     set_active(change, member, false).await?;
     end_link(change.conn, change.workspace).await?;
     change.has_left = is_leaving;
-    Ok(())
+    let what = Audited::Deactivated { member };
+    Ok(audit::note(change.conn, change.workspace, change.me, what).await?)
 }
 
 pub async fn restore(change: &mut Change<'_>, member: MemberId) -> Step {
@@ -273,6 +276,8 @@ pub async fn restore(change: &mut Change<'_>, member: MemberId) -> Step {
     }
     note_everything(change, member).await?;
     set_active(change, member, true).await?;
+    let what = Audited::Restored { member };
+    audit::note(change.conn, change.workspace, change.me, what).await?;
     Ok(inbox::settle(change, Whose::Owner(member)).await?)
 }
 

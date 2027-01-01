@@ -273,12 +273,14 @@ impl Client {
         let mut queue = self.replica.queue.iter();
         let entry = queue.find(|it| it.batch.id == answer.id);
         let has_files = entry.is_some_and(|it| !it.files.is_empty());
+        // Somebody else's change can make one needless that is on its way.
+        let is_dropped = entry.is_none();
         match self.replica.answer(&mut self.root, &answer) {
             Ok(step) => {
                 let is_refused = matches!(answer.outcome, Outcome::Refused(_));
                 // The first time its files may just be gone, and are sent again.
                 let is_silent = step.refused.is_empty();
-                assert!(is_silent != is_refused || is_silent && has_files);
+                assert!(is_silent != is_refused || is_silent && (has_files || is_dropped));
                 self.done(step);
             }
             Err(mismatch) => assert_eq!(mismatch, Mismatch::OtherHistory),
@@ -335,7 +337,8 @@ impl Client {
         for _ in 0..10_000 {
             self.save();
             self.upload(server);
-            let is_sent = self.send();
+            let is_behind = self.replica.cursor < server.seq();
+            let is_sent = !(is_behind && self.replica.wants_news_first()) && self.send();
             self.reach(server);
             self.hear();
             self.stream(server);
@@ -411,6 +414,13 @@ impl Client {
             for news in goal.check_ins() {
                 writeln!(out, "  {news:?}").expect("room");
             }
+        }
+        let mut rules: Vec<_> = data.rules().collect();
+        rules.sort_by_key(|rule| rule.id);
+        for rule in rules {
+            let about = (rule.id, &rule.plan, rule.by, rule.at, rule.is_on);
+            let run = (rule.runs_as, rule.last_run);
+            writeln!(out, "{about:?} {run:?}").expect("room");
         }
         let mut chats: Vec<_> = data.conversations.iter().collect();
         chats.sort_by_key(|chat| chat.id);

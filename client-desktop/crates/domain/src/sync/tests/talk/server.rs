@@ -384,6 +384,7 @@ impl Server {
             | Load::TasksIn { .. }
             | Load::Inbox { .. }
             | Load::DocVersions { .. }
+            | Load::RuleRuns { .. }
             | Load::Unknown => {}
             Load::Latest { lane }
             | Load::Earlier { lane, .. }

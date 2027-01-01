@@ -10,6 +10,7 @@
 mod account;
 mod address;
 mod ask;
+mod audit;
 mod cache;
 mod calls;
 mod find;

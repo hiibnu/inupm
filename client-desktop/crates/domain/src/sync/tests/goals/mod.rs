@@ -82,11 +82,11 @@ impl Client {
         goal.value(&goal.plan.results[0])
     }
 
-    fn undo(&mut self, change: SetupChange) -> bool {
+    pub fn undo(&mut self, change: SetupChange) -> bool {
         self.act(|it| it.undo_setup(change))
     }
 
-    fn kept_words(&self) -> Vec<(UnsentPlace, &str)> {
+    pub fn kept_words(&self) -> Vec<(UnsentPlace, &str)> {
         let words = self.replica.unsent().iter();
         words.map(|it| (it.place, it.text.as_str())).collect()
     }

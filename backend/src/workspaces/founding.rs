@@ -1,7 +1,7 @@
 //! A new workspace with everything it begins with.
 
 use inupm_protocol::{
-    Access, ConversationId, MemberId, Membership, NewWorkspace, WorkspaceId, limits,
+    Access, Audited, ConversationId, MemberId, Membership, NewWorkspace, WorkspaceId, limits,
 };
 use sqlx::PgConnection;
 use time::OffsetDateTime;
@@ -10,6 +10,7 @@ use super::{Mint, managing::access_word};
 use crate::{
     Result,
     api::{App, Refused},
+    audit,
     auth::{self, Limit},
     projects::insert_project,
 };
@@ -55,6 +56,7 @@ pub async fn found(app: &App, account: i64, wanted: &NewWorkspace) -> Result<Mem
         let founder = company
             .member(&mut tx, account, person, Access::Owner)
             .await?;
+        audit::note(&mut tx, company.id, founder, Audited::Created).await?;
         auth::remember_name(&mut tx, account, person).await?;
         let prefix = inupm_domain::prefix_of(&wanted.project);
         // The first project may take what private ones begin with, because there

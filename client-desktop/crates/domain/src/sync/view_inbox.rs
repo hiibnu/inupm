@@ -119,6 +119,7 @@ impl View {
             InboxSource::CheckIn { goal, check_in } => {
                 !self.gone_goals.contains_key(&goal) && !self.gone_check_ins.contains_key(&check_in)
             }
+            InboxSource::Rule { .. } => true,
             InboxSource::Unknown => false,
         }
     }

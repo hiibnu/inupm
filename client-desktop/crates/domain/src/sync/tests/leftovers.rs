@@ -53,6 +53,7 @@ fn passed_on(id: u64, from: u64) -> wire::Message {
         at: message.at,
         body: "gaji".into(),
         files: Vec::new(),
+        rule: None,
         source: Some(MessagePlace {
             conversation: wire::ConversationId::new(from).expect("an ID"),
             message: wire::MessageId::new(800).expect("an ID"),

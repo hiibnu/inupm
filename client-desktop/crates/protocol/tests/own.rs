@@ -41,6 +41,8 @@ fn item(reason: InboxReason, source: InboxSource) -> InboxItem {
         reason,
         source,
         from: id(2),
+        rule: None,
+        text: String::new(),
         at: AT,
         raised: Seq(7),
         shown_at: AT,

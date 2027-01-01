@@ -7,6 +7,7 @@ mod docs;
 mod goals;
 mod inbox;
 mod own;
+mod rules;
 mod screen;
 mod server;
 mod talk;

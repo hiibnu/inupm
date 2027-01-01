@@ -495,8 +495,7 @@ fn wire_result(of: &KeyResult) -> Option<wire::KeyResult> {
 
 /// Whether the screen shows just this, and nobody changed it there.
 fn is_from(shown: &Goal, known: &Arc<KnownGoal>, utc_offset: i64) -> bool {
-    let from = shown.loaded.0.as_ref();
-    from.is_some_and(|(from, offset)| Arc::ptr_eq(from, known) && *offset == utc_offset)
+    shown.loaded.is_from(known, utc_offset)
 }
 
 fn plan_of(goal: &wire::Goal) -> GoalPlan {

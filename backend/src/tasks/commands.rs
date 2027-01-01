@@ -116,6 +116,7 @@ pub async fn change(
         inbox::assigned(change, id, owner).await?;
     }
     if can_be_due {
+        change.has_dated(&[task.id]);
         inbox::settle(change, Whose::Tasks(&[task.id])).await?;
     }
     Ok(())
@@ -270,5 +271,6 @@ pub async fn set_deleted(change: &mut Change<'_>, id: TaskId, at: Option<OffsetD
     let query = sqlx::query(update).bind(change.workspace_id());
     let query = query.bind(i64::from(id)).bind(at);
     query.execute(&mut *change.conn).await?;
+    change.has_dated(&[id.into()]);
     Ok(())
 }

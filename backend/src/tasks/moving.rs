@@ -64,6 +64,7 @@ pub async fn move_task(
     if here.keeper != there.keeper {
         part_private_from_shared(change, &ids).await?;
     }
+    change.has_dated(&ids);
     inbox::settle(change, Whose::Tasks(&ids)).await?;
     note_related(change, &ids).await?;
     note_finished(change, &ids).await?;
@@ -97,7 +98,8 @@ async fn can_be_private(change: &mut Change<'_>, tasks: &[i64]) -> Result<bool> 
                 AND c.deleted_at IS NULL
         ) AND NOT EXISTS (
             SELECT 1 FROM task_changes
-            WHERE workspace_id = $1 AND task_id = ANY($2) AND changed_by <> $3
+            WHERE workspace_id = $1 AND task_id = ANY($2)
+                AND (changed_by <> $3 OR rule_id IS NOT NULL)
         ) AND NOT EXISTS (
             SELECT 1 FROM task_relations r JOIN tasks t ON t.workspace_id = r.workspace_id
                 AND (r.low_id = ANY($2) AND t.id = r.high_id

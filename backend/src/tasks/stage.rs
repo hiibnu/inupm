@@ -5,6 +5,7 @@ use crate::{
     Error, Result,
     inbox::{self, Whose},
     projects::{StageRow, stages_of},
+    rules,
     workspaces::{Change, Step},
 };
 
@@ -36,14 +37,19 @@ pub async fn set_stage(
     let query = query.bind(i64::from(to)).bind(change.now);
     query.execute(&mut *change.conn).await?;
 
-    let mut entries = Vec::new();
+    let (mut entries, mut moved) = (Vec::new(), Vec::new());
     for task in tasks.iter().filter(|it| it.deleted_at.is_none()) {
+        if task.stage_id != i64::from(to) {
+            moved.push(task.id);
+        }
         let from = mark(task.stage_id)?;
         let to = to_mark.clone();
         entries.push((task.id, Happened::Stage { from, to }));
         task.note(change)?;
     }
     history::note_all(change, entries).await?;
+    rules::hear_stage(change, first.project_id, &moved, to).await?;
+    change.has_dated(&ids);
     inbox::settle(change, Whose::Tasks(&ids)).await?;
     repeating::follow(change, tasks, &stages, to_mark.kind, leaving).await
 }

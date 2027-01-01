@@ -6,18 +6,24 @@ mod management;
 mod steps;
 #[cfg(test)]
 mod tests;
+mod undo;
+
+pub(crate) use management::tidy;
+pub use steps::fill_in;
 
 use crate::codec::stored;
 use std::sync::Arc;
 
+use inupm_protocol::{self as wire, limits};
+
 use crate::{
     ApprovalId, ConversationId, MemberId, MessageId, MessagePath, Moment, Priority, ProjectId,
-    RuleId, RunId, StageId, TagId, TaskId, Weekdays, setup::Entry,
+    RuleId, RunId, StageId, TagId, TaskId, Weekdays, goals::Loaded, setup::Entry,
 };
 
 /// A sentence with more of them is hard to read.
-pub const MOST_DEEDS: usize = 3;
-pub const MOST_CONDITIONS: usize = 2;
+pub const MOST_DEEDS: usize = limits::RULE_DEEDS;
+pub const MOST_CONDITIONS: usize = limits::RULE_CONDITIONS;
 
 /// Where a rule listens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +56,15 @@ impl Trigger {
     pub fn has_task(&self) -> bool {
         matches!(self, Self::Status(_) | Self::Late | Self::Tagged(_))
     }
+
+    /// Whether it can happen there.
+    fn fits(&self, home: RuleHome) -> bool {
+        match self {
+            Self::Status(_) | Self::Late | Self::Tagged(_) => matches!(home, RuleHome::Project(_)),
+            Self::Words(_) | Self::Joined => matches!(home, RuleHome::Channel(_)),
+            Self::Time { .. } => true,
+        }
+    }
 }
 
 /// What has to be so as well.
@@ -60,6 +75,16 @@ pub enum Condition {
     Tag(TagId),
     /// Whoever wrote the message.
     Author(MemberId),
+}
+
+impl Condition {
+    /// Whether it could ever hold for what the trigger is about.
+    fn fits(self, trigger: &Trigger) -> bool {
+        match self {
+            Self::Owner(_) | Self::Priority(_) | Self::Tag(_) => trigger.has_task(),
+            Self::Author(_) => matches!(trigger, Trigger::Words(_)),
+        }
+    }
 }
 
 /// One thing that a rule does.
@@ -119,10 +144,41 @@ pub struct Rule {
     pub plan: RulePlan,
     pub by: MemberId,
     pub at: Moment,
+    /// Who saved the plan last. A server lets the rule do what they may. On this
+    /// computer alone it says nothing.
+    pub runs_as: MemberId,
     pub is_on: bool,
-    is_gone: bool,
+    /// The last time that a server ran it. Without one it never ran.
+    pub last_run: Option<RunId>,
+    pub(crate) is_gone: bool,
     /// Nothing that happened by the clock before then counts.
-    since: Moment,
+    pub(crate) since: Moment,
+    pub(crate) loaded: Loaded<wire::Rule>,
+}
+
+/// Why a server lets a rule do nothing for now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleRest {
+    /// The channel or the project is archived, and nobody can save it there.
+    Archived,
+    /// Whoever it runs as left.
+    Left,
+    /// They are a guest by now.
+    Guest,
+    /// They are not in its channel.
+    Outside,
+}
+
+/// Which runs of a rule are here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunsHere {
+    /// All that are kept. There may be none.
+    All,
+    /// They come by themselves while [`OnScreen::Rule`](crate::OnScreen::Rule)
+    /// is among what is looked at.
+    Loading,
+    /// There is no connection, and none came before.
+    Offline,
 }
 
 /// The first thing that a rule lacks. The number is that of a deed.
@@ -131,11 +187,23 @@ pub enum RuleProblem {
     NoName,
     LongName,
     NoWords,
+    /// More words than a rule can listen for.
+    ManyWords,
+    /// This one is too long.
+    LongWord(usize),
     NoDeed,
     /// The deed needs words.
     Blank(usize),
+    /// Its words are too many.
+    LongText(usize),
     /// No task was made before it that it could change.
     NoTask(usize),
+    /// The current member cannot do it where it should happen.
+    OutOfReach(usize),
+    /// The trigger does not fit the place, or a condition the trigger.
+    Mismatch,
+    /// There are as many rules as there can be.
+    TooMany,
     NotAllowed,
 }
 
@@ -233,6 +301,8 @@ pub enum Failure {
     NoTag,
     /// Nothing had to change.
     AlreadySo,
+    /// A server had no room for it, or says what is not known here.
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,6 +351,11 @@ pub(crate) enum RuleTrait {
     IsGone(bool),
 }
 
+/// The aspect of [`RuleTrait::Plan`].
+const PLAN: u64 = 0;
+/// The aspect of [`RuleTrait::IsGone`].
+const IS_GONE: u64 = 2;
+
 impl Entry for Rule {
     type Id = RuleId;
     type Trait = RuleTrait;
@@ -291,13 +366,14 @@ impl Entry for Rule {
 
     fn aspect(of: &RuleTrait) -> u64 {
         match of {
-            RuleTrait::Plan(_) => 0,
+            RuleTrait::Plan(_) => PLAN,
             RuleTrait::IsOn(_) => 1,
-            RuleTrait::IsGone(_) => 2,
+            RuleTrait::IsGone(_) => IS_GONE,
         }
     }
 
     fn swap(&mut self, to: RuleTrait) -> Option<RuleTrait> {
+        self.loaded = Loaded::default();
         Some(match to {
             RuleTrait::Plan(to) => RuleTrait::Plan(std::mem::replace(&mut self.plan, to)),
             RuleTrait::IsOn(to) => RuleTrait::IsOn(std::mem::replace(&mut self.is_on, to)),
@@ -314,7 +390,9 @@ impl Rule {
 }
 
 stored! {
-    struct Rule { id, plan, by, at, is_on, is_gone, since }
+    struct Rule {
+        id, plan, by, at, is_on, is_gone, since, last_run, runs_as = MemberId(0),
+    } except { loaded = Loaded::default() }
     struct RulePlan { name, home, trigger, conditions, deeds }
     struct Heard { rule, subject, chain }
     struct Run { id, rule, at, subject, outcome }
@@ -336,6 +414,6 @@ stored! {
         Posted { chat, text, message }, Made { project, title, owner, task }, Assigned { task, to },
         Moved { task, to }, Tagged { task, tag }, Asked { who, title, id }, Told { who, text },
     }
-    enum Failure { ClosedChat, NoProject, NoPerson, NoTask, NoStage, NoTag, AlreadySo }
+    enum Failure { ClosedChat, NoProject, NoPerson, NoTask, NoStage, NoTag, AlreadySo, Other }
     enum RuleTrait { Plan(it), IsOn(it), IsGone(it) }
 }

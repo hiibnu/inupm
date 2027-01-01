@@ -500,13 +500,24 @@ In a workspace on this computer alone calls are only played: no camera is opened
 - A rule acts under its own name: messages, lines in a channel, and the history of a task say which rule it was. Its panel lists every run and why a step did not work.
 - A rule never hears itself. A chain of rules ends after three, and forty runs at once are the limit; the history then says that it was stopped.
 - Switching off keeps a rule and its history. Deleting has undo. Undoing what started a rule does not undo what the rule did.
-- Rules run while the application is open and only in the open workspace.
+- In a workspace on this computer alone, rules run while the application is open and only in the open workspace.
+
+**In a workspace on a server:**
+
+- The server runs the rules, also while no application is open. Everybody but guests may make and change them, except in a private project. A guest sees no page of rules, but can read the rule behind a message in one of their channels.
+- **A rule runs as whoever saved it last**, with their access. The panel says as whom. The form says so before somebody saves the rule of a colleague, and saving it without a change is enough to take it over.
+- A rule rests when that person left, became a guest, or can no longer open its place, and while the place is archived. The list and the panel say why, and **Jalankan sebagai saya** takes it over, unless the place is archived.
+- **Coba dulu** uses the access of whoever tries. It says so if the rule runs as somebody else.
+- The panel loads what a rule did when it opens, and again after each run. A place, a task, or a message that the reader cannot open is not named.
+- While a form is open it follows what others change, part by part. What someone changed themselves stays, and a line says so if a colleague changed the same part. If the rule is deleted or its place closes meanwhile, the words stay there to copy. What someone saved without a connection is put together with the changes of others in the same way.
+- Words end at their limits while someone types. What the server refuses gives the words back and says why.
+- Missing on a server: apps (6.20) and the virtual office, so no rule can use them. If the runs cannot be loaded, the application tries again by itself and offers no button for it.
 
 ### 6.20 Apps
 
 - **Aplikasi** offers Google Calendar, Google Drive, GitHub, and a webhook as examples. All say "Contoh, belum tersambung", and nothing leaves this computer.
 - An added app belongs to one channel. **Kirim contoh** posts a sample message there. Apps and rules have a square tile with a sign instead of a face, and a word beside their name.
-- Nobody can edit what an app or a rule said. Whoever may set up rules can delete what a rule said, and owners and admins what an app said.
+- Nobody can edit what an app or a rule said. Whoever may set up rules can delete what a rule said where they may post, and owners and admins what an app said.
 
 ### 6.21 Accounts, roles, and workspaces
 
@@ -532,6 +543,7 @@ All of it is an interface on mock data.
 - **Members:** search, change a role, deactivate, and bring back, with undo. Someone who left keeps their name on what they wrote and did.
 - **Invitations** by email wait until someone answers or withdraws them, for a role and, for a guest, a channel. A link can be switched off and replaced. No email is sent.
 - **Riwayat pengelolaan** lists who changed members, invitations, rules, and apps. Owners and admins see it.
+- **On a server** it lists members, invitations, rules, and who made the workspace. Entries stay for a year, and the first ones are from when the server got this version. Older entries come page by page. The page asks again every 30 seconds while it is open, and soon after a change. A rule in a place that the reader cannot open is called a private rule.
 
 ### 6.22 Data on this computer
 

@@ -7,6 +7,7 @@ mod page;
 mod people;
 mod requests;
 mod roles;
+mod server_audit;
 
 use gpui_kit::SharedString;
 use inupm_domain::Access;

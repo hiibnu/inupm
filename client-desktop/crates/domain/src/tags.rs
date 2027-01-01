@@ -19,6 +19,8 @@ pub struct Tag {
     /// Only this computer has it so far. A server hears of it once it stands on
     /// something.
     pub(crate) is_unsent: bool,
+    /// On a server only the current member has it, for their private project.
+    pub(crate) is_private: bool,
 }
 
 /// What became of a tag. Tasks keep the tag that was put on them, and this
@@ -38,6 +40,7 @@ impl Tag {
             color: id.0,
             fate: Fate::Live,
             is_unsent: false,
+            is_private: false,
         }
     }
 }
@@ -115,7 +118,14 @@ impl Workspace {
         self.tag_uses().into_iter().map(|(tag, _)| tag).collect()
     }
 
-    /// The same, each with the number of its tasks.
+    /// Those of them that a rule can name. A server refuses private ones.
+    pub fn tags_for_rules(&self) -> Vec<&Tag> {
+        let mut tags = self.used_tags();
+        tags.retain(|tag| !tag.is_private);
+        tags
+    }
+
+    /// The tags in use, by name, each with the number of its tasks.
     pub fn tag_uses(&self) -> Vec<(&Tag, usize)> {
         let mut uses: HashMap<TagId, usize> = HashMap::new();
         for tag in self.tasks().flat_map(|task| self.tags_on(task)) {
@@ -414,7 +424,7 @@ impl Workspace {
 }
 
 stored! {
-    struct Tag { id, name, color, fate, is_unsent = false }
+    struct Tag { id, name, color, fate, is_unsent = false } except { is_private = false }
     struct TagLog { names, colors, fates, outnamed }
 }
 

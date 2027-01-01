@@ -39,6 +39,7 @@ pub fn subject(source: InboxSource) -> InboxSubject {
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
         InboxSource::CheckIn { goal, .. } => InboxSubject::Goal { goal },
+        InboxSource::Rule { rule, .. } => InboxSubject::Rule { rule },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }
@@ -83,7 +84,7 @@ pub fn rows_of<'a>(items: impl Iterator<Item = &'a InboxItem>, filter: InboxFilt
         at: it.later.unwrap_or(it.shown_at),
         item: it.id,
     };
-    let mut items: Vec<_> = items.filter(|it| fits(it, filter)).copied().collect();
+    let mut items: Vec<_> = items.filter(|it| fits(it, filter)).cloned().collect();
     items.sort_by_key(|it| std::cmp::Reverse(order(place(it), filter)));
     let mut rows = Vec::<Row>::new();
     for item in items {
@@ -159,7 +160,7 @@ pub async fn whole(copy: &mut Copy, live: &mut Live, filter: InboxFilter) -> Vec
             Record::InboxItem(it) => Some(it),
             _ => None,
         });
-        let items: Vec<_> = items.copied().collect();
+        let items: Vec<_> = items.cloned().collect();
         let more = rows_of(items.iter(), filter);
         assert_eq!(
             more.iter().map(|it| it.items.len()).sum::<usize>(),
@@ -207,7 +208,7 @@ pub async fn must_match(copy: &Copy, person: &Person, truth: &mut Copy, live: &m
     for filter in LISTS {
         let rows = whole(truth, live, filter).await;
         for item in rows.iter().flat_map(|it| &it.items) {
-            known.insert(item.id, *item);
+            known.insert(item.id, item.clone());
         }
         counted.push([
             rows.len(),
@@ -294,7 +295,7 @@ impl Person {
     /// Every item that is in a list, with the lowest number first.
     pub async fn news(&self) -> Vec<InboxItem> {
         let (copy, _live) = self.inbox().await;
-        copy.items().copied().collect()
+        copy.items().cloned().collect()
     }
 }
 

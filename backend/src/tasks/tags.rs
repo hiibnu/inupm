@@ -8,6 +8,7 @@ use super::{List, Spot, TaskRow, Workplace, history, rank_in};
 use crate::{
     Result,
     projects::{TagRow, find_tag, meanings, share_tag},
+    rules,
     workspaces::{Change, Step, Stop},
 };
 
@@ -117,6 +118,7 @@ async fn put_on(
     query.execute(&mut *change.conn).await?;
     let known = meanings(change, &tags).await?;
     if known.values().all(|it| it.id != means.id) {
+        rules::hear_tag(change, task.project_id, task.id, means.id).await?;
         let what = Happened::Tagged {
             tag: means.tag()?,
             name: means.name,

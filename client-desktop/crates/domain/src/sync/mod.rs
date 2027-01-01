@@ -38,6 +38,7 @@ mod personal;
 mod queue;
 mod rebase;
 mod rename;
+mod rules;
 mod settling;
 mod taking;
 mod talk;
@@ -83,6 +84,7 @@ use diff::Diff;
 use drafts::Drafts;
 use own::{Own, OwnFact, OwnSetting};
 use queue::{Entry, Names, Progress};
+use rules::Called;
 use telling::Telling;
 use view::{Aliases, TagAliases, View};
 
@@ -90,6 +92,7 @@ pub use file::{CopyDamage, pasted_for};
 pub(crate) use goals::KnownGoal;
 pub(crate) use link::Link;
 pub use queue::{Refused, Unsent, UnsentPlace};
+pub(crate) use rules::named_in;
 pub use uploads::Upload;
 pub(crate) use uploads::files_with;
 pub(crate) use wish::Wishes;
@@ -174,6 +177,8 @@ pub struct Replica {
     /// Whether tasks went out of sight whose words the screen may still hold.
     has_lost: bool,
     names: Names,
+    /// See [`rules::Called`].
+    called: Called,
     /// The batch that went out last, as long as it has no answer. Files that
     /// arrive meanwhile must not put another one in its place.
     leaving: Option<CommandId>,
@@ -233,6 +238,7 @@ impl Replica {
             turn: 0,
             has_lost: false,
             names: Names::default(),
+            called: Called::default(),
             leaving: None,
             dropped: Vec::new(),
             pictures: Arc::default(),
@@ -352,6 +358,7 @@ impl Replica {
         // Its file may be older than this copy.
         self.moves.clone_from(&self.aliases);
         self.drop_old_marks(screen);
+        self.call_rules(screen);
         self.look_around(screen);
         // The file may hold what only the screen of the last run needed.
         if self.base.drop_loose(&self.needed()) {
@@ -400,6 +407,7 @@ impl Replica {
             files: &self.sources(),
             pictures: &self.pictures,
         };
+        is_changed |= self.called.show(screen);
         is_changed |= write::write(screen, &self.view, &here);
         is_changed |= self.show_waiting_docs(screen);
         is_changed |= self.show_drafts(screen);
@@ -655,17 +663,20 @@ impl Replica {
             this.bin.keep_only(|scope| !lost.contains(&scope));
             let below = this.below_queue();
             let facts = this.facts_below_queue();
+            let plans = this.plans_below_queue();
             let readers = this.readers();
             if !news.gained.is_empty() {
                 this.asks.begin_again();
                 Arc::make_mut(&mut this.base.inbox).forget_ends();
             }
+            let gained = news.gained.iter().flat_map(|it| &it.records);
+            this.called.learn(gained.chain(&news.records));
             this.note_there(&news);
             this.note_docs_there(news.records.iter());
             this.look_again(&news);
             let messages = this.candidates(&news);
             let items = news.records.iter().filter_map(|it| match it {
-                wire::Record::InboxItem(it) => Some(*it),
+                wire::Record::InboxItem(it) => Some(it.clone()),
                 _ => None,
             });
             let items: Vec<_> = items.collect();
@@ -684,6 +695,7 @@ impl Replica {
             this.settle();
             this.rebase(below);
             this.rebase_facts(facts);
+            this.rebase_plans(&plans);
             this.rebuild();
             Vec::new()
         });
@@ -782,6 +794,8 @@ impl Replica {
             }
             this.settled = None;
             this.revision += 1;
+            let records = all.scopes.iter().flat_map(|it| &it.records);
+            this.called.learn(records);
             if !is_other {
                 this.note_docs_there(all.scopes.iter().flat_map(|it| &it.records));
             }
@@ -794,6 +808,7 @@ impl Replica {
             this.bin.keep_only(|scope| in_sight.contains(&scope));
             let below = this.below_queue();
             let facts = this.facts_below_queue();
+            let plans = this.plans_below_queue();
             let readers = this.readers();
             this.asks.begin_again();
             this.asks.pages = pages::Pages::default();
@@ -809,6 +824,7 @@ impl Replica {
             this.settle();
             this.rebase(below);
             this.rebase_facts(facts);
+            this.rebase_plans(&plans);
             this.rebuild();
             Vec::new()
         });

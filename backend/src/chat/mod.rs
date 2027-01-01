@@ -43,7 +43,7 @@ pub use later::{
 pub use links::link;
 pub use marks::{follow, mark_read, mark_thread_read, mark_unread};
 pub use members::{add, enter, leave_all, remove};
-pub use messages::{delete, edit, restore, send, send_card};
+pub use messages::{delete, edit, post_for_rule, restore, send, send_card};
 pub use reactions::{check_custom as check_emoji, react, stored as stored_emoji};
 pub use records::{load, load_messages, reaction};
 pub use talks::{Talk, load_talk};
@@ -135,6 +135,8 @@ struct Head {
     conversation_id: i64,
     position: i64,
     author_id: i64,
+    /// Whether a rule said it, which ran as the author.
+    is_by_rule: bool,
     /// Nothing for a line.
     body: Option<String>,
     thread_id: Option<i64>,
@@ -158,8 +160,8 @@ struct Head {
 impl Head {
     async fn find(change: &mut Change<'_>, id: MessageId) -> Step<Self> {
         let message = "
-            SELECT conversation_id, position, author_id, body, thread_id, reply_count, deleted_at,
-                emptied_at, quote_author_id IS NOT NULL AS has_quote,
+            SELECT conversation_id, position, author_id, rule_id IS NOT NULL AS is_by_rule, body,
+                thread_id, reply_count, deleted_at, emptied_at, quote_author_id IS NOT NULL AS has_quote,
                 shares_task, asks_approval, task_id, shares_doc, doc_id,
                 quote_author_id IS NOT NULL OR file_names <> '' OR shares_task OR asks_approval
                     OR shares_doc AS has_more,
@@ -261,10 +263,10 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
              thread_id, echo_id, quote_author_id, quote_sent_at, quote_body,
              source_conversation_id, source_message_id, source_thread_id, file_names,
              shares_task, task_id, shared_key, shared_title, asks_approval,
-             shares_doc, doc_id, shared_doc_title)
+             shares_doc, doc_id, shared_doc_title, rule_id, quote_rule_id)
         SELECT $1, $3, $2, last_position, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
             $16, $17::bigint IS NOT NULL, $17, $18, $19, $20,
-            $21::bigint IS NOT NULL, $21, $22
+            $21::bigint IS NOT NULL, $21, $22, $23, $24
         FROM place
         RETURNING position
     ";
@@ -291,6 +293,8 @@ async fn append(change: &mut Change<'_>, new: New<'_>) -> Result<i64> {
     let query = query.bind(new.asks_approval);
     let query = query.bind(new.shares_doc.map(|it| it.id));
     let query = query.bind(new.shares_doc.map(|it| it.title.as_str()));
+    let query = query.bind(change.rule_id());
+    let query = query.bind(quote.and_then(|it| it.rule_id));
     let position = query.fetch_one(&mut *change.conn).await?;
     let id = new.conversation;
     change.created(

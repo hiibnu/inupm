@@ -23,11 +23,12 @@ use crate::{
 
 /// The kinds that this server does. One that is not here stays in the table, and
 /// nobody wakes up for it.
-const KINDS: &[&str] = &["send", "wake", "quiet", "dates", "ring"];
+const KINDS: &[&str] = &["send", "wake", "quiet", "dates", "ring", "rule", "clock"];
 /// Jobs that are looked at under one lock.
 const ROUND: i64 = 100;
 /// How long one round keeps the lock before it leaves the rest to the next one.
-const LONGEST: Duration = Duration::from_secs(1);
+/// Whoever types a message meanwhile waits for it.
+const LONGEST: Duration = Duration::from_millis(250);
 /// How long one company that is busy may keep the others waiting. Longer than a
 /// round of another server takes.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -170,11 +171,12 @@ async fn round(
     // Only the first lock is one that others hold for long.
     wait_at_most(&mut tx, Duration::ZERO).await?;
     let began = Instant::now();
-    // Only now: what another worker did meanwhile is not there any more.
+    // Only now: what another worker did meanwhile is not there any more. One
+    // command can set off thousands of rules, so everything else comes first.
     let due = "
         SELECT kind, about FROM jobs
         WHERE workspace_id = $1 AND next_at <= $2 AND kind = ANY($3)
-        ORDER BY due_at, about LIMIT $4
+        ORDER BY kind = 'rule', due_at, about LIMIT $4
     ";
     let query = sqlx::query_as::<_, Job>(due).bind(i64::from(workspace));
     let query = query.bind(now).bind(KINDS).bind(ROUND);
@@ -234,6 +236,25 @@ async fn run(conn: &mut PgConnection, at: Moment<'_>, job: &Job) -> Step<Events>
             let query = sqlx::query_scalar::<_, i64>(whose).bind(i64::from(at.workspace));
             let member = query.bind(job.about).fetch_one(&mut *conn).await?;
             let deed = Deed::StopRinging(job.about.try_into()?);
+            by_itself(conn, at, member.try_into()?, deed).await
+        }
+        "rule" => {
+            let whose = "
+                SELECT rules.runs_as FROM rule_calls JOIN rules USING (workspace_id)
+                WHERE workspace_id = $1 AND rule_calls.id = $2 AND rules.id = rule_calls.rule_id
+            ";
+            let query = sqlx::query_scalar::<_, i64>(whose).bind(i64::from(at.workspace));
+            // One before it in this round can have dropped it.
+            let Some(member) = query.bind(job.about).fetch_optional(&mut *conn).await? else {
+                return Ok(Events::default());
+            };
+            by_itself(conn, at, member.try_into()?, Deed::Answer(job.about)).await
+        }
+        "clock" => {
+            let whose = "SELECT runs_as FROM rules WHERE workspace_id = $1 AND id = $2";
+            let query = sqlx::query_scalar::<_, i64>(whose).bind(i64::from(at.workspace));
+            let member = query.bind(job.about).fetch_one(&mut *conn).await?;
+            let deed = Deed::LookAtClock(job.about.try_into()?);
             by_itself(conn, at, member.try_into()?, deed).await
         }
         _ => Err(Error::Bug("a job that nobody does").into()),

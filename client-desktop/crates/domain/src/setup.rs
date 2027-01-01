@@ -169,6 +169,8 @@ impl Workspace {
         let blank = crate::templates::TemplateTrait::IsGone(false);
         setup.templates.forget_absent(&blank);
         setup.goals.forget_absent(&GoalTrait::IsGone(false));
+        let rules = &mut self.robots.rules;
+        rules.forget_absent(&crate::automation::RuleTrait::IsGone(false));
     }
 
     /// Takes a change back, once and in any order. What finds its name taken

@@ -14,6 +14,7 @@ use super::{
     dependents::Work,
     diff::{own_needs, work_needs},
     facts::Fact,
+    rules,
     uploads::{Upload, files_of},
 };
 use crate::Amount;
@@ -105,6 +106,7 @@ pub(super) fn brings(command: &Command) -> Option<wire::RecordKey> {
         Command::RestoreComment { comment } => wire::RecordKey::Comment { id: *comment },
         Command::CreateGoal { id, .. } => wire::RecordKey::Goal { id: *id },
         Command::CheckInGoal { id, .. } => wire::RecordKey::CheckIn { id: *id },
+        Command::CreateRule { id, .. } => wire::RecordKey::Rule { id: *id },
         _ => return None,
     })
 }
@@ -220,6 +222,10 @@ pub enum UnsentPlace {
     /// What someone said about a goal.
     CheckIn {
         goal: wire::GoalId,
+    },
+    /// The name or a text of a rule, which may be a new one that nobody has.
+    Rule {
+        rule: wire::RuleId,
     },
     #[serde(other)]
     Unknown,
@@ -438,6 +444,7 @@ enum Row {
     Setup,
     Docs,
     Goals,
+    Rules,
 }
 
 fn row_of(command: &Command) -> Option<Row> {
@@ -445,6 +452,8 @@ fn row_of(command: &Command) -> Option<Row> {
         Some(Row::Docs)
     } else if own_needs(command) == Some(Capability::Goals) {
         Some(Row::Goals)
+    } else if own_needs(command) == Some(Capability::Automation) {
+        Some(Row::Rules)
     } else {
         is_setup(command).then_some(Row::Setup)
     }
@@ -551,7 +560,7 @@ fn named_chats(command: &Command) -> Vec<ConversationId> {
             home: wire::DocHome::Channel { conversation },
             ..
         } => vec![*conversation],
-        _ => Vec::new(),
+        _ => rules::chats_in(command),
     }
 }
 
@@ -576,6 +585,8 @@ fn is_beside_tasks(command: &Command) -> bool {
             } | Command::CreateGoal { .. }
                 | Command::ChangeGoal { .. }
                 | Command::LinkGoalTask { .. }
+                | Command::CreateRule { .. }
+                | Command::ChangeRule { .. }
                 | Command::TakeOver(_)
         )
 }
@@ -783,6 +794,7 @@ pub(super) fn take_out(queue: &mut Vec<Entry>, ix: usize, revision: u64) -> Vec<
             about.any(|message| messages.contains(&message))
                 || emoji_of(command).is_some_and(|it| emoji.contains(&it))
                 || chat_of(command).is_some_and(|chat| chats.contains(chat))
+                || rules::chats_in(command).iter().any(|it| chats.contains(it))
                 || work.is_needed_by(command)
         };
         if removed.is_empty() || entry.batch.commands.iter_mut().any(is_about) {

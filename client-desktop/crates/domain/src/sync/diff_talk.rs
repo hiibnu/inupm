@@ -14,7 +14,7 @@ use super::{
     uploads::Upload,
 };
 use crate::{
-    Conversation, MemberId, Message, MessageId, ProjectId, Reaction, ReactionKind, TaskId,
+    Conversation, MemberId, Message, MessageId, ProjectId, Reaction, ReactionKind, Robot, TaskId,
     Workspace, threads::ThreadMark,
 };
 
@@ -203,7 +203,7 @@ impl Diff<'_> {
             if let Some((message, _)) = rest.get(&line.id) {
                 kept.insert(line.id);
                 self.compare(line, message, &mut found);
-            } else if line.body().is_some() && line.record.author.get() == me.0 {
+            } else if line.body().is_some() && (line.is_by(me) || line.record.rule.is_some()) {
                 let message = line.record.id;
                 found.gone.push(Command::DeleteMessage { message });
             }
@@ -258,12 +258,16 @@ impl Diff<'_> {
         thread: Option<MessageId>,
     ) -> Option<Command> {
         let id = message.id.on_wire()?;
-        if message.author != self.view.me || message.event.is_some() {
+        let is_own = message.author == self.view.me;
+        if !is_own && !is_rule(message) || message.event.is_some() {
             return None;
         }
         let is_known = self.bin.holds(RecordKey::Message { id });
         if is_known || self.view.lost_message(message.id) {
             return Some(Command::RestoreMessage { message: id });
+        }
+        if !is_own {
+            return None;
         }
         let forwards = message.quote.as_ref().and_then(|quote| {
             let from = quote.through.or(quote.source())?;
@@ -316,9 +320,10 @@ impl Diff<'_> {
     fn compare(&self, line: &Line, message: &Message, found: &mut Found) {
         let me = self.view.me;
         let id = line.record.id;
-        let is_own = message.author == me && line.record.author.get() == me.0;
+        let is_own = message.author == me && line.is_by(me);
+        let can_delete = is_own || is_rule(message);
         let Some(body) = line.body() else {
-            let is_back = is_own && message.is_said() && line.record.replies.is_some();
+            let is_back = can_delete && message.is_said() && line.record.replies.is_some();
             if is_back && line.record.content == wire::MessageContent::Deleted {
                 found.returned.push(Command::RestoreMessage { message: id });
             }
@@ -328,7 +333,7 @@ impl Diff<'_> {
             return;
         }
         if message.is_deleted {
-            if is_own {
+            if can_delete {
                 found.gone.push(Command::DeleteMessage { message: id });
             }
             return;
@@ -564,6 +569,11 @@ fn differences(
         only.filter_map(|it| it.on_wire()).collect()
     };
     (only(&shown, &known), only(&known, &shown))
+}
+
+/// Anyone who may write there can delete what a rule said, and bring it back.
+fn is_rule(message: &Message) -> bool {
+    matches!(message.author.robot(), Some(Robot::Rule(_)))
 }
 
 /// What one person has to say about the reactions to something.

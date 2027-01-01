@@ -102,7 +102,8 @@ pub use arrange::{Group, Horizon, Row, covers, grouped, groups, rows, select};
 pub use audit::{AuditEntry, AuditKind};
 pub use automation::{
     Condition, Deed, Effect, Failure, MOST_CONDITIONS, MOST_DEEDS, Outcome, Rehearsal, Rule,
-    RuleHome, RulePlan, RuleProblem, RuleSubject, RuleWord, Run, Trigger,
+    RuleHome, RulePlan, RuleProblem, RuleRest, RuleSubject, RuleWord, Run, RunsHere, Trigger,
+    fill_in,
 };
 pub use calls::{Call, CallEnd, CallState, Caller, CallerFacts};
 pub use channels::{ChannelDraft, NameProblem, channel_name};
@@ -139,7 +140,7 @@ pub use ids::{
     StageId, StepId, TagId, TaskId, TeamId, TemplateId, ViewId, WorkspaceId,
 };
 pub use inbox::{Arrival, InboxGroup, InboxItem, InboxReason, InboxSource, InboxSubject};
-pub use inbox_window::{InboxList, InboxPart, Manner};
+pub use inbox_window::{InboxList, InboxPart, Manner, RuleNews};
 pub use invites::{Invite, InviteDraft, InviteLink, InviteProblem};
 pub use keep::{Pin, Saved};
 pub use links::SharedTask;

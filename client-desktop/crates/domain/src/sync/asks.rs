@@ -7,7 +7,7 @@ use std::{collections::HashSet, sync::Arc};
 use inupm_protocol as wire;
 use wire::{
     Capability, CommentId, ConversationId, DocId, InboxFilter, InboxPlace, Lane, Load, MemberId,
-    MessageId, Page, Position, ProjectId, TaskId, ThreadPlace, Timestamp, limits,
+    MessageId, Page, Position, ProjectId, RuleId, TaskId, ThreadPlace, Timestamp, limits,
 };
 
 use super::{
@@ -49,6 +49,7 @@ pub(super) enum Need {
     LatestChanges(ProjectId),
     Talk(TaskId, Option<MessageId>),
     TasksIn(ConversationId),
+    RuleRuns(RuleId),
     /// After a row, or the first ones.
     Inbox(InboxFilter, Option<InboxPlace>),
     InboxPieces(Vec<CommentId>),
@@ -76,6 +77,7 @@ impl Need {
                 | Self::LatestChanges(_)
                 | Self::Talk(..)
                 | Self::TasksIn(_)
+                | Self::RuleRuns(_)
                 | Self::Inbox(..)
                 | Self::InboxPieces(_)
         )
@@ -97,6 +99,7 @@ impl Need {
             Self::DocVersions(doc, _) => view.doc_histories.contains(doc),
             Self::LatestChanges(project) => view.overviews.contains(project),
             Self::TasksIn(chat) => view.tasks_in.contains(chat),
+            Self::RuleRuns(rule) => view.rules.contains(rule),
             _ => true,
         }
     }
@@ -348,6 +351,7 @@ impl Replica {
                 OnScreen::History(id) => in_view.histories.extend(id.on_wire()),
                 OnScreen::DocHistory(id) => in_view.doc_histories.extend(id.on_wire()),
                 OnScreen::Overview(id) => in_view.overviews.extend(id.on_wire()),
+                OnScreen::Rule(id) => in_view.rules.extend(id.on_wire()),
                 OnScreen::TasksIn(id) => in_view.tasks_in.extend(id.on_wire()),
                 OnScreen::Inbox(list) => _ = in_view.inbox.insert((*list).into()),
             }
@@ -542,6 +546,7 @@ impl Replica {
         let base = &self.base;
         let is_gone = |need: &Need| match need {
             Need::DocVersions(doc, _) => !base.docs.contains_key(doc),
+            Need::RuleRuns(rule) => !base.rules.contains_key(rule),
             need => need.task().is_some_and(|it| !base.tasks.contains_key(&it)),
         };
         self.asks.tried_needs.retain(|need| !is_gone(need));
@@ -574,6 +579,16 @@ impl Replica {
             let chats = in_view.tasks_in.iter();
             let chats = chats.filter(|id| self.base.chats.contains_key(id));
             needs.extend(chats.map(|it| Need::TasksIn(*it)));
+        }
+        if has(Capability::Automation) {
+            let rules = in_view.rules.iter();
+            let have_run = |id: &&RuleId| {
+                self.base
+                    .rules
+                    .get(id)
+                    .is_some_and(|it| it.last_run.is_some())
+            };
+            needs.extend(rules.filter(have_run).map(|it| Need::RuleRuns(*it)));
         }
         for need in needs {
             self.asks.need_once(need);
@@ -691,6 +706,9 @@ impl Replica {
                 _ => None,
             };
             this.asks.pages.take(&need, &page);
+            this.called.learn(&page.records);
+            let by = page.changes.iter().filter_map(|it| it.rule.as_ref());
+            by.for_each(|it| this.called.hear(it));
             let needed = this.needed();
             let comments = this
                 .base

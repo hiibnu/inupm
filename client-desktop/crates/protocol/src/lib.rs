@@ -9,6 +9,8 @@
 //! server never sends `Unknown`, and refuses a command that holds one.
 
 pub mod approvals;
+pub mod audit;
+pub mod automation;
 pub mod calls;
 pub mod commands;
 pub mod docs;
@@ -37,6 +39,11 @@ pub mod work;
 pub mod workspaces;
 
 pub use approvals::{Approval, ApprovalAnswer, ApprovalCard, ApprovalKind, Approver, NewApproval};
+pub use audit::{AuditEntry, AuditPage, Audited};
+pub use automation::{
+    ByRule, Rule, RuleCondition, RuleDeed, RuleHome, RulePlan, RuleRun, RuleTrigger, RunFailure,
+    RunOutcome, RunStep, RunSubject,
+};
 pub use calls::{
     Call, CallAnswer, CallPass, CallSeat, CallState, DeclineCall, JoinCall, LeaveCall, NotASeat,
     StartCall,
@@ -55,10 +62,10 @@ pub use frames::{Capability, ClientFrame, Delivery, GoodbyeReason, Hello, Resume
 pub use goals::{CheckIn, Goal, GoalChange, GoalStatus, KeyResult, Measure, Quarter, ResultValue};
 pub use http::{AccountInfo, ErrorBody, ErrorCode, Membership, SessionInfo, Snapshot};
 pub use ids::{
-    ApprovalId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DocCommentId, DocId,
-    EmojiId, Epoch, FieldId, FileId, GoalId, IdMint, InboxItemId, InviteId, MemberId, MessageId,
-    NotAnId, OptionId, ProjectId, ResultId, ReturnTag, Secret, SectionId, StageId, StepId, TagId,
-    TaskId, TeamId, TemplateId, ViewId, WorkspaceId,
+    ApprovalId, AuditId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DocCommentId,
+    DocId, EmojiId, Epoch, FieldId, FileId, GoalId, IdMint, InboxItemId, InviteId, MemberId,
+    MessageId, NotAnId, OptionId, ProjectId, ResultId, ReturnTag, RuleId, RunId, Secret, SectionId,
+    StageId, StepId, TagId, TaskId, TeamId, TemplateId, ViewId, WorkspaceId,
 };
 pub use inbox::{
     InboxCount, InboxCounts, InboxFilter, InboxItem, InboxPlace, InboxReason, InboxSource,
@@ -114,12 +121,12 @@ pub use workspaces::{
 /// 2: a copy holds only a part of the messages, and replies are among them. An
 /// application that knows neither would show replies as messages, and take the
 /// part for everything. Still 2 with steps 4 and 5, with calls,
-/// meetings, approvals, documents, and goals, whose records an older one can skip.
+/// meetings, approvals, documents, goals, and rules, whose records an older one can skip.
 pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 9;
+pub const RECORDS: u32 = 10;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

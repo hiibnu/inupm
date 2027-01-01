@@ -19,7 +19,7 @@ use crate::{
     inbox::{self, About, Items},
     meetings,
     own::{self, Asked},
-    projects, tasks, teams,
+    projects, rules, tasks, teams,
     workspaces::{self, Visible, visible},
 };
 
@@ -96,13 +96,11 @@ impl Records {
         wanted: &Wanted,
     ) -> Result<Self> {
         let Wanted { keys, scopes, .. } = wanted;
-        let [mut people, mut conversations, mut messages] = [const { Vec::new() }; 3];
-        let [mut project_ids, mut single_tasks, mut tags] = [const { Vec::new() }; 3];
-        let [mut pins, mut emoji] = [const { Vec::new() }; 2];
-        let [mut comments, mut templates, mut teams] = [const { Vec::new() }; 3];
-        let [mut docs, mut doc_comments] = [const { Vec::new() }; 2];
-        let [mut single_goals, mut check_ins] = [const { Vec::new() }; 2];
-        let [mut calls, mut meetings] = [const { Vec::new() }; 2];
+        let [mut people, mut conversations, mut messages, mut pins] = [const { Vec::new() }; 4];
+        let [mut project_ids, mut single_tasks, mut tags, mut emoji] = [const { Vec::new() }; 4];
+        let [mut comments, mut templates, mut teams, mut docs] = [const { Vec::new() }; 4];
+        let [mut doc_comments, mut single_goals, mut check_ins] = [const { Vec::new() }; 3];
+        let [mut single_rules, mut calls, mut meetings] = [const { Vec::new() }; 3];
         let mut with_workspace = false;
         for key in keys {
             match *key {
@@ -124,6 +122,7 @@ impl Records {
                 RecordKey::DocComment { id } => doc_comments.push(id.into()),
                 RecordKey::Goal { id } => single_goals.push(id.into()),
                 RecordKey::CheckIn { id } => check_ins.push(id.into()),
+                RecordKey::Rule { id } => single_rules.push(id.into()),
                 // Personal ones are asked for in another way.
                 RecordKey::ReadMark { .. }
                 | RecordKey::ThreadMark { .. }
@@ -167,6 +166,7 @@ impl Records {
         found.extend(meetings::load(conn, workspace, &meetings, &whole_conversations).await?);
         let whole = [&whole_conversations[..], &whole_projects[..]];
         found.extend(docs::load(conn, workspace, [&docs, &doc_comments], whole).await?);
+        found.extend(rules::load(conn, workspace, &single_rules, whole).await?);
         let is_all = scopes.contains(&Scope::Goals);
         found.extend(goals::load(conn, workspace, [&single_goals, &check_ins], is_all).await?);
         let conversations = chat::load(conn, workspace, &conversations).await?;

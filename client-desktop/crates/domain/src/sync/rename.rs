@@ -6,7 +6,10 @@ use std::collections::HashSet;
 use inupm_protocol as wire;
 use wire::{Command, ConversationId};
 
-use super::queue::{Entry, chat_of};
+use super::{
+    queue::{Entry, chat_of},
+    rules::{Name, turn_name},
+};
 
 /// Lets everything that waits mean another conversation, and marks what
 /// changed with `revision`. The command that starts the conversation keeps
@@ -31,7 +34,11 @@ pub(super) fn rename(queue: &mut [Entry], from: ConversationId, to: Conversation
                     choices.for_each(|it| turn(&mut it.conversation));
                     turn_rows(&mut kept.settings.rows, &mut turn);
                 }
-                _ => {}
+                command => {
+                    if turn_name(command, Name::Chat(from), Name::Chat(to)) {
+                        entry.since = revision;
+                    }
+                }
             }
         }
     }
@@ -95,6 +102,7 @@ pub(super) fn rename_tag(
 ) {
     for entry in queue.iter_mut() {
         let mut is_changed = false;
+        let mut is_plan_changed = false;
         let mut turn = |it: &mut wire::TagId| {
             if *it == from {
                 *it = to;
@@ -125,11 +133,13 @@ pub(super) fn rename_tag(
                         turn_tags(task, &mut turn);
                     }
                 }
-                _ => {}
+                command => {
+                    is_plan_changed |= turn_name(command, Name::Tag(from), Name::Tag(to));
+                }
             }
             true
         });
-        if is_changed {
+        if is_changed || is_plan_changed {
             entry.since = revision;
         }
     }

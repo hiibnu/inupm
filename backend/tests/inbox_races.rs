@@ -39,9 +39,10 @@ async fn in_order(
 
 fn about(copy: &Copy, id: MessageId) -> InboxItem {
     let mut items = copy.items();
-    *items
+    items
         .find(|it| subject(it.source) == about_thread(id))
         .unwrap()
+        .clone()
 }
 
 /// What Dewi has now, on a device that followed all of it, checked against
@@ -105,10 +106,10 @@ async fn whatever_was_not_seen_stays(pool: PgPool) {
             (dewi, marks(&[id], true, copy.cursor))
         );
         let copy = now(dewi, &mut held).await;
-        let item = *copy.item(id).unwrap();
+        let item = copy.item(id).unwrap().clone();
         assert_eq!((item.later, item.is_read), (Some(until), is_first));
         due_at(&world.pool, until).await;
-        let item = *now(dewi, &mut held).await.item(id).unwrap();
+        let item = now(dewi, &mut held).await.item(id).unwrap().clone();
         assert_eq!((item.later, item.is_read), (None, false));
 
         // Two devices clear it and put it back: the later one wins.
@@ -223,7 +224,7 @@ async fn a_page_on_its_way_misses_nothing(pool: PgPool) {
         let load = Load::Inbox { filter, before };
         // Something happens while the page is on its way: a new item, a row
         // that comes up, or sight that is lost.
-        let oldest = copy.rows(filter).last().unwrap().items[0];
+        let oldest = copy.rows(filter).last().unwrap().items[0].clone();
         let inupm_protocol::InboxSource::Message { message, .. } = oldest.source else {
             unreachable!("all are about messages");
         };

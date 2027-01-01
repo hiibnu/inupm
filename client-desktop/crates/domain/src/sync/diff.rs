@@ -68,6 +68,7 @@ impl Diff<'_> {
         self.meetings(screen);
         self.approvals(screen);
         self.goals(screen);
+        self.rules(screen);
         self.own_things(screen);
         for step in std::mem::take(&mut self.gone_steps) {
             self.push(Command::DeleteStep { step });
@@ -90,6 +91,7 @@ impl Diff<'_> {
             Command::DeleteDocComment { comment } => Some(RecordKey::DocComment { id: *comment }),
             Command::DeleteGoal { goal } => Some(RecordKey::Goal { id: *goal }),
             Command::DeleteCheckIn { check_in } => Some(RecordKey::CheckIn { id: *check_in }),
+            Command::DeleteRule { rule } => Some(RecordKey::Rule { id: *rule }),
             Command::DeleteTeam { team } => Some(RecordKey::Team { id: *team }),
             Command::DeleteSection { section } => Some(RecordKey::Section { id: *section }),
             Command::DeleteView { view } => Some(RecordKey::SavedView { id: *view }),
@@ -404,7 +406,7 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
 }
 
 /// For teams, messages that wait, meetings, requests for approval, documents,
-/// goals, and what a member sets up for themselves.
+/// goals, rules, and what a member sets up for themselves.
 pub(super) fn own_needs(command: &Command) -> Option<Capability> {
     Some(match command {
         Command::Schedule(_)
@@ -469,6 +471,11 @@ pub(super) fn own_needs(command: &Command) -> Option<Capability> {
         | Command::CheckInGoal { .. }
         | Command::DeleteCheckIn { .. }
         | Command::RestoreCheckIn { .. } => Capability::Goals,
+        Command::CreateRule { .. }
+        | Command::ChangeRule { .. }
+        | Command::SwitchRule { .. }
+        | Command::DeleteRule { .. }
+        | Command::RestoreRule { .. } => Capability::Automation,
         _ => return None,
     })
 }

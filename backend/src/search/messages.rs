@@ -61,7 +61,7 @@ async fn run(
         }
         if let Some(author) = search.author {
             query
-                .push(" AND m.author_id = ")
+                .push(" AND m.rule_id IS NULL AND m.author_id = ")
                 .push_bind(i64::from(author));
         }
         push_days(query, "m.sent_at", search.from, search.until)?;

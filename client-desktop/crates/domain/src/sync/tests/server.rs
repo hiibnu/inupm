@@ -9,6 +9,7 @@ mod goals;
 mod inbox;
 mod own;
 mod parts;
+mod rules;
 mod said;
 mod tags;
 mod taking;
@@ -108,6 +109,7 @@ struct Data {
     asked: Asked,
     docs: docs::Docs,
     goals: goals::Goals,
+    rules: rules::Rules,
     follows: BTreeMap<(MessageId, MemberId), threads::Mark>,
 }
 
@@ -296,6 +298,14 @@ impl Server {
         self.data.seq += 1;
         let scope = Some(Scope::Project { id });
         self.data.note(RecordKey::Project { id }, scope, scope);
+    }
+
+    pub fn let_only_managers_post(&mut self, id: u64) {
+        let id = conversation(id);
+        self.data.chats.get_mut(&id).expect("it").posting = Posting::Managers;
+        self.data.seq += 1;
+        let scope = Some(Scope::Conversation { id });
+        self.data.note(RecordKey::Conversation { id }, scope, scope);
     }
 
     pub fn rename_channel(&mut self, id: u64, name: &str) {
@@ -503,6 +513,7 @@ impl Data {
                 }
                 let mut message = self.message_for(me, kept.it.clone());
                 message.replies = replies;
+                message.rule = message.rule.map(|it| self.by_rule(it.id));
                 if kept.is_deleted {
                     message.content = MessageContent::Deleted;
                     message.reactions.clear();
@@ -532,6 +543,7 @@ impl Data {
             RecordKey::Doc { id } => Record::Doc(self.doc_record(id)?),
             RecordKey::DocComment { id } => Record::DocComment(self.doc_comment_record(id)?),
             RecordKey::Goal { id } => Record::Goal(self.goal_record(id)?),
+            RecordKey::Rule { id } => Record::Rule(self.rule_record(id)?),
             RecordKey::CheckIn { id } => Record::CheckIn(self.check_in_record(id)?),
             _ => return self.own_record(me, key),
         })
@@ -571,6 +583,7 @@ impl Data {
             Scope::Unknown => {}
         }
         keys.extend(self.doc_keys(scope));
+        keys.extend(self.rule_keys(scope));
         keys.extend(self.own_keys(me, scope));
         let records = keys.into_iter().filter_map(|key| self.load(me, key));
         ScopeContent {

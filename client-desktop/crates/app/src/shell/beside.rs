@@ -335,10 +335,10 @@ impl Shell {
         {
             self.turn_from(id, window, cx);
         }
-        // Whoever is a guest from now on sees no goals.
+        // Whoever is a guest from now on sees no goals and no rules.
         if self.mode == Mode::Work
-            && self.place == Place::Goals
-            && !self.is_open_to_me(Place::Goals, cx)
+            && matches!(self.place, Place::Goals | Place::Automation)
+            && !self.is_open_to_me(self.place, cx)
         {
             let writing = window.focused(cx).filter(|_| window.has_active_dialog(cx));
             self.leave_page(window, cx);

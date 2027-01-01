@@ -141,6 +141,7 @@ async fn make_next(change: &mut Change<'_>, task: &TaskRow, stored: &str, stage:
         whole.note(change)?;
     }
     let ids: Vec<_> = ids.into_iter().map(i64::from).collect();
+    change.has_dated(&ids);
     Ok(inbox::settle(change, Whose::Tasks(&ids)).await?)
 }
 

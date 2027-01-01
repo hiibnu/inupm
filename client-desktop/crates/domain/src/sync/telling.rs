@@ -8,10 +8,10 @@ use wire::{
 };
 
 use super::{
-    Replica, convert_own,
+    Replica, convert, convert_own,
     inbox::{is_unread, waits},
 };
-use crate::{Arrival, Workspace, clock::real_time};
+use crate::{Arrival, MemberId, Workspace, clock::real_time};
 
 /// Something that happened, without a reason if only a conversation tells of
 /// it.
@@ -19,7 +19,8 @@ use crate::{Arrival, Workspace, clock::real_time};
 struct News {
     reason: Option<InboxReason>,
     source: InboxSource,
-    from: wire::MemberId,
+    /// The rule if one did it, and not the person it ran as.
+    from: MemberId,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -65,7 +66,7 @@ impl Replica {
             _ => None,
         });
         let is_new = |it: &&Message| {
-            it.author != self.me
+            (it.author != self.me || it.rule.is_some())
                 && it.is_in_timeline()
                 && matches!(it.content, MessageContent::Text { .. })
                 && self.base.message(it.id).is_none()
@@ -88,7 +89,7 @@ impl Replica {
             .map(|it| News {
                 reason: Some(it.reason),
                 source: it.source,
-                from: it.from,
+                from: convert::actor(it.from, it.rule.as_ref()),
             })
             .collect();
         // The message that shows a request says less than the request does.
@@ -121,7 +122,7 @@ impl Replica {
                 found.push(News {
                     reason: None,
                     source,
-                    from: message.author,
+                    from: convert::actor(message.author, message.rule.as_ref()),
                 });
             }
         }
@@ -139,6 +140,7 @@ impl Replica {
         };
         let mut commands = self.queue.iter().flat_map(|it| &it.batch.commands);
         item.from == self.me
+            && item.rule.is_none()
             && commands.any(|command| match command {
                 Command::ChangeTask { task, .. }
                 | Command::RestoreTask { task }
@@ -220,7 +222,7 @@ impl Replica {
                     None => None,
                 },
                 source: convert_own::inbox_source(it.source)?,
-                from: it.from.into(),
+                from: it.from,
             })
         });
         screen.hear_news(news.collect(), is_late, is_missed);

@@ -21,13 +21,13 @@ use time::OffsetDateTime;
 use crate::Result;
 
 pub use by_itself::{Deed, Moment, by_itself};
-pub use change::{Alone, Change, Step, Stop, Tools, accept, access_of, lock, moment};
+pub use change::{Acting, Alone, Change, Step, Stop, Tools, accept, access_of, lock, moment};
 pub use emoji::load as load_emoji;
 pub use founding::found;
 #[cfg(debug_assertions)]
 pub use founding::{Company, add_private_project};
 pub use held::Held;
-pub use invitations::{Inviter, change_link, invite, list, resend, withdraw};
+pub use invitations::{Inviter, change_link, check_manager, invite, list, resend, withdraw};
 pub use joining::{decline, invitations_for, join, look};
 pub use managing::{is_manager, may, title};
 pub use people::load;

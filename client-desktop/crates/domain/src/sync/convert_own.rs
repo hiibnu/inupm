@@ -2,6 +2,7 @@
 
 use inupm_protocol as wire;
 
+use super::convert;
 use crate::{
     Attention, ConversationId, DraftPlace, InboxId, InboxItem, InboxReason, InboxSource, MessageId,
     Moment, QuietHours, RowOrder, ScheduledId, Scope as ViewScope, SendPlace, SendProblem, Shelf,
@@ -168,6 +169,7 @@ pub(super) fn inbox_reason(of: wire::InboxReason) -> Option<InboxReason> {
         wire::InboxReason::Answered => InboxReason::Answered,
         wire::InboxReason::DocComment => InboxReason::DocComment,
         wire::InboxReason::CheckIn => InboxReason::CheckIn,
+        wire::InboxReason::Rule => InboxReason::Rule,
         wire::InboxReason::Unknown => return None,
     })
 }
@@ -194,6 +196,7 @@ pub(super) fn inbox_source(of: wire::InboxSource) -> Option<InboxSource> {
         wire::InboxSource::CheckIn { goal, check_in } => {
             InboxSource::CheckIn(goal.into(), check_in.into())
         }
+        wire::InboxSource::Rule { rule, run, .. } => InboxSource::Run(rule.into(), run.into()),
         wire::InboxSource::Unknown => return None,
     })
 }
@@ -205,7 +208,7 @@ pub(super) fn inbox_item(of: &wire::InboxItem, utc_offset: i64) -> Option<InboxI
         id: InboxId(of.id.get()),
         reason: inbox_reason(of.reason)?,
         source: inbox_source(of.source)?,
-        from: of.from.into(),
+        from: convert::actor(of.from, of.rule.as_ref()),
         at: moment(of.at),
         is_read: of.is_read,
         is_cleared: of.is_cleared,

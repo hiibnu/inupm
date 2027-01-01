@@ -2,14 +2,14 @@
 //! are those of the server, and whatever someone does with it is asked for. On
 //! this computer alone everything is here.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use inupm_protocol::{Capability, Command, InboxSubject as Subject, Position, Seq, limits};
 
 use crate::{
-    ApprovalId, Arrival, Attention, ConversationId, DocId, GoalId, InboxGroup, InboxId, InboxItem,
-    InboxReason, InboxSource, MessageId, Moment, OnScreen, TalkPlace, TaskId, Window, Workspace,
-    windows::Want,
+    ApprovalId, Arrival, Attention, ConversationId, DocId, Effect, GoalId, InboxGroup, InboxId,
+    InboxItem, InboxReason, InboxSource, MessageId, Moment, OnScreen, Outcome, RuleId, RuleSubject,
+    RunId, TalkPlace, TaskId, Window, Workspace, windows::Want,
 };
 
 /// The lists that the inbox can be read in.
@@ -46,6 +46,17 @@ pub(crate) struct InboxWindow {
     pub parts: [InboxPart; 4],
     /// Unread ones in the timeline of a conversation, muted or not.
     pub mentions: HashMap<ConversationId, usize>,
+    /// What the items say that a rule told.
+    pub told: HashMap<RunId, RuleNews>,
+}
+
+/// What a rule told someone in one run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleNews {
+    /// Several texts stand below each other.
+    pub text: Arc<str>,
+    /// What set the rule off, unless this version does not know it.
+    pub subject: Option<RuleSubject>,
 }
 
 /// How to say what a server told. Never stored: whatever nobody heard of is
@@ -121,6 +132,27 @@ impl Workspace {
             .is_some_and(|it| it.attention() == Attention::Nothing);
         let count = known.mentions.get(&chat).filter(|_| !is_silent);
         Some(count.copied().unwrap_or_default())
+    }
+
+    /// What a rule told this person in a run, for an item of the inbox. Without
+    /// the run itself, which a server hands out only for the page of a rule.
+    pub fn told_by_rule(&self, run: RunId) -> Option<RuleNews> {
+        if self.is_on_server() {
+            return self.windows.inbox.as_ref()?.told.get(&run).cloned();
+        }
+        let run = self.rule_run(run)?;
+        let Outcome::Did(effects) = &run.outcome else {
+            return None;
+        };
+        let told = effects.iter().filter_map(|it| match it {
+            Ok(Effect::Told { who, text }) if *who == self.me => Some(&**text),
+            _ => None,
+        });
+        let told: Vec<_> = told.collect();
+        Some(RuleNews {
+            text: told.join("\n").into(),
+            subject: Some(run.subject),
+        })
     }
 
     // What someone does
@@ -204,6 +236,11 @@ impl Workspace {
     pub(crate) fn opens_goal(&mut self, id: GoalId) -> Option<Subject> {
         let goal = id.on_wire().filter(|_| self.has_shared_inbox())?;
         self.may_have_more(Subject::Goal { goal })
+    }
+
+    pub(crate) fn opens_rule(&mut self, id: RuleId) -> Option<Subject> {
+        let rule = id.on_wire().filter(|_| self.has_shared_inbox())?;
+        self.may_have_more(Subject::Rule { rule })
     }
 
     /// Hands a subject back if there may be unread items of it that are not

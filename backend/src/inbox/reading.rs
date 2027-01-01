@@ -115,6 +115,14 @@ pub async fn read(change: &mut Change<'_>, about: InboxSubject, up_to: Seq) -> S
             ",
             i64::from(goal),
         ),
+        InboxSubject::Rule { rule } => (
+            "
+                SELECT * FROM known_items
+                WHERE workspace_id = $1 AND member_id = $2 AND raised <= $3 AND NOT is_read
+                    AND rule_id = $4 AND run_id IS NOT NULL
+            ",
+            i64::from(rule),
+        ),
         InboxSubject::Unknown => return Err(Stop::UNSUPPORTED),
     };
     let query = sqlx::query_as::<_, Row>(find).bind(change.workspace_id());

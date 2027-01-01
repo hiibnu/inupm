@@ -60,6 +60,9 @@ impl Data {
         if let Some(done) = self.aim(by, command) {
             return done;
         }
+        if let Some(done) = self.automate(by, command) {
+            return done;
+        }
         let (dates, events) = (self.dates(), self.events.len());
         match self.one(by, command) {
             Err(Unsupported) => self.talk(by, command)?,
@@ -217,6 +220,7 @@ impl Data {
             at: it.at,
             body: body.clone(),
             files: Vec::new(),
+            rule: it.rule.as_ref().map(|it| self.by_rule(it.id)),
             source: Some(wire::MessagePlace {
                 conversation: place,
                 message: id,
@@ -259,13 +263,22 @@ impl Data {
     fn own_message(&mut self, by: MemberId, id: MessageId) -> Outcomes<&mut Kept<Message>> {
         let kept = self.messages.get(&id).ok_or(Unavailable)?;
         self.can_write(by, kept.it.conversation)?;
-        let is_own = kept.it.author == by && matches!(kept.it.content, MessageContent::Text { .. });
+        let is_own = kept.it.author == by
+            && kept.it.rule.is_none()
+            && matches!(kept.it.content, MessageContent::Text { .. });
         let kept = self.messages.get_mut(&id);
         kept.filter(|_| is_own).ok_or(Unavailable)
     }
 
     fn set_message(&mut self, by: MemberId, id: MessageId, is_deleted: bool) -> Outcomes {
-        let kept = self.own_message(by, id)?;
+        let conversation = self.messages.get(&id).ok_or(Unavailable)?.it.conversation;
+        let is_open = self.can_write(by, conversation).is_ok() && !self.is_guest(by);
+        let kept = self.messages.get_mut(&id).expect("it");
+        let kept = if kept.it.rule.is_some() && is_open {
+            kept
+        } else {
+            self.own_message(by, id)?
+        };
         if kept.is_deleted == is_deleted {
             return Ok(());
         }

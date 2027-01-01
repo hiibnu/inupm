@@ -111,10 +111,7 @@ pub async fn add(change: &mut Change<'_>, new: &NewComment) -> Step {
     files::attach(change, task.id, Some(id), &own).await?;
     change.created(RecordKey::Comment { id }, task.scope()?);
     task.note(change)?;
-    let words = Words {
-        body,
-        is_edit: false,
-    };
+    let words = Words::new(body);
     let place = (new.task, task.project_id.try_into()?);
     inbox::commented(change, id, place, new.answers, words).await
 }
@@ -143,8 +140,8 @@ pub async fn edit(change: &mut Change<'_>, id: CommentId, body: &str) -> Step {
     query.execute(&mut *change.conn).await?;
     change.changed(RecordKey::Comment { id }, task.scope()?);
     let words = Words {
-        body,
         is_edit: true,
+        ..Words::new(body)
     };
     let place = (task.task()?, task.project_id.try_into()?);
     inbox::commented(change, id, place, None, words).await

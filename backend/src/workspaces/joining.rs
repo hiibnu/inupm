@@ -1,8 +1,8 @@
 //! What someone does with an invitation that they got.
 
 use inupm_protocol::{
-    Access, Invitation, InvitationKey, InviteId, Join, MemberId, Membership, RecordKey, Scope,
-    Secret, WorkspaceId, limits,
+    Access, Audited, Invitation, InvitationKey, InviteId, Join, MemberId, Membership, RecordKey,
+    Scope, Secret, WorkspaceId, limits,
 };
 use sqlx::{FromRow, PgConnection};
 
@@ -15,7 +15,7 @@ use super::{
 use crate::{
     Result,
     api::{App, Reader, Refused},
-    auth, chat,
+    audit, auth, chat,
 };
 
 /// Something that lets an account in.
@@ -184,6 +184,7 @@ async fn enter(
             let member = add_member(&mut tx, workspace, account, name, access).await?;
             // Without an event: only they see it, and they have no copy yet.
             add_private_project(&mut tx, &app.mint, workspace, member).await?;
+            audit::note(&mut tx, workspace, member, Audited::Joined { access }).await?;
             auth::remember_name(&mut tx, account, name).await?;
             let reader = Reader { workspace, member };
             let mut change = Change::begin(&mut tx, reader, access, now, seq, app.into());
@@ -211,6 +212,8 @@ async fn enter(
     query.execute(&mut *tx).await?;
     let membership = auth::memberships(&mut tx, account, Some(workspace)).await?;
     tx.commit().await?;
+    // A rule may have heard them come.
+    app.alarm.notify_one();
     membership.into_iter().next().ok_or(Refused::Unavailable)
 }
 
@@ -235,15 +238,22 @@ pub async fn decline(app: &App, account: i64, id: InviteId) -> Result<(), Refuse
     let Some(workspace) = found else {
         return Ok(());
     };
-    let _turn = app.turn(workspace.try_into()?).await?;
+    let workspace = WorkspaceId::try_from(workspace)?;
+    let _turn = app.turn(workspace).await?;
     let mut tx = app.pool.begin().await?;
-    lock(&mut tx, workspace.try_into()?).await?;
+    lock(&mut tx, workspace).await?;
     let end = "
         UPDATE invitations SET outcome = 'declined', ended_at = clock_timestamp()
         WHERE workspace_id = $1 AND id = $2 AND outcome IS NULL
+        RETURNING email::text, invited_by
     ";
-    let query = sqlx::query(end).bind(workspace).bind(i64::from(id));
-    query.execute(&mut *tx).await?;
+    let query = sqlx::query_as::<_, (String, i64)>(end).bind(i64::from(workspace));
+    let ended = query.bind(i64::from(id)).fetch_optional(&mut *tx).await?;
+    if let Some((email, by)) = ended {
+        // Whoever declines is nobody here.
+        let what = Audited::InviteDeclined { email };
+        audit::note(&mut tx, workspace, by.try_into()?, what).await?;
+    }
     tx.commit().await?;
     Ok(())
 }

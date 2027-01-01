@@ -8,6 +8,7 @@ use super::{Head, New, Room, append, is_free, is_text, keep, threads};
 use crate::{
     docs, files,
     inbox::{self, Words},
+    rules,
     tasks::{Named, name_to_share, note_only},
     workspaces::{Change, Step, Stop},
 };
@@ -130,7 +131,17 @@ pub async fn send(
     message: &NewMessage,
     conversation: ConversationId,
 ) -> Step {
-    post(change, message, conversation, false).await
+    post(change, message, conversation, false, None).await
+}
+
+/// What a rule says. Only `calls` decides whom it calls, so that nothing that
+/// was filled into its words does.
+pub async fn post_for_rule(
+    change: &mut Change<'_>,
+    message: &NewMessage,
+    calls: Words<'_>,
+) -> Step {
+    post(change, message, message.conversation, false, Some(calls)).await
 }
 
 /// Says that whoever changes something asks for approval, and nothing else.
@@ -140,7 +151,7 @@ pub async fn send_card(change: &mut Change<'_>, card: ApprovalCard) -> Step {
         thread: card.thread,
         ..NewMessage::text(card.id, conversation, String::new())
     };
-    post(change, &message, conversation, true).await
+    post(change, &message, conversation, true, None).await
 }
 
 async fn post(
@@ -148,6 +159,7 @@ async fn post(
     message: &NewMessage,
     conversation: ConversationId,
     is_card: bool,
+    calls: Option<Words<'_>>,
 ) -> Step {
     let Ready {
         body,
@@ -177,11 +189,9 @@ async fn post(
         change.changed(RecordKey::Message { id: thread }, root.scope()?);
         threads::note_reply(change, thread, &root, position, body).await?;
     }
-    let words = Words {
-        body,
-        is_edit: false,
-    };
+    let words = calls.unwrap_or(Words::new(body));
     inbox::said(change, id, conversation, message.thread, words).await?;
+    rules::hear_message(change, conversation, id, message.thread, body).await?;
     let task = shares.as_ref().and_then(Shown::task);
     Ok(note_only(change, task.map(|it| it.id)).await?)
 }
@@ -211,15 +221,15 @@ pub async fn edit(change: &mut Change<'_>, id: MessageId, body: &str) -> Step {
     change.changed(RecordKey::Message { id }, mine.scope()?);
     threads::note_edit(change, id, &mine, body).await?;
     let words = Words {
-        body,
         is_edit: true,
+        ..Words::new(body)
     };
     let thread = mine.thread_id.map(TryInto::try_into).transpose()?;
     inbox::said(change, id, mine.conversation()?, thread, words).await
 }
 
 pub async fn delete(change: &mut Change<'_>, id: MessageId) -> Step {
-    let mine = find_mine(change, id).await?;
+    let mine = find_to_delete(change, id).await?;
     if mine.deleted_at.is_none() {
         set_deleted(change, id, Some(change.now)).await?;
         note_life(change, id, &mine, false).await?;
@@ -228,7 +238,7 @@ pub async fn delete(change: &mut Change<'_>, id: MessageId) -> Step {
 }
 
 pub async fn restore(change: &mut Change<'_>, id: MessageId) -> Step {
-    let mine = find_mine(change, id).await?;
+    let mine = find_to_delete(change, id).await?;
     let Some(deleted_at) = mine.deleted_at else {
         return Ok(());
     };
@@ -239,12 +249,31 @@ pub async fn restore(change: &mut Change<'_>, id: MessageId) -> Step {
     note_life(change, id, &mine, true).await
 }
 
-/// A text that whoever changes something wrote, in a place where they may still
-/// write.
+/// A text that whoever changes something wrote themselves, in a place where
+/// they may still write.
 pub(super) async fn find_mine(change: &mut Change<'_>, id: MessageId) -> Step<Head> {
     let head = Head::find(change, id).await?;
-    let is_mine = head.body.is_some() && head.author_id == i64::from(change.me);
-    if !is_mine || !Room::find(change, head.conversation()?).await?.may_write() {
+    let is_mine = !head.is_by_rule && head.author_id == i64::from(change.me);
+    if !is_mine
+        || head.body.is_none()
+        || !Room::find(change, head.conversation()?).await?.may_write()
+    {
+        return Err(Stop::UNAVAILABLE);
+    }
+    Ok(head)
+}
+
+/// One that they can delete and bring back: theirs, or what a rule said, which
+/// belongs to whoever may post there.
+async fn find_to_delete(change: &mut Change<'_>, id: MessageId) -> Step<Head> {
+    let head = Head::find(change, id).await?;
+    if !head.is_by_rule {
+        return find_mine(change, id).await;
+    }
+    if change.is_guest()
+        || head.body.is_none()
+        || !Room::find(change, head.conversation()?).await?.may_post()
+    {
         return Err(Stop::UNAVAILABLE);
     }
     Ok(head)
@@ -280,6 +309,7 @@ async fn note_life(change: &mut Change<'_>, id: MessageId, head: &Head, is_there
 #[derive(FromRow)]
 pub(super) struct Quoted {
     pub author_id: i64,
+    pub rule_id: Option<i64>,
     pub sent_at: OffsetDateTime,
     pub body: String,
     pub conversation_id: i64,
@@ -300,6 +330,7 @@ impl Quoted {
         // meant for others.
         let quote = "
             SELECT coalesce(quote_author_id, author_id) AS author_id,
+                CASE WHEN quote_author_id IS NULL THEN rule_id ELSE quote_rule_id END AS rule_id,
                 coalesce(quote_sent_at, sent_at) AS sent_at,
                 coalesce(quote_body, body) AS body,
                 coalesce(source_conversation_id, conversation_id) AS conversation_id,

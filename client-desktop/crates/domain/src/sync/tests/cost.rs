@@ -258,6 +258,8 @@ fn item_at(ix: u64, raised: u64) -> wire::InboxItem {
         later: None,
         is_read: false,
         is_cleared: false,
+        rule: None,
+        text: String::new(),
     }
 }
 
@@ -519,6 +521,111 @@ fn a_thousand_goals() {
     });
     println!("{bytes} bytes");
     for time in [nothing, message, said, titled] {
+        assert!(time < MOST, "{time:?} is too much");
+    }
+}
+
+#[test]
+#[ignore = "a measurement, which means something only in a release build"]
+fn two_hundred_rules_and_many_messages() {
+    const RULES: u64 = 200;
+    at(0);
+    let mut server = Server::with_rules();
+    let mut client = Client::new(RANI, &server);
+    client.settle(&mut server);
+    let id = |ix: u64| wire::RuleId::new((1 << 45) + ix).expect("an ID");
+    let rule = |ix: u64, name: String| wire::Rule {
+        id: id(ix),
+        plan: wire::RulePlan {
+            name,
+            home: wire::RuleHome::Channel {
+                conversation: server::conversation(GENERAL),
+            },
+            trigger: wire::RuleTrigger::Words {
+                words: vec!["stok".into(), "gudang".into()],
+            },
+            conditions: Vec::new(),
+            deeds: vec![wire::RuleDeed::Post {
+                conversation: server::conversation(GENERAL),
+                text: "Tolong hitung isi rak, lalu tulis hasilnya.".into(),
+            }],
+        },
+        by: server::member(RANI),
+        at: Timestamp::from_unix_millis(MORNING),
+        runs_as: server::member(DEWI),
+        is_on: true,
+        last_run: None,
+    };
+    let mut all = server.snapshot(RANI);
+    for ix in 0..MESSAGES {
+        let mut message = message(ix);
+        // One in ten is from a rule.
+        if ix % 10 == 2 {
+            message.rule = Some(wire::ByRule {
+                id: id(ix % RULES),
+                name: format!("Aturan {}", ix % RULES),
+            });
+        }
+        let conversation = message.conversation;
+        let mut scopes = all.scopes.iter_mut();
+        let scope = scopes.find(|it| it.scope == Scope::Conversation { id: conversation });
+        let records = &mut scope.expect("in sight").records;
+        records.push(Record::Message(message));
+    }
+    let home = server::conversation(GENERAL);
+    let mut scopes = all.scopes.iter_mut();
+    let scope = scopes.find(|it| it.scope == Scope::Conversation { id: home });
+    let records = &mut scope.expect("in sight").records;
+    records.extend((0..RULES).map(|ix| Record::Rule(rule(ix, format!("Aturan {ix}")))));
+    let loaded = timed(|| {
+        let step = client.replica.load(&mut client.root, all);
+        assert!(step.expect("a sound snapshot").is_changed);
+    });
+    println!("all of it at once: {loaded:?}");
+
+    let (root, replica) = (&mut client.root, &mut client.replica);
+    let ids: Vec<_> = root.rules().map(|it| it.id).collect();
+    assert_eq!(ids.len() as u64, RULES);
+    let nothing = measure("nothing changed", || timed(|| _ = replica.notice(root)));
+    let message = measure("one new message", || {
+        root.post(chat(GENERAL), "halo").expect("a message");
+        timed(|| _ = replica.notice(root))
+    });
+    let mut round = 0;
+    let named = measure("one name of a rule", || {
+        let id = ids[round % ids.len()];
+        round += 1;
+        let mut plan = root.rule(id).expect("it").plan.clone();
+        plan.name = format!("Aturan baru {round}").into();
+        assert!(root.edit_rule(id, &plan).is_ok());
+        timed(|| _ = replica.notice(root))
+    });
+    assert!(replica.waiting() >= 200, "every name became a change");
+    let mut seq = replica.cursor.0;
+    let mut told = |name: &str, record: &dyn Fn(u64) -> Record| {
+        measure(name, || {
+            let delivery = Delivery {
+                from: Seq(seq),
+                to: Seq(seq + 1),
+                records: vec![record(seq)],
+                ..Delivery::default()
+            };
+            seq += 1;
+            timed(|| _ = replica.deliver(root, delivery).expect("no gap"))
+        })
+    };
+    told(
+        "a delivery with one message, and everything waiting",
+        &|seq| {
+            let mut news = message_at(seq);
+            news.position = Position(MESSAGES + seq);
+            Record::Message(news)
+        },
+    );
+    told("a delivery with one rule, and everything waiting", &|seq| {
+        Record::Rule(rule(seq % RULES, format!("Dari server {seq}")))
+    });
+    for time in [nothing, message, named] {
         assert!(time < MOST, "{time:?} is too much");
     }
 }

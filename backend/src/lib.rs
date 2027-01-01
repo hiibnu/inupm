@@ -3,6 +3,7 @@
 
 mod api;
 mod approvals;
+mod audit;
 mod auth;
 mod calls;
 mod chat;
@@ -24,6 +25,7 @@ mod operating;
 mod own;
 mod patience;
 mod projects;
+mod rules;
 mod running;
 mod search;
 mod shares;

@@ -70,7 +70,7 @@ fn putting_off_and_reading_meet() {
             clients[ix].settle(&mut server);
         }
         meet(&mut server, &mut clients);
-        let waits = server.items(RANI)[0];
+        let waits = server.items(RANI)[0].clone();
         assert!(waits.later.is_some());
         assert_eq!(waits.is_read, !is_read_first);
         at(11);

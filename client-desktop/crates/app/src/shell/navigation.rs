@@ -5,7 +5,9 @@ use gpui_kit::{
     Window, base::actions::Cancel, component::WindowExt,
 };
 use inupm_chat::FindInChat;
-use inupm_domain::{ChatTab, ConversationId, DocId, MessageId, MessagePath, ProjectId, TaskId};
+use inupm_domain::{
+    ChatTab, ConversationId, DocId, MessageId, MessagePath, Permission, ProjectId, TaskId,
+};
 use inupm_tasks::Scope;
 use inupm_ui::ShowPerson;
 
@@ -336,6 +338,7 @@ impl Shell {
             Place::Conversation(id) => data.is_visible(id),
             Place::Doc(id) => data.doc(id).is_some(),
             Place::Goals => data.can_set_goals(),
+            Place::Automation => data.may(Permission::MakeRules),
             _ => true,
         };
         self.visited.retain(is_there);

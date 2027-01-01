@@ -9,7 +9,7 @@ use crate::{
     Amount, ApprovalId, ConversationId, Cue, InboxReason, InboxSource, MemberId, MessageId,
     MessagePath, Moment, NameProblem, Permission, SetupChange, TaskId, Workspace,
     setup::{Entry, check_name},
-    sync::convert::approval_kind,
+    sync::convert::{actor, approval_kind},
 };
 
 /// In characters. It has to fit on two lines of a card.
@@ -63,6 +63,8 @@ pub struct Approval {
     pub title: Arc<str>,
     pub note: Arc<str>,
     pub by: MemberId,
+    /// The person, if a rule on a server asked as them.
+    pub(crate) ran_as: Option<MemberId>,
     pub at: Moment,
     pub approvers: Vec<Approver>,
     /// Whether they answer one after the other.
@@ -189,7 +191,8 @@ impl Approval {
             kind: approval_kind(it.what),
             title: it.title.as_str().into(),
             note: it.note.as_str().into(),
-            by: it.by.into(),
+            by: actor(it.by, it.rule.as_ref()),
+            ran_as: it.rule.is_some().then(|| it.by.into()),
             at: Moment::of(it.at, offset),
             approvers: approvers.collect(),
             is_in_order: it.is_in_order,
@@ -198,6 +201,12 @@ impl Approval {
             is_withdrawn: it.is_withdrawn,
             is_gone: false,
         }
+    }
+
+    /// Whether someone asked, themselves or by a rule that runs as them. Only
+    /// they can take it back.
+    pub fn is_from(&self, member: MemberId) -> bool {
+        self.by == member || self.ran_as == Some(member)
     }
 
     pub fn state(&self) -> ApprovalState {
@@ -289,7 +298,7 @@ impl Workspace {
     pub fn my_approvals(&self) -> Vec<&Approval> {
         let mut mine: Vec<_> = self
             .living_approvals()
-            .filter(|approval| approval.by == self.me)
+            .filter(|approval| approval.is_from(self.me))
             .collect();
         mine.sort_by_key(|approval| {
             let is_settled = approval.state() != ApprovalState::Waiting;
@@ -397,6 +406,7 @@ impl Workspace {
             title,
             note: note.into(),
             by,
+            ran_as: None,
             at,
             is_in_order: draft.is_in_order && approvers.len() > 1,
             approvers,
@@ -495,7 +505,7 @@ impl Workspace {
         };
         let is_waiting = approval.state() == ApprovalState::Waiting;
         let may_help = || !self.is_on_server() && self.may(Permission::ManageMembers) && is_stuck();
-        is_waiting && (approval.by == self.me || may_help())
+        is_waiting && (approval.is_from(self.me) || may_help())
     }
 
     pub fn withdraw_approval(&mut self, id: ApprovalId) -> Option<SetupChange> {
@@ -656,6 +666,7 @@ stored! {
     struct AskedFor { id, title }
     struct Approval {
         id, kind, title, note, by, at, approvers, is_in_order, task, card, is_withdrawn, is_gone,
+        ran_as,
     }
     struct Approver { member, answer }
     struct Answer { is_yes, reason, at }

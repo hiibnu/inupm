@@ -12,13 +12,13 @@ use std::{
 use inupm_protocol as wire;
 use wire::{
     ConversationId, Delivery, DocId, DocVersion, Happened, Load, MessageId, Page, ProjectId,
-    Record, RecordKey, TaskChange, TaskId, limits,
+    Record, RecordKey, RuleId, RuleRun, TaskChange, TaskId, limits,
 };
 
 use super::{
     asks::Need,
     base::{Base, InView},
-    convert, convert_tasks,
+    convert, convert_tasks, rules,
     view::View,
     write_docs,
 };
@@ -104,6 +104,7 @@ pub(super) struct Pages {
     /// Everything that came along, such as the head of a thread.
     pieces: BTreeMap<TaskId, HashSet<MessageId>>,
     tasks_in: BTreeMap<ConversationId, Vec<TaskId>>,
+    runs: BTreeMap<RuleId, Vec<RuleRun>>,
 }
 
 impl Pages {
@@ -132,6 +133,8 @@ impl Pages {
             .retain(|id, _| view.tasks.contains(id) && is_there(id));
         self.tasks_in
             .retain(|id, _| view.tasks_in.contains(id) && base.chats.contains_key(id));
+        self.runs
+            .retain(|id, _| view.rules.contains(id) && base.rules.contains_key(id));
     }
 
     /// Where the history of a task goes on.
@@ -208,6 +211,7 @@ impl Pages {
             Need::TasksIn(conversation) => {
                 self.tasks_in.insert(*conversation, page.tasks.clone());
             }
+            Need::RuleRuns(rule) => _ = self.runs.insert(*rule, page.runs.clone()),
             _ => {}
         }
     }
@@ -292,6 +296,16 @@ impl Pages {
                 needs.push(Need::TasksIn(*chat));
             }
         }
+        let has_run = |id: &RuleId| {
+            let known = base.rules.get(id).map(|it| it.last_run);
+            let mut records = news.records.iter();
+            records.any(|it| match it {
+                Record::Rule(it) => it.id == *id && Some(it.last_run) != known,
+                _ => false,
+            })
+        };
+        let rules = view.rules.iter().filter(|id| is_all || has_run(id));
+        needs.extend(rules.map(|id| Need::RuleRuns(*id)));
         needs
     }
 
@@ -366,12 +380,17 @@ impl Pages {
             let tasks = tasks.iter().map(|it| (*it).into());
             ((*id).into(), tasks.collect())
         });
+        let runs = self.runs.iter().map(|(id, runs)| {
+            let runs = runs.iter().filter_map(|it| rules::run(it, utc_offset));
+            ((*id).into(), runs.collect())
+        });
         Sheets {
             histories: histories.collect(),
             doc_versions: doc_versions.collect(),
             latest: latest.collect(),
             talks: about.collect(),
             tasks_in: tasks_in.collect(),
+            runs: runs.collect(),
             is_online: false,
         }
     }
@@ -411,6 +430,10 @@ pub(super) fn load(need: &Need, base: &Base) -> Option<Load> {
         Need::TasksIn(conversation) => Load::TasksIn {
             conversation: *conversation,
         },
+        Need::RuleRuns(rule) => {
+            let is_there = base.rules.contains_key(rule);
+            is_there.then_some(Load::RuleRuns { rule: *rule })?
+        }
         _ => return None,
     })
 }
@@ -489,7 +512,7 @@ fn past(of: &TaskChange, view: &View, utc_offset: i64) -> Option<PastChange> {
     Some(PastChange {
         task: of.task.into(),
         number: of.number,
-        by: of.by.into(),
+        by: convert::actor(of.by, of.rule.as_ref()),
         at: Moment::of(of.at, utc_offset),
         what,
     })

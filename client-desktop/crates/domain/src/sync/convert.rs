@@ -9,8 +9,8 @@ use crate::{
     ConversationId, ConversationKind, Dates, DocCommentId, DocId, Due, Emoji, EmojiId, FileId,
     FileSource, GoalId, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId,
     MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote, ReactionKind, ResultId,
-    SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId, WorkspaceId, Zone,
-    forward::NOWHERE,
+    Robot, RuleId, RunId, SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId,
+    WorkspaceId, Zone, forward::NOWHERE,
 };
 
 /// Where the files are that did not arrive yet.
@@ -40,6 +40,8 @@ from_wire!(
     MessageId,
     ProjectId,
     ResultId,
+    RuleId,
+    RunId,
     SectionId,
     StageId,
     TaskId,
@@ -73,12 +75,19 @@ on_wire!(
     MessageId,
     ProjectId,
     ResultId,
+    RuleId,
     SectionId,
     StageId,
     TaskId,
     TeamId,
     ViewId
 );
+
+/// Whoever stands on the screen for something: the rule if one did it, and not
+/// the person it ran as.
+pub(crate) fn actor(by: wire::MemberId, rule: Option<&wire::ByRule>) -> MemberId {
+    rule.map_or(by.into(), |it| Robot::Rule(it.id.into()).actor())
+}
 
 pub(super) fn access(of: wire::Access) -> Access {
     match of {
@@ -221,7 +230,7 @@ pub(super) fn quote(of: &wire::Quote, sources: &Sources, utc_offset: i64) -> Quo
         id: it.message.into(),
     });
     Quote {
-        author: of.author.into(),
+        author: actor(of.author, of.rule.as_ref()),
         at: Moment::of(of.at, utc_offset),
         body: of.body.as_str().into(),
         files: files(&of.files, sources),
@@ -238,7 +247,8 @@ pub(crate) fn found(of: &wire::Message, utc_offset: i64) -> Message {
         _ => "",
     };
     let at = Moment::of(of.at, utc_offset);
-    let mut message = Message::new(of.id.into(), of.author.into(), at, body);
+    let author = actor(of.author, of.rule.as_ref());
+    let mut message = Message::new(of.id.into(), author, at, body);
     let sources = Sources::new();
     message.files = files(&of.files, &sources);
     let quote = of.quote.as_ref();

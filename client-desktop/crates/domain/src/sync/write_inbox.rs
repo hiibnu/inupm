@@ -9,10 +9,11 @@ use wire::{Capability, InboxFilter, InboxItem, limits};
 use super::{
     convert_own,
     inbox::{LISTS, Row, count_in, place_in},
+    rules,
     view::View,
     write::{Here, put},
 };
-use crate::{InboxList, InboxPart, Window, Workspace, inbox_window::InboxWindow};
+use crate::{InboxList, InboxPart, RuleNews, Window, Workspace, inbox_window::InboxWindow};
 
 impl From<InboxList> for InboxFilter {
     fn from(list: InboxList) -> Self {
@@ -34,6 +35,17 @@ pub(super) fn write_inbox(screen: &mut Workspace, view: &View, here: &Here<'_>) 
     let items = view.inbox.items.values().filter(|it| is_shown(it));
     let mut items: Vec<_> = items.collect();
     items.sort_unstable_by_key(|it| Reverse(place_in(InboxFilter::All, it)));
+    let told = items.iter().filter_map(|it| match it.source {
+        wire::InboxSource::Rule { run, subject, .. } => {
+            let told = RuleNews {
+                text: it.text.as_str().into(),
+                subject: rules::subject(subject, screen.utc_offset),
+            };
+            Some((run.into(), told))
+        }
+        _ => None,
+    });
+    let told = told.collect();
     let items = items.into_iter();
     let items = items.filter_map(|it| convert_own::inbox_item(it, screen.utc_offset));
     let mut is_changed = put(&mut screen.inbox, items.collect());
@@ -78,7 +90,11 @@ pub(super) fn write_inbox(screen: &mut Workspace, view: &View, here: &Here<'_>) 
     let mentions = mentions.filter(|(_, count)| *count > 0).collect();
     is_changed |= put(
         &mut screen.windows.inbox,
-        Some(InboxWindow { parts, mentions }),
+        Some(InboxWindow {
+            parts,
+            mentions,
+            told,
+        }),
     );
     is_changed
 }

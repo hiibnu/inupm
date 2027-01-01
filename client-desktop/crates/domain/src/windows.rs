@@ -4,7 +4,8 @@
 
 use crate::{
     Conversation, ConversationId, DocId, InboxList, MemberId, Message, MessageId, MessagePath,
-    Moment, ProjectId, TaskId, Workspace,
+    Moment, ProjectId, RuleId, TaskId, Workspace,
+    audit::AuditSheet,
     inbox_window::{InboxWindow, Telling},
     past::Sheets,
 };
@@ -54,6 +55,8 @@ pub enum OnScreen {
     History(TaskId),
     /// The older versions of a document.
     DocHistory(DocId),
+    /// What a rule did.
+    Rule(RuleId),
     Overview(ProjectId),
     /// The tasks that a conversation is about.
     TasksIn(ConversationId),
@@ -101,6 +104,7 @@ pub(crate) struct Windows {
     pub inbox: Option<InboxWindow>,
     /// How to tell about what arrived there.
     pub telling: Telling,
+    pub audit: AuditSheet,
 }
 
 impl Message {

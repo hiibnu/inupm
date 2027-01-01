@@ -4,8 +4,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApprovalId, CheckInId, CommentId, ConversationId, DocCommentId, DocHome, DocId, GoalId,
-    InboxItemId, MemberId, MessageId, ProjectId, Scope, Seq, TaskId, Timestamp,
+    ApprovalId, ByRule, CheckInId, CommentId, ConversationId, DocCommentId, DocHome, DocId, GoalId,
+    InboxItemId, MemberId, MessageId, ProjectId, RuleId, RunId, RunSubject, Scope, Seq, TaskId,
+    Timestamp,
 };
 
 /// Why something is in the inbox. For the words of one message or one comment
@@ -31,12 +32,14 @@ pub enum InboxReason {
     DocComment,
     /// Someone said how a goal goes that the reader has a part in.
     CheckIn,
+    /// A rule has something to tell the reader.
+    Rule,
     /// The application leaves out the item.
     #[serde(other)]
     Unknown,
 }
 
-/// What an item is about. The words are never in here.
+/// What an item is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "about", rename_all = "snake_case")]
 pub enum InboxSource {
@@ -71,6 +74,13 @@ pub enum InboxSource {
         goal: GoalId,
         check_in: CheckInId,
     },
+    /// What a rule told the reader, whether they see the rule or not.
+    Rule {
+        rule: RuleId,
+        run: RunId,
+        /// What set it off.
+        subject: RunSubject,
+    },
     /// The application leaves out the item.
     #[serde(other)]
     Unknown,
@@ -83,7 +93,7 @@ impl InboxSource {
             Self::Task { project, .. } | Self::Comment { project, .. } => {
                 Scope::Project { id: project }
             }
-            Self::Approval { .. } => Scope::Own,
+            Self::Approval { .. } | Self::Rule { .. } => Scope::Own,
             Self::DocComment { home, .. } => home.scope(),
             Self::CheckIn { .. } => Scope::Goals,
             Self::Unknown => Scope::Unknown,
@@ -94,13 +104,19 @@ impl InboxSource {
 /// Personal. Never part of a snapshot or of a gained scope: the reader asks for
 /// pages, and hears of every later one. It is no record while its source is
 /// deleted or out of sight.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxItem {
     pub id: InboxItemId,
     pub reason: InboxReason,
     pub source: InboxSource,
     /// Who caused it, for a reaction the last one, and for a date the reader.
     pub from: MemberId,
+    /// Set if a rule did it, which ran as `from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<ByRule>,
+    /// What a rule tells, only for [`InboxReason::Rule`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
     /// When it happened.
     pub at: Timestamp,
     /// The number of the batch that made it, or that brought it up again as
@@ -141,6 +157,10 @@ pub enum InboxSubject {
     /// A goal with its check-ins.
     Goal {
         goal: GoalId,
+    },
+    /// Everything that one rule told.
+    Rule {
+        rule: RuleId,
     },
     #[serde(other)]
     Unknown,

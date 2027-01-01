@@ -77,9 +77,14 @@ impl Line {
         record.reactions.clear();
     }
 
+    /// Whether someone said it themselves, and no rule as them.
+    pub fn is_by(&self, member: MemberId) -> bool {
+        self.record.rule.is_none() && self.record.author.get() == member.0
+    }
+
     /// Whether it is news to someone.
     fn is_news(&self, me: MemberId) -> bool {
-        self.body().is_some() && self.record.author.get() != me.0
+        self.body().is_some() && !self.is_by(me)
     }
 
     fn is_in_timeline(&self) -> bool {
@@ -734,6 +739,7 @@ impl View {
         }
         Some(wire::Quote {
             author: record.author,
+            rule: record.rule.clone(),
             at: record.at,
             body: body.clone(),
             files: record.files.clone(),

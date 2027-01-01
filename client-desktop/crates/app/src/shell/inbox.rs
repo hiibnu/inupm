@@ -96,7 +96,13 @@ impl Shell {
             }
             Some(InboxSource::Approval(id)) => self.open_approval(id, focus, window, cx),
             Some(InboxSource::CheckIn(id, _)) => self.open_goal(id, focus, window, cx),
-            Some(InboxSource::Run(id, _)) => self.open_rule(id, focus, window, cx),
+            Some(InboxSource::Run(id, _)) => {
+                if self.workspace.read(cx).rule(id).is_none() && self.is_panel_open {
+                    // What stands there belongs to another item.
+                    self.close_panel(false, window, cx);
+                }
+                self.open_rule(id, focus, window, cx);
+            }
             Some(InboxSource::DocComment(doc, comment)) => {
                 self.go_to_doc_comment(doc, comment, window, cx);
             }
@@ -151,7 +157,7 @@ impl Shell {
                 self.show_task(task, window, cx);
             }
             Some(InboxSource::CheckIn(id, _)) => self.show_goal(id, window, cx),
-            Some(InboxSource::Run(id, _)) => self.open_rule(id, false, window, cx),
+            Some(InboxSource::Run(id, _)) => self.show_rule(id, window, cx),
             Some(InboxSource::Approval(id)) => self.show_approval(id, window, cx),
             Some(InboxSource::Message {
                 chat,

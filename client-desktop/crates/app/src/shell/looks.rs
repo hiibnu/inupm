@@ -58,6 +58,7 @@ impl Shell {
                 looks.push(OnScreen::History(panel.task()));
             }
         }
+        looks.extend(self.shown_rule().map(OnScreen::Rule));
         let doc = self.doc().map(|doc| doc.read(cx));
         let doc = doc.filter(|doc| doc.side() == Some(Side::History));
         looks.extend(doc.map(|doc| OnScreen::DocHistory(doc.id())));

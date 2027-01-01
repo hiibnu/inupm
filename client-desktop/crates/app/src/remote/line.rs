@@ -592,7 +592,9 @@ impl Remote {
         let (Some(network), true) = (&self.network, is_free) else {
             return;
         };
-        let open = self.replica.iter().filter(|_| is_live);
+        let is_behind = self.behind.is_some();
+        let may_go = |it: &&Replica| is_live && !(is_behind && it.wants_news_first());
+        let open = self.replica.iter().filter(may_go);
         let others = self.others.iter().filter(|it| self.is_member(it));
         let mut all = open.chain(others);
         let next = all.find_map(|it| {

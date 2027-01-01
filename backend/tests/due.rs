@@ -31,7 +31,7 @@ fn date(copy: &Copy, task: TaskId) -> Option<InboxItem> {
     let mut items = copy.items().filter(is_date);
     items
         .find(|it| subject(it.source) == about_task(task))
-        .copied()
+        .cloned()
 }
 
 fn quiet(until: Option<Timestamp>) -> Command {
@@ -151,7 +151,7 @@ async fn a_date_item_is_there_as_long_as_it_is_true(pool: PgPool) {
         (archives(gudang, true), archives(gudang, false)),
     ] {
         assert_eq!(after!(rani, gone.clone()), None, "{gone:?}");
-        assert_eq!(after!(rani, back.clone()), Some(read), "{back:?}");
+        assert_eq!(after!(rani, back.clone()), Some(read.clone()), "{back:?}");
     }
     dewi.finish(task).await;
     copy.follow_to(&mut live, dewi.snapshot().await.seq).await;
@@ -268,7 +268,7 @@ async fn a_server_that_dies_in_the_morning_tells_everyone_once(pool: PgPool) {
     let (rani, dewi) = (world.rani.clone(), world.dewi.clone());
     let umum = rani.channel("umum").await;
     rani.say(umum, "@Dewi tolong").await;
-    let item = dewi.news().await[0];
+    let item = dewi.news().await.remove(0);
     let up_to = dewi.snapshot().await.seq;
     dewi.act(puts_off(&[item.id], Some(ahead(SECOND * 60)), up_to))
         .await;
@@ -494,9 +494,10 @@ async fn whoever_comes_first_wins_against_the_clock(pool: PgPool) {
         let said = rani.say(umum, "@Dewi").await;
         let find = |copy: &Copy| {
             let mut items = copy.items();
-            *items
+            items
                 .find(|it| subject(it.source) == about_thread(said))
                 .unwrap()
+                .clone()
         };
         let (copy, _live) = dewi.inbox().await;
         let id = find(&copy).id;

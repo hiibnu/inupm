@@ -32,7 +32,7 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 | goals | R is no guest. One for the workspace, with all goals and check-ins (section 95) |
 | own | always, and nobody else ever does (section 48). A request for approval is in that of several people (section 85) |
 
-A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43). A channel and a project also hold their documents, whose comments do come with them (section 89).
+A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43). A channel and a project also hold their documents, whose comments do come with them (section 89), and their rules, unless the project is private (section 100).
 
 No role gives access to a private channel or a private project, not even owner. `may_see_open = access is not guest`, as `Permission::SeeOpenPlaces` in the domain.
 
@@ -40,7 +40,7 @@ No role gives access to a private channel or a private project, not even owner. 
 
 `protocol::ids` has the limits and the mint. Three rules besides:
 
-- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, a template, a team, a section, a saved view, a document, a comment on one, a goal, a result of one, and a check-in before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
+- The application makes the ID of a message, a task, a conversation, a file, an emoji, a project, a status, a field and its options, a tag, a step, a comment, a template, a team, a section, a saved view, a document, a comment on one, a goal, a result of one, a check-in, and a rule before it sends anything. It saves the state of its mint in the same file as the queue (section 6). In a server workspace the counters `next_message` and `next_task` are not used, and the check of `next_task` in `saving.rs` goes away. Things without a server keep their local counters.
 - The database key is always `(workspace_id, id)`. An ID that is used in another workspace is free here.
 - The server uses its own `IdMint` for lines in a conversation, for private projects, and for the next task of a series with its steps. On a collision (`INSERT ... ON CONFLICT DO NOTHING` adds no row) it takes the next one.
 
@@ -64,6 +64,7 @@ All bodies are JSON. Paths and types are in `protocol::http`.
 | `.../search/comments`, `.../search/comment-files` | section 44 |
 | signing in and out | sections 13 to 15 |
 | making a workspace, invitations | sections 16 and 17 |
+| `GET /v1/workspaces/{id}/audit`, with `?before=` for older entries | `AuditPage`, only for managers, section 106 |
 
 | Status | `ErrorCode` | When | The application |
 | --- | --- | --- | --- |
@@ -139,6 +140,7 @@ An event says that a record changed, and who could see it. It never holds conten
 - `tag`, `comment`, and `template` name what they say. A tag is in the workspace, or in the private project of its keeper; one that becomes shared moves from there to the workspace.
 - `doc` and `doc_comment` are in the scope of the channel or project of the document. Deleting a document notes only the document, bringing it back also its living comments (section 90).
 - `goal` and `check_in` are in the scope `goals`, which has the number of the workspace in `events`. Deleting a goal and bringing it back also note its living check-ins (section 96).
+- `rule` is in the scope of the channel or project of the rule. Each run notes it too, because `last_run` changed (section 103).
 - A comment that is added, deleted, or restored notes its task as changed, because the count in it did. Moving or deleting a task notes none of its comments (section 36).
 - What a task says about others changes with them: section 38 lists what a move notes, 37 what a relation does.
 - A reply that is sent, deleted, or restored notes its root as changed, because `replies` in it did.
@@ -204,12 +206,13 @@ An event says that a record changed, and who could see it. It never holds conten
 | `AskApproval` .. `DeleteApproval` | section 86 | | approval, message, inbox_item |
 | `CreateDoc` .. `RestoreDocComment`, `SendMessage` with `shares_doc` | section 90 | | doc, doc_comment, message |
 | `CreateGoal` .. `RestoreCheckIn` | section 96. For a guest `unavailable` comes before every other check, also before `invalid` | | goal, check_in, inbox_item |
+| `CreateRule` .. `RestoreRule` | section 101 | | rule |
 | teams | section 58 | | team |
 | `SetAttention`, keywords, do not disturb | section 54 | | chat_choice, settings, member |
 | `SetStar` .. `SortShelf` | section 59 | | chat_choice, section, settings |
 | saved views, drafts, `TakeOver` | sections 60 and 61 | | saved_view, the drafts, all of the above |
 
-Many of these also make items for others (section 49), and what grows is held against the ceilings of section 62.
+Many of these also make items for others (section 49), and what grows is held against the ceilings of section 62. What a command does can also set off rules, which answer in changes of their own (section 102).
 
 - **manage C**: C is a channel, R is in it and a manager of it, and it is not archived. No role replaces that, also not owner.
 - `taken` and `full` come last, after every other check, and only where the table says so. The first could tell about something hidden; section 21 says why it does not.
@@ -830,7 +833,7 @@ An hourly job, next to `forget.rs`, deletes attempts a day after their end, coun
 
 **A new workspace**: the workspace with `founder_id` and `founding_key`, its counter, the founder as owner, the project with the prefix of `inupm_domain::prefix_of` and the five stages (section 11), the channel open to all with the founder as its member and manager and not linked to the project, `accounts.name`. `channel` must equal `inupm_domain::channel_name(channel)`. No events: nobody has a cursor below 1. The same key twice at once: the unique rule lets the second one wait, then `ON CONFLICT DO NOTHING` adds no row, and it answers with the workspace of the first.
 
-Everything that happens to people **inside** a workspace is a command (section 3), so it runs under the lock, once, and reaches everyone live. `is_manager(R)` is owner or admin.
+Everything that happens to people **inside** a workspace is a command (section 3), so it runs under the lock, once, and reaches everyone live. `is_manager(R)` is owner or admin. Making a workspace, and each of the three commands below that changes something, also writes an entry of the audit (section 106).
 
 **`SetAccess`.** `to` unknown: `unsupported`.
 - The member is active. R is a manager. If the member is an owner, or `to` is owner, R is an owner. Otherwise `unavailable`.
@@ -870,6 +873,8 @@ Types in `protocol::workspaces`. "Manager" is `is_manager`, read again after the
 | `POST /v1/invitations/decline` | any session | | outcome `declined` if it waits for their address. `Done` also if there is nothing |
 
 The first five answer with `Invitations` as it is afterwards (`POST` inside `Invited::Sent`), so an application that comes late or twice sees how it is. An ID that is not there changes nothing and says nothing about why.
+
+Inviting, withdrawing, declining, joining, and the link write entries of the audit in the same transaction (section 106). A link that ends because someone left or runs the workspace no more (section 16) gets none of its own: nobody switched it.
 
 **All that change something take the counter of the workspace first**, then read again whatever they decide on. Only `is_mailed` is set without it, for the row with the token of that mail. They make no `seq`, except a join: nobody but managers may know of them, so they are no events and no records, and addresses never reach a copy on a disk. Everyone hears of a join.
 
@@ -1084,6 +1089,7 @@ It **does not know what a connection holds**. It sends every changed record that
 | `Messages` | those of at most `PIECES` (50) IDs that R may see and that are living | none |
 | `Threads { before }` | see section 22 | one tail for each thread |
 | `DocVersions` | none: a page of its own, see section 93 | none |
+| `RuleRuns` | none: a page of its own, see section 105 | none |
 
 `before` below 1, `after` above `last_position`, more than `PIECES`: a page without stretches. Every page and every `ScopeContent` also has the root of each reply in it. A stretch of a thread comes with the root also if it has no reply, and with the `ThreadMark` of R if there is one.
 
@@ -1200,7 +1206,7 @@ A row in `thread_marks` exists for whoever has something to do with a thread. It
 | the author of the reply | yes, position of the reply. If the row was there: `seen` = the higher one |
 | the author of the root | yes, position of the reply - 1 |
 | whom the root or this reply calls by name | the same |
-| everyone, if the root or this reply calls `@kanal` | the same |
+| everyone, if the root or this reply calls `@kanal`. Not by a root that a rule said, whose words may come from a title or a message | the same |
 | whoever uses the bell | as before, `choice` set. A new row: `last_position` |
 
 - `inupm_domain::called(text, names of active members)` finds who is called, from step 5 on with teams (section 49), up to the 100th `@` of a text, because everyone waits for the lock meanwhile, with the same code that the application uses. `EditMessage` of a reply, or of a root with replies, does the same for whoever is called newly; `seen` of a new row is then right before that reply, or before the last living one.
@@ -1430,6 +1436,8 @@ All in memory, for one process, and gone when it restarts. A bucket holds `burst
 | requests at a time | 200 for one address, 2,000 for all. Each counts from the door until the connection has taken its answer; a new connection for news only until it is open, a download only until its bytes begin | waits 10 s, then 429 with `wait` 2 |
 | snapshots at a time | 4 for one address, 12 for all, counted in the same way | waits 20 s, then the same |
 | items that a member makes for others | burst 50,000, refill 10 a second. Counted in rows that were really written or raised, also if the batch is taken back | see below |
+| items that a rule makes for others | the same numbers for each rule, apart from those of its person | that deed fails (section 103) |
+| runs of a rule | `RULE_RUNS_A_MINUTE`, 40, counted in the database | a run `stopped` (section 103) |
 | the same words raised by reactions of the same member | burst 3, refill 1 in 20 minutes | the reaction counts, the item is not raised (section 49) |
 
 | Size | Most |
@@ -2000,6 +2008,9 @@ A page with fewer than its most is the last one, but for `DocVersions`, which sa
 | comment on a document | the row with its answers and items | none |
 | goal | the row with its results, links, check-ins, and items | none |
 | check-in | the row with its values and items | none |
+| rule | its plan, its runs, and what it waits for. The row stays with its name, because what it did names it | none |
+
+Entries of the audit are never deleted by anyone. The same job removes them `AUDIT_DAYS` days after they were written, without an event (section 106).
 
 Names stay for good: statuses, options, tags, and the numbers of a removed task (`last_number` only goes up). They are small, and tasks or other names point to them. A file whose last use went is cleaned a day later as in section 24.
 
@@ -2115,7 +2126,7 @@ Sections 48 to 62 are step 5: the inbox, messages that go out later, teams, and 
 | `Approval` | own, of whoever asked and of each approver | a personal event for each of them (section 85) |
 | `ChatChoice` | its conversation, so it goes and comes with the sight of it | a personal event |
 | `InboxCounts` | own | no event: derived, like `ReadMark.unread` (section 52) |
-| `InboxItem` | that of its source: the conversation, the project where the task is now, the channel or project of the document, `goals` for a check-in, or `own` for a request for approval | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
+| `InboxItem` | that of its source: the conversation, the project where the task is now, the channel or project of the document, `goals` for a check-in, or `own` for a request for approval and for what a rule tells | told along with the event of its source, or a personal event (section 51). **Never part of a snapshot or of `gained`** |
 | `Team` | workspace | an event for everyone |
 | `Profile.is_quiet` | the member, workspace | the event of the member |
 
@@ -2137,7 +2148,7 @@ A removal that takes away a record which the reader can hold notes a personal ev
 
 ## 49. Which event makes which item, for whom
 
-`src/inbox/` makes items in the transaction of the command that causes them, after its own writes, with one `INSERT .. SELECT` for all recipients. Only active members get any, except about approvals (section 87). Nobody gets one for what they did themselves (`nobody_tells_themselves`).
+`src/inbox/` makes items in the transaction of the command that causes them, after its own writes, with one `INSERT .. SELECT` for all recipients. Only active members get any, except about approvals (section 87). Nobody gets one for what they did themselves (`nobody_tells_themselves`). What a rule did as someone, they did not do, so they get one for that (section 100).
 
 | Happened | Who | Reason | Domain |
 | --- | --- | --- | --- |
@@ -2146,8 +2157,8 @@ A removal that takes away a record which the reader can hold notes a personal ev
 | a message in a timeline that calls nobody | nobody. The application can still say it aloud (section 55) | | `arrive` without a reason |
 | a comment | who sees the project, and is called as above, where "in the conversation" is "sees the project" | `mention` | `note_comment` |
 | the same | the author of the comment that it answers, if they still see the project and are not called | `reply` | |
-| the same | who owns, helps with, made, or commented on the task, sees the project, and has none of the two above | `comment` | `takes_part_in` |
-| a reaction to a message or a comment | its author, if they see it | `reaction` | `note_reaction` |
+| the same | who owns, helps with, made, or commented on the task, sees the project, and has none of the two above. Whoever a rule ran as when it made the task did not make it | `comment` | `takes_part_in` |
+| a reaction to a message or a comment | its author, if they see it. Nobody for a message of a rule | `reaction` | `note_reaction` |
 | `CreateTask`, `CreateTasks` with another owner; `ChangeTask` with `Owner` and without `only_if` | the new owner | `assigned` | the notice of `handoff` |
 | 08:00 of the day of an open task | its owner | `due` | `note_due`, `due_reason` |
 | 08:00 of the day after it | its owner | `overdue` | the same |
@@ -2155,6 +2166,7 @@ A removal that takes away a record which the reader can hold notes a personal ev
 | an answer to one | whoever asked | `answered` | `answer_approval_by` |
 | a comment on a document, or an answer to one | section 92 | `mention`, `reply`, `doc_comment` | `note_doc_comment` |
 | a check-in about a goal | who has a part in it (section 97) | `check_in` | `has_part_in` |
+| a rule that has something to tell | the person whom it names (section 104) | `rule` | |
 
 None of these makes an item: a line of the conversation, a quote (its words were said elsewhere), the card of a task or a document, the text of a document, becoming a helper or the owner of a step, a relation, a move, a next task of a series, a template, bringing something back, and every undo (`only_if`).
 
@@ -2162,11 +2174,11 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 **`@sini`.** Who is connected may never be stored (section 23), and an item for only those people would store it. So on the server `@sini` calls everyone in the conversation who did not choose `away`, which is a part of their record that everyone sees. Whoever is offline finds it when they come. It makes nobody a follower.
 
-**The shared rule.** Both sides find names with `inupm_domain::called`, up to the 100th `@`. The server gives it the names of teams, `sini`, and `here` as further names (`src/teams.rs`), unless a person has that very name. `has_word` for keywords is private in the domain, so `src/inbox/making.rs` has the same few lines, and gets the text folded once. A change to one is a change to both. `AddKeyword` with a word that has no letter and no digit is `invalid`, because it could stand anywhere.
+**The shared rule.** Both sides find names with `inupm_domain::called`, up to the 100th `@`. The server gives it the names of teams, `sini`, and `here` as further names (`src/teams.rs`), unless a person has that very name. `has_word` for keywords and for the words of rules is private in the domain, so `src/inbox/making.rs` has the same few lines, and gets the text folded once. A change to one is a change to both. `AddKeyword` with a word that has no letter and no digit is `invalid`, because it could stand anywhere.
 
 ### One item, although several reasons fit
 
-`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment, doc_comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, `answered`, and `check_in`. In `words` the first reason wins in the order mention, reply, comment. A comment on a document is raised again by each answer (section 92). So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
+`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment, doc_comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, `answered`, `check_in`, and `rule`, where each run is a source. In `words` the first reason wins in the order mention, reply, comment. A comment on a document is raised again by each answer (section 92). So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
 
 ### What later changes do
 
@@ -2198,7 +2210,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 ## 50. Reading, clearing, putting off
 
-A row of the inbox is an `InboxSubject`: a message with its replies, a task with its comments, a document with all that is said about it, or a request for approval. The four commands name items and not rows, because a row can get a new item at any time.
+A row of the inbox is an `InboxSubject`: a message with its replies, a task with its comments, a document with all that is said about it, a request for approval, a goal, or a rule. The four commands name items and not rows, because a row can get a new item at any time.
 
 **`up_to`** is the cursor of the copy on the screen when the person acted. Every command changes only items of R with `raised` <= `up_to`. Items that are not there, not of R, or out of sight are passed over without a word. If nothing is left: nothing.
 
@@ -2240,7 +2252,7 @@ A row of the inbox is an `InboxSubject`: a message with its replies, a task with
 
 **`Load::Inbox { filter, before }`** answers at the cursor with `records` and `Page.inbox`. It counts as a load (section 27), and has its order from `InboxPlace`. With 981 items a page took 9 to 24 ms and about 12 KB.
 
-1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment, and not those about a request for approval, a document, or a check-in. The words of the filter decide which items are in a row, as in `inbox_rows`.
+1. Items of R that are records now and fit the filter: `all`, `mentions`, and `tasks` those that do not wait and are not cleared, `later` those that wait and are not cleared. `mentions` are those with this reason, `tasks` those about a task or a comment, and not those about a request for approval, a document, a check-in, or a rule. The words of the filter decide which items are in a row, as in `inbox_rows`.
 2. Rows by subject. The place of a row is that of its first item. At most `INBOX_ROWS`, each with all of its items. No page can hold more than `INBOX_KEPT`.
 3. For each row, the message or comment of its lead as records, and the root of its thread. The lead is the first item that is no reaction, or else the first. The rest is loaded as pieces when it is needed. A comment on a document and a check-in are in the copy already. Words are read here with the rights of now, never from the item.
 4. `next` is the place of the last row, if there are more.
@@ -2252,7 +2264,7 @@ A row of the inbox is an `InboxSubject`: a message with its replies, a task with
 - For each event of a message, comment, task, document, comment on one, check-in, or request for approval in `E`, and each `inbox_item` event of R: the items of R about it. A record if it is one now, else its key in `removed`, if the source was in sight by the rule of section 4. So the item of a deleted message goes, and that of a restored one comes.
 - `lost` takes all items in the scope along, without naming them.
 - `gained` brings none. The application throws its stretches away and asks for the first page again.
-- With each item that is told as a record, every other living item of R about the same subject. A row that stood below the end of the page comes up when something new happens in it, and the page never brought its older items. Without them the row would look shorter than it is until the next page.
+- With each item that is told as a record, every other living item of R about the same subject. A row that stood below the end of the page comes up when something new happens in it, and the page never brought its older items. Without them the row would look shorter than it is until the next page. Of a rule only the newest 20 that are not cleared (`TOLD_ALONG`) come along, because each holds its text and a row grows for as long as the rule runs: 1,000 of them were half a megabyte for each new one. Whoever holds the row keeps all of it. Whoever never loaded it sees the newest until the next page.
 
 If R sees neither where the source was nor where it is, the event says nothing about items, and brings no counts either. An item whose scope is gained by the same event is told, like the comment or the reply that it is about: the scope itself never brings any.
 
@@ -2401,18 +2413,21 @@ What the server does by itself at a time. `jobs(workspace_id, kind, about, due_a
 | `wake` | the item | `later_until` is set | section 50 |
 | `quiet` | the member | `quiet_until` is set | section 54 |
 | `dates` | the workspace | always | section 53 |
+| `ring` | the call | it rings | section 72 |
+| `rule` | the row of `rule_calls` | the rule has not answered it | section 103 |
+| `clock` | the rule | it is awake and has a `next_at` | section 102 |
 
 **No code writes a job.** Triggers keep the table in step with what it follows from, in the same transaction, so there is no job without a reason and no reason without a job. The only other writes are a try that failed, and one that has to wait because its author told others too much (section 27): `next_at` = now + `wait`, and `tries` at least 1, because only what was tried may wait longer than its time.
 
 **One worker task**, `src/jobs.rs`, owned by `Running`:
 
 1. `SELECT workspace_id FROM jobs WHERE next_at <= $now ORDER BY next_at LIMIT 1`, without those that had their turn. When nobody else is left, everyone may have one again, so a company with much to send never comes before all the others. Nothing: go to 5.
-2. Begin. Lock `workspace_counters` of it, as every batch does, but wait at most 2 seconds (`lock_timeout`, only for this lock): a company that is busy counts as a round that failed. **Then** read the due jobs of this workspace, `ORDER BY due_at, about LIMIT 100`. What another worker did meanwhile is not there any more.
-3. Each job in a savepoint. Its effect removes what it follows from, and with it the job. If it fails with an error: take the savepoint back, `tries` + 1, `next_at` = now + 2^`tries` minutes, an hour at most, and log kind and code. Stop after a second, and leave the rest for the next round.
+2. Begin. Lock `workspace_counters` of it, as every batch does, but wait at most 2 seconds (`lock_timeout`, only for this lock): a company that is busy counts as a round that failed. **Then** read the due jobs of this workspace, `ORDER BY kind = 'rule', due_at, about LIMIT 100`: one command can set off thousands of rules, and a planned message does not wait for them. What another worker did meanwhile is not there any more.
+3. Each job in a savepoint. Its effect removes what it follows from, and with it the job. If it fails with an error: take the savepoint back, `tries` + 1, `next_at` = now + 2^`tries` minutes, an hour at most, and log kind and code. Stop after a quarter of a second, and leave the rest for the next round, because whoever types a message waits that long.
 4. All events under one new `seq`, commit, wake the sender. Back to 1. If the round itself fails, this workspace is left aside while the others go on, and the worker looks at it again after 5 seconds at the latest.
 5. Sleep until the lowest `next_at` of those that are not left aside, or until a batch that wrote something with a time wakes the worker (`Notify`), but not longer than 60 seconds, and 5 if one is left aside.
 
-`KINDS` in `src/jobs.rs` names all four. A kind that a server does not name is not looked at, so its jobs wait without harm for one that knows it. A deed that is not possible, like a message that cannot go out any more, is no failure: `workspaces::by_itself` does another one instead, in the same transaction.
+`KINDS` in `src/jobs.rs` names all seven. A kind that a server does not name is not looked at, so its jobs wait without harm for one that knows it. A deed that is not possible, like a message that cannot go out any more, is no failure: `workspaces::by_itself` does another one instead, in the same transaction.
 
 There is no polling, and an idle server looks once a minute: with 100,000 jobs waiting, step 1 and the lowest `next_at` are one look into `jobs_by_time`, under a millisecond each. The 60 seconds are for a second server on the same database, and for a clock that was set. `$now` is a parameter everywhere, never `now()` in SQL, so tests give the time.
 
@@ -2428,11 +2443,11 @@ There is no polling, and an idle server looks once a minute: with 100,000 jobs w
 | after the commit, before the sender wakes | the readers get it with the next pass, or when they connect |
 | the sender dies | as with every batch: the cursor of each reader |
 
-**Off for days.** All jobs are due at once and run in the order of their times, a workspace after the other. Messages get the time at which they really went out. Items come back at the time they were put off to. Dates: section 53. Because the lock is free between rounds, people can work meanwhile.
+**Off for days.** All jobs are due at once and run in the order of their times, those of rules last, a workspace after the other. Messages get the time at which they really went out. Items come back at the time they were put off to. Dates: section 53. Because the lock is free between rounds, people can work meanwhile.
 
 A job that fails again and again only stops itself. A message of the same author that is planned for later can then go out before it. `shortcut: no order across a failed job, until a real failure of this kind is seen`.
 
-A stopped server ends after the round it is in, which is at most a second.
+A stopped server ends after the round it is in, which is hardly more than a quarter of a second.
 
 ## 58. Teams
 
@@ -2544,7 +2559,7 @@ Tasks and all that is in `own` come with every snapshot, so they need a ceiling.
 
 | Part | Most | What counts |
 | --- | --- | --- |
-| all shared projects together | `SHARED_BYTES`, 128 MiB, with the documents of channels | living tasks, their steps, values, helpers, tags, relations, and files; living templates; living documents with their comments, also those of channels (section 89); living goals with their check-ins (section 95) |
+| all shared projects together | `SHARED_BYTES`, 128 MiB, with the documents of channels | living tasks, their steps, values, helpers, tags, relations, and files; living templates; living documents with their comments, also those of channels (section 89); living goals with their check-ins (section 95); rules with their plans, at most `RULES` of them (section 100) |
 | each member alone | `OWN_BYTES`, 32 MiB | the same of their private project, with its documents; drafts, waiting messages, views |
 | texts of messages | `SNAPSHOT_MESSAGES`, 64 MiB | each conversation gets an equal part, but not more than `PAGE_BYTES` |
 | above a ceiling by tasks that repeat and by comments whose line went | 4 MiB each | see the check below |
@@ -2599,7 +2614,7 @@ As sections 29 and 46. A workspace without a server stays exactly as it is.
 
 **A copy stays readable** (fault c). A file with `records` from `SHOWN_FROM` on keeps its base: it is read, shown, and worked with offline, and `needs_snapshot` is true until one came. That is right because new fields are missing and not wrong: no counts, no items, and `only` missing means that a task cannot be hidden yet. A lower number, or one above `RECORDS`, is loaded again before anything is shown, and then the application says that it needs a connection once. Whoever raises `RECORDS` decides whether `SHOWN_FROM` can stay.
 
-**Still hidden:** goals, approvals, documents, meetings, calls, automation, apps, the office, sample colleagues, with their reasons in the inbox and their switches in the settings. Calls came with section 71, meetings with 81, approvals with 85, documents with 89, and goals with 95, each with a capability of its own.
+**Still hidden:** goals, approvals, documents, meetings, calls, automation, apps, the office, sample colleagues, with their reasons in the inbox and their switches in the settings. Calls came with section 71, meetings with 81, approvals with 85, documents with 89, goals with 95, and rules with 100, each with a capability of its own.
 
 ## 64. Who builds what in step 5
 
@@ -3129,7 +3144,7 @@ Whoever may not read a request gets `unavailable` for all of them, the same as f
 | `WithdrawApproval` | whoever asked | While it waits, or to take the withdrawal back. Without a difference it does nothing |
 | `DeleteApproval` | whoever asked | The undo of asking. For good, and only until the first answer |
 
-**What is checked when asking:** the title as one clean line of 1 to 120 characters, the note of at most 2,000, a leave that does not end before it starts, an amount above 0, and 1 to 20 approvers, each once and not whoever asks: else `invalid`. All approvers must work here. If one does not any more, all of it is `unavailable`: leaving one out without a word could turn a yes of two people into a yes of one. The task must be in sight, not deleted, and not in a private project. For the card the rights are those of sending a message there. One person has at most 1,000 that are loaded (`full`).
+**What is checked when asking:** the title as one clean line of 1 to 120 characters, the note of at most 2,000, a leave that does not end before it starts, an amount above 0, and 1 to 20 approvers, each once and not whoever asks: else `invalid`. All approvers must work here. If one does not any more, all of it is `unavailable`: leaving one out without a word could turn a yes of two people into a yes of one. The task must be in sight, not deleted, and not in a private project. For the card the rights are those of sending a message there. One person has at most 1,000 that are loaded (`full`). What rules asked as them does not count (section 103).
 
 **Where one stands** follows from the answers: one no declines it, all yes approve it. In order, the turn is with the first who has not answered. `approvals.is_waiting` holds that for the queries, and only `src/approvals/` writes it.
 
@@ -3313,3 +3328,121 @@ Who that is, is decided when it is said. Its subject is `goal`, so all check-ins
 - On a server the words of a title, a unit, and a note end at the limits of the protocol while somebody types, and only active members who are no guests can be chosen as owner. A local workspace follows the same rules.
 - What was typed and is refused stays in `unsent`: the title of a goal, a note.
 - Goals are looked for in the application itself, because it holds all of them.
+
+## 100. Rules
+
+Sections 100 to 105 are about rules that act when something happens, 106 is about the audit. Tables: `migrations/0011_automation.sql`. Types: `protocol/src/automation.rs`, `audit.rs`.
+
+**A rule lives in a channel or in a project that is not private.** `Record::Rule` is in the scope of that home, so everyone who sees the home sees the whole rule, guests too. A new home moves the record. Numbers in a plan can name what a reader does not see: a channel, a person who left. They learn nothing but the number.
+
+**Offered** as `shared_automation`, always. An older application knows the name `automation` and has the simulation behind it. It skips the records, and shows what a rule did as done by the person it ran as. `RECORDS` is 10.
+
+**It runs as whoever saved its plan last**, `runs_as`. It reaches what they reach, and nothing more. While they are deactivated, a guest, or could not save this rule in its home, it rests: nothing is heard, nothing is made up for later, and no run is noted. Somebody else who saves it again, also unchanged, makes it run as themselves. The application shows that it rests, and why, from the records it has.
+
+**What it did carries its name.** `author_id`, `changed_by`, `asked_by`, and `from_id` stay the person, and `rule_id` beside them says that a rule did it. Over the wire that is `ByRule`, with the name of now, also of a deleted rule, and also for someone who does not see its home. A rule that is renamed makes no event for old messages. The application takes the latest name that it got for an ID.
+
+- A message of a rule is unread and can call for everyone, also for the person it ran as. Nobody edits it. Whoever may post there now and is no guest can delete it, and bring it back for 30 days. Where only managers post, only they can.
+- "Nobody gets an item for what they did themselves" (section 49) does not hold for the person a rule ran as: they did not do it.
+- Entries in the history of a task by a rule and by its person never become one.
+- A search for what somebody said leaves out what rules said as them.
+- Passing on a message of a rule keeps its name, in `Quote.rule`.
+
+**What is kept.** A rule that gets another home leaves its runs behind for good, and `last_run` with them: they hold words that people said in the old one, and nobody who saves the move sees that they would be shown. A deleted rule can come back for 30 days. Then its plan, its runs, and what it waits for go for good. The row with its name stays as long as the workspace.
+
+## 101. Commands about rules
+
+| Command | Checks | Events |
+| --- | --- | --- |
+| `CreateRule` | see below; the ID is free, also among deleted ones; `full` at `RULES` | rule |
+| `ChangeRule` | the sender may save in the old home and in the new one; see below | rule, also if only `runs_as` changes |
+| `SwitchRule` | may save in its home. As it is already: nothing | rule |
+| `DeleteRule` | sees its home and is no guest, also if it is archived. Deleted already: nothing | rule |
+| `RestoreRule` | may save in its home, for 30 days; not deleted: nothing; `full` at `RULES` | rule |
+
+**May save in a home:** is no guest, and can write in that channel, or that project is there, not archived, and not private. Everything else is `unavailable`, in every order the same as for a rule that is not there.
+
+**A plan** is cleaned and checked as `check_rule` does in the domain:
+
+- The name is one line, 1 to `RULE_NAME`. Words of a trigger are one line each, with a letter or digit, 1 to `RULE_WORDS` of them, at most `RULE_WORD` long, each once. `days` is from 1 to 127.
+- 1 to `RULE_DEEDS` deeds and at most `RULE_CONDITIONS` conditions. Texts are not empty: at most `RULE_TEXT` to post and tell, `RULE_TITLE` for a task and a request.
+- A trigger fits its home, as `automation.rs` says. `Owner`, `Priority`, and `Tag` need a trigger about a task, `Author` one about a message. `Assign`, `SetStage`, and `AddTag` need a task: that of the trigger, or one that an earlier deed makes.
+- Anything unknown, and everything above that does not hold, is `invalid`.
+- What it names must be within reach of the sender, or it is `unavailable`: a channel or conversation to post in where they may post, a project to make tasks in that they see and that is open, a status of the project, a tag that is no private one. People exist in the workspace. What is in the plan already, in the same place, is not checked again: otherwise nobody could repair the rest. It simply fails when the rule runs.
+- The project of a deed may be private to the sender. Then others read the number and no name.
+
+Saving and switching on start afresh: what is late already, and a time that is past, are no news to it. Nothing that was heard before is answered: the rows in `rule_calls` go. The last save stays, as everywhere.
+
+## 102. What rules hear
+
+Rules are looked up and heard **in the transaction of whatever happened**, also if a job or another rule did it. It writes one row in `rule_calls` for each rule that fits. Nothing else of the rule happens there, so no rule can slow or refuse what a person does.
+
+| Trigger | Heard when |
+| --- | --- |
+| `stage` | a task of the project gets this status from another one. Not when it is made, copied, repeated, moved into the project, or brought back |
+| `tagged` | a task of the project gets this tag. Not when it is made |
+| `words` | somebody says a message in the channel, also a reply, a message that waited, and one that a rule posts, with one of the words as `has_word` in the domain finds them. Not an edit, a forward without words, or a line |
+| `joined` | somebody comes into the channel by themselves, is added, or came with an invitation |
+| `time` | the clock of the workspace |
+| `late` | the clock: the date of an open task of the project passed |
+
+A merged tag or status means the one it became. An archived home hears nothing. A rule that caused it itself, directly, does not hear it. An undo is heard like anything else.
+
+**The clock.** `next_at` is when a rule has to look, and `is_awake` whether it does. A trigger keeps the job `clock` in step.
+
+- `time`: the next such minute. If the server was off, a rule answers once if it is still the same day, and not at all after that.
+- `late`: the first moment at which a task that it does not know yet becomes late, as `is_late` in the domain: at its time, or when its day is over. Whatever changes the date, the status, the project, or the life of a task reckons `next_at` of the late rules of that project anew, in one statement per command. It finds the next date of the project once for all of them, in an index, and looks for late tasks that are news only among those that changed: every other late one a rule knows already, or its clock is due and stays so. With 200 such rules and 20,000 tasks a new date takes as long as without any. `known_late` has each task once, until its date is no longer past.
+
+## 103. How a rule answers
+
+A job `rule` for each row of `rule_calls` runs as soon as the worker wakes, in a change of its own, as `runs_as`. With the row goes the job. In this order:
+
+1. Nothing at all, without a run, if the rule is not awake, rests (section 100), its home is archived, what it is about is gone, is no longer in its home, or out of sight for `runs_as`, or a condition does not hold **now**.
+2. A run `stopped` if the rule is in the chain already, if the chain has `RULE_CHAIN` rules, or if it had `RULE_RUNS_A_MINUTE` runs within a minute. Not a second one within a minute for the same reason. With too many runs, everything else that it heard up to now goes as well, without an answer.
+3. The deeds, one after the other, each in a savepoint. One that is refused becomes `failed`, and the next ones go on. An error of the database takes everything back and tries again later, like every job.
+4. The run, `last_run_id`, and the event `rule`. Only the newest `RULE_RUNS` runs of a rule stay.
+
+**Deeds** go through the same functions as the commands of a person, with the same checks, history, events, and items.
+
+| Deed | Does | Fails as |
+| --- | --- | --- |
+| `post` | a message, with calls | `closed_chat` |
+| `make_task` | a task as `CreateTask`, from the message if there is one, which then shows it. In a channel also the line about it, unless the project is private. The ones after it are about this task | `no_project`, `no_person` |
+| `assign` | a new owner | `no_task`, `no_person`, `already_so` |
+| `set_stage` | a status, with everything that follows from it, such as the next one of a series | `no_task`, `no_stage`, `already_so` |
+| `add_tag` | a tag | `no_task`, `no_tag`, `already_so` |
+| `ask` | a request of the kind `other` to one person, about the task of the trigger if they see it. They may be `runs_as` | `no_person` |
+| `tell` | an item, see section 104 | `no_person` |
+
+Every other refusal is `other`.
+
+**Words.** `{tugas}`, `{pemilik}`, `{pesan}`, `{nama}`, `{tempat}`, and the English ones of `RuleWord` are filled in by `inupm_domain::fill_in`, as in the application. It gets the task, its owner, the message, the person, and the place as they are at that moment. What is not known becomes nothing. The result is cut to the limit of what it goes into. Whom a post calls is judged by the plan with only the names of people filled in, so `@{pemilik}` calls the owner, and no title or message makes a rule call everyone. Nor does a name: whether it calls everyone, or whoever is here, is judged by the plan with nothing filled in. Otherwise a name calls as if somebody had typed it, so a first name that two people share calls nobody.
+
+**Limits.** What a rule tells counts for the rule and not for its person (section 27), with the same numbers. A rule that has to wait for it fails that deed with `other`. Requests too: of each rule at most `APPROVALS` can wait, and they take no room from its person (section 86).
+
+## 104. What rules tell
+
+`tell` makes an item with the reason `rule` for the one person, in the scope `own`, because they may not see the home. One run makes one item for each person. Several texts for them stand below each other. The item holds the texts, the numbers of what it is about, and the rule with its name. It is no run, and stays when that goes. The subject is the rule, so all items of one rule are one row. It is in `all`, not in `tasks`. Nothing raises it again. If it says something about a task or message that the reader sees, the application goes there, otherwise to the rule if they see that, otherwise nowhere.
+
+The items that follow from other deeds (`assigned`, `mention`, `approval`) come as from a person, with `rule`.
+
+## 105. Runs, and rules in the application
+
+`Load::RuleRuns` gives all runs that are kept of one rule, the newest first. For a rule out of sight it gives none. `Rule.last_run` changes with each run, so a page that is open loads them again. They are in no snapshot and in no file of the application.
+
+- Runs say what was done as texts and numbers. A message in a channel that the reader does not see is a number, its text is not hidden: whoever sees a rule may know what it says.
+- The application gives a rule the ID of a message. What a rule did stands under a `MemberId` that no member has, in a range of its own above those of local rules (`robots.rs`), with the name from `ByRule`. None of these ever goes over the wire.
+- `diff` compares rules like goals. A plan that is saved without a change is sent too, if the rule rests or runs as somebody else, because that is what the person wanted.
+- A plan goes out whole, so one that waits follows what a colleague saved meanwhile: each part stays that one of both changed, and of both the one that waits. If that makes no sense together, it goes as it was saved. Saving without a change is dropped then. A batch with a plan waits for the deliveries up to the `seq` of `Hello`. That does not hold for the batch in doubt before a snapshot (section 64), nor for a workspace that is not open.
+- The application never runs a rule on a server, and shows nothing that a rule would do before the server did it. Trying a plan out stays what it is: a preview from what the application holds, which says so if it does not hold enough.
+- Texts of a refused plan stay in `unsent`.
+
+## 106. The audit
+
+Who made the workspace, changed access, deactivated or brought somebody back, invited, took an invitation back, turned it down, came, switched or renewed the link, and made, changed, switched, or deleted a rule. `Audited` has all of it. Bringing a rule back is `rule_made`.
+
+- Each entry is written in the transaction of what it is about, or not at all: nothing that changed nothing is noted. A batch of invitations makes one entry for each address, and sending one again makes none. Leaving the workspace oneself is `deactivated` with oneself.
+- It is a request, `GET /v1/workspaces/{id}/audit`, for owners and admins as for invitations (section 17). Everybody else gets 404. No event, record, answer, or count tells others that there is anything. Open pages load it again when they come back to sight and after one's own change.
+- The name of a rule is what it was called then, and each entry has the home that it was in then. The name is left out if the reader does not see that home, or the home is gone, wherever the rule is now.
+- Entries are never changed. They go after `AUDIT_DAYS` days, each hour in steps of 500. It holds addresses of people who were invited, so it is in no log.
+- It begins with this version. The application says so below the last entry of a workspace that is older.
+- Offered as `audit_log`, to everyone, because the capability says what the server can do and not what the reader may.

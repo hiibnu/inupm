@@ -3,13 +3,16 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ApprovalId, ConversationId, Day, MemberId, MessageId, TaskId, Timestamp};
+use crate::{ApprovalId, ByRule, ConversationId, Day, MemberId, MessageId, TaskId, Timestamp};
 
 /// Personal: only whoever asked and the approvers ever get it, each the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approval {
     pub id: ApprovalId,
     pub by: MemberId,
+    /// Set if a rule asked, which ran as whoever asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<ByRule>,
     pub at: Timestamp,
     pub what: ApprovalKind,
     /// One line, never empty.

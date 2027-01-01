@@ -21,8 +21,8 @@ use inupm_domain::{Access, Permission, Workspace, WorkspaceDraft, WorkspaceId};
 use inupm_ui::{TypeScale, text, text_count, text_with_all};
 
 use super::{
-    Place, Session, Shell, TITLE_BAR, server::tell_to_stay, session::is_there, slash::Running,
-    windows,
+    Mode, Place, Session, Shell, TITLE_BAR, server::tell_to_stay, session::is_there,
+    slash::Running, windows,
 };
 use crate::{
     apps::AppsView,
@@ -104,6 +104,15 @@ impl Shell {
                 self.manage.members = Some(page);
             }
             _ => {}
+        }
+        self.show_members(cx);
+    }
+
+    /// Tells the page of the people whether it is on screen.
+    pub(super) fn show_members(&self, cx: &mut Context<Self>) {
+        let is_shown = self.mode == Mode::Work && self.place == Place::Members;
+        if let Some(page) = &self.manage.members {
+            page.update(cx, |page, cx| page.set_shown(is_shown, cx));
         }
     }
 

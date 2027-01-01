@@ -77,7 +77,8 @@ pub async fn load(
             FROM known_items
             WHERE workspace_id = $1 AND member_id = ANY($2) AND NOT is_cleared AND is_living
             GROUP BY member_id, conversation_id, project_id,
-                coalesce(thread_id, message_id), task_id, approval_id, doc_id, goal_id
+                coalesce(thread_id, message_id), task_id, approval_id, doc_id, goal_id,
+                CASE WHEN run_id IS NOT NULL THEN rule_id END
         ) AS row
         GROUP BY member_id, conversation_id, project_id, is_task, is_goal
     ";

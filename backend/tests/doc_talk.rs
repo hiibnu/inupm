@@ -474,7 +474,7 @@ async fn an_item_is_there_as_long_as_what_it_is_about(pool: PgPool) {
     let one = dewi.remark(id, None, "@Rani satu").await;
     let two = budi.remark(id, None, "dua").await;
     all.now().await;
-    let was: Vec<_> = all.copy(rani).items_on(id).into_iter().copied().collect();
+    let was: Vec<_> = all.copy(rani).items_on(id).into_iter().cloned().collect();
     assert_eq!(was.len(), 2);
     assert_eq!(all.copy(rani).counts().all, both(1, 1));
     // Read up to the first one only.

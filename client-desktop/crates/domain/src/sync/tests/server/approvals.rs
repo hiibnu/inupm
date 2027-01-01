@@ -75,7 +75,7 @@ impl Data {
     }
 
     /// One personal event for each who may read it.
-    fn note_approval(&mut self, it: &wire::Approval) {
+    pub(super) fn note_approval(&mut self, it: &wire::Approval) {
         let people = it.approvers.iter().map(|it| it.member).chain([it.by]);
         for member in people {
             self.note_own(member, RecordKey::Approval { id: it.id });

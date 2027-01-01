@@ -255,6 +255,33 @@ pub const GOALS: usize = 1_000;
 pub const CHECK_INS: usize = 500;
 /// Of a check-in, in characters.
 pub const CHECK_IN_NOTE: usize = 2_000;
+
+/// Of a rule, in characters.
+pub const RULE_NAME: usize = 48;
+/// Of what a rule posts or tells, in characters.
+pub const RULE_TEXT: usize = 2_000;
+/// Of a task or a request that a rule makes, in characters.
+pub const RULE_TITLE: usize = 200;
+/// That set one rule off.
+pub const RULE_WORDS: usize = 20;
+/// In characters.
+pub const RULE_WORD: usize = 60;
+pub const RULE_CONDITIONS: usize = 2;
+pub const RULE_DEEDS: usize = 3;
+/// Living ones in a workspace.
+pub const RULES: usize = 200;
+/// So many rules can set each other off in a row.
+pub const RULE_CHAIN: usize = 3;
+/// So often one rule answers within a minute. What comes after that is left out.
+pub const RULE_RUNS_A_MINUTE: i32 = 40;
+/// Runs that are kept of each rule.
+pub const RULE_RUNS: usize = 50;
+
+/// Entries of the audit in one page.
+pub const AUDIT_PAGE: usize = 100;
+/// Days until an entry goes for good.
+pub const AUDIT_DAYS: i64 = 365;
+
 /// Addresses in one [`Invite`](crate::Invite).
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.

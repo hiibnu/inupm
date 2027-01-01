@@ -12,7 +12,7 @@ use super::news::{for_reader, named_in};
 use crate::{
     Result,
     chat::{self, Rows, Threads},
-    docs, inbox, tasks,
+    docs, inbox, rules, tasks,
     workspaces::{Visible, visible},
 };
 
@@ -155,6 +155,15 @@ async fn tasks_page(
                 }
             }
         }
+        Load::RuleRuns { rule } => {
+            if let Some(scope) = rules::scope_of(conn, workspace, *rule).await? {
+                let scopes = [scope].into();
+                let visible = visible(conn, workspace, &[reader], Some(&scopes)).await?;
+                if visible.sees(reader, scope) {
+                    page.runs = rules::runs(conn, workspace, *rule).await?;
+                }
+            }
+        }
         _ => return Ok(None),
     }
     Ok(Some(page))
@@ -249,6 +258,7 @@ async fn find(
         | Load::LatestChanges { .. }
         | Load::TasksIn { .. }
         | Load::DocVersions { .. }
+        | Load::RuleRuns { .. }
         | Load::Unknown => return Ok(found),
     };
     let Some(last) = last_in(conn, workspace, reader, lane).await? else {

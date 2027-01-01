@@ -11,4 +11,4 @@ mod words;
 pub use form::RuleForm;
 pub use form::channels;
 pub use page::{RulesEvent, RulesView};
-pub use words::chat_name;
+pub use words::{chat_name, leads_somewhere};

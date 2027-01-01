@@ -116,3 +116,22 @@ async fn a_rule_that_was_due_elsewhere_runs_on_return(cx: &mut TestAppContext) {
     assert_eq!(app.data(|data| data.runs_of(rule).count()), 1);
     assert_eq!(app.last_message(LAUNCH), "Waktunya rekap");
 }
+
+#[gpui_kit::test]
+async fn a_guest_does_not_stay_on_the_page_of_rules(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.visit(LAUNCH);
+    let message = app.chat(LAUNCH, |chat| chat.messages.last().map(|it| it.id.0));
+    let message = ("message", message.expect("mock"));
+    let shell = app.shell.clone();
+    app.step(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_rules(None, window, cx));
+    });
+    app.settle();
+    assert!(!app.is_shown(message));
+    app.become_guest();
+    assert!(app.is_shown(message));
+    app.press(cmd!("["));
+    app.settle();
+    assert!(app.is_shown(message), "no step leads back");
+}

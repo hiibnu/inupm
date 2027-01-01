@@ -223,6 +223,9 @@ const DRIFTED: &str = "
                 WHERE l.workspace_id = g.workspace_id AND l.goal_id = g.id)
         FROM goals g WHERE g.deleted_at IS NULL
         UNION ALL
+        SELECT workspace_id, 0, 400 + wire_bytes(name) + octet_length(plan::text)
+        FROM rules WHERE deleted_at IS NULL
+        UNION ALL
         SELECT workspace_id, member_id, own_bytes('drafts', to_jsonb(d)) FROM drafts d
         UNION ALL
         SELECT workspace_id, author_id, own_bytes('scheduled_messages', to_jsonb(m))

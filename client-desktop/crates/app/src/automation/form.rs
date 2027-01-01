@@ -1,6 +1,9 @@
 //! The form of a rule. It reads as one sentence with words that can be changed.
 
+mod follow;
 mod sentence;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
@@ -11,15 +14,16 @@ use gpui_kit::{
         ActiveTheme, IconName, Sizable,
         button::Button,
         h_flex,
-        input::{Input, InputState},
+        input::{Input, InputEvent, InputState},
         v_flex,
     },
     prelude::FluentBuilder,
 };
 use inupm_domain::{
-    Condition, Deed, MOST_CONDITIONS, MOST_DEEDS, Priority, ProjectId, RuleHome, RulePlan,
+    Condition, Deed, MOST_CONDITIONS, MOST_DEEDS, Priority, ProjectId, RuleHome, RuleId, RulePlan,
     RuleProblem, StageId, TagId, TaskStatus, Trigger, Weekdays, Workspace,
 };
+use inupm_protocol::limits;
 use inupm_tasks::time_from;
 use inupm_ui::{Choices, stage_label, text, text_with};
 
@@ -29,6 +33,11 @@ use super::{
     rehearsal::rehearsal,
     words::{clock_time, home_name},
 };
+use crate::goals::{end_at, full_note};
+use follow::{Known, closed};
+
+/// Letters in the field of the words to look for, with the commas.
+const MOST_LISTENS: usize = limits::RULE_WORDS * (limits::RULE_WORD + 2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
@@ -76,6 +85,17 @@ enum Check {
     Author,
 }
 
+impl Check {
+    fn of(condition: &Condition) -> Self {
+        match condition {
+            Condition::Owner(_) => Self::Owner,
+            Condition::Priority(_) => Self::Priority,
+            Condition::Tag(_) => Self::Tag,
+            Condition::Author(_) => Self::Author,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     Post,
@@ -117,10 +137,16 @@ impl Act {
 struct Line {
     deed: Deed,
     words: Entity<InputState>,
+    /// The letters that fit, also while the deed has no words.
+    most: usize,
 }
 
 pub struct RuleForm {
     workspace: Entity<Workspace>,
+    /// The rule to change, which others may change too meanwhile.
+    known: Option<Known>,
+    /// Whether saving replaces something that somebody else changed meanwhile.
+    is_clash: bool,
     name: Entity<InputState>,
     home: RuleHome,
     /// The words and the time are in the fields.
@@ -144,9 +170,23 @@ fn field(hint: &str, value: String, window: &mut Window, cx: &mut App) -> Entity
     })
 }
 
+/// What was wrong may be right once somebody types, and what the rule would do
+/// depends on it.
+fn heed(field: &Entity<InputState>, cx: &mut Context<RuleForm>) {
+    cx.observe(field, |_, _, cx| cx.notify()).detach();
+    cx.subscribe(field, |form, _, event, _| {
+        if matches!(event, InputEvent::Change) {
+            form.problem = None;
+        }
+    })
+    .detach();
+}
+
 impl RuleForm {
+    /// `id` is that of the rule to change.
     pub fn new(
         workspace: Entity<Workspace>,
+        id: Option<RuleId>,
         plan: RulePlan,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -159,14 +199,22 @@ impl RuleForm {
         };
         let listens = field("rule.words_hint", words, window, cx);
         let time = field("rule.time_hint", clock_time(minute).to_string(), window, cx);
+        let seen = id.map(|id| (id, plan.clone()));
         let deeds = plan.deeds.into_iter();
         let lines = deeds.map(|deed| Line::new(deed, window, cx)).collect();
         for field in [&name, &listens, &time] {
-            // What the rule would do depends on what is typed.
-            cx.observe(field, |_, _, cx| cx.notify()).detach();
+            heed(field, cx);
         }
-        Self {
+        end_at(&name, limits::RULE_NAME, window, cx).detach();
+        end_at(&listens, MOST_LISTENS, window, cx).detach();
+        cx.observe_in(&workspace, window, |form, _, window, cx| {
+            form.follow(window, cx);
+        })
+        .detach();
+        let mut form = Self {
             workspace,
+            known: None,
+            is_clash: false,
             name,
             home: plan.home,
             trigger: plan.trigger,
@@ -177,7 +225,13 @@ impl RuleForm {
             problem: None,
             is_time_wrong: false,
             is_tried: false,
-        }
+        };
+        form.known = seen.map(|(id, plan)| Known {
+            id,
+            read: form.read(cx).unwrap_or_else(|| plan.clone()),
+            seen: plan,
+        });
+        form
     }
 
     /// An empty rule in a place, or in the first one where rules are allowed.
@@ -209,9 +263,9 @@ impl RuleForm {
         self.name.update(cx, |name, cx| name.focus(window, cx));
     }
 
-    /// The rule as it stands. A time that cannot be read is `None`.
-    fn read(&self, cx: &App) -> Option<RulePlan> {
-        let trigger = match &self.trigger {
+    /// A time that cannot be read is `None`.
+    fn read_trigger(&self, cx: &App) -> Option<Trigger> {
+        Some(match &self.trigger {
             Trigger::Words(_) => {
                 let typed = self.listens.read(cx).value();
                 Trigger::Words(
@@ -229,11 +283,15 @@ impl RuleForm {
                 }
             }
             other => other.clone(),
-        };
+        })
+    }
+
+    /// The rule as it stands, if its time can be read.
+    fn read(&self, cx: &App) -> Option<RulePlan> {
         Some(RulePlan {
             name: self.name.read(cx).value().as_ref().into(),
             home: self.home,
-            trigger,
+            trigger: self.read_trigger(cx)?,
             conditions: self.conditions.clone(),
             deeds: self.lines.iter().map(|line| line.read(cx)).collect(),
         })
@@ -255,8 +313,12 @@ impl RuleForm {
         self.problem = Some(problem);
         let field = match problem {
             RuleProblem::NoName | RuleProblem::LongName => Some(&self.name),
-            RuleProblem::NoWords => Some(&self.listens),
-            RuleProblem::Blank(ix) => self.lines.get(ix).map(|line| &line.words),
+            RuleProblem::NoWords | RuleProblem::ManyWords | RuleProblem::LongWord(_) => {
+                Some(&self.listens)
+            }
+            RuleProblem::Blank(ix) | RuleProblem::LongText(ix) => {
+                self.lines.get(ix).map(|line| &line.words)
+            }
             _ => None,
         };
         if let Some(field) = field.cloned() {
@@ -268,6 +330,7 @@ impl RuleForm {
     // Changes
 
     fn set_home(&mut self, home: RuleHome, cx: &mut Context<Self>) {
+        self.problem = None;
         let is_same_kind = matches!(
             (self.home, home),
             (RuleHome::Channel(_), RuleHome::Channel(_))
@@ -398,10 +461,10 @@ impl RuleForm {
         }
     }
 
-    fn set_act(&mut self, ix: usize, act: Act, cx: &App) {
+    fn set_act(&mut self, ix: usize, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let deed = self.new_deed(act, cx);
         if let Some(line) = self.lines.get_mut(ix) {
-            line.deed = deed;
+            line.set(deed, window, cx);
             self.problem = None;
         }
     }
@@ -423,8 +486,9 @@ impl RuleForm {
                 cx.notify();
             }));
         let data = self.workspace.read(cx);
+        let id = self.known.as_ref().map(|known| known.id);
         let shown = self.is_tried.then(|| match self.read(cx) {
-            Some(plan) => rehearsal(&plan, data, cx).into_any_element(),
+            Some(plan) => rehearsal(&plan, id, None, data, cx).into_any_element(),
             None => complaint(
                 text_with("date.time_wrong", "time", &clock_time(9 * 60 + 30)),
                 cx,
@@ -441,23 +505,49 @@ impl RuleForm {
 impl Line {
     fn new(deed: Deed, window: &mut Window, cx: &mut Context<RuleForm>) -> Self {
         let words = deed.text().unwrap_or_default().to_owned();
+        // Words that were more to begin with are not cut. Saving says so.
+        let most = most_letters(&deed);
+        let room = most.max(if words.chars().count() > most {
+            limits::RULE_TEXT
+        } else {
+            0
+        });
         let words = field("rule.text_hint", words, window, cx);
-        cx.observe(&words, |_, _, cx| cx.notify()).detach();
-        Self { deed, words }
+        heed(&words, cx);
+        end_at(&words, room, window, cx).detach();
+        Self { deed, words, most }
+    }
+
+    /// Does something else from now on, with the words that were typed. They
+    /// wait in the field while it needs none.
+    fn set(&mut self, mut deed: Deed, window: &mut Window, cx: &mut Context<RuleForm>) {
+        if deed.text().is_none() || most_letters(&deed) == self.most {
+            self.deed = deed;
+            return;
+        }
+        write(&mut deed, self.words.read(cx).value().to_string());
+        *self = Self::new(deed, window, cx);
     }
 
     fn read(&self, cx: &App) -> Deed {
         let mut deed = self.deed.clone();
-        match &mut deed {
-            Deed::Post { text, .. } | Deed::Tell { text, .. } => {
-                *text = self.words.read(cx).value().to_string();
-            }
-            Deed::MakeTask { title, .. } | Deed::Ask { title, .. } => {
-                *title = self.words.read(cx).value().to_string();
-            }
-            Deed::Assign(_) | Deed::Status(_) | Deed::Tag(_) => {}
-        }
+        write(&mut deed, self.words.read(cx).value().to_string());
         deed
+    }
+}
+
+fn write(deed: &mut Deed, words: String) {
+    match deed {
+        Deed::Post { text, .. } | Deed::Tell { text, .. } => *text = words,
+        Deed::MakeTask { title, .. } | Deed::Ask { title, .. } => *title = words,
+        Deed::Assign(_) | Deed::Status(_) | Deed::Tag(_) => {}
+    }
+}
+
+const fn most_letters(deed: &Deed) -> usize {
+    match deed {
+        Deed::MakeTask { .. } | Deed::Ask { .. } => limits::RULE_TITLE,
+        _ => limits::RULE_TEXT,
     }
 }
 
@@ -520,19 +610,27 @@ fn stages(home: RuleHome, data: &Workspace) -> Choices<StageId> {
 }
 
 fn tags(data: &Workspace) -> Choices<TagId> {
-    let tags = data.used_tags().into_iter();
+    let tags = data.tags_for_rules().into_iter();
     tags.map(|tag| (tag.id, (&tag.name).into())).collect()
 }
 
 impl Render for RuleForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let data = self.workspace.read(cx);
+        let id = self.known.as_ref().map(|known| known.id);
+        let closed = closed(id, data);
         let problem = match self.problem {
-            Some(RuleProblem::NoName) => Some("rule.name_missing"),
-            Some(RuleProblem::LongName) => Some("rule.name_long"),
-            Some(RuleProblem::NotAllowed) => Some("rule.not_allowed"),
+            Some(RuleProblem::NoName) => Some(text("rule.name_missing")),
+            Some(RuleProblem::LongName) => Some(text("rule.name_long")),
+            Some(RuleProblem::NotAllowed) if closed.is_none() => Some(text("rule.not_allowed")),
+            Some(RuleProblem::TooMany) => {
+                let most = limits::RULES.to_string();
+                Some(text_with("rule.many", "count", &most))
+            }
             _ => None,
         };
-        let data = self.workspace.read(cx);
+        let full_name = full_note(&self.name.read(cx).value(), limits::RULE_NAME, cx);
+        let notes = self.render_notes(closed, cx);
         let mut places = homes(data);
         if !places.iter().any(|place| place.0 == self.home) {
             places.push((self.home, home_name(self.home, data)));
@@ -546,7 +644,10 @@ impl Render for RuleForm {
             |form, home, _, cx| form.set_home(home, cx),
             cx,
         );
-        let trigger = self.render_trigger(cx);
+        let mut trigger = self.render_trigger(cx);
+        if self.problem == Some(RuleProblem::Mismatch) {
+            trigger.push(complaint(text("rule.mismatch"), cx));
+        }
         let mut conditions: Vec<_> = (0..self.conditions.len())
             .map(|ix| self.render_condition(ix, cx))
             .collect();
@@ -571,7 +672,7 @@ impl Render for RuleForm {
         if self.problem == Some(RuleProblem::NoDeed) {
             deeds.push(complaint(text("rule.deed_missing"), cx));
         }
-        if deeds.len() < MOST_DEEDS {
+        if self.lines.len() < MOST_DEEDS {
             deeds.push(add(
                 "add-deed",
                 "rule.add_deed",
@@ -589,11 +690,13 @@ impl Render for RuleForm {
             .test_support()
             .pt_2()
             .gap_5()
+            .children(notes)
             .child(
                 v_flex()
                     .gap_1p5()
                     .child(Input::new(&self.name).large().aria_label(text("rule.name")))
-                    .children(problem.map(|words| complaint(text(words), cx))),
+                    .children(problem.map(|words| complaint(words, cx)))
+                    .children(full_name),
             )
             .child(clause(
                 "rule.in",

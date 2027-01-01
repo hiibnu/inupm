@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use inupm_protocol::{
     ApprovalId, CheckInId, CommentId, ConversationId, DocCommentId, DocId, GoalId, MemberId,
-    MessageId, ProjectId, RecordKey, Scope, TaskId,
+    MessageId, ProjectId, RecordKey, RunSubject, Scope, TaskId,
 };
-use sqlx::FromRow;
+use sqlx::{FromRow, types::Json};
 
 use crate::{
     Result,
@@ -19,8 +19,21 @@ use crate::{
 #[derive(Clone, Copy)]
 pub struct Words<'a> {
     pub body: &'a str,
+    /// Those of them that can call everyone: all, but for a rule without the
+    /// names of people that were filled in.
+    pub typed: &'a str,
     /// They were there before. Then they can call someone, but answer nobody.
     pub is_edit: bool,
+}
+
+impl<'a> Words<'a> {
+    pub fn new(body: &'a str) -> Self {
+        Self {
+            body,
+            typed: body,
+            is_edit: false,
+        }
+    }
 }
 
 /// What an item is about.
@@ -36,7 +49,8 @@ enum Source {
 
 const MENTION: &str = "mention";
 
-/// Makes an item for each of these people with their reason. Whoever caused it gets none.
+/// Makes an item for each of these people with their reason. Whoever caused it gets none,
+/// unless a rule did it in their name.
 /// Of the reasons for the same words only a mention wins over one that is there
 /// already. Everything else that happens again comes up again, also a comment on
 /// a document with each answer. There a mention stays one until it is read.
@@ -56,7 +70,8 @@ async fn tell_from(
     source: Source,
 ) -> Step {
     let from = i64::from(from);
-    let others = people.iter().filter(|(id, _)| **id != from);
+    let is_by_rule = change.acting.is_some();
+    let others = people.iter().filter(|(id, _)| is_by_rule || **id != from);
     let (who, why): (Vec<i64>, Vec<&str>) = others.unzip();
     if who.is_empty() {
         return Ok(());
@@ -75,15 +90,17 @@ async fn tell_from(
     let insert = "
         INSERT INTO inbox_items AS known (workspace_id, member_id, reason, message_id, task_id,
             comment_id, approval_id, from_id, at, raised, shown_at, doc_id, doc_comment_id,
-            goal_id, check_in_id)
-        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $10, $9, $11, $12, $13, $14
+            goal_id, check_in_id, rule_id)
+        SELECT $1, who, why, $4, $5, $6, $7, $8, $9, $10, $9, $11, $12, $13, $14,
+            $15
         FROM unnest($2::bigint[], $3::text[]) AS it (who, why)
         ON CONFLICT ON CONSTRAINT one_item_for_one_thing DO UPDATE
             SET reason = CASE
                     WHEN known.doc_id IS NOT NULL AND known.reason = 'mention' AND NOT known.is_read
                     THEN known.reason ELSE excluded.reason
                 END,
-                from_id = excluded.from_id, at = excluded.at, raised = excluded.raised, shown_at = excluded.shown_at, later_until = NULL,
+                from_id = excluded.from_id, rule_id = excluded.rule_id, at = excluded.at,
+                raised = excluded.raised, shown_at = excluded.shown_at, later_until = NULL,
                 is_read = false, is_cleared = false
             WHERE known.class <> 'words' OR known.doc_id IS NOT NULL
                 OR known.reason <> 'mention' AND excluded.reason = 'mention'
@@ -95,10 +112,36 @@ async fn tell_from(
     let query = query.bind(change.now).bind(change.next_seq);
     let query = query.bind(doc).bind(doc_comment);
     let query = query.bind(goal).bind(check_in);
+    let query = query.bind(change.rule_id());
     let done = query.execute(&mut *change.conn).await?;
     // At once, so that a batch which is taken back costs as much.
     let told = u32::try_from(done.rows_affected())?;
-    change.tools.limits.items.owe(change.reader(), told);
+    change.owe_items(told);
+    Ok(())
+}
+
+/// Tells each of these people the texts of a run of the rule that acts.
+pub async fn told_by_rule(
+    change: &mut Change<'_>,
+    run: i64,
+    about: RunSubject,
+    texts: &BTreeMap<MemberId, String>,
+) -> Result<()> {
+    let insert = "
+        INSERT INTO inbox_items (workspace_id, member_id, reason, from_id, at, raised, shown_at,
+            rule_id, run_id, told, told_about)
+        VALUES ($1, $2, 'rule', $3, $4, $5, $4, $6, $7, $8, $9) RETURNING id
+    ";
+    for (&member, text) in texts {
+        let query = sqlx::query_scalar::<_, i64>(insert).bind(change.workspace_id());
+        let query = query.bind(i64::from(member)).bind(i64::from(change.me));
+        let query = query.bind(change.now).bind(change.next_seq);
+        let query = query.bind(change.rule_id()).bind(run);
+        let query = query.bind(text).bind(Json(about));
+        let id = query.fetch_one(&mut *change.conn).await?.try_into()?;
+        change.own_of(member, RecordKey::InboxItem { id }, [false, true]);
+    }
+    change.owe_items(u32::try_from(texts.len())?);
     Ok(())
 }
 
@@ -150,7 +193,7 @@ async fn people_at(change: &mut Change<'_>, scope: Scope) -> Result<Vec<Person>>
 
 /// Whether a text has a word, or a few in a row. Both are in small letters. The
 /// same as `has_word` in the domain, which folds both for each word.
-fn has_word(text: &str, word: &str) -> bool {
+pub fn has_word(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(at, _)| {
         let before = text[..at].chars().next_back();
         let after = text[at + word.len()..].chars().next();
@@ -162,13 +205,19 @@ fn has_word(text: &str, word: &str) -> bool {
 /// with a keyword of theirs.
 async fn mentioned(
     change: &mut Change<'_>,
-    body: &str,
+    Words { body, typed, .. }: Words<'_>,
     people: &[Person],
 ) -> Result<BTreeSet<i64>> {
     if body.is_empty() || people.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let called = called(change, &[Some(body)]).await?;
+    let mut found = called(change, &[Some(body)]).await?;
+    if typed != body && (found.is_everyone || found.is_here) {
+        let typed = called(change, &[Some(typed)]).await?;
+        found.is_everyone &= typed.is_everyone;
+        found.is_here &= typed.is_here;
+    }
+    let called = found;
     let named: HashSet<_> = called.people.into_iter().map(i64::from).collect();
     let mut reached: BTreeSet<_> = people
         .iter()
@@ -220,7 +269,7 @@ pub async fn said(
         let follow = people.iter().filter(|it| follow.contains(&it.id));
         reasons.extend(follow.map(|it| (it.id, "reply")));
     }
-    let mentioned = mentioned(change, words.body, &people).await?;
+    let mentioned = mentioned(change, words, &people).await?;
     reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
     tell(change, &reasons, Source::Message(id)).await
 }
@@ -239,8 +288,14 @@ pub async fn commented(
     if !words.is_edit {
         let take_part = "
             SELECT who, bool_or(is_answered) FROM (
-                SELECT unnest(ARRAY[owner_id, created_by]) AS who, false AS is_answered
+                SELECT owner_id AS who, false AS is_answered
                 FROM tasks WHERE workspace_id = $1 AND id = $2
+                UNION ALL SELECT created_by, false FROM tasks t
+                WHERE t.workspace_id = $1 AND t.id = $2 AND NOT EXISTS (
+                    SELECT 1 FROM task_changes c
+                    WHERE c.workspace_id = $1 AND c.task_id = $2 AND c.number = 1
+                        AND c.rule_id IS NOT NULL
+                )
                 UNION ALL SELECT member_id, false FROM task_helpers
                 WHERE workspace_id = $1 AND task_id = $2
                 UNION ALL SELECT author_id, id IS NOT DISTINCT FROM $3 FROM comments
@@ -257,7 +312,7 @@ pub async fn commented(
             }
         }
     }
-    let mentioned = mentioned(change, words.body, &people).await?;
+    let mentioned = mentioned(change, words, &people).await?;
     reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
     tell(change, &reasons, Source::Comment(task, id)).await
 }
@@ -292,7 +347,7 @@ pub async fn commented_doc(
     let take_part = take_part.into_iter().filter(|it| seeing.contains(&it.0));
     let reason = |is_said| if is_said { "reply" } else { "doc_comment" };
     let mut reasons: BTreeMap<_, _> = take_part.map(|(who, it)| (who, reason(it))).collect();
-    let mentioned = mentioned(change, body, &people).await?;
+    let mentioned = mentioned(change, Words::new(body), &people).await?;
     reasons.extend(mentioned.into_iter().map(|it| (it, MENTION)));
     tell(change, &reasons, Source::DocComment(doc, id)).await
 }

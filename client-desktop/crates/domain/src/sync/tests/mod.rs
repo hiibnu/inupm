@@ -8,6 +8,7 @@ mod goals;
 mod inbox;
 mod leftovers;
 mod own;
+mod rules;
 mod server;
 mod talk;
 mod walk;

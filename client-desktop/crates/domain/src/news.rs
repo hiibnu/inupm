@@ -8,7 +8,7 @@ use inupm_protocol::InboxSubject as Subject;
 use crate::{
     Arrival, Attention, CommentId, ConversationId, DocCommentId, DocId, Due, Goal, GoalId,
     InboxGroup, InboxId, InboxItem, InboxReason, InboxSource, InboxSubject, MemberId, Message,
-    MessageId, MessagePath, Moment, Task, TaskId, TaskStatus, Workspace,
+    MessageId, MessagePath, Moment, RuleId, Task, TaskId, TaskStatus, Workspace,
 };
 
 /// When the day begins, and with it the work that is due.
@@ -365,6 +365,15 @@ impl Workspace {
         let is_changed =
             self.read_inbox(true, |item| item.source.subject() == InboxSubject::Goal(id));
         let about = id.on_wire().map(|goal| Subject::Goal { goal });
+        self.read_whole(is_changed, more, about)
+    }
+
+    /// Marks everything that a rule told as read.
+    pub fn read_rule(&mut self, id: RuleId) -> bool {
+        let more = self.opens_rule(id);
+        let is_changed =
+            self.read_inbox(true, |item| item.source.subject() == InboxSubject::Rule(id));
+        let about = id.on_wire().map(|rule| Subject::Rule { rule });
         self.read_whole(is_changed, more, about)
     }
 

@@ -48,7 +48,8 @@ pub async fn load_read_marks(
                     AND (m.thread_id IS NULL OR m.echo_id IS NOT NULL)
                     AND (m.deleted_at IS NULL OR m.reply_count > 0)
                     AND m.position > i.seen_position AND m.deleted_at IS NULL
-                    AND m.line IS NULL AND m.author_id <> i.member_id
+                    AND m.line IS NULL
+                    AND (m.author_id <> i.member_id OR m.rule_id IS NOT NULL)
                 ORDER BY m.position LIMIT $4
             ) AS unseen
         ) AS unread
@@ -144,7 +145,7 @@ pub async fn load_thread_marks(
                 SELECT m.position FROM messages m
                 WHERE m.workspace_id = $1 AND m.thread_id = t.thread_id
                     AND m.position > t.seen_position AND m.deleted_at IS NULL
-                    AND m.author_id <> t.member_id
+                    AND (m.author_id <> t.member_id OR m.rule_id IS NOT NULL)
                 ORDER BY m.position LIMIT $7
             ) AS unseen
         ) AS unread

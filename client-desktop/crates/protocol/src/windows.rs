@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CommentId, CommentStretch, ConversationId, DocId, DocVersion, InboxFilter, InboxPlace,
-    InboxStretch, MessageId, Position, ProjectId, Record, Seq, TaskChange, TaskId, Timestamp,
+    InboxStretch, MessageId, Position, ProjectId, Record, RuleId, RuleRun, Seq, TaskChange, TaskId,
+    Timestamp,
 };
 
 /// One row of messages: the timeline of a conversation, or the replies in a
@@ -91,6 +92,9 @@ pub enum Load {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<u32>,
     },
+    /// What a rule did, the newest run first: all that are kept, at most
+    /// [`limits::RULE_RUNS`](crate::limits::RULE_RUNS).
+    RuleRuns { rule: RuleId },
     /// Rows of the inbox, at most [`limits::INBOX_ROWS`](crate::limits::INBOX_ROWS).
     Inbox {
         filter: InboxFilter,
@@ -146,6 +150,9 @@ pub struct Page {
     /// Whether there are older ones than those in `versions`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_older: bool,
+    /// For [`Load::RuleRuns`]. Empty also if the rule is out of sight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<RuleRun>,
     /// For [`Load::Inbox`]. `records` hold the items, and what the first of each
     /// row is about: the message with the head of its thread, or the comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]

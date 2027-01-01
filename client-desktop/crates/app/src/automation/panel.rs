@@ -17,17 +17,18 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Outcome, Rule, RuleId, RuleSubject, Run, Workspace};
-use inupm_ui::{Actor, TypeScale, text, text_with, when_label};
+use inupm_domain::{Outcome, Rule, RuleId, RuleRest, Run, RunsHere, Workspace};
+use inupm_protocol::limits;
+use inupm_ui::{Actor, TypeScale, rest_to_come_line, text, text_with, when_label};
 
 use super::{
     rehearsal::{rehearsal, steps},
-    words::{home_name, rule_sentence, subject_words},
+    words::{home_name, leads_somewhere, rest_words, rule_sentence, runner_name, subject_words},
 };
 use crate::{Shell, pages::fact};
 
-/// How many runs the panel lists.
-const MOST_RUNS: usize = 20;
+/// How many runs the panel lists. A server sends no more either.
+const MOST_RUNS: usize = limits::RULE_RUNS;
 
 pub fn render(
     id: RuleId,
@@ -40,6 +41,7 @@ pub fn render(
     let Some(rule) = data.rule(id) else {
         return div().into_any_element();
     };
+    let runner = runner_name(rule, data).filter(|_| rule.runs_as != data.me());
     div()
         .id("rule-panel")
         .test_support()
@@ -52,7 +54,8 @@ pub fn render(
                 .pb_6()
                 .gap_6()
                 .child(render_top(rule, data, shell, cx))
-                .child(rehearsal(&rule.plan, data, cx))
+                .children(render_rest(rule, data, shell, cx))
+                .child(rehearsal(&rule.plan, Some(id), runner.as_deref(), data, cx))
                 .child(render_runs(rule, data, shell, cx))
                 .children(render_ways(rule, data, shell, cx)),
         )
@@ -91,7 +94,14 @@ fn render_top(
             // An error means the window closed.
             _ = shell.update(cx, |shell, cx| shell.switch_rule(id, is_on, window, cx));
         });
-    let state = text(if rule.is_on { "rule.on" } else { "rule.off" });
+    let state = text(if !rule.is_on {
+        "rule.off"
+    } else if data.rule_rest(rule).is_some() {
+        "rule.rests"
+    } else {
+        "rule.on"
+    });
+    let runner = runner_name(rule, data).map(|name| fact(text("rule.runs_as"), name, cx));
     v_flex()
         .gap_5()
         .child(div().type_title().child(name))
@@ -109,8 +119,51 @@ fn render_top(
                     home_name(rule.plan.home, data),
                     cx,
                 ))
-                .child(fact(text("rule.made_by"), made, cx)),
+                .child(fact(text("rule.made_by"), made, cx))
+                .children(runner),
         )
+}
+
+/// Why it does nothing although it is on, and the way out.
+fn render_rest(
+    rule: &Rule,
+    data: &Workspace,
+    shell: &WeakEntity<Shell>,
+    cx: &App,
+) -> Option<impl IntoElement + use<>> {
+    let words = rest_words(rule, data).filter(|_| rule.is_on)?;
+    let id = rule.id;
+    let can_wake =
+        data.can_make_rules(rule.plan.home) && data.rule_rest(rule) != Some(RuleRest::Archived);
+    let wake = can_wake.then(|| {
+        let button = Button::new("run-as-me")
+            .outline()
+            .border_color(cx.theme().border)
+            .label(text("rule.run_as_me"))
+            .on_click(tell(shell, move |shell, window, cx| {
+                shell.run_rule_as_me(id, window, cx);
+            }));
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .type_meta()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(text("rule.run_as_me_hint")),
+            )
+            .child(h_flex().child(button))
+    });
+    Some(
+        v_flex()
+            .id("rule-rest")
+            .test_support()
+            .p_4()
+            .gap_2()
+            .rounded(rems(1.))
+            .bg(cx.theme().muted)
+            .child(div().type_row().child(words))
+            .children(wake),
+    )
 }
 
 fn render_runs(
@@ -121,7 +174,9 @@ fn render_runs(
 ) -> impl IntoElement + use<> {
     let runs = data.runs_of(rule.id).take(MOST_RUNS);
     let runs: Vec<_> = runs.map(|run| render_run(run, data, shell, cx)).collect();
-    let is_empty = runs.is_empty();
+    let here = data.runs_here(rule.id);
+    let to_come = (here != RunsHere::All).then(|| rest_to_come_line(data, cx));
+    let is_empty = runs.is_empty() && to_come.is_none();
     v_flex()
         .gap_4()
         .child(
@@ -131,6 +186,7 @@ fn render_runs(
                 .child(text("rule.history")),
         )
         .children(runs)
+        .children(to_come)
         .when(is_empty, |history| {
             history.child(
                 div()
@@ -151,11 +207,7 @@ fn render_run(
     let (muted, ring, link) = (theme.muted_foreground, theme.ring, theme.link);
     let subject = run.subject;
     let words = subject_words(subject, data);
-    let leads = match subject {
-        RuleSubject::Task(id) => data.task(id).is_some(),
-        RuleSubject::Message(path) => data.readable(path).is_some(),
-        RuleSubject::Person(..) | RuleSubject::Clock(_) => false,
-    };
+    let leads = leads_somewhere(subject, data);
     let about = div()
         .id(("run-subject", run.id.0))
         .test_support()

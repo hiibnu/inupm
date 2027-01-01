@@ -2,22 +2,26 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, AppContext, Context, Entity, Window};
+use gpui_kit::{App, AppContext, Context, Entity, Window, component::WindowExt};
 use inupm_domain::{InboxSource, RuleHome, RuleId, RulePlan, RuleSubject, SetupChange, Workspace};
 use inupm_tasks::offer_setup_undo;
-use inupm_ui::text;
+use inupm_ui::{notice, text};
 
 use super::{Panel, Place, Shell, conversations::Form};
-use crate::automation::{RuleForm, RulesEvent, RulesView};
+use crate::automation::{RuleForm, RulesEvent, RulesView, leads_somewhere};
+
+/// Identifies the notification that a rule cannot be shown.
+struct Unseen;
 
 /// Where the news of a rule leads: to what it is about, if that is there.
 pub(super) fn origin(source: InboxSource, data: &Workspace) -> InboxSource {
     let InboxSource::Run(_, run) = source else {
         return source;
     };
-    match data.rule_run(run).map(|run| run.subject) {
-        Some(RuleSubject::Task(id)) if data.task(id).is_some() => InboxSource::Task(id),
-        Some(RuleSubject::Message(path)) if data.readable(path).is_some() => InboxSource::Message {
+    let subject = data.told_by_rule(run).and_then(|news| news.subject);
+    match subject.filter(|it| leads_somewhere(*it, data)) {
+        Some(RuleSubject::Task(id)) => InboxSource::Task(id),
+        Some(RuleSubject::Message(path)) => InboxSource::Message {
             chat: path.chat,
             message: path.id,
             parent: path.parent,
@@ -77,7 +81,7 @@ impl Shell {
                         this.open_rule_form(None, plan, window, cx);
                     }
                 }
-                RulesEvent::Edit(id) => this.edit_rule(id, window, cx),
+                RulesEvent::Edit(id) => _ = this.edit_rule(id, window, cx),
                 RulesEvent::Delete(id) => this.delete_rule(id, window, cx),
                 RulesEvent::Switch(id, is_on) => this.switch_rule(id, is_on, window, cx),
             }),
@@ -93,6 +97,7 @@ impl Shell {
         }
     }
 
+    /// Shows a rule in the right panel, which also marks what it told as read.
     pub fn open_rule(
         &mut self,
         id: RuleId,
@@ -101,24 +106,30 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.workspace.read(cx).rule(id).is_none() {
+            let gone = notice(|| text("rule.unseen")).id::<Unseen>();
+            window.push_notification(gone.autohide(true), cx);
             return;
         }
-        if self.shown_rule() != Some(id) {
-            self.open_panel(Panel::Rule(id), window, cx);
-        }
+        self.show_rule(id, window, cx);
+        self.mark(cx, |workspace| workspace.read_rule(id));
         if focus {
             self.panel_focus.focus(window, cx);
         }
     }
 
+    pub(super) fn show_rule(&mut self, id: RuleId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.read(cx).rule(id).is_some() && self.shown_rule() != Some(id) {
+            self.open_panel(Panel::Rule(id), window, cx);
+        }
+    }
+
     /// Goes to the page of rules with one of them open.
     pub(super) fn visit_rule(&mut self, id: RuleId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workspace.read(cx).rule(id).is_none() {
-            return;
-        }
-        self.go(Place::Automation, window, cx);
-        if let Some(page) = &self.manage.rules {
-            page.update(cx, |page, cx| page.show(id, cx));
+        if self.workspace.read(cx).rule(id).is_some() {
+            self.go(Place::Automation, window, cx);
+            if let Some(page) = &self.manage.rules {
+                page.update(cx, |page, cx| page.show(id, cx));
+            }
         }
         self.open_rule(id, false, window, cx);
     }
@@ -152,13 +163,41 @@ impl Shell {
         }
     }
 
-    pub(crate) fn edit_rule(&mut self, id: RuleId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit_rule(
+        &mut self,
+        id: RuleId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<RuleForm>> {
         let data = self.workspace.read(cx);
         let rule = data
             .rule(id)
             .filter(|rule| data.can_make_rules(rule.plan.home));
-        if let Some(plan) = rule.map(|rule| rule.plan.clone()) {
-            self.open_rule_form(Some(id), plan, window, cx);
+        let plan = rule.map(|rule| rule.plan.clone())?;
+        Some(self.open_rule_form(Some(id), plan, window, cx))
+    }
+
+    /// Saves a rule as it is. A server then runs it with the rights of the
+    /// current member.
+    pub(crate) fn run_rule_as_me(
+        &mut self,
+        id: RuleId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(plan) = self.workspace.read(cx).rule(id).map(|it| it.plan.clone()) else {
+            return;
+        };
+        let saved = self.workspace.update(cx, |workspace, cx| {
+            cx.notify();
+            workspace.edit_rule(id, &plan)
+        });
+        let Err(problem) = saved else {
+            return;
+        };
+        // Something in it has to be mended first.
+        if let Some(form) = self.edit_rule(id, window, cx) {
+            form.update(cx, |form, cx| form.refuse(problem, window, cx));
         }
     }
 
@@ -168,10 +207,10 @@ impl Shell {
         plan: RulePlan,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<RuleForm> {
         let workspace = self.workspace.clone();
-        let form = cx.new(|cx| RuleForm::new(workspace.clone(), plan, window, cx));
-        let (field, page) = (form.clone(), self.manage.rules.clone());
+        let form = cx.new(|cx| RuleForm::new(workspace.clone(), id, plan, window, cx));
+        let (field, page, shown) = (form.clone(), self.manage.rules.clone(), form.clone());
         let [title, confirm, done] = if id.is_some() {
             ["rule.edit_title", "goal.save", "rule.saved"]
         } else {
@@ -212,6 +251,7 @@ impl Shell {
             }),
         }
         .open(window, cx);
+        shown
     }
 
     fn change_rule(
@@ -236,10 +276,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let words = if is_on {
-            "rule.switched_on"
-        } else {
-            "rule.switched_off"
+        let data = self.workspace.read(cx);
+        let rests = data.rule(id).is_some_and(|it| data.rule_rest(it).is_some());
+        let words = match (is_on, rests) {
+            (true, false) => "rule.switched_on",
+            (true, true) => "rule.switched_on_rests",
+            (false, _) => "rule.switched_off",
         };
         self.change_rule(words, window, cx, |workspace| {
             workspace.switch_rule(id, is_on)

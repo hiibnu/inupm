@@ -186,7 +186,8 @@ pub async fn send_now(change: &mut Change<'_>, id: MessageId) -> Step {
     let was_sent = "
         SELECT EXISTS (
             SELECT 1 FROM messages
-            WHERE workspace_id = $1 AND id = $2 AND author_id = $3 AND body IS NOT NULL
+            WHERE workspace_id = $1 AND id = $2 AND author_id = $3 AND rule_id IS NULL
+                AND body IS NOT NULL
         )
     ";
     let query = sqlx::query_scalar(was_sent).bind(change.workspace_id());

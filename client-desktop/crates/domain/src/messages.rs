@@ -73,11 +73,14 @@ impl Workspace {
         message.author == self.me && message.is_said()
     }
 
-    /// Whether the current member may delete a message: their own, or what a
-    /// rule or an app said that they may manage.
-    pub fn can_delete(&self, message: &Message) -> bool {
+    /// Whether the current member may delete a message in a conversation: their
+    /// own, what an app said that they may manage, or what a rule said where they
+    /// may post too.
+    pub fn can_delete(&self, chat: ConversationId, message: &Message) -> bool {
         match message.author.robot() {
-            Some(Robot::Rule(_)) => message.is_said() && self.may(Permission::MakeRules),
+            Some(Robot::Rule(_)) => {
+                message.is_said() && self.may(Permission::MakeRules) && self.can_post(chat)
+            }
             Some(Robot::App(_)) => message.is_said() && self.may(Permission::ConnectApps),
             None => self.is_mine(message),
         }
@@ -149,7 +152,9 @@ impl Workspace {
         if !self.can_write(path.chat) {
             return None;
         }
-        let can_delete = self.message_at(path).is_some_and(|it| self.can_delete(it));
+        let can_delete = self
+            .message_at(path)
+            .is_some_and(|it| self.can_delete(path.chat, it));
         let thread = path.parent.and_then(|parent| {
             let parent = self.message(path.chat, parent)?;
             Some((parent.author, parent.at))

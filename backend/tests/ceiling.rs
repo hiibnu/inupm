@@ -527,6 +527,7 @@ async fn what_others_ask_does_not_fill_a_snapshot(pool: PgPool) {
     let empty = Record::Approval(Approval {
         id: last!(ApprovalId),
         by: last!(MemberId),
+        rule: None,
         at: LATE,
         what: ApprovalKind::Purchase { amount: i64::MAX },
         title: String::new(),

@@ -28,7 +28,10 @@ use inupm_ui::{
     when_label,
 };
 
-use super::{recipes::Recipe, words::home_name, words::rule_sentence};
+use super::{
+    recipes::Recipe,
+    words::{home_name, rest_words, rule_sentence},
+};
 use crate::{
     pages::{
         self, DeleteEntry, EditEntry, NewEntry, OpenEntry, PeekEntry, RULES_CONTEXT, SelectNext,
@@ -102,13 +105,10 @@ impl Returns for RulesView {
     fn choose_again(&mut self, chosen: &Chosen, _: &mut Window, cx: &mut Context<Self>) {
         let id = |name| chosen.get(name)?.parse().ok();
         let data = self.workspace.read(cx);
-        let channel = id("channel").map(ConversationId);
-        let channel = channel.filter(|id| data.is_visible(*id));
-        let project = id("project").map(ProjectId);
-        let project = project.filter(|id| data.project(*id).is_some());
-        self.place = channel
-            .map(RuleHome::Channel)
-            .or(project.map(RuleHome::Project));
+        let channel = id("channel").map(|id| RuleHome::Channel(ConversationId(id)));
+        let project = id("project").map(|id| RuleHome::Project(ProjectId(id)));
+        let is_there = |home: &RuleHome| data.sees_rule_home(*home);
+        self.place = channel.filter(is_there).or(project.filter(is_there));
         self.arrange(cx);
     }
 }
@@ -167,6 +167,10 @@ impl RulesView {
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let before = self.shown();
         let data = self.workspace.read(cx);
+        if self.place.is_some_and(|home| !data.sees_rule_home(home)) {
+            self.place = None;
+            self.marks.forget();
+        }
         self.groups.clear();
         for rule in data.rules() {
             let home = rule.plan.home;
@@ -216,7 +220,8 @@ impl RulesView {
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let data = self.workspace.read(cx);
-        let count = data.rules().filter(|rule| rule.is_on).count() as u64;
+        let runs = |rule: &&Rule| rule.is_on && data.rule_rest(rule).is_none();
+        let count = data.rules().filter(runs).count() as u64;
         let below = if count == 0 {
             text("rule.none_on")
         } else {
@@ -316,10 +321,14 @@ impl RulesView {
         let is_start = self.selected.is_none() && self.shown().first() == Some(&id);
         let sentence = rule_sentence(&rule.plan, data);
         let name = SharedString::from(&rule.plan.name);
-        let last = data.runs_of(id).next().map(|run| run.at);
-        let last = match last {
-            Some(at) => text_with("rule.last_run", "time", &when_label(at, data.now())),
-            None => text("rule.never_ran"),
+        let at = data.runs_of(id).next().map(|run| run.at);
+        let rest = rest_words(rule, data).filter(|_| rule.is_on);
+        let last = match (rest, at) {
+            (Some(rest), _) => rest,
+            (None, Some(at)) => text_with("rule.last_run", "time", &when_label(at, data.now())),
+            // Only the panel asks a server when it was.
+            (None, None) if rule.last_run.is_some() => text("rule.has_run"),
+            (None, None) => text("rule.never_ran"),
         };
         let can_change = data.can_make_rules(rule.plan.home);
         let theme = cx.theme();

@@ -17,9 +17,8 @@ use gpui_kit::{
     relative, rems,
 };
 use inupm_domain::{
-    ApprovalId, Arrival, CommentId, Conversation, ConversationKind, Effect, InboxGroup,
-    InboxReason, InboxSource, MemberId, Moment, Outcome, RunId, TaskId, Workspace,
-    markup::one_line,
+    ApprovalId, Arrival, CommentId, Conversation, ConversationKind, InboxGroup, InboxReason,
+    InboxSource, MemberId, Moment, RunId, TaskId, Workspace, markup::one_line,
 };
 use inupm_ui::{
     Actor, IconTile, StatusGlyph, Tint, TokenSize, TypeScale, app_tokens, doc_title,
@@ -240,17 +239,9 @@ fn describe(
 
 /// What a rule told, and what it was about.
 fn describe_run(id: RunId, data: &Workspace) -> (SharedString, SharedString) {
-    let Some(run) = data.rule_run(id) else {
-        return Default::default();
-    };
-    let words = match &run.outcome {
-        Outcome::Did(effects) => effects.iter().find_map(|effect| match effect {
-            Ok(Effect::Told { who, text }) if *who == data.me() => Some(one_line(text)),
-            _ => None,
-        }),
-        Outcome::Stopped => None,
-    };
-    (text("inbox.told"), words.unwrap_or_default().into())
+    let news = data.told_by_rule(id);
+    let words = news.map_or_default(|it| one_line(&it.text).into());
+    (text("inbox.told"), words)
 }
 
 fn describe_approval(

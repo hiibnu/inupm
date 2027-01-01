@@ -92,22 +92,22 @@ pub async fn of_tasks(
 
 /// Those of the living tasks that only one person had to do with, each with its
 /// project and that person. The third parameter says whether messages about them
-/// are overlooked. `moving::can_be_private` has the same conditions.
+/// are overlooked. A rule counts as somebody else. `moving::can_be_private` has the same conditions.
 const PEOPLE: &str = "
     SELECT t.id, t.project_id, min(had.person) FROM tasks t, LATERAL (
-        SELECT changed_by AS person FROM task_changes
+        SELECT changed_by AS person, rule_id IS NOT NULL AS is_rule FROM task_changes
         WHERE workspace_id = $1 AND task_id = t.id
         UNION ALL
-        SELECT owner_id FROM task_steps
+        SELECT owner_id, false FROM task_steps
         WHERE workspace_id = $1 AND task_id = t.id AND deleted_at IS NULL
         UNION ALL
-        SELECT added_by FROM task_files
+        SELECT added_by, false FROM task_files
         WHERE workspace_id = $1 AND task_id = t.id AND removed_at IS NULL
         UNION ALL
-        SELECT author_id FROM comments
+        SELECT author_id, false FROM comments
         WHERE workspace_id = $1 AND task_id = t.id AND deleted_at IS NULL
         UNION ALL
-        SELECT r.member_id FROM comments c JOIN comment_reactions r
+        SELECT r.member_id, false FROM comments c JOIN comment_reactions r
             ON r.workspace_id = c.workspace_id AND r.comment_id = c.id
         WHERE c.workspace_id = $1 AND c.task_id = t.id AND c.deleted_at IS NULL
     ) AS had
@@ -117,6 +117,7 @@ const PEOPLE: &str = "
             WHERE m.workspace_id = $1 AND m.task_id = t.id AND m.deleted_at IS NULL
         ))
     GROUP BY t.id, t.project_id HAVING min(had.person) = max(had.person)
+        AND NOT bool_or(had.is_rule)
 ";
 
 /// A message about these tasks came, went, or is about another one now. That can

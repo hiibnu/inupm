@@ -348,13 +348,14 @@ impl Write<'_> {
         (line, place): (&Line, Place),
     ) -> bool {
         let record = &line.record;
-        let is_waiting = line.is_waiting() && record.author.get() == self.me.0;
+        let is_waiting = line.is_waiting() && line.is_by(self.me);
         let delivery = if is_waiting {
             Delivery::Sending
         } else {
             Delivery::Sent
         };
-        let mut is_changed = put(&mut shown.author, record.author.into());
+        let author = convert::actor(record.author, record.rule.as_ref());
+        let mut is_changed = put(&mut shown.author, author);
         is_changed |= put(&mut shown.at, Moment::of(record.at, self.utc_offset));
         is_changed |= put(&mut shown.position, line.position());
         is_changed |= put(&mut shown.delivery, delivery);

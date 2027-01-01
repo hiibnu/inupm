@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     ChangeKind, ConversationId, DocId, DocVersion, FieldValue, KeyIn, MemberId, Message, MessageId,
-    MessagePath, Moment, ProjectId, Repeat, TaskId, TaskStatus, Workspace,
+    MessagePath, Moment, ProjectId, Repeat, RuleId, Run, TaskId, TaskStatus, Workspace,
 };
 
 /// One entry in the history of a task.
@@ -119,6 +119,8 @@ pub(crate) struct Sheets {
     /// The messages about a task, the newest first.
     pub talks: HashMap<TaskId, Paged<MessageId>>,
     pub tasks_in: HashMap<ConversationId, HashSet<TaskId>>,
+    /// What rules did, the newest first.
+    pub runs: HashMap<RuleId, Vec<Run>>,
     /// Whether something that is missing will come by itself soon.
     pub is_online: bool,
 }

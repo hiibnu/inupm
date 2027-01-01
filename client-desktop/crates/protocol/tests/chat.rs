@@ -96,6 +96,7 @@ fn full() -> Message {
                 message: id(3),
                 thread: Some(id(2)),
             }),
+            rule: None,
         }),
         reactions: vec![
             Reaction {

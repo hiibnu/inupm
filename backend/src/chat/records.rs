@@ -12,7 +12,7 @@ use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 
 use crate::{
-    Error, Result, docs, files,
+    Error, Result, docs, files, rules,
     workspaces::{timestamp, word},
 };
 
@@ -90,6 +90,7 @@ struct MessageRow {
     conversation_id: i64,
     position: i64,
     author_id: i64,
+    rule_id: Option<i64>,
     sent_at: OffsetDateTime,
     body: Option<String>,
     line: Option<Json<ChatLine>>,
@@ -101,6 +102,7 @@ struct MessageRow {
     last_reply_position: Option<i64>,
     last_reply_at: Option<OffsetDateTime>,
     quote_author_id: Option<i64>,
+    quote_rule_id: Option<i64>,
     quote_sent_at: Option<OffsetDateTime>,
     quote_body: Option<String>,
     source_conversation_id: Option<i64>,
@@ -144,7 +146,8 @@ pub async fn load_messages(
             m.quote_body, m.source_conversation_id, m.source_message_id, m.source_thread_id,
             m.task_id, t.project_id AS task_project_id, m.shares_task, m.shared_key,
             m.shared_title, m.asks_approval, m.shares_doc, m.doc_id, m.shared_doc_title,
-            d.conversation_id AS doc_conversation_id, d.project_id AS doc_project_id
+            d.conversation_id AS doc_conversation_id, d.project_id AS doc_project_id,
+            m.rule_id, m.quote_rule_id
         FROM messages m LEFT JOIN tasks t ON t.workspace_id = m.workspace_id AND t.id = m.task_id
             LEFT JOIN docs d ON d.workspace_id = m.workspace_id AND d.id = m.doc_id
         WHERE m.workspace_id = $1 AND m.id = ANY($2)
@@ -157,12 +160,15 @@ pub async fn load_messages(
     let mut authors = reply_authors(conn, workspace, &roots.collect::<Vec<_>>()).await?;
     let mut reactions = load_reactions(conn, workspace, ids).await?;
     let mut files = files::of_messages(conn, workspace, ids).await?;
+    let by = rows.iter().filter_map(|it: &MessageRow| it.rule_id);
+    let quoted = rows.iter().filter_map(|it: &MessageRow| it.quote_rule_id);
+    let rules = rules::names(conn, workspace, by.chain(quoted)).await?;
     rows.into_iter()
         .map(|row| {
             let authors = authors.remove(&row.id).unwrap_or_default();
             let reactions = reactions.remove(&row.id).unwrap_or_default();
             let files = files.remove(&row.id).unwrap_or_default();
-            message(row, authors, reactions, files)
+            message(row, authors, reactions, files, &rules)
         })
         .collect()
 }
@@ -172,9 +178,11 @@ fn message(
     authors: Vec<MemberId>,
     reactions: Vec<Reaction>,
     [own, quoted]: [Vec<File>; 2],
+    rules: &rules::Names,
 ) -> Result<Message> {
     let is_deleted = row.deleted_at.is_some();
-    let quote = quote(&row, quoted)?;
+    let quote = quote(&row, quoted, rules)?;
+    let rule = rules::named(rules, row.rule_id)?;
     let task = task(&row)?;
     let doc = doc(&row.doc)?;
     let (shares_task, shares_doc) = (row.shares_task, row.doc.shares_doc);
@@ -196,6 +204,7 @@ fn message(
         timestamp(row.sent_at),
         content,
     );
+    message.rule = rule;
     if let Some(thread) = row.thread_id {
         message.reply = Some(ReplyPlace {
             thread: thread.try_into()?,
@@ -248,7 +257,7 @@ fn doc(row: &DocShown) -> Result<Option<DocLink>> {
     }))
 }
 
-fn quote(row: &MessageRow, files: Vec<File>) -> Result<Option<Quote>> {
+fn quote(row: &MessageRow, files: Vec<File>, rules: &rules::Names) -> Result<Option<Quote>> {
     let (Some(author), Some(at), Some(body), Some(conversation), Some(message)) = (
         row.quote_author_id,
         row.quote_sent_at,
@@ -260,6 +269,7 @@ fn quote(row: &MessageRow, files: Vec<File>) -> Result<Option<Quote>> {
     };
     Ok(Some(Quote {
         author: author.try_into()?,
+        rule: rules::named(rules, row.quote_rule_id)?,
         at: timestamp(at),
         body: body.clone(),
         files,

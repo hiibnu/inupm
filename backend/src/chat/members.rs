@@ -4,7 +4,7 @@ use inupm_protocol::{ChatLine, ConversationId, MemberId, RecordKey, Scope, limit
 
 use super::{Room, are_active, tell};
 use crate::{
-    Result,
+    Result, rules,
     workspaces::{Change, Step, Stop},
 };
 
@@ -101,6 +101,7 @@ pub(super) async fn let_in(
     for &member in new {
         change.marked(id, member, [false, true]);
     }
+    rules::hear_arrivals(change, id, new).await?;
     Ok(position)
 }
 

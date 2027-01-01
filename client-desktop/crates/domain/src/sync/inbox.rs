@@ -37,6 +37,7 @@ pub(super) fn subject_of(source: InboxSource) -> InboxSubject {
         InboxSource::Approval { approval } => InboxSubject::Approval { approval },
         InboxSource::DocComment { doc, .. } => InboxSubject::Doc { doc },
         InboxSource::CheckIn { goal, .. } => InboxSubject::Goal { goal },
+        InboxSource::Rule { rule, .. } => InboxSubject::Rule { rule },
         InboxSource::Unknown => InboxSubject::Unknown,
     }
 }
@@ -132,7 +133,7 @@ impl Inbox {
 
     pub fn records(&self) -> impl Iterator<Item = Record> {
         let counts = self.counts.map(Record::InboxCounts);
-        let items = self.items.values().copied().map(Record::InboxItem);
+        let items = self.items.values().cloned().map(Record::InboxItem);
         let said = self.said.values();
         let said = said.map(|it| Record::Comment(Comment::clone(it)));
         counts.into_iter().chain(items).chain(said)
@@ -190,7 +191,7 @@ impl Inbox {
     pub fn keep_from(&mut self, before: &Self, is_in_sight: impl Fn(Scope) -> bool) {
         let items = before.items.values();
         let items = items.filter(|it| is_in_sight(it.source.scope()));
-        self.items = items.map(|it| (it.id, *it)).collect();
+        self.items = items.map(|it| (it.id, it.clone())).collect();
         self.said.clone_from(&before.said);
         self.forget_words();
         self.old = self.items.keys().copied().collect();

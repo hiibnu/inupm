@@ -1,24 +1,28 @@
-//! Making a workspace, and everything about invitations.
+//! Making a workspace, everything about invitations, and the audit.
 
 use std::sync::Arc;
 
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{Path, State, rejection::BytesRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{BytesRejection, QueryRejection},
+    },
     http::header,
     response::{Html, IntoResponse},
     routing::{get, post},
 };
 use inupm_protocol::{
-    Decline, Done, Invitation, Invitations, Invite, InviteId, Invited, LinkRequest, LookAt,
-    Membership,
+    AuditId, AuditPage, Decline, Done, Invitation, Invitations, Invite, InviteId, Invited,
+    LinkRequest, LookAt, Membership,
     workspaces::{DECLINE, JOIN, LOOK, WORKSPACES},
 };
 use serde::Deserialize;
 
 use super::{App, Refused, read};
 use crate::{
+    audit,
     auth::Session,
     workspaces::{self, Inviter},
 };
@@ -34,6 +38,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route(&format!("{invitations}/link"), post(change_link))
         .route(&format!("{invitations}/{{id}}/resend"), post(resend))
         .route(&format!("{invitations}/{{id}}/withdraw"), post(withdraw))
+        .route("/v1/workspaces/{workspace}/audit", get(audited))
         .route("/i/{token}", get(page))
 }
 
@@ -137,6 +142,20 @@ async fn change_link(
     let LinkRequest { to } = read(body)?;
     workspaces::change_link(&app, inviter.reader, to).await?;
     list(State(app), inviter).await
+}
+
+#[derive(Deserialize)]
+struct Older {
+    before: Option<AuditId>,
+}
+
+async fn audited(
+    State(app): State<Arc<App>>,
+    inviter: Inviter,
+    older: Result<Query<Older>, QueryRejection>,
+) -> Result<Json<AuditPage>, Refused> {
+    let Query(Older { before }) = older.map_err(|_| Refused::MALFORMED)?;
+    audit::page(&app, inviter.reader, before).await.map(Json)
 }
 
 /// What a browser shows for a link or the address in a mail. It never looks at

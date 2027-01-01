@@ -83,5 +83,5 @@ fn quarters_have_their_range() {
 fn an_older_application_is_offered_nothing() {
     let names = to_value(Capability::STEP_9).expect("JSON");
     assert_eq!(names, json!(["shared_goals"]));
-    assert_eq!(RECORDS, 9);
+    assert_eq!(RECORDS, 10);
 }

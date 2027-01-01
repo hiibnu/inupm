@@ -90,6 +90,7 @@ impl Replica {
         if let Some(screen) = self.screen(root) {
             screen.last_names.clear();
             screen.forget_setup();
+            self.forget_rules(screen);
         }
     }
 

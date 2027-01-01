@@ -390,6 +390,7 @@ impl Replica {
         words.extend(self.words_about_approvals(removed));
         words.extend(self.words_about_docs(removed));
         words.extend(self.words_about_goals(removed));
+        words.extend(self.words_about_rules(removed));
         for command in commands {
             let Command::EditScheduled { message, .. } = command else {
                 continue;

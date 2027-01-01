@@ -105,3 +105,48 @@ fn a_file_that_goes_deep_is_refused_before_the_stack_ends() {
     let is_refused = on_small_stack(|| SavedFile::read(&file, files()).is_err());
     assert!(is_refused);
 }
+
+/// Rules are made within the limits of a server. What is saved with more than
+/// that from before still opens and runs, until somebody changes it.
+#[test]
+fn an_old_rule_above_the_limits_still_opens_and_runs() {
+    use crate::{Deed, RuleHome, RulePlan, RuleProblem, Trigger};
+    use inupm_protocol::limits;
+
+    let mut data = mock::workspace();
+    data.robots = crate::robots::Robots::default();
+    let words = |count: usize| {
+        let all = (0..count).map(|ix| format!("kata{ix}").into());
+        Trigger::Words(all.collect())
+    };
+    let plan = |trigger, text: &str| RulePlan {
+        name: "Aturan lama".into(),
+        home: RuleHome::Channel(LAUNCH),
+        trigger,
+        conditions: Vec::new(),
+        deeds: vec![Deed::Post {
+            chat: LAUNCH,
+            text: text.into(),
+        }],
+    };
+    let fine = plan(words(limits::RULE_WORDS), "Dicatat");
+    let (id, _) = data.make_rule(&fine).expect("complete");
+    let refused = |data: &mut Workspace, plan: &RulePlan| data.make_rule(plan).err();
+    let many = plan(words(limits::RULE_WORDS + 1), "Dicatat");
+    assert_eq!(refused(&mut data, &many), Some(RuleProblem::ManyWords));
+    let text = "a".repeat(limits::RULE_TEXT + 1);
+    let long = plan(words(1), &text);
+    assert_eq!(refused(&mut data, &long), Some(RuleProblem::LongText(0)));
+
+    let rule = data.robots.rules.items.iter_mut().find(|it| it.id == id);
+    rule.expect("it").plan = many.clone();
+    let mut data = back(&data);
+    assert_eq!(data.rule(id).expect("it").plan, many);
+    data.say_by(LAUNCH, None, MemberId(2), "kata20 habis");
+    data.run_rules();
+    assert_eq!(data.runs_of(id).count(), 1);
+    assert_eq!(
+        data.edit_rule(id, &many).err(),
+        Some(RuleProblem::ManyWords)
+    );
+}

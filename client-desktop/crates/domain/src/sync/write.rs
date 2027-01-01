@@ -9,6 +9,7 @@ use super::{
     approvals::write_approvals,
     convert::{self, Sources},
     goals::write_goals,
+    rules::write_rules,
     talk::Loading,
     view::View,
     write_comments::write_comments,
@@ -62,6 +63,7 @@ pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> boo
     is_changed |= screen.show_meetings(&view.meetings);
     is_changed |= write_approvals(screen, view);
     is_changed |= write_goals(screen, view);
+    is_changed |= write_rules(screen, view);
     is_changed |= write_calls(screen, view);
     is_changed |= write_own(screen, view, here);
     is_changed | write_inbox(screen, view, here)

@@ -167,13 +167,13 @@ impl Device<'_> {
     }
 
     fn inbox(&mut self, copy: &Copy) -> Option<Command> {
-        let all: Vec<_> = copy.items().copied().collect();
-        let item = self.dice.pick(&all)?;
+        let all: Vec<_> = copy.items().map(|it| (it.id, it.source)).collect();
+        let (id, source) = self.dice.pick(&all)?;
         let up_to = copy.cursor;
         Some(match self.dice.roll(4) {
-            0 | 1 => reads(subject(item.source), up_to),
-            2 => clears(&[item.id], true, up_to),
-            _ => puts_off(&[item.id], Some(own::ahead(own::DAY)), up_to),
+            0 | 1 => reads(subject(source), up_to),
+            2 => clears(&[id], true, up_to),
+            _ => puts_off(&[id], Some(own::ahead(own::DAY)), up_to),
         })
     }
 

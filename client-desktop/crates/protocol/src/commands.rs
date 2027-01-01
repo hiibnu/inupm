@@ -9,9 +9,9 @@ use crate::{
     InboxSubject, Kept, KeyResult, LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId,
     NewApproval, NewComment, NewField, NewMeeting, NewOption, NewProject, NewScheduled, NewStage,
     NewStep, NewTask, NewTeam, NewTemplate, OptionId, Passage, Position, Posting, ProjectField,
-    ProjectId, Quarter, QuietHours, RelationIs, RelationKind, ResultValue, RowOrder, SavedView,
-    SectionId, Seq, Shelf, StageField, StageId, Status, StepField, StepId, TagId, TaskField,
-    TaskId, TeamId, TemplateId, Timestamp, ViewId,
+    ProjectId, Quarter, QuietHours, RelationIs, RelationKind, ResultValue, RowOrder, RuleId,
+    RulePlan, SavedView, SectionId, Seq, Shelf, StageField, StageId, Status, StepField, StepId,
+    TagId, TaskField, TaskId, TeamId, TemplateId, Timestamp, ViewId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -615,6 +615,29 @@ pub enum Command {
     },
     RestoreCheckIn {
         check_in: CheckInId,
+    },
+
+    // Rules, by everyone but guests: in a channel that they can write in, or a
+    // project that is open to all
+    CreateRule {
+        id: RuleId,
+        plan: RulePlan,
+    },
+    /// Replaces the plan, and lets the rule run as whoever says so, also if the
+    /// plan stays as it is.
+    ChangeRule {
+        rule: RuleId,
+        plan: RulePlan,
+    },
+    SwitchRule {
+        rule: RuleId,
+        is_on: bool,
+    },
+    DeleteRule {
+        rule: RuleId,
+    },
+    RestoreRule {
+        rule: RuleId,
     },
 
     // Teams

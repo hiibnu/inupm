@@ -169,6 +169,7 @@ impl Shell {
             Some(About::Task(id)) => self.mark(cx, |data| data.read_task(id)),
             Some(About::Approval(id)) => self.mark(cx, |data| data.read_approval(id)),
             Some(About::Goal(id)) => self.mark(cx, |data| data.read_goal(id)),
+            Some(About::Rule(id)) => self.mark(cx, |data| data.read_rule(id)),
             _ => {}
         }
     }

@@ -371,6 +371,7 @@ impl Change<'_> {
             at: message.at,
             body: body.clone(),
             files: Vec::new(),
+            rule: None,
             source: Some(wire::MessagePlace {
                 conversation: message.conversation,
                 message: id,

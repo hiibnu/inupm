@@ -25,7 +25,7 @@ pub use form::GoalForm;
 pub use page::{GoalsEvent, GoalsView};
 
 /// Lets the words of a field end at a limit. What came in last gives way.
-fn end_at<M: InputModeKind, V: 'static>(
+pub(crate) fn end_at<M: InputModeKind, V: 'static>(
     field: &Entity<InputBaseState<M>>,
     most: usize,
     window: &Window,
@@ -87,7 +87,7 @@ fn excess_range(words: &str, caret: usize, excess: usize) -> std::ops::Range<usi
 }
 
 /// Says that a field takes no more, once it is full.
-fn full_note(words: &str, most: usize, cx: &App) -> Option<impl IntoElement + use<>> {
+pub(crate) fn full_note(words: &str, most: usize, cx: &App) -> Option<impl IntoElement + use<>> {
     (words.chars().count() >= most).then(|| {
         div()
             .id("goal-full")

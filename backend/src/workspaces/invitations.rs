@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use inupm_protocol::{
-    Access, ConversationId, Invitations, Invite, InviteId, InviteLink, Invited, Language,
+    Access, Audited, ConversationId, Invitations, Invite, InviteId, InviteLink, Invited, Language,
     LinkChange, Scope, Secret, WaitingInvitation, WorkspaceId, limits, workspaces::INVITATION_PAGE,
 };
 use sqlx::{FromRow, PgConnection, Postgres, Transaction};
@@ -20,6 +20,7 @@ use super::{
 use crate::{
     Error, Result,
     api::{App, Reader, Refused},
+    audit,
     auth::{self, Limit},
     mail,
 };
@@ -54,7 +55,7 @@ async fn open(app: &App, reader: Reader) -> Result<Transaction<'static, Postgres
     Ok(tx)
 }
 
-async fn check_manager(conn: &mut PgConnection, reader: Reader) -> Result<(), Refused> {
+pub async fn check_manager(conn: &mut PgConnection, reader: Reader) -> Result<(), Refused> {
     let access = access_of(conn, reader).await?;
     let access = access.filter(|it| is_manager(*it));
     access.map(|_| ()).ok_or(Refused::Unavailable)
@@ -172,20 +173,32 @@ pub async fn change_link(app: &App, reader: Reader, to: LinkChange) -> Result<()
                 .bind(i64::from(reader.member))
                 .execute(&mut *tx)
                 .await?;
+            let what = match to {
+                LinkChange::Renew => Audited::LinkRenewed,
+                _ => Audited::Link { is_on: true },
+            };
+            audit::note(&mut tx, reader.workspace, reader.member, what).await?;
         }
-        LinkChange::Off => end_link(&mut tx, reader.workspace).await?,
+        LinkChange::Off => {
+            if end_link(&mut tx, reader.workspace).await? {
+                let what = Audited::Link { is_on: false };
+                audit::note(&mut tx, reader.workspace, reader.member, what).await?;
+            }
+        }
     }
     tx.commit().await?;
     Ok(())
 }
 
 /// For someone who may know it and shall not use it, also not as somebody else.
-/// The lock must be held.
-pub async fn end_link(conn: &mut PgConnection, workspace: WorkspaceId) -> Result<()> {
-    let delete = "DELETE FROM invitation_links WHERE workspace_id = $1";
-    let query = sqlx::query(delete).bind(i64::from(workspace));
-    query.execute(conn).await?;
-    Ok(())
+/// The lock must be held. Returns whether it still let people in.
+pub async fn end_link(conn: &mut PgConnection, workspace: WorkspaceId) -> Result<bool> {
+    let delete = "
+        DELETE FROM invitation_links WHERE workspace_id = $1
+        RETURNING expires_at > clock_timestamp()
+    ";
+    let query = sqlx::query_scalar(delete).bind(i64::from(workspace));
+    Ok(query.fetch_optional(conn).await?.unwrap_or(false))
 }
 
 pub async fn withdraw(app: &App, reader: Reader, id: InviteId) -> Result<(), Refused> {
@@ -194,9 +207,14 @@ pub async fn withdraw(app: &App, reader: Reader, id: InviteId) -> Result<(), Ref
     let end = "
         UPDATE invitations SET outcome = 'withdrawn', ended_at = clock_timestamp()
         WHERE workspace_id = $1 AND id = $2 AND outcome IS NULL
+        RETURNING email::text
     ";
-    let query = sqlx::query(end).bind(i64::from(reader.workspace));
-    query.bind(i64::from(id)).execute(&mut *tx).await?;
+    let query = sqlx::query_scalar(end).bind(i64::from(reader.workspace));
+    let ended = query.bind(i64::from(id)).fetch_optional(&mut *tx).await?;
+    if let Some(email) = ended {
+        let what = Audited::InviteWithdrawn { email };
+        audit::note(&mut tx, reader.workspace, reader.member, what).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -273,6 +291,11 @@ pub async fn invite(app: &App, inviter: Inviter, invite: &Invite) -> Result<Invi
         let query = query.bind(auth::hash(&token));
         let query = query.bind(language_word(invite.language));
         query.execute(&mut *tx).await?;
+        let what = Audited::Invited {
+            email: email.clone(),
+            access: invite.access,
+        };
+        audit::note(&mut tx, reader.workspace, reader.member, what).await?;
         if may_be_mailed(&mut tx, app, &email).await? {
             letters.push(Letter { email, token });
         }

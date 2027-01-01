@@ -76,7 +76,9 @@ async fn run(
             query.push(" AND f.kind = ").push_bind(word_of(kind));
         }
         if let Some(by) = search.by {
-            query.push(" AND m.author_id = ").push_bind(i64::from(by));
+            query
+                .push(" AND m.rule_id IS NULL AND m.author_id = ")
+                .push_bind(i64::from(by));
         }
         push_days(query, "m.sent_at", search.from, search.until)?;
         Ok::<_, Error>(())

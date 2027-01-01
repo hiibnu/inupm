@@ -491,8 +491,8 @@ impl Data {
         let began = self.docs.rows[&comment.doc].it.author;
         for who in people.into_iter().filter(|it| *it != by) {
             let about = About::DocComment(id);
-            let known = self.row_of(who, about).map(|it| it.it);
-            let stays = known.is_some_and(|it| it.reason == InboxReason::Mention && is_unread(&it));
+            let known = self.row_of(who, about).map(|it| &it.it);
+            let stays = known.is_some_and(|it| it.reason == InboxReason::Mention && is_unread(it));
             let reason = if called.contains(&who) {
                 InboxReason::Mention
             } else if part.contains(&who) {

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommentId, Dates, Due, FieldId, FieldValue, File, MemberId, Position, ProjectId, Rank,
+    ByRule, CommentId, Dates, Due, FieldId, FieldValue, File, MemberId, Position, ProjectId, Rank,
     Reaction, StageId, StageKind, StepId, TagId, TaskId, Timestamp, ValueIn,
 };
 
@@ -256,6 +256,9 @@ pub struct TaskChange {
     /// change or go for five minutes.
     pub number: u32,
     pub by: MemberId,
+    /// Set if a rule did it, which ran as `by`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<ByRule>,
     pub at: Timestamp,
     pub what: Happened,
 }

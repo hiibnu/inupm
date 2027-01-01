@@ -1,7 +1,7 @@
 //! The lines of the form that read as one sentence.
 
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement, Styled,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -14,14 +14,31 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{Condition, Deed, Priority, RuleHome, RuleProblem, RuleWord, Trigger, Weekdays};
+use inupm_protocol::limits;
 use inupm_ui::{Choices, Locale, TypeScale, people, priority_label, text, text_with};
 
 use super::{
     super::form_parts::{complaint, days, pick, remove, row, word},
-    super::words::clock_time,
+    super::words::{chat_name, clock_time, person, project_name, stage_name, tag_name},
 };
 
-use super::{Act, Check, Event, RuleForm, channels, check_label, projects, stages, tags};
+use super::{
+    Act, Check, Event, MOST_LISTENS, RuleForm, channels, check_label, most_letters, projects,
+    stages, tags,
+};
+use crate::goals::full_note;
+
+/// Also offers what is chosen already, if it cannot be chosen any more.
+fn with_current<T: PartialEq>(
+    mut choices: Choices<T>,
+    current: T,
+    name: impl FnOnce() -> SharedString,
+) -> Choices<T> {
+    if !choices.iter().any(|it| it.0 == current) {
+        choices.push((current, name()));
+    }
+    choices
+}
 
 impl RuleForm {
     pub(super) fn render_trigger(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -31,13 +48,15 @@ impl RuleForm {
             RuleHome::Channel(_) => &[Event::Words, Event::Joined, Event::Time],
         };
         let has_tags = !tags(data).is_empty();
+        let current = Event::of(&self.trigger);
         let events = events.iter().filter(|it| has_tags || **it != Event::Tagged);
-        let events: Choices<Event> = events.map(|it| (*it, it.label())).collect();
+        let events = events.map(|it| (*it, it.label())).collect();
+        let events = with_current(events, current, || current.label());
         let event = pick(
             ("rule-event", 0),
             "rule.when",
             events,
-            Event::of(&self.trigger),
+            current,
             &form,
             |form, event, _, cx| form.set_event(event, cx),
             cx,
@@ -49,7 +68,7 @@ impl RuleForm {
                 pick(
                     ("rule-status", 0),
                     "rule.status",
-                    stages(self.home, data),
+                    with_current(stages(self.home, data), *id, || stage_name(*id, data)),
                     *id,
                     &form,
                     |form, id, _, _| form.trigger = Trigger::Status(id),
@@ -61,7 +80,7 @@ impl RuleForm {
                 pick(
                     ("rule-tag", 0),
                     "rule.tag",
-                    tags(data),
+                    with_current(tags(data), *id, || tag_name(*id, data)),
                     *id,
                     &form,
                     |form, id, _, _| form.trigger = Trigger::Tagged(id),
@@ -72,9 +91,21 @@ impl RuleForm {
             Trigger::Words(_) => {
                 let input = Input::new(&self.listens).aria_label(text("rule.words"));
                 below.push(input.into_any_element());
-                if self.problem == Some(RuleProblem::NoWords) {
-                    below.push(complaint(text("rule.words_missing"), cx));
-                }
+                let too_many = |key, most: usize| text_with(key, "count", &most.to_string());
+                let problem = match self.problem {
+                    Some(RuleProblem::NoWords) => Some(text("rule.words_missing")),
+                    Some(RuleProblem::ManyWords) => {
+                        Some(too_many("rule.words_many", limits::RULE_WORDS))
+                    }
+                    Some(RuleProblem::LongWord(_)) => {
+                        Some(too_many("rule.word_long", limits::RULE_WORD))
+                    }
+                    _ => None,
+                };
+                below.extend(problem.map(|words| complaint(words, cx)));
+                let typed = self.listens.read(cx).value();
+                let full = full_note(&typed, MOST_LISTENS, cx);
+                below.extend(full.map(IntoElement::into_any_element));
             }
             Trigger::Time { days: chosen, .. } => {
                 let chosen = *chosen;
@@ -112,40 +143,70 @@ impl RuleForm {
         }
     }
 
+    /// A colleague may have taken it out while its menu was open.
+    fn set_condition(&mut self, ix: usize, to: Condition) {
+        if let Some(condition) = self.conditions.get_mut(ix) {
+            *condition = to;
+            self.problem = None;
+        }
+    }
+
+    pub(super) fn remove_condition(&mut self, ix: usize) {
+        if ix < self.conditions.len() {
+            self.conditions.remove(ix);
+        }
+    }
+
+    /// The last one stays, because a rule without deeds does nothing.
+    pub(super) fn remove_line(&mut self, ix: usize) {
+        if ix < self.lines.len() && self.lines.len() > 1 {
+            self.lines.remove(ix);
+            self.problem = None;
+        }
+    }
+
+    /// A colleague may have taken the deed out, as with a condition.
+    fn set_deed(&mut self, ix: usize, set: impl FnOnce(&mut Deed)) {
+        if let Some(line) = self.lines.get_mut(ix) {
+            set(&mut line.deed);
+            self.problem = None;
+        }
+    }
+
     pub(super) fn render_condition(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let (form, data) = (cx.weak_entity(), self.workspace.read(cx));
         let condition = self.conditions[ix];
-        let current = match condition {
-            Condition::Owner(_) => Check::Owner,
-            Condition::Priority(_) => Check::Priority,
-            Condition::Tag(_) => Check::Tag,
-            Condition::Author(_) => Check::Author,
-        };
+        let current = Check::of(&condition);
         let has_tags = !tags(data).is_empty();
         let checks = self.checks().iter();
         let checks = checks.filter(|it| has_tags || **it != Check::Tag);
-        let checks: Choices<Check> = checks.map(|it| (*it, check_label(*it))).collect();
+        let checks = checks.map(|it| (*it, check_label(*it))).collect();
+        let checks = with_current(checks, current, || check_label(current));
         let check = pick(
             ("rule-check", ix),
             "rule.if",
             checks,
             current,
             &form,
-            move |form, check, _, cx| form.conditions[ix] = form.new_condition(check, cx),
+            move |form, check, _, cx| {
+                let condition = form.new_condition(check, cx);
+                form.set_condition(ix, condition);
+            },
             cx,
         );
         let value = match condition {
             Condition::Owner(id) | Condition::Author(id) => pick(
                 ("rule-check-person", ix),
                 "rule.person",
-                people(data),
+                with_current(people(data), id, || person(id, data)),
                 id,
                 &form,
                 move |form, id, _, _| {
-                    form.conditions[ix] = match form.conditions[ix] {
+                    let condition = match condition {
                         Condition::Author(_) => Condition::Author(id),
                         _ => Condition::Owner(id),
-                    }
+                    };
+                    form.set_condition(ix, condition);
                 },
                 cx,
             )
@@ -156,17 +217,17 @@ impl RuleForm {
                 Priority::ALL.map(|it| (it, priority_label(it))).to_vec(),
                 it,
                 &form,
-                move |form, it, _, _| form.conditions[ix] = Condition::Priority(it),
+                move |form, it, _, _| form.set_condition(ix, Condition::Priority(it)),
                 cx,
             )
             .into_any_element(),
             Condition::Tag(id) => pick(
                 ("rule-check-tag", ix),
                 "rule.tag",
-                tags(data),
+                with_current(tags(data), id, || tag_name(id, data)),
                 id,
                 &form,
-                move |form, id, _, _| form.conditions[ix] = Condition::Tag(id),
+                move |form, id, _, _| form.set_condition(ix, Condition::Tag(id)),
                 cx,
             )
             .into_any_element(),
@@ -175,7 +236,7 @@ impl RuleForm {
             ("remove-condition", ix),
             "rule.remove_condition",
             cx.listener(move |form, _, _, cx| {
-                form.conditions.remove(ix);
+                form.remove_condition(ix);
                 cx.notify();
             }),
         );
@@ -199,14 +260,16 @@ impl RuleForm {
                 acts.push(Act::Tag);
             }
         }
-        let acts: Choices<Act> = acts.into_iter().map(|it| (it, it.label())).collect();
+        let current = Act::of(&line.deed);
+        let acts = acts.into_iter().map(|it| (it, it.label())).collect();
+        let acts = with_current(acts, current, || current.label());
         let act = pick(
             ("rule-act", ix),
             "rule.do",
             acts,
-            Act::of(&line.deed),
+            current,
             &form,
-            move |form, act, _, cx| form.set_act(ix, act, cx),
+            move |form, act, window, cx| form.set_act(ix, act, window, cx),
             cx,
         );
         let mut parts = vec![act.into_any_element()];
@@ -217,13 +280,21 @@ impl RuleForm {
                 ("remove-deed", ix),
                 "rule.remove_deed",
                 cx.listener(move |form, _, _, cx| {
-                    form.lines.remove(ix);
-                    form.problem = None;
+                    form.remove_line(ix);
                     cx.notify();
                 }),
             ));
         }
-        let is_blank = self.problem == Some(RuleProblem::Blank(ix));
+        let most = most_letters(&line.deed);
+        let problem = match self.problem {
+            Some(RuleProblem::Blank(it)) if it == ix => Some(text("rule.text_missing")),
+            Some(RuleProblem::LongText(it)) if it == ix => {
+                Some(text_with("rule.text_long", "count", &most.to_string()))
+            }
+            Some(RuleProblem::NoTask(it)) if it == ix => Some(text("rule.task_missing")),
+            Some(RuleProblem::OutOfReach(it)) if it == ix => Some(text("rule.out_of_reach")),
+            _ => None,
+        };
         let label = match line.deed {
             Deed::MakeTask { .. } | Deed::Ask { .. } => "rule.title",
             _ => "rule.text",
@@ -232,31 +303,33 @@ impl RuleForm {
             .gap_2()
             .child(row(parts))
             .when(line.deed.text().is_some(), |it| {
+                let typed = line.words.read(cx).value();
                 it.child(Input::new(&line.words).aria_label(text(label)))
+                    .children(full_note(&typed, most, cx))
                     .child(self.render_fillers(ix, cx))
             })
-            .when(is_blank, |it| {
-                it.child(complaint(text("rule.text_missing"), cx))
-            })
+            .children(problem.map(|words| complaint(words, cx)))
             .into_any_element()
     }
 
     /// What a deed is about: a channel, a project, a person, a status, a tag.
     pub(super) fn render_target(&self, ix: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (form, data) = (cx.weak_entity(), self.workspace.read(cx));
-        let person = |id| {
+        let who = |id| {
             pick(
                 ("rule-person", ix),
                 "rule.person",
-                people(data),
+                with_current(people(data), id, || person(id, data)),
                 id,
                 &form,
-                move |form, id, _, _| match &mut form.lines[ix].deed {
-                    Deed::MakeTask { owner: who, .. }
-                    | Deed::Assign(who)
-                    | Deed::Ask { who, .. }
-                    | Deed::Tell { who, .. } => *who = id,
-                    _ => {}
+                move |form, id, _, _| {
+                    form.set_deed(ix, |deed| match deed {
+                        Deed::MakeTask { owner: who, .. }
+                        | Deed::Assign(who)
+                        | Deed::Ask { who, .. }
+                        | Deed::Tell { who, .. } => *who = id,
+                        _ => {}
+                    });
                 },
                 cx,
             )
@@ -267,13 +340,15 @@ impl RuleForm {
                 pick(
                     ("rule-channel", ix),
                     "rule.channel",
-                    channels(data),
+                    with_current(channels(data), *chat, || chat_name(*chat, data)),
                     *chat,
                     &form,
                     move |form, id, _, _| {
-                        if let Deed::Post { chat, .. } = &mut form.lines[ix].deed {
-                            *chat = id;
-                        }
+                        form.set_deed(ix, |deed| {
+                            if let Deed::Post { chat, .. } = deed {
+                                *chat = id;
+                            }
+                        });
                     },
                     cx,
                 )
@@ -283,31 +358,33 @@ impl RuleForm {
                 pick(
                     ("rule-project", ix),
                     "rule.project",
-                    projects(data),
+                    with_current(projects(data), *project, || project_name(*project, data)),
                     *project,
                     &form,
                     move |form, id, _, _| {
-                        if let Deed::MakeTask { project, .. } = &mut form.lines[ix].deed {
-                            *project = id;
-                        }
+                        form.set_deed(ix, |deed| {
+                            if let Deed::MakeTask { project, .. } = deed {
+                                *project = id;
+                            }
+                        });
                     },
                     cx,
                 )
                 .into_any_element(),
                 word("rule.for"),
-                person(*owner),
+                who(*owner),
             ],
-            Deed::Assign(who) | Deed::Ask { who, .. } | Deed::Tell { who, .. } => {
-                vec![person(*who)]
+            Deed::Assign(id) | Deed::Ask { who: id, .. } | Deed::Tell { who: id, .. } => {
+                vec![who(*id)]
             }
             Deed::Status(id) => vec![
                 pick(
                     ("rule-to-status", ix),
                     "rule.status",
-                    stages(self.home, data),
+                    with_current(stages(self.home, data), *id, || stage_name(*id, data)),
                     *id,
                     &form,
-                    move |form, id, _, _| form.lines[ix].deed = Deed::Status(id),
+                    move |form, id, _, _| form.set_deed(ix, |deed| *deed = Deed::Status(id)),
                     cx,
                 )
                 .into_any_element(),
@@ -316,10 +393,10 @@ impl RuleForm {
                 pick(
                     ("rule-to-tag", ix),
                     "rule.tag",
-                    tags(data),
+                    with_current(tags(data), *id, || tag_name(*id, data)),
                     *id,
                     &form,
-                    move |form, id, _, _| form.lines[ix].deed = Deed::Tag(id),
+                    move |form, id, _, _| form.set_deed(ix, |deed| *deed = Deed::Tag(id)),
                     cx,
                 )
                 .into_any_element(),
@@ -341,7 +418,9 @@ impl RuleForm {
                     .label(format!("{{{name}}}"))
                     .accessibility_label(text_with("rule.insert", "word", name))
                     .on_click(cx.listener(move |form, _, window, cx| {
-                        let field = form.lines[ix].words.clone();
+                        let Some(field) = form.lines.get(ix).map(|line| line.words.clone()) else {
+                            return;
+                        };
                         field.update(cx, |field, cx| {
                             field.replace(format!("{{{name}}}"), window, cx);
                             field.focus(window, cx);

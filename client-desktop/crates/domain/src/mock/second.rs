@@ -79,11 +79,9 @@ pub(super) fn workspace(clock: WorkClock) -> Workspace {
     }
     // Nobody waits for an answer yet.
     _ = data.take_cue();
-    data.audit.push(AuditEntry {
-        by: RATNA,
-        at: Moment::new(TODAY - 60, 9, 0),
-        what: AuditKind::Created,
-    });
+    let at = Moment::new(TODAY - 60, 9, 0);
+    data.audit
+        .push(AuditEntry::new(RATNA, at, AuditKind::Created));
     data
 }
 

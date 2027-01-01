@@ -182,7 +182,7 @@ fn scheduled(id: inupm_domain::ScheduledId, body: &str, problem: Option<&str>) -
 
 /// Requests go to an address where nobody answers, and what the network says
 /// about that is left alone.
-fn connect(heard: &Heard, cx: &mut TestAppContext) -> impl Sized + use<> {
+pub(super) fn connect(heard: &Heard, cx: &mut TestAppContext) -> impl Sized + use<> {
     heard.remote.update(cx, |remote, _| {
         let session = from_value(json!("ab".repeat(32))).expect("a session");
         let (network, news) = Network::start(&remote.address, session).expect("a thread");

@@ -353,7 +353,7 @@ pub fn message_block<V: MessageHost>(
         },
         reach: if can_write && data.is_mine(message) {
             Reach::Change
-        } else if can_write && data.can_delete(message) {
+        } else if can_write && data.can_delete(path.chat, message) {
             Reach::Delete
         } else {
             Reach::Read

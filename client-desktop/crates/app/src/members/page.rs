@@ -17,13 +17,15 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Access, Capability, Permission, Workspace};
+use inupm_domain::{Access, Permission, Workspace};
 use inupm_ui::{
     Chosen, Marks, Returns, Sight, app_tokens, code_of, soft_input, switch_option, text,
     text_count, value_of,
 };
 
-use super::{audit, invite, open_invite, requests::ServerInvites, roles};
+use super::{
+    audit, invite, open_invite, requests::ServerInvites, roles, server_audit::ServerAudit,
+};
 use crate::{pages, remote};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,10 +48,12 @@ pub struct MembersView {
     pub(super) workspace: Entity<Workspace>,
     pub(super) field: Entity<InputState>,
     side: Side,
+    /// Whether the page is on screen.
+    is_shown: bool,
     pub(super) scroll: ScrollHandle,
     pub(super) marks: Marks,
-    /// The invitations that a server keeps.
-    on_server: Option<Entity<ServerInvites>>,
+    /// The invitations and the audit that a server keeps.
+    on_server: Option<(Entity<ServerInvites>, Entity<ServerAudit>)>,
     /// For the sides without a field.
     body: FocusHandle,
     _subscriptions: [Subscription; 2],
@@ -104,8 +108,11 @@ impl Returns for MembersView {
 impl MembersView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(text("member.find")));
-        let on_server = remote::current(cx)
-            .map(|remote| cx.new(|cx| ServerInvites::new(workspace.clone(), remote, cx)));
+        let on_server = remote::current(cx).map(|remote| {
+            let invites = cx.new(|cx| ServerInvites::new(workspace.clone(), remote.clone(), cx));
+            let audit = cx.new(|cx| ServerAudit::new(workspace.clone(), remote, cx));
+            (invites, audit)
+        });
         let subscriptions = [
             cx.observe(&workspace, |this, _, cx| {
                 // Someone may have lost the right to read a side just now.
@@ -120,6 +127,7 @@ impl MembersView {
             workspace,
             field,
             side: Side::default(),
+            is_shown: false,
             scroll: ScrollHandle::new(),
             marks: Marks::default(),
             on_server,
@@ -130,8 +138,22 @@ impl MembersView {
 
     fn turn_to(&mut self, side: Side, cx: &mut Context<Self>) {
         self.side = side;
-        if let Some(invites) = &self.on_server {
-            invites.update(cx, |it, cx| it.set_shown(side == Side::Invites, cx));
+        self.tell_sides(cx);
+    }
+
+    /// What a server keeps is only asked for while someone can read it.
+    pub fn set_shown(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        if is_shown != self.is_shown {
+            self.is_shown = is_shown;
+            self.tell_sides(cx);
+        }
+    }
+
+    fn tell_sides(&self, cx: &mut Context<Self>) {
+        let shown = self.is_shown.then_some(self.side);
+        if let Some((invites, audit)) = &self.on_server {
+            invites.update(cx, |it, cx| it.set_shown(shown == Some(Side::Invites), cx));
+            audit.update(cx, |it, cx| it.set_shown(shown == Some(Side::Audit), cx));
         }
     }
 
@@ -154,7 +176,7 @@ impl MembersView {
         match side {
             Side::People | Side::Roles => true,
             Side::Invites => data.may(Permission::InvitePeople),
-            Side::Audit => data.offers(Capability::People) && data.may(Permission::ManageMembers),
+            Side::Audit => data.can_see_audit(),
         }
     }
 
@@ -272,11 +294,14 @@ impl Render for MembersView {
         let body: AnyElement = match self.side {
             Side::People => self.render_people(cx),
             Side::Invites => match &self.on_server {
-                Some(invites) => invites.clone().into_any_element(),
+                Some((invites, _)) => invites.clone().into_any_element(),
                 None => invite::render(&self.workspace, cx),
             },
             Side::Roles => roles::render(self.workspace.read(cx), cx),
-            Side::Audit => audit::render(self.workspace.read(cx), cx),
+            Side::Audit => match &self.on_server {
+                Some((_, audit)) => audit.clone().into_any_element(),
+                None => audit::render(self.workspace.read(cx), cx),
+            },
         };
         v_flex()
             .size_full()

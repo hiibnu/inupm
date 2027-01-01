@@ -44,7 +44,10 @@ pub async fn react(change: &mut Change<'_>, id: MessageId, emoji: &Emoji, is_on:
     if done.rows_affected() > 0 {
         let scope = head.scope()?;
         change.changed(RecordKey::Message { id }, scope);
-        inbox::reacted(change, Felt::Message(id), head.author_id, scope, is_on).await?;
+        // Nobody wrote what a rule said.
+        if !head.is_by_rule {
+            inbox::reacted(change, Felt::Message(id), head.author_id, scope, is_on).await?;
+        }
     }
     Ok(())
 }

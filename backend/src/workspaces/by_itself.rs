@@ -1,12 +1,12 @@
 //! What the server changes without being asked, next to what someone asks for in
 //! `change.rs`: under the same lock, with the same checks and events.
 
-use inupm_protocol::{Access, MemberId, MessageId, WorkspaceId};
+use inupm_protocol::{Access, MemberId, MessageId, RuleId, WorkspaceId};
 use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
 
 use super::{Change, Step, Tools, access_of};
-use crate::{api::Reader, calls, chat, inbox, own, sync::Events};
+use crate::{api::Reader, calls, chat, inbox, own, rules, sync::Events};
 
 /// One thing that is done as a whole or not at all, in the name of a member.
 #[derive(Clone, Copy)]
@@ -21,6 +21,10 @@ pub enum Deed {
     EndQuiet,
     /// Gives up a call that nobody answered.
     StopRinging(MessageId),
+    /// Lets a rule answer what it heard, by the ID of the call.
+    Answer(i64),
+    /// Lets a rule look at the time.
+    LookAtClock(RuleId),
 }
 
 /// The moment of a change, and what it needs.
@@ -56,6 +60,8 @@ pub async fn by_itself(
         Deed::Wake(item) => inbox::wake(&mut change, item).await,
         Deed::EndQuiet => own::end_quiet(&mut change).await,
         Deed::StopRinging(call) => calls::stop_ringing(&mut change, call).await,
+        Deed::Answer(call) => rules::answer(&mut change, call).await,
+        Deed::LookAtClock(rule) => rules::look_at_clock(&mut change, rule).await,
     };
     let done = match done {
         Ok(()) => change.settle().await,

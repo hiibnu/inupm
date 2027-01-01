@@ -357,6 +357,7 @@ pub(super) fn tag(of: &wire::Tag) -> Tag {
     let mut tag = Tag::new(of.id.into(), Arc::from(of.name.as_str()));
     tag.color = of.color;
     tag.fate = fate(of.fate);
+    tag.is_private = of.private_in.is_some();
     tag
 }
 

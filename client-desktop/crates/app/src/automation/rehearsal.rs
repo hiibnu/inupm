@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex},
     div, rems,
 };
-use inupm_domain::{Effect, Failure, RulePlan, Workspace};
+use inupm_domain::{Effect, Failure, RuleId, RulePlan, Workspace};
 use inupm_ui::{TypeScale, text, text_with};
 
 use super::words::{condition_words, effect_words, failure_words, subject_words};
@@ -46,8 +46,15 @@ pub fn steps(
         }))
 }
 
-/// What the rule would do right now. Nothing of it happens.
-pub fn rehearsal(plan: &RulePlan, data: &Workspace, cx: &App) -> impl IntoElement + use<> {
+/// What the rule would do right now. Nothing of it happens. `runner` is somebody
+/// else as whom it runs, because this only knows what the current member may do.
+pub fn rehearsal(
+    plan: &RulePlan,
+    rule: Option<RuleId>,
+    runner: Option<&str>,
+    data: &Workspace,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let quiet = |words: SharedString| div().type_meta().text_color(muted).child(words);
@@ -58,7 +65,7 @@ pub fn rehearsal(plan: &RulePlan, data: &Workspace, cx: &App) -> impl IntoElemen
         .gap_3()
         .rounded(rems(1.))
         .bg(theme.muted);
-    let Some(shown) = data.rehearse(plan) else {
+    let Some(shown) = data.rehearse(plan, rule) else {
         return card.child(quiet(text("rule.nothing_to_try")));
     };
     let about = subject_words(shown.subject, data);
@@ -96,5 +103,7 @@ pub fn rehearsal(plan: &RulePlan, data: &Workspace, cx: &App) -> impl IntoElemen
         card.child(v_flex().gap_1p5().type_row().children(missed))
             .child(quiet(text("rule.would_wait")))
     };
-    card.child(quiet(text("rule.nothing_changes")))
+    let runner = runner.map(|name| quiet(text_with("rule.try_as_you", "person", name)));
+    card.children(runner)
+        .child(quiet(text("rule.nothing_changes")))
 }

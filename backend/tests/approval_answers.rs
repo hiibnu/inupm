@@ -28,6 +28,7 @@ async fn answers_come_one_after_the_other(pool: PgPool) {
     let expected = Approval {
         id,
         by: dewi.id,
+        rule: None,
         at: all.copy(rani).approval(id).unwrap().at,
         what: new.what,
         title: new.title.clone(),
@@ -67,9 +68,9 @@ async fn answers_come_one_after_the_other(pool: PgPool) {
     }
     dewi.cannot(deletes(id)).await;
     all.now().await;
-    let turn = *all.item(rani, id).unwrap();
+    let turn = all.item(rani, id).unwrap().clone();
     assert_eq!((turn.from, turn.is_read), (dewi.id, false));
-    let answered = *all.item(dewi, id).unwrap();
+    let answered = all.item(dewi, id).unwrap().clone();
     assert_eq!((answered.from, answered.is_read), (budi.id, false));
 
     // Seen by both, then taken back: gone, and new again with the next yes.
@@ -147,7 +148,7 @@ async fn answers_come_all_at_once(pool: PgPool) {
     all.now().await;
     rani.cannot(yes(id)).await;
     dewi.cannot(withdraws(id, true)).await;
-    let first = *all.item(rani, id).unwrap();
+    let first = all.item(rani, id).unwrap().clone();
     rani.act(takes_back(id)).await;
     all.now().await;
     assert_eq!(all.item(dewi, id).unwrap().from, budi.id);
@@ -234,7 +235,7 @@ async fn an_inbox_shows_them_beside_everything_else(pool: PgPool) {
     let subjects: Vec<_> = subjects.iter().map(|it| it.about).collect();
     assert_eq!(subjects, [about(two), about_thread(said), about(one)]);
     assert_eq!(copy.rows(InboxFilter::Tasks), []);
-    let item = *copy.item_about(one).unwrap();
+    let item = copy.item_about(one).unwrap().clone();
     assert_eq!(item.source, InboxSource::Approval { approval: one });
 
     // Reading one is about that one, and not about what came after.
@@ -555,6 +556,7 @@ async fn whatever_people_do_everyone_ends_the_same(pool: PgPool) {
             known.push(Approval {
                 id: new.id,
                 by: person.id,
+                rule: None,
                 at: Timestamp::from_unix_millis(0),
                 what: new.what,
                 title: new.title,
@@ -602,7 +604,7 @@ async fn whatever_people_do_everyone_ends_the_same(pool: PgPool) {
         if dice.roll(5) == 0 {
             all.cut(nth);
         } else if dice.roll(3) == 0
-            && let Some(item) = all.all[nth].1.items().next().copied()
+            && let Some(item) = all.all[nth].1.items().next().cloned()
         {
             let up_to = all.all[nth].1.cursor;
             let about = subject(item.source);

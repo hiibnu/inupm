@@ -20,9 +20,9 @@ use crate::{
     api::{App, Reader, Refused},
     approvals,
     calls::{self, Watch},
-    chat, goals,
+    chat,
     limits::Limits,
-    meetings,
+    meetings, rules,
     sync::Events,
 };
 
@@ -77,6 +77,19 @@ impl<'a> From<&'a App> for Tools<'a> {
     }
 }
 
+/// The rule that changes something, in the name of a member.
+pub struct Acting {
+    pub id: i64,
+    /// The rules that led to this, itself as the last one.
+    pub chain: Vec<i64>,
+}
+
+/// What a change had before something that may be taken back.
+pub struct Before {
+    events: Events,
+    seen_before: BTreeMap<(MemberId, Scope), bool>,
+}
+
 /// One batch while it runs, with the lock on its workspace held.
 pub struct Change<'a> {
     pub conn: &'a mut PgConnection,
@@ -93,8 +106,12 @@ pub struct Change<'a> {
     /// be named by it.
     pub next_seq: i64,
     pub tools: Tools<'a>,
+    /// `None` if `me` does it themselves.
+    pub acting: Option<Acting>,
     /// It wrote something that has to happen at a time.
     is_timed: bool,
+    /// Tasks whose date, status, project, or life it changed.
+    dated: Vec<i64>,
     /// Conversations that were there already under another ID.
     replaced: Vec<Replaced>,
     /// The same for tags.
@@ -129,7 +146,9 @@ impl<'a> Change<'a> {
             now,
             next_seq: seq + 1,
             tools,
+            acting: None,
             is_timed: false,
+            dated: Vec::new(),
             replaced: Vec::new(),
             replaced_tags: Vec::new(),
             replaced_sections: Vec::new(),
@@ -144,6 +163,37 @@ impl<'a> Change<'a> {
 impl Change<'_> {
     pub fn is_guest(&self) -> bool {
         self.access == Access::Guest
+    }
+
+    /// The rule that acts, for the column next to whoever it acts for.
+    pub fn rule_id(&self) -> Option<i64> {
+        self.acting.as_ref().map(|it| it.id)
+    }
+
+    /// Before something that is done as a whole or not at all, but that the
+    /// change goes on after. `after` must follow.
+    pub async fn before(&mut self) -> Result<Before> {
+        sqlx::query("SAVEPOINT deed")
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(Before {
+            events: self.events.clone(),
+            seen_before: self.seen_before.clone(),
+        })
+    }
+
+    pub async fn after(&mut self, before: Before, is_done: bool) -> Result<()> {
+        if !is_done {
+            self.events = before.events;
+            self.seen_before = before.seen_before;
+            sqlx::query("ROLLBACK TO SAVEPOINT deed")
+                .execute(&mut *self.conn)
+                .await?;
+        }
+        sqlx::query("RELEASE SAVEPOINT deed")
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
     }
 
     /// The first parameter of every statement.
@@ -210,6 +260,16 @@ impl Change<'_> {
         self.is_timed = true;
     }
 
+    /// Must be called by whoever changes when a task is late, or whether it can
+    /// be.
+    pub fn has_dated(&mut self, tasks: &[i64]) {
+        self.dated.extend(tasks);
+    }
+
+    pub fn take_dated(&mut self) -> Vec<i64> {
+        mem::take(&mut self.dated)
+    }
+
     /// The read mark of someone. Whether it existed is told for before and
     /// after.
     pub fn marked(&mut self, id: ConversationId, owner: MemberId, was_and_is: [bool; 2]) {
@@ -236,11 +296,24 @@ impl Change<'_> {
     /// refused because of its own items: it leaves a debt instead.
     pub fn may_tell(&mut self) -> Step {
         if !self.is_telling {
-            let limit = &self.tools.limits.items;
-            limit.look(&self.reader(), 1).map_err(Stop::TooMany)?;
+            let limits = self.tools.limits;
+            let free = match self.rule_id() {
+                Some(rule) => limits.rule_items.look(&(self.workspace, rule), 1),
+                None => limits.items.look(&self.reader(), 1),
+            };
+            free.map_err(Stop::TooMany)?;
             self.is_telling = true;
         }
         Ok(())
+    }
+
+    /// Counts what was written for them.
+    pub fn owe_items(&self, count: u32) {
+        let limits = self.tools.limits;
+        match self.rule_id() {
+            Some(rule) => limits.rule_items.owe((self.workspace, rule), count),
+            None => limits.items.owe(self.reader(), count),
+        }
     }
 
     /// From here on `from` means `to`, for the rest of the batch and for
@@ -391,12 +464,12 @@ impl Change<'_> {
                 is_withdrawn,
             } => approvals::withdraw(self, *approval, *is_withdrawn).await,
             Command::DeleteApproval { approval } => approvals::delete(self, *approval).await,
-            other => goals::run(self, other).await,
+            other => rules::run(self, other).await,
         }
     }
 
     /// Runs one command, unless it makes what the workspace holds too large.
-    async fn run_within(&mut self, command: &Command) -> Step {
+    pub async fn run_within(&mut self, command: &Command) -> Step {
         if !Bytes::can_grow_with(command) {
             return self.run(command).await;
         }
@@ -436,6 +509,7 @@ impl Change<'_> {
     /// What the database checks at the commit would be too late for an answer.
     /// The commands ask for all of it themselves, so an error here is a bug.
     pub async fn settle(&mut self) -> Step {
+        rules::settle(self).await?;
         let check = "SET CONSTRAINTS ALL IMMEDIATE";
         sqlx::query(check).execute(&mut *self.conn).await?;
         Ok(())

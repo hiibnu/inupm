@@ -14,11 +14,15 @@ use super::access_label;
 /// Entries that a page lists. Older ones say little.
 const MOST: usize = 100;
 
-pub fn render(data: &Workspace, cx: &App) -> AnyElement {
-    let entries = data.audit().take(MOST).enumerate();
-    let rows: Vec<_> = entries
+pub fn rows(data: &Workspace, most: usize, cx: &App) -> Vec<AnyElement> {
+    let entries = data.audit().take(most).enumerate();
+    entries
         .filter_map(|(ix, entry)| row(ix, entry, data, cx))
-        .collect();
+        .collect()
+}
+
+pub fn render(data: &Workspace, cx: &App) -> AnyElement {
+    let rows = rows(data, MOST, cx);
     let muted = cx.theme().muted_foreground;
     v_flex()
         .id("audit")
@@ -74,6 +78,15 @@ pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
         values.extend_from_slice(more);
         text_with_all(key, &values)
     };
+    // Whoever may read this knows every place, but not what is in a private
+    // channel. A server says itself what the reader may know.
+    let rule = |id: RuleId| {
+        let is_known = data.is_on_server() || data.may_know_rule(id);
+        match data.audited_rule(entry).filter(|_| is_known) {
+            Some(name) => name.into(),
+            None => text("member.private_rule"),
+        }
+    };
     match &entry.what {
         AuditKind::Created => say("member.did_create", &[]),
         AuditKind::Access { who, from, to } => {
@@ -84,6 +97,7 @@ pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
                 &[("who", &who), ("from", &from), ("to", &to)],
             )
         }
+        AuditKind::Deactivated(who) if *who == entry.by => say("member.did_leave", &[]),
         AuditKind::Deactivated(who) => {
             say("member.did_deactivate", &[("who", &person(*who, data))])
         }
@@ -104,15 +118,11 @@ pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
         AuditKind::Link(true) => say("member.did_link_on", &[]),
         AuditKind::Link(false) => say("member.did_link_off", &[]),
         AuditKind::LinkRenewed => say("member.did_link_new", &[]),
-        AuditKind::RuleMade(id) => say("member.did_rule", &[("name", &rule(*id, data))]),
-        AuditKind::RuleChanged(id) => say("member.did_edit_rule", &[("name", &rule(*id, data))]),
-        AuditKind::RuleSwitched(id, true) => {
-            say("member.did_rule_on", &[("name", &rule(*id, data))])
-        }
-        AuditKind::RuleSwitched(id, false) => {
-            say("member.did_rule_off", &[("name", &rule(*id, data))])
-        }
-        AuditKind::RuleDeleted(id) => say("member.did_drop_rule", &[("name", &rule(*id, data))]),
+        AuditKind::RuleMade(id) => say("member.did_rule", &[("name", &rule(*id))]),
+        AuditKind::RuleChanged(id) => say("member.did_edit_rule", &[("name", &rule(*id))]),
+        AuditKind::RuleSwitched(id, true) => say("member.did_rule_on", &[("name", &rule(*id))]),
+        AuditKind::RuleSwitched(id, false) => say("member.did_rule_off", &[("name", &rule(*id))]),
+        AuditKind::RuleDeleted(id) => say("member.did_drop_rule", &[("name", &rule(*id))]),
         AuditKind::AppAdded(id) => say("member.did_app", &[("name", &app(*id, data))]),
         AuditKind::AppRemoved(id) => say("member.did_drop_app", &[("name", &app(*id, data))]),
     }
@@ -121,16 +131,6 @@ pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
 fn person(id: MemberId, data: &Workspace) -> SharedString {
     data.member(id)
         .map_or_default(|member| (&member.name).into())
-}
-
-/// Whoever may read this knows every place, but not what is in a private
-/// channel.
-fn rule(id: RuleId, data: &Workspace) -> SharedString {
-    let is_known = data.may_know_rule(id);
-    match data.rule_name(id).filter(|_| is_known) {
-        Some(name) => name.into(),
-        None => text("member.private_rule"),
-    }
 }
 
 fn app(id: AppId, data: &Workspace) -> SharedString {

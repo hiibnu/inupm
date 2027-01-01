@@ -16,6 +16,7 @@ pub mod live;
 pub mod logs;
 pub mod mailbox;
 pub mod own;
+pub mod rules;
 pub mod work;
 
 use std::{

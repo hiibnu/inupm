@@ -104,6 +104,7 @@ impl Asked {
             task: new.task,
             card: new.card.map(|it| it.id),
             is_withdrawn: false,
+            rule: None,
         };
         self.all.insert(new.id, approval);
         Ok(())

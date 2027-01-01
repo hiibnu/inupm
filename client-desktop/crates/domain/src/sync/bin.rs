@@ -202,6 +202,13 @@ impl Bin {
         }
     }
 
+    pub fn rule(&self, id: wire::RuleId) -> Option<&wire::Rule> {
+        match self.get(RecordKey::Rule { id })? {
+            Record::Rule(rule) => Some(rule),
+            _ => None,
+        }
+    }
+
     pub fn check_in(&self, id: wire::CheckInId) -> Option<&wire::CheckIn> {
         match self.get(RecordKey::CheckIn { id })? {
             Record::CheckIn(news) => Some(news),

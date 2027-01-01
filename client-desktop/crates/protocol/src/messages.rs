@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Call, ConversationId, DocLink, Emoji, EmojiId, File, Meeting, MemberId, MessageId, Position,
-    Posting, ProjectId, TaskId, Timestamp,
+    ByRule, Call, ConversationId, DocLink, Emoji, EmojiId, File, Meeting, MemberId, MessageId,
+    Position, Posting, ProjectId, TaskId, Timestamp,
 };
 
 /// A deleted message is no record: it is removed, and comes back whole. Only
@@ -18,6 +18,9 @@ pub struct Message {
     pub position: Position,
     /// Taken from the session, never from the command.
     pub author: MemberId,
+    /// Set if a rule said it, which ran as the author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<ByRule>,
     /// When the server accepted it.
     pub at: Timestamp,
     pub content: MessageContent,
@@ -72,6 +75,7 @@ impl Message {
             conversation,
             position,
             author,
+            rule: None,
             at,
             content,
             reply: None,
@@ -195,6 +199,9 @@ pub struct Replies {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quote {
     pub author: MemberId,
+    /// Set if a rule said it, which ran as the author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<ByRule>,
     pub at: Timestamp,
     /// May be empty if there are files.
     pub body: String,

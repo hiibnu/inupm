@@ -2,8 +2,8 @@
 
 use gpui_kit::SharedString;
 use inupm_domain::{
-    Condition, ConversationId, Deed, Effect, Failure, MemberId, Moment, ProjectId, RuleHome,
-    RulePlan, RuleSubject, StageId, TagId, Trigger, Weekdays, Workspace,
+    Condition, ConversationId, Deed, Effect, Failure, MemberId, Moment, ProjectId, Rule, RuleHome,
+    RulePlan, RuleRest, RuleSubject, StageId, TagId, Trigger, Weekdays, Workspace,
 };
 use inupm_tasks::weekday_names;
 use inupm_ui::{
@@ -18,14 +18,26 @@ pub fn person(id: MemberId, data: &Workspace) -> SharedString {
     }
 }
 
+/// What is missing on this computer is gone. A server also leaves out what the
+/// current member may not see, and does not say which of the two it is.
+fn missing(gone: &str, unseen: &str, data: &Workspace) -> SharedString {
+    text(if data.is_on_server() { unseen } else { gone })
+}
+
 pub fn chat_name(id: ConversationId, data: &Workspace) -> SharedString {
     let chat = data.conversation(id).filter(|chat| data.can_see(chat));
-    chat.map_or_else(|| text("rule.channel_gone"), |chat| chat.title().into())
+    chat.map_or_else(
+        || missing("rule.channel_gone", "rule.channel_unseen", data),
+        |chat| chat.title().into(),
+    )
 }
 
 pub fn project_name(id: ProjectId, data: &Workspace) -> SharedString {
     let project = data.project(id);
-    project.map_or_else(|| text("rule.project_gone"), |it| (&it.name).into())
+    project.map_or_else(
+        || missing("rule.project_gone", "rule.project_unseen", data),
+        |it| (&it.name).into(),
+    )
 }
 
 pub fn stage_name(id: StageId, data: &Workspace) -> SharedString {
@@ -133,7 +145,7 @@ pub fn rule_sentence(plan: &RulePlan, data: &Workspace) -> SharedString {
 pub fn subject_words(subject: RuleSubject, data: &Workspace) -> SharedString {
     match subject {
         RuleSubject::Task(id) => data.task(id).map_or_else(
-            || text("rule.task_gone"),
+            || missing("rule.task_gone", "rule.task_unseen", data),
             |task| format!("{} {}", task.key, task.title).into(),
         ),
         RuleSubject::Message(path) => match data.readable(path) {
@@ -142,11 +154,42 @@ pub fn subject_words(subject: RuleSubject, data: &Workspace) -> SharedString {
                 let words = short(&message.text());
                 text_with_all("rule.said", &[("name", &name), ("text", &words)])
             }
-            None => text("rule.message_gone"),
+            None if data.is_on_server() && data.is_visible(path.chat) => {
+                text_with("rule.message_in", "place", &chat_name(path.chat, data))
+            }
+            None => missing("rule.message_gone", "rule.message_unseen", data),
         },
         RuleSubject::Person(_, id) => text_with("rule.joined", "person", &person(id, data)),
         RuleSubject::Clock(at) => plan_label(at, data.now()),
     }
+}
+
+/// Whether there is somewhere to go for what set a rule off. A message that is
+/// not here yet comes from the server.
+pub fn leads_somewhere(subject: RuleSubject, data: &Workspace) -> bool {
+    match subject {
+        RuleSubject::Task(id) => data.task(id).is_some(),
+        RuleSubject::Message(path) => {
+            data.readable(path).is_some() || data.is_on_server() && data.is_visible(path.chat)
+        }
+        RuleSubject::Person(..) | RuleSubject::Clock(_) => false,
+    }
+}
+
+/// As whom a server runs a rule, and nothing on this computer alone.
+pub fn runner_name(rule: &Rule, data: &Workspace) -> Option<SharedString> {
+    data.is_on_server().then(|| person(rule.runs_as, data))
+}
+
+/// Why a rule rests, and what wakes it.
+pub fn rest_words(rule: &Rule, data: &Workspace) -> Option<SharedString> {
+    let person = person(rule.runs_as, data);
+    Some(match data.rule_rest(rule)? {
+        RuleRest::Archived => text("rule.rests_archived"),
+        RuleRest::Left => text_with("rule.rests_left", "person", &person),
+        RuleRest::Guest => text_with("rule.rests_guest", "person", &person),
+        RuleRest::Outside => text_with("rule.rests_outside", "person", &person),
+    })
 }
 
 /// What a deed did or would do.
@@ -198,6 +241,7 @@ pub fn failure_words(failure: Failure) -> SharedString {
         Failure::NoStage => "rule.no_status",
         Failure::NoTag => "rule.no_tag",
         Failure::AlreadySo => "rule.already_so",
+        Failure::Other => "rule.no_reason",
     })
 }
 

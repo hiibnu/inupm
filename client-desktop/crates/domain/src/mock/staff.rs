@@ -38,7 +38,7 @@ pub(super) fn set_staff(data: &mut Workspace) {
         },
     });
     let day = |days: u32, hour, minute| Moment::new(TODAY - days, hour, minute);
-    let entry = |by, at, what| AuditEntry { by, at, what };
+    let entry = AuditEntry::new;
     data.audit = vec![
         entry(
             KEVIN,

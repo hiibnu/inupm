@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use inupm_protocol::{Happened, NewStep, NewTask, Origin, Rank, RecordKey, ValueIn, limits};
+use inupm_protocol::{
+    Happened, NewStep, NewTask, Origin, Rank, RecordKey, TaskId, ValueIn, limits,
+};
 
 use super::{
     TaskRow, Workplace, clean_repeat, columns,
@@ -181,11 +183,17 @@ pub async fn create(change: &mut Change<'_>, new: &NewTask) -> Step {
     history::note(change, id, what).await?;
     change.created(RecordKey::Task { id: new.id }, project.scope());
     if let Some(whole) = whole {
-        let (task, _) = TaskRow::living(change, new.id).await?;
-        let part = Some(task.key()?);
-        history::note(change, whole.id, Happened::PartAdded { part }).await?;
-        whole.note(change)?;
+        note_part(change, new.id, &whole).await?;
     }
     inbox::assigned(change, new.id, new.owner).await?;
+    change.has_dated(&[id]);
     Ok(inbox::settle(change, Whose::Tasks(&[id])).await?)
+}
+
+/// The whole says that it has another part.
+async fn note_part(change: &mut Change<'_>, part: TaskId, whole: &TaskRow) -> Step {
+    let (task, _) = TaskRow::living(change, part).await?;
+    let part = Some(task.key()?);
+    history::note(change, whole.id, Happened::PartAdded { part }).await?;
+    Ok(whole.note(change)?)
 }

@@ -48,6 +48,9 @@ impl Workspace {
     }
 
     pub(crate) fn hear_task(&mut self, id: TaskId, change: &ChangeKind) {
+        if self.is_on_server() {
+            return;
+        }
         if matches!(change, ChangeKind::Dates { .. }) {
             self.robots.has_new_dates = true;
         }
@@ -91,6 +94,9 @@ impl Workspace {
 
     /// Notices what happened by the clock since the last time.
     pub(crate) fn hear_clock(&mut self) {
+        if self.is_on_server() {
+            return;
+        }
         let now = self.now();
         let due: Vec<_> = self
             .robots
@@ -115,9 +121,6 @@ impl Workspace {
     /// Notices tasks that became late, each once until it has more time again.
     fn hear_late(&mut self) {
         self.robots.has_new_dates = false;
-        if self.is_on_server() {
-            return;
-        }
         let rules: Vec<_> = self.awake_late_rules().collect();
         for id in rules {
             let late = self.late_for(id);
@@ -166,6 +169,9 @@ impl Workspace {
     /// Lets a rule begin now: what is late already, or was due today, is no
     /// news to it.
     pub(super) fn wake_rule(&mut self, id: RuleId) {
+        if self.is_on_server() {
+            return;
+        }
         let now = self.now();
         self.robots.late.retain(|(rule, _)| *rule != id);
         let late = self.late_for(id).into_iter().map(|task| (id, task));
@@ -180,7 +186,7 @@ impl Workspace {
         let now = self.now();
         let rules = self.robots.rules.items.iter();
         rules
-            .filter(|rule| rule.is_awake())
+            .filter(|rule| !self.is_on_server() && rule.is_awake())
             .filter_map(move |rule| next_time(&rule.plan.trigger, now))
     }
 
@@ -305,9 +311,10 @@ impl Workspace {
     // Trying out
 
     /// Shows what a plan would do with the latest thing that fits it, or with
-    /// the nearest thing if nothing does. Changes nothing.
-    pub fn rehearse(&self, plan: &super::RulePlan) -> Option<Rehearsal> {
-        let (subject, is_real) = self.example_for(plan)?;
+    /// the nearest thing if nothing does. Changes nothing. `rule` is the one that
+    /// has the plan, which never hears itself.
+    pub fn rehearse(&self, plan: &super::RulePlan, rule: Option<RuleId>) -> Option<Rehearsal> {
+        let (subject, is_real) = self.example_for(plan, rule)?;
         let conditions = plan.conditions.iter();
         Some(Rehearsal {
             subject,
@@ -317,7 +324,11 @@ impl Workspace {
         })
     }
 
-    fn example_for(&self, plan: &super::RulePlan) -> Option<(RuleSubject, bool)> {
+    fn example_for(
+        &self,
+        plan: &super::RulePlan,
+        rule: Option<RuleId>,
+    ) -> Option<(RuleSubject, bool)> {
         match plan.home {
             RuleHome::Project(project) => {
                 if let Trigger::Time { .. } = plan.trigger {
@@ -353,8 +364,10 @@ impl Workspace {
                     Some((RuleSubject::Person(id, last), true))
                 }
                 Trigger::Words(_) => {
+                    let own = rule.map(|id| crate::Robot::Rule(id).actor());
                     let messages = self.conversation(id)?.messages.iter().rev();
                     let said = messages.filter(|it| it.is_said() && !it.body.is_empty());
+                    let said = said.filter(|it| Some(it.author) != own);
                     let mut paths = said.map(|it| MessagePath::in_chat(id, it.id));
                     let real = paths.clone().find(|it| self.fits_words(&plan.trigger, *it));
                     let subject = RuleSubject::Message;

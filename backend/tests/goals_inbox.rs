@@ -178,7 +178,10 @@ async fn all_about_a_goal_is_one_row(pool: PgPool) {
     let item = |all: &Everyone, check_in| {
         let items = all.copy(rani).items_of_goal(goal);
         let about = InboxSource::CheckIn { goal, check_in };
-        items.iter().find(|it| it.source == about).map(|it| **it)
+        items
+            .iter()
+            .find(|it| it.source == about)
+            .map(|it| (*it).clone())
     };
     let up_to = all.copy(rani).cursor;
     let [one, two] = [first, second].map(|it| item(&all, it).unwrap());
@@ -189,10 +192,10 @@ async fn all_about_a_goal_is_one_row(pool: PgPool) {
     all.now().await;
     assert_eq!(all.copy(rani).counts().all, count(2, 1));
     let was = [item(&all, first), item(&all, second)];
-    assert!(was[0].unwrap().is_read && was[1].unwrap().is_cleared);
+    assert!(was[0].as_ref().unwrap().is_read && was[1].as_ref().unwrap().is_cleared);
 
     for (gone, back, left, rows) in [
-        (unsays(first), says_again(first), [None, was[1]], 1),
+        (unsays(first), says_again(first), [None, was[1].clone()], 1),
         (deletes_goal(goal), restores_goal(goal), [None, None], 1),
     ] {
         dewi.act(gone).await;
@@ -208,7 +211,10 @@ async fn all_about_a_goal_is_one_row(pool: PgPool) {
     dewi.do_all(vec![unsays(first), deletes_goal(goal), restores_goal(goal)])
         .await;
     all.now().await;
-    assert_eq!([item(&all, first), item(&all, second)], [None, was[1]]);
+    assert_eq!(
+        [item(&all, first), item(&all, second)],
+        [None, was[1].clone()]
+    );
     dewi.act(says_again(first)).await;
     dewi.act(names_goal(goal, "Lain")).await;
     all.now().await;
@@ -295,7 +301,11 @@ async fn a_guest_cannot_touch_what_they_had(pool: PgPool) {
         dewi.check_in(goal, &[]).await;
     }
     let (had, _) = budi.inbox().await;
-    let items: Vec<_> = had.items_of_goal(goal).iter().map(|it| **it).collect();
+    let items: Vec<_> = had
+        .items_of_goal(goal)
+        .iter()
+        .map(|it| (*it).clone())
+        .collect();
     let ids: Vec<_> = items.iter().map(|it| it.id).collect();
     let up_to = had.cursor;
     let later = ahead(DAY);

@@ -102,7 +102,8 @@ fn project(place: Option<RuleHome>, data: &Workspace) -> Option<ProjectId> {
         Some(RuleHome::Project(id)) => Some(id),
         _ => None,
     };
-    here.or_else(|| projects.find(|id| data.can_make_rules(RuleHome::Project(*id))))
+    let is_open = |id: &ProjectId| data.can_make_rules(RuleHome::Project(*id));
+    here.filter(is_open).or_else(|| projects.find(is_open))
 }
 
 /// The channel of a place, one that belongs to a project, or the first one.

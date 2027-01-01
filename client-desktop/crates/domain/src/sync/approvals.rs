@@ -194,6 +194,7 @@ impl View {
         let approval = wire::Approval {
             id: new.id,
             by,
+            rule: None,
             at: made,
             what: new.what,
             title: new.title.clone(),

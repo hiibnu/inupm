@@ -290,7 +290,7 @@ fn trying_a_rule_out_changes_nothing_and_tells_the_truth() {
     let deeds = vec![post("{tugas} terhambat"), Deed::Assign(RANI)];
     let rule = plan(RuleHome::Project(PORTAL), Trigger::Status(blocked), deeds);
     let count = data.conversation(LAUNCH).map(|it| it.messages.len());
-    let shown = data.rehearse(&rule).expect("a task");
+    let shown = data.rehearse(&rule, None).expect("a task");
     assert!(shown.is_real && shown.deeds.iter().all(Result::is_ok));
     assert_eq!(data.conversation(LAUNCH).map(|it| it.messages.len()), count);
     let RuleSubject::Task(task) = shown.subject else {
@@ -444,7 +444,7 @@ fn a_long_message_can_still_be_asked_about() {
     let rule = plan(RuleHome::Channel(LAUNCH), words, vec![ask]);
     let (id, _) = make(&mut data, &rule);
     data.post(LAUNCH, &format!("Beli {}", "rak baja ".repeat(30)));
-    let shown = data.rehearse(&rule).expect("a message");
+    let shown = data.rehearse(&rule, None).expect("a message");
     data.run_rules();
     let run = data.runs_of(id).next().expect("it ran");
     let Outcome::Did(deeds) = &run.outcome else {
@@ -540,4 +540,49 @@ fn every_task_that_a_rule_gives_me_is_news() {
     data.say_by(LAUNCH, None, RANI, "Scanner rusak");
     data.run_rules();
     assert_eq!(data.inbox().count(), before + 2);
+}
+
+#[test]
+fn an_added_deed_goes_although_it_was_changed_since() {
+    for is_first_last in [false, true] {
+        let mut data = workspace();
+        let words = Trigger::Words(vec!["stok".into()]);
+        let before = plan(RuleHome::Channel(LAUNCH), words, vec![post("Satu")]);
+        let (id, _) = make(&mut data, &before);
+        let mut edit = |deeds: &[&str]| {
+            let deeds = deeds.iter().map(|it| post(it)).collect();
+            let plan = RulePlan {
+                deeds,
+                ..before.clone()
+            };
+            let saved = data.edit_rule(id, &plan);
+            saved.expect("a fine plan").expect("a change")
+        };
+        let mut changes = [edit(&["Satu", "Dua"]), edit(&["Satu", "Tiga"])];
+        if is_first_last {
+            changes.reverse();
+        }
+        for change in changes {
+            assert!(data.undo_setup(change));
+        }
+        let rule = data.rule(id).expect("it stays");
+        assert_eq!(rule.plan, before, "{is_first_last}");
+    }
+}
+
+/// Nothing had a limit before there were servers.
+#[test]
+fn a_mended_rule_can_be_as_long_again_as_it_was() {
+    let mut data = workspace();
+    let words = Trigger::Words(vec!["stok".into()]);
+    let short = plan(RuleHome::Channel(LAUNCH), words, vec![post("Satu")]);
+    let (id, _) = make(&mut data, &short);
+    let long = RulePlan {
+        name: "Panjang ".repeat(40).into(),
+        ..short.clone()
+    };
+    data.rule_mut(id).expect("it").plan = long.clone();
+    let change = data.edit_rule(id, &short).expect("a fine plan");
+    assert!(data.undo_setup(change.expect("a change")));
+    assert_eq!(data.rule(id).expect("it stays").plan, long);
 }

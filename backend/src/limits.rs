@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use inupm_protocol::ConversationId;
+use inupm_protocol::{ConversationId, WorkspaceId};
 
 use crate::{api::Reader, inbox::Felt};
 
@@ -29,6 +29,8 @@ pub struct Limits {
     /// Items in inboxes, by whoever caused them. For 500 people a hundred calls
     /// at once, and 72 more in each hour.
     pub items: Buckets<Reader>,
+    /// The same for each rule, so that whoever it runs as loses nothing.
+    pub rule_items: Buckets<(WorkspaceId, i64)>,
     /// How often someone brings up the same words by reacting to them.
     pub raises: Buckets<(Reader, Felt)>,
 }
@@ -43,6 +45,7 @@ impl Default for Limits {
             calls: Buckets::new(10, Duration::from_secs(6)),
             rings: Buckets::new(10, Duration::from_mins(3)),
             items: Buckets::new(50_000, Duration::from_millis(100)),
+            rule_items: Buckets::new(50_000, Duration::from_millis(100)),
             raises: Buckets::new(3, Duration::from_mins(20)),
         }
     }

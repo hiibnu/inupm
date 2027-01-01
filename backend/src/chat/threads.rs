@@ -28,9 +28,14 @@ pub async fn note_reply(
 
     // The words of a deleted message call nobody any more.
     let asked = root.body.as_deref().filter(|_| root.deleted_at.is_none());
-    let mut called = called(change, &[asked, Some(body)]).await?;
-    called.people.insert(root.author_id.try_into()?);
-    involve_called(change, called, thread, root, position - 1).await?;
+    let mut all = called(change, &[asked, Some(body)]).await?;
+    if root.is_by_rule {
+        // The words of a rule can come from a title or a message.
+        all.is_everyone = called(change, &[Some(body)]).await?.is_everyone;
+    } else {
+        all.people.insert(root.author_id.try_into()?);
+    }
+    involve_called(change, all, thread, root, position - 1).await?;
     Ok(())
 }
 

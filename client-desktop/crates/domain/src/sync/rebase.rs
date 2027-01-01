@@ -8,7 +8,12 @@ use std::{
 use inupm_protocol as wire;
 use wire::TaskField;
 
-use super::{Replica, facts::Fact, queue};
+use super::{
+    Replica,
+    facts::Fact,
+    queue::{self, Progress},
+    rules,
+};
 use crate::{NextTask, Workspace};
 
 /// See [`Replica::below_queue`].
@@ -16,6 +21,9 @@ pub(super) type Below = HashMap<Spot, (TaskField, usize)>;
 
 /// A task and what changed about it. Each of its values is one of its own.
 type Spot = (wire::TaskId, Discriminant<TaskField>, Option<wire::FieldId>);
+
+/// See [`Replica::plans_below_queue`].
+pub(super) type PlanBelow = (wire::CommandId, wire::RuleId, wire::RulePlan);
 
 fn spot_of(id: wire::TaskId, to: &TaskField) -> Spot {
     let field = match to {
@@ -109,6 +117,73 @@ impl Replica {
         }
     }
 
+    /// Whether the next batch holds a whole plan for a rule, which would take back
+    /// what others did with it if it left before one heard of that.
+    pub fn wants_news_first(&self) -> bool {
+        let is_change = |it: &wire::Command| matches!(it, wire::Command::ChangeRule { .. });
+        self.next_batch()
+            .is_some_and(|batch| batch.commands.iter().any(is_change))
+    }
+
+    /// What each plan for a rule in the queue was made from.
+    pub(super) fn plans_below_queue(&self) -> Vec<PlanBelow> {
+        let mut below = Vec::new();
+        let mut latest: HashMap<wire::RuleId, &wire::RulePlan> = HashMap::new();
+        for entry in &self.queue {
+            for (rule, plan) in entry.batch.commands.iter().filter_map(rules::saved_plan) {
+                let known = || self.base.rules.get(&rule).map(|it| &it.plan);
+                if let Some(before) = latest.insert(rule, plan).or_else(known) {
+                    below.push((entry.batch.id, rule, before.clone()));
+                }
+            }
+        }
+        below
+    }
+
+    /// Someone else changed a rule for which a plan waits. Of both, each part
+    /// stays that one of them changed. Whoever only wanted to wake the rule is
+    /// late, because now it runs as the other one.
+    ///
+    /// Also the first batch can change, which may have left without an answer:
+    /// if the server has it, it only looks at its ID.
+    pub(super) fn rebase_plans(&mut self, below: &[PlanBelow]) {
+        if below.is_empty() {
+            return;
+        }
+        let (rules, revision) = (&self.base.rules, self.revision);
+        let mut latest: HashMap<wire::RuleId, wire::RulePlan> = HashMap::new();
+        for entry in &mut self.queue {
+            let may_change = entry.progress == Progress::Waiting && !entry.has_left;
+            let (batch, since) = (&mut entry.batch, &mut entry.since);
+            batch.commands.retain_mut(|command| {
+                let Some((rule, _)) = rules::saved_plan(command) else {
+                    return true;
+                };
+                let was = below.iter().find(|it| (it.0, it.1) == (batch.id, rule));
+                let now = latest.get(&rule);
+                let now = now.or_else(|| rules.get(&rule).map(|it| &it.plan));
+                if let wire::Command::ChangeRule { plan, .. } = command
+                    && let Some(((.., was), now)) = was.zip(now)
+                    && may_change
+                    && was != now
+                {
+                    *since = revision;
+                    if plan == was {
+                        return false;
+                    }
+                    // What makes no sense together stays as it was saved.
+                    let both = merged(was, plan, now);
+                    if rules::is_sound(&both) {
+                        *plan = both;
+                    }
+                }
+                latest.extend(rules::saved_plan(command).map(|(id, plan)| (id, plan.clone())));
+                true
+            });
+        }
+        self.queue.retain(|entry| !entry.batch.commands.is_empty());
+    }
+
     /// Notes the tasks that repeat and were just finished here.
     pub(super) fn note_finishing(&mut self, commands: &[wire::Command]) {
         for command in commands {
@@ -143,5 +218,27 @@ impl Replica {
             }
             next.is_none() && !queue.is_empty()
         });
+    }
+}
+
+/// `mine` was made from `was`, which is `now` by now. What both changed is as in
+/// `mine`.
+fn merged(was: &wire::RulePlan, mine: &wire::RulePlan, now: &wire::RulePlan) -> wire::RulePlan {
+    fn part<T: Clone + PartialEq>(was: &T, mine: &T, now: &T) -> T {
+        if mine == was { now } else { mine }.clone()
+    }
+    let count = now.deeds.len();
+    let deeds = if [was.deeds.len(), mine.deeds.len()] == [count; 2] {
+        let one = |ix: usize| part(&was.deeds[ix], &mine.deeds[ix], &now.deeds[ix]);
+        (0..count).map(one).collect()
+    } else {
+        part(&was.deeds, &mine.deeds, &now.deeds)
+    };
+    wire::RulePlan {
+        name: part(&was.name, &mine.name, &now.name),
+        home: part(&was.home, &mine.home, &now.home),
+        trigger: part(&was.trigger, &mine.trigger, &now.trigger),
+        conditions: part(&was.conditions, &mine.conditions, &now.conditions),
+        deeds,
     }
 }

@@ -330,7 +330,7 @@ async fn comments_reactions_and_tasks_reach_whoever_has_to_do_with_them(pool: Pg
 
 /// The item of this reason in an inbox.
 fn of(copy: &Copy, reason: InboxReason) -> Option<InboxItem> {
-    copy.items().find(|it| it.reason == reason).copied()
+    copy.items().find(|it| it.reason == reason).cloned()
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -358,7 +358,7 @@ async fn later_changes_reach_the_item(pool: PgPool) {
         assert!(copy.item(item.id).unwrap().is_read);
     }
     // Gone with its message, and back as it was.
-    let was = *copy.item(item.id).unwrap();
+    let was = copy.item(item.id).unwrap().clone();
     let seq = rani.act(Command::DeleteMessage { message: said }).await;
     copy.follow_to(&mut live, seq).await;
     assert_eq!(copy.item(item.id), None);
@@ -377,7 +377,7 @@ async fn later_changes_reach_the_item(pool: PgPool) {
     dewi.act(clears(&[first.id], true, up_to)).await;
     let seq = rani.act(changes_words(reply, "@Dewi")).await;
     copy.follow_to(&mut live, seq).await;
-    let now = *copy.item(first.id).unwrap();
+    let now = copy.item(first.id).unwrap().clone();
     assert_eq!((now.reason, now.raised), (InboxReason::Mention, seq));
     assert!(!now.is_cleared && !now.is_read);
 
@@ -440,7 +440,7 @@ async fn later_changes_reach_the_item(pool: PgPool) {
     let hidden = copy
         .items()
         .find(|it| it.source.scope() == inupm_protocol::Scope::Conversation { id: dalam });
-    let hidden = *hidden.unwrap();
+    let hidden = hidden.unwrap().clone();
     let rows = copy.counts().all.rows;
     let seq = rani.act(removes(dalam, dewi.id)).await;
     copy.follow_to(&mut live, seq).await;
@@ -467,7 +467,7 @@ async fn a_member_reads_clears_and_puts_off(pool: PgPool) {
         let item = copy
             .items()
             .find(|it| subject(it.source) == about_thread(id));
-        *item.unwrap()
+        item.unwrap().clone()
     };
     let first = find(&copy, said);
     let id = first.id;
@@ -477,7 +477,7 @@ async fn a_member_reads_clears_and_puts_off(pool: PgPool) {
             let seq = dewi.act($command).await;
             copy.follow_to(&mut live, seq).await;
             copy.must_match(dewi).await;
-            copy.item(id).copied().unwrap()
+            copy.item(id).cloned().unwrap()
         }};
     }
     // Every command sets a value. Twice is once, and is no batch.

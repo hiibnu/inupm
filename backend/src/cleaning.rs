@@ -25,7 +25,7 @@ const UNANSWERED: &str = "
 const EMPTY: &str = "
     WITH emptied AS (
         UPDATE messages SET emptied_at = now(), body = '', file_names = '',
-            quote_author_id = NULL, quote_sent_at = NULL, quote_body = NULL,
+            quote_author_id = NULL, quote_rule_id = NULL, quote_sent_at = NULL, quote_body = NULL,
             source_conversation_id = NULL, source_message_id = NULL, source_thread_id = NULL,
             task_id = NULL, shares_task = false, shared_key = NULL, shared_title = NULL,
             asks_approval = false, shares_doc = false, doc_id = NULL, shared_doc_title = NULL
@@ -98,6 +98,35 @@ const CHECK_INS: &str = "
     )
 ";
 
+/// Its row stays for the name, which what it did still has.
+const RULES: &str = "
+    WITH emptied AS (
+        UPDATE rules SET plan = NULL, next_at = NULL, last_run_id = NULL
+        WHERE workspace_id = $1 AND id IN (
+            SELECT id FROM rules
+            WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days'
+                AND plan IS NOT NULL
+            LIMIT $2
+        )
+        RETURNING id
+    ), runs AS (
+        DELETE FROM rule_runs WHERE workspace_id = $1 AND rule_id IN (SELECT id FROM emptied)
+    ), calls AS (
+        DELETE FROM rule_calls WHERE workspace_id = $1 AND rule_id IN (SELECT id FROM emptied)
+    ), late AS (
+        DELETE FROM known_late WHERE workspace_id = $1 AND rule_id IN (SELECT id FROM emptied)
+    )
+    SELECT id FROM emptied
+";
+
+/// As old as `AUDIT_DAYS` of the protocol says.
+const AUDIT: &str = "
+    DELETE FROM audit_entries WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM audit_entries
+        WHERE workspace_id = $1 AND at < now() - interval '365 days' LIMIT $2
+    )
+";
+
 const SECTIONS: &str = "
     DELETE FROM sections WHERE workspace_id = $1 AND id IN (
         SELECT id FROM sections
@@ -138,6 +167,8 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
             WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM goals WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM check_ins WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM rules
+            WHERE deleted_at < now() - interval '30 days' AND plan IS NOT NULL
         UNION SELECT workspace_id FROM fields WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM templates WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM sections WHERE deleted_at < now() - interval '30 days'
@@ -145,6 +176,7 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM teams WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM scheduled_messages
             WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM audit_entries WHERE at < now() - interval '365 days'
         UNION SELECT workspace_id FROM chat_choices
         UNION SELECT workspace_id FROM saved_views
         UNION SELECT workspace_id FROM drafts
@@ -171,7 +203,8 @@ async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     while forget_tasks(pool, workspace.try_into()?).await? {}
     while forget_docs(pool, workspace.try_into()?).await? {}
     for statement in [
-        STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
+        STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, RULES, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
+        AUDIT,
     ] {
         while step(pool, workspace, statement).await? {}
     }

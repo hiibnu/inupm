@@ -13,7 +13,7 @@ use crate::{Error, Result};
 type Move = (Option<Scope>, Option<Scope>);
 
 /// The events of one batch, at most one for each record.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Events {
     /// By record and by the only person it concerns: the scope before the first
     /// change and after the last.
@@ -137,6 +137,7 @@ impl Columns {
             Some(RecordKey::DocComment { id }) => ("doc_comment", Some(id.into())),
             Some(RecordKey::Goal { id }) => ("goal", Some(id.into())),
             Some(RecordKey::CheckIn { id }) => ("check_in", Some(id.into())),
+            Some(RecordKey::Rule { id }) => ("rule", Some(id.into())),
             Some(RecordKey::ChatChoice { conversation }) => {
                 ("chat_choice", Some(conversation.into()))
             }
@@ -262,6 +263,7 @@ fn event(row: &EventRow) -> Result<Event> {
         }
         ("goal", Some(id), None) => What::Record(RecordKey::Goal { id: id.try_into()? }),
         ("check_in", Some(id), None) => What::Record(RecordKey::CheckIn { id: id.try_into()? }),
+        ("rule", Some(id), None) => What::Record(RecordKey::Rule { id: id.try_into()? }),
         ("team", Some(id), None) => What::Record(RecordKey::Team { id: id.try_into()? }),
         ("template", Some(id), None) => What::Record(RecordKey::Template { id: id.try_into()? }),
         _ => return Err(Error::Bug("an event of an unknown kind")),

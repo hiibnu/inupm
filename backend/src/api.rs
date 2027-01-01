@@ -141,6 +141,7 @@ impl App {
         let known = Capability::STEP_5.into_iter().chain(Capability::STEP_6);
         let known = known.chain(Capability::STEP_7).chain(Capability::STEP_8);
         let known = known.chain(Capability::STEP_9);
+        let known = known.chain(Capability::STEP_10);
         known.chain(calls).collect()
     }
 

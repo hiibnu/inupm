@@ -8,7 +8,7 @@ use inupm_protocol::{
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 
-use crate::{Error, Result, own::Which, workspaces::timestamp};
+use crate::{Error, Result, own::Which, rules, workspaces::timestamp};
 
 /// Bytes over the wire that all requests of one reader may take together. Others
 /// decide how much is asked of someone, so asking cannot be refused for it.
@@ -30,6 +30,7 @@ struct Row {
     is_in_order: bool,
     task_id: Option<i64>,
     card_id: Option<i64>,
+    rule_id: Option<i64>,
     is_withdrawn: bool,
 }
 
@@ -43,7 +44,8 @@ struct Person {
 }
 
 /// Those that wait and those that were asked for not too long ago, each once for
-/// everyone among the readers who asked or approves. Of all that a reader has
+/// everyone among the readers who asked or approves. Only what a rule asked for
+/// has someone who is both. Of all that a reader has
 /// first those that wait, then the newest, until `LOADED_BYTES`.
 pub async fn load(
     conn: &mut PgConnection,
@@ -65,7 +67,7 @@ pub async fn load(
                 SELECT asked_by AS reader_id, id FROM approvals
                 WHERE workspace_id = $1 AND asked_by = ANY($2)
                     AND (id = ANY($3) OR asked_by = ANY($4))
-                UNION ALL SELECT member_id, approval_id FROM approval_people
+                UNION SELECT member_id, approval_id FROM approval_people
                 WHERE workspace_id = $1 AND member_id = ANY($2)
                     AND (approval_id = ANY($3) OR member_id = ANY($4))
             ) AS known JOIN approvals q ON q.workspace_id = $1 AND q.id = known.id
@@ -79,10 +81,12 @@ pub async fn load(
     let rows = query.fetch_all(&mut *conn).await?;
     let ids: Vec<_> = rows.iter().map(|it| it.id).collect();
     let approvers = approvers(conn, workspace, &ids).await?;
+    let by = rows.iter().filter_map(|it| it.rule_id);
+    let names = rules::names(conn, workspace.try_into()?, by).await?;
     let records = rows.into_iter().map(|row| {
         let reader = row.reader_id.try_into()?;
         let approvers = approvers.get(&row.id).cloned().unwrap_or_default();
-        Ok((reader, Record::Approval(approval(row, approvers)?)))
+        Ok((reader, Record::Approval(approval(row, approvers, &names)?)))
     });
     records.collect()
 }
@@ -119,7 +123,7 @@ async fn approvers(
     Ok(approvers)
 }
 
-fn approval(row: Row, approvers: Vec<Approver>) -> Result<Approval> {
+fn approval(row: Row, approvers: Vec<Approver>, rules: &rules::Names) -> Result<Approval> {
     let what = match (row.kind.as_str(), row.from_day, row.to_day, row.amount) {
         ("leave", Some(from), Some(to), None) => ApprovalKind::Leave {
             from: Day::try_from(from)?,
@@ -133,6 +137,7 @@ fn approval(row: Row, approvers: Vec<Approver>) -> Result<Approval> {
     Ok(Approval {
         id: ApprovalId::try_from(row.id)?,
         by: row.asked_by.try_into()?,
+        rule: rules::named(rules, row.rule_id)?,
         at: timestamp(row.asked_at),
         what,
         title: row.title,

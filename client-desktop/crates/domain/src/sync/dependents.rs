@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use inupm_protocol as wire;
 use wire::{Command, FieldValue, NewTask, TaskField, TaskId};
 
+use super::rules::{Name, names_in};
 use crate::{ProjectId, TaskStatus, stages::standard_stage};
 
 /// Everything that was made in batches which the server did not take. None of
@@ -34,6 +35,7 @@ pub(super) struct Work {
     doc_comments: HashSet<wire::DocCommentId>,
     goals: HashSet<wire::GoalId>,
     check_ins: HashSet<wire::CheckInId>,
+    rules: HashSet<wire::RuleId>,
     /// They never arrived.
     files: HashSet<wire::FileId>,
 }
@@ -79,6 +81,9 @@ impl Work {
             }
             Command::CheckInGoal { id, .. } | Command::RestoreCheckIn { check_in: id } => {
                 self.check_ins.insert(*id);
+            }
+            Command::CreateRule { id, .. } | Command::RestoreRule { rule: id } => {
+                self.rules.insert(*id);
             }
             Command::CreateTag { id, .. } => _ = self.tags.insert(*id),
             Command::CreateTask(new) => self.add_task(new),
@@ -242,12 +247,30 @@ impl Work {
             Command::DeleteCheckIn { check_in } | Command::RestoreCheckIn { check_in } => {
                 self.check_ins.contains(check_in)
             }
+            Command::CreateRule { .. } => self.has_named(command),
+            Command::ChangeRule { rule, .. } => {
+                self.rules.contains(rule) || self.has_named(command)
+            }
+            Command::SwitchRule { rule, .. }
+            | Command::DeleteRule { rule }
+            | Command::RestoreRule { rule } => self.rules.contains(rule),
             Command::SetDraft {
                 place: wire::DraftPlace::Task { id },
                 ..
             } => self.tasks.contains_key(id),
             _ => false,
         }
+    }
+
+    /// Whether a plan for a rule names something that was not taken. Half a
+    /// plan would do something else than what someone wanted.
+    fn has_named(&self, command: &Command) -> bool {
+        names_in(command).into_iter().any(|name| match name {
+            Name::Project(id) => self.projects.contains(&id),
+            Name::Stage(id) => self.stages.contains_key(&id),
+            Name::Tag(id) => self.tags.contains(&id),
+            Name::Chat(_) => false,
+        })
     }
 
     /// Takes a tag, a value, a place, or what counts towards a goal and is no more out of commands that do

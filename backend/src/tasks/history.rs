@@ -27,6 +27,7 @@ struct Last {
     keeper_now: Option<i64>,
     number: Option<i32>,
     changed_by: Option<i64>,
+    rule_id: Option<i64>,
     changed_at: Option<OffsetDateTime>,
     what: Option<Json<Value>>,
     keeper_id: Option<i64>,
@@ -166,7 +167,7 @@ async fn write(
 async fn last_entries(change: &mut Change<'_>, tasks: &[i64]) -> Result<HashMap<i64, Last>> {
     let last = "
         SELECT t.id, t.last_change AS counted, p.keeper_id AS keeper_now, c.number, c.changed_by,
-            c.changed_at, c.what, c.keeper_id
+            c.rule_id, c.changed_at, c.what, c.keeper_id
         FROM tasks t
             JOIN projects p ON p.workspace_id = t.workspace_id AND p.id = t.project_id
             LEFT JOIN LATERAL (
@@ -184,7 +185,7 @@ async fn last_entries(change: &mut Change<'_>, tasks: &[i64]) -> Result<HashMap<
 impl Last {
     /// The entry, if what the same person does now can still belong to it.
     fn recent(&self, change: &Change<'_>) -> Option<&Json<Value>> {
-        let is_mine = self.changed_by == Some(change.me.into());
+        let is_mine = self.changed_by == Some(change.me.into()) && self.rule_id == change.rule_id();
         let limit = Duration::minutes(limits::HISTORY_MERGE);
         let is_new = self.changed_at.is_some_and(|at| change.now - at <= limit);
         let is_same = self.keeper_id == self.keeper_now;
@@ -212,13 +213,15 @@ impl New {
                 WHERE tasks.workspace_id = $1 AND tasks.id = new.task
             )
             INSERT INTO task_changes
-                (workspace_id, task_id, number, changed_by, changed_at, what, keeper_id)
-            SELECT $1, task, number, $6, $7, what, keeper FROM new
+                (workspace_id, task_id, number, changed_by, changed_at, what, keeper_id,
+                    rule_id)
+            SELECT $1, task, number, $6, $7, what, keeper, $8 FROM new
         ";
         let query = sqlx::query(insert).bind(change.workspace_id());
         let query = query.bind(self.tasks).bind(self.numbers);
         let query = query.bind(self.whats).bind(self.keepers);
         let query = query.bind(i64::from(change.me)).bind(change.now);
+        let query = query.bind(change.rule_id());
         query.execute(&mut *change.conn).await?;
         Ok(())
     }

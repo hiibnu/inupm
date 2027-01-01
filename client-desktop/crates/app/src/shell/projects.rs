@@ -77,7 +77,7 @@ impl Shell {
             return;
         }
         let can_manage = data.can_manage_project(project);
-        let has_rules = data.offers(Capability::Automation);
+        let has_rules = data.can_make_rules(RuleHome::Project(project));
         let workspace = self.workspace.clone();
         let setup = cx.new(|cx| ProjectSetup::new(workspace, project, section, window, cx));
         cx.subscribe_in(&setup, window, |this, _, event, window, cx| match *event {
