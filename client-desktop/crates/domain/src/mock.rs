@@ -19,12 +19,13 @@ use std::sync::Arc;
 use crate::{
     Access, Amount, Change, ChangeKind, Comment, CommentId, Contact, Conversation, ConversationId,
     ConversationKind, Decor, DecorKind, Delivery, Desk, DeskId, Due, DueFilter, FieldId, FieldKind,
-    FieldValue, Filter, Floor, Grouping, Hair, InboxId, InboxItem, InboxReason, InboxSource, KeyIn,
-    Look, Member, MemberId, Message, MessageId, MessagePath, Moment, NameProblem, Picture,
-    Presence, Priority, Project, ProjectId, Reaction, ReactionKind, Rect, Relation, Repeat, Room,
-    RoomId, RoomKind, Scope, SharedTask, Sort, Status, StatusFilter, Step, StepId, Tag, TagId,
-    Task, TaskDraft, TaskId, TaskStatus, Vec2, ViewSetup, WorkClock, Workspace, WorkspaceId, Zone,
-    messages::react, setup::Setup, shelves::Arrangement, stages::standard_stage, task::FormerKey,
+    FieldValue, Filter, Floor, GoalStatus, Grouping, Hair, InboxId, InboxItem, InboxReason,
+    InboxSource, KeyIn, Look, Member, MemberId, Message, MessageId, MessagePath, Moment,
+    NameProblem, Picture, Presence, Priority, Project, ProjectFacts, ProjectId, Reaction,
+    ReactionKind, Rect, Relation, Repeat, Room, RoomId, RoomKind, Scope, SharedTask, Sort, Status,
+    StatusFilter, Step, StepId, Tag, TagId, Task, TaskDraft, TaskId, TaskStatus, Vec2, ViewSetup,
+    WorkClock, Workspace, WorkspaceId, Zone, messages::react, setup::Setup, shelves::Arrangement,
+    stages::standard_stage, task::FormerKey,
 };
 
 pub const TODAY: u32 = 99;
@@ -779,14 +780,40 @@ impl Lcg {
 
 fn projects() -> Vec<Project> {
     vec![
-        Project::new(ProjectId(1), "Portal gudang", "PG"),
-        Project::new(ProjectId(2), "Situs perusahaan", "SP"),
-        Project::new(ProjectId(3), "Audit tahunan 2026", "AT"),
+        for_client(
+            Project::new(ProjectId(1), "Portal gudang", "PG"),
+            "PT Lintas Niaga",
+            TODAY + 24,
+            GoalStatus::AtRisk,
+        ),
+        for_client(
+            Project::new(ProjectId(2), "Situs perusahaan", "SP"),
+            "",
+            TODAY + 52,
+            GoalStatus::OnTrack,
+        ),
+        for_client(
+            Project::new(ProjectId(3), "Audit tahunan 2026", "AT"),
+            "Kantor Akuntan Wibowo",
+            TODAY - 2,
+            GoalStatus::Behind,
+        ),
         Project {
             keeper: Some(ME),
             ..Project::new(PERSONAL, "Pribadi", "PRB")
         },
     ]
+}
+
+fn for_client(project: Project, client: &str, deadline: u32, health: GoalStatus) -> Project {
+    Project {
+        facts: ProjectFacts {
+            client: client.into(),
+            deadline: Some(deadline),
+            health: Some(health),
+        },
+        ..project
+    }
 }
 
 /// Only the current member sees it.

@@ -16,6 +16,7 @@ use crate::{
     workspaces::{Change, Step, Stop},
 };
 
+pub use check_ins::status_name;
 pub use forget::forget_of_tasks;
 pub use records::load;
 

@@ -258,7 +258,7 @@ impl View {
                         ProjectField::Archived { is_archived } => {
                             project.is_archived = *is_archived;
                         }
-                        ProjectField::Unknown => {}
+                        other => project.facts.take(other),
                     }
                 }
             }
@@ -398,6 +398,7 @@ impl View {
                 is_archived: false,
                 stages: standard_stages(id),
                 fields: Vec::new(),
+                facts: wire::ProjectFacts::default(),
             })
         });
     }

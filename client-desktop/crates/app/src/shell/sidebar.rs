@@ -253,7 +253,7 @@ impl Shell {
             Shelf::Channels => Some(Self::channels_menu(cx)),
             Shelf::Chats => can_chat.then(|| Self::new_chat_button(cx)),
             Shelf::Section(id) => Some(Self::section_menu(id, &label, cx)),
-            Shelf::Projects => self.projects_menu(cx),
+            Shelf::Projects => self.projects_buttons(cx),
             Shelf::Starred => None,
         };
         let is_folded = data.is_folded(group);

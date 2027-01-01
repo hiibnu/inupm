@@ -1,5 +1,6 @@
 //! Projects, what is set up in them, and tags.
 
+mod facts;
 mod fields;
 mod records;
 mod stages;
@@ -7,7 +8,9 @@ mod tags;
 mod templates;
 
 use inupm_domain::numbered_name;
-use inupm_protocol::{Command, NewProject, ProjectField, ProjectId, RecordKey, Scope, limits};
+use inupm_protocol::{
+    Command, GoalStatus, NewProject, ProjectField, ProjectId, RecordKey, Scope, limits,
+};
 
 use crate::{
     Result,
@@ -16,6 +19,7 @@ use crate::{
     workspaces::{Change, Step, Stop},
 };
 
+pub use facts::tell_again as tell_facts_again;
 pub use fields::{is_option, value_field};
 pub use records::{load, load_tags};
 pub use stages::{StageRow, stages_of};
@@ -218,7 +222,19 @@ fn clean(field: &ProjectField) -> Step<ProjectField> {
         ProjectField::Name { value } => ProjectField::Name {
             value: title(value, limits::PROJECT_NAME)?,
         },
-        ProjectField::Archived { .. } => field.clone(),
+        ProjectField::Client { value } => {
+            let value = limits::clean_title(value);
+            if !limits::fits(&value, limits::PROJECT_CLIENT) {
+                return Err(Stop::INVALID);
+            }
+            ProjectField::Client { value }
+        }
+        ProjectField::Health {
+            status: Some(GoalStatus::Unknown),
+        } => return Err(Stop::INVALID),
+        ProjectField::Archived { .. }
+        | ProjectField::Deadline { .. }
+        | ProjectField::Health { .. } => field.clone(),
         ProjectField::Unknown => return Err(Stop::UNSUPPORTED),
     })
 }
@@ -233,6 +249,12 @@ async fn set(
     let only_if = only_if.map(clean).transpose()?;
     if only_if.as_ref().is_some_and(|it| !it.is_same_field(&to)) {
         return Err(Stop::INVALID);
+    }
+    if !matches!(
+        to,
+        ProjectField::Name { .. } | ProjectField::Archived { .. }
+    ) {
+        return facts::set(change, id, &to, only_if.as_ref()).await;
     }
     let find = "
         SELECT name, is_archived FROM projects
@@ -290,7 +312,7 @@ async fn set(
             let query = sqlx::query(update).bind(change.workspace_id());
             query.bind(i64::from(id)).bind(is_archived)
         }
-        ProjectField::Unknown => return Err(Stop::UNSUPPORTED),
+        _ => return Err(Stop::UNSUPPORTED),
     };
     query.execute(&mut *change.conn).await?;
     change.changed(RecordKey::Project { id }, Scope::Project { id });

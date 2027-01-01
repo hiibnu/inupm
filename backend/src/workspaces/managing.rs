@@ -11,6 +11,7 @@ use super::{Change, Step, Stop, invitations::end_link, time_of, word};
 use crate::{
     Error, Result, audit, auth, chat,
     inbox::{self, Whose},
+    projects,
 };
 
 /// The rights are those of the application.
@@ -235,6 +236,9 @@ pub async fn set_access(
     query.execute(&mut *change.conn).await?;
     if member == change.me {
         change.access = to;
+    }
+    if (person.access == Access::Guest) != (to == Access::Guest) {
+        projects::tell_facts_again(change).await?;
     }
     if is_manager(person.access) && !is_manager(to) {
         end_link(change.conn, change.workspace).await?;

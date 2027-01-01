@@ -115,6 +115,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 | Templates and repeating tasks | No | Yes | Done |  | A task or the open tasks of a project as a template. A repeating task makes the next one when it is finished; making one on a fixed date without that would need a server. |
 | Calendar view of tasks | No | Yes | Done |  | By month or week, for a project and for My tasks. Drag or use the keyboard to change dates. A start date makes a task a bar across its days. |
 | Timeline (Gantt) and project dashboards | No | Yes | Done |  | Bars, zoom, and lines between blocking tasks, for a project and for My tasks. Each project has an overview whose numbers open the matching list. It cannot be arranged. |
+| All projects on one page, with client, deadline and health | No | No | Done |  | Each row also counts finished and late tasks. Search by name, client or prefix, with choices for projects at risk, overdue or archived. People set the health themselves. Guests see none of it. Missing: categories, a log of status updates, and a report to copy. |
 | Goals (OKR) and approval requests | No | Yes | Done |  | Goals per quarter with results, check-ins, and links to work. Requests with one or several approvers, in chat, tasks, and the inbox. Both also work in a workspace on a server: everybody but guests shares the goals, and only whoever asked and the approvers read a request. Mock only: the sample colleagues who answer in a local workspace. Both are plug-ins in Swit. |
 
 ## Files

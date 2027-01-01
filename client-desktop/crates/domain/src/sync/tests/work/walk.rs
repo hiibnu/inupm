@@ -16,10 +16,10 @@ use super::{
     *,
 };
 use crate::{
-    Amount, Due, FieldId, FieldKind, FieldValue, Group, MemberId, PlaceChange, Placement,
-    ProjectDraft, ProjectId, Relation, RelationChange, SetupChange, StageId, StepId, StepMove,
-    StepTask, TagChange, TagId, TaskStatus, Workspace, steps::DeletedStep, sync::UnsentPlace,
-    task::DeletedTask,
+    Amount, Due, FieldId, FieldKind, FieldValue, GoalStatus, Group, MemberId, PlaceChange,
+    Placement, ProjectDraft, ProjectFacts, ProjectId, Relation, RelationChange, SetupChange,
+    StageId, StepId, StepMove, StepTask, TagChange, TagId, TaskStatus, Workspace,
+    steps::DeletedStep, sync::UnsentPlace, task::DeletedTask,
 };
 
 /// What a person can still take back.
@@ -112,7 +112,7 @@ impl Walk {
         let Some(id) = self.any_project(data) else {
             return;
         };
-        match self.dice.roll(5) {
+        match self.dice.roll(6) {
             0 | 1 if data.projects.len() < 6 => {
                 let name = self.name().to_owned();
                 let prefix = self.dice.pick(&["RA", "RB", "RC"]).expect("one").to_owned();
@@ -120,6 +120,17 @@ impl Walk {
             }
             2 => _ = data.rename_project(id, self.name()),
             3 => _ = data.set_project_archived(id, true),
+            4 => {
+                let health = self.dice.pick(&GoalStatus::ALL);
+                let client = self.name().into();
+                let deadline = self.dice.pick(&[90, 99, 120]);
+                let facts = ProjectFacts {
+                    client,
+                    deadline,
+                    health,
+                };
+                _ = data.set_project_facts(id, facts);
+            }
             _ => {
                 let closed: Vec<_> = data.archived_projects().iter().map(|it| it.id).collect();
                 if let Some(id) = self.dice.pick(&closed) {

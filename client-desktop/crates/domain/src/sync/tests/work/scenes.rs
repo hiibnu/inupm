@@ -11,8 +11,8 @@ use super::{
     *,
 };
 use crate::{
-    Amount, FieldKind, FieldValue, MemberId, NameProblem, Priority, ProjectDraft, ProjectId,
-    Relation, StageId, TaskStatus, Workspace,
+    Amount, FieldKind, FieldValue, GoalStatus, MemberId, NameProblem, Priority, ProjectDraft,
+    ProjectFacts, ProjectId, Relation, StageId, TaskStatus, Workspace,
 };
 
 const SHOP: ProjectId = ProjectId(STORE);
@@ -56,6 +56,35 @@ fn stage_names(data: &Workspace) -> Vec<String> {
 }
 
 // Two people at once
+
+#[test]
+fn what_two_people_say_about_a_project_is_kept_from_both() {
+    let (mut server, mut rani, mut dewi) = company();
+    let change = |client: &mut Client, change: &dyn Fn(&mut ProjectFacts)| {
+        let mut facts = client.root.project(SHOP).expect("it").facts.clone();
+        change(&mut facts);
+        assert!(client.act(|it| it.set_project_facts(SHOP, facts)));
+    };
+    change(&mut rani, &|it| it.client = "PT Sumber".into());
+    change(&mut rani, &|it| it.deadline = Some(120));
+    change(&mut dewi, &|it| it.health = Some(GoalStatus::AtRisk));
+    meet(&mut server, [&mut rani, &mut dewi]);
+    for client in [&rani, &dewi] {
+        let facts = &client.root.project(SHOP).expect("it").facts;
+        assert_eq!(&*facts.client, "PT Sumber");
+        assert_eq!(
+            (facts.deadline, facts.health),
+            (Some(120), Some(GoalStatus::AtRisk))
+        );
+    }
+
+    // All of it can be taken away again.
+    change(&mut dewi, &|it| *it = ProjectFacts::default());
+    meet(&mut server, [&mut rani, &mut dewi]);
+    let facts = &rani.root.project(SHOP).expect("it").facts;
+    assert_eq!(*facts, ProjectFacts::default());
+    assert_eq!(rani.refused.len() + dewi.refused.len(), 0);
+}
 
 #[test]
 fn two_people_who_make_the_same_tag_end_with_one() {

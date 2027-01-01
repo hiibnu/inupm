@@ -312,6 +312,8 @@ pub const WORKSPACE_NAME: usize = 32;
 pub const CHANNEL_NAME: usize = 60;
 /// In characters.
 pub const PROJECT_NAME: usize = 40;
+/// Whom a project is for, in characters.
+pub const PROJECT_CLIENT: usize = 80;
 /// Of an address, in characters, as mail servers have it.
 const EMAIL: usize = 254;
 /// The same for what stands before the `@`.

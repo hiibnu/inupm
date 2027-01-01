@@ -27,6 +27,7 @@ impl Diff<'_> {
                 continue;
             };
             let (is_closed, name) = (known.is_archived, known.name.clone());
+            let facts = convert::changed_facts(&project.facts, &known.facts);
             if is_closed && !project.is_archived {
                 self.archive(id, false);
             }
@@ -36,6 +37,9 @@ impl Diff<'_> {
                     project: id,
                     value: ProjectField::Name { value },
                 });
+            }
+            for value in facts {
+                self.set_fact(Fact::Project { project: id, value });
             }
             self.stages(screen, project);
             self.fields(screen, project);

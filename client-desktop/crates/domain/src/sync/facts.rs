@@ -336,7 +336,7 @@ impl Fact {
                         ProjectField::Archived { .. } => ProjectField::Archived {
                             is_archived: known.is_archived,
                         },
-                        ProjectField::Unknown => return None,
+                        other => known.facts.now(other)?,
                     },
                 }
             }

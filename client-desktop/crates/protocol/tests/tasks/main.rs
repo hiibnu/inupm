@@ -7,12 +7,12 @@ use inupm_protocol::{
     Answer, Batch, Capability, Command, CommandId, Comment, CommentFileSearch, CommentSearch,
     CommentStretch, Dates, Day, Due, Emoji, Epoch, Field, FieldKind, FieldOption, FieldValue, File,
     FilePurpose, FoundCommentPlace, FoundComments, FoundTaskFile, FoundTaskFilePlace,
-    FoundTaskFiles, Handoff, Happened, IdMint, KeyIn, Load, Message, MessageContent, MinuteOfDay,
-    NewTemplate, Outcome, PROTOCOL, Page, PlannedDue, PlannedStep, Position, Priority, Project,
-    RECORDS, Rank, Reaction, Record, RecordKey, Relation, RelationKind, Repeat, ReplacedTag,
-    SHOWN_FROM, SaidIn, Scope, Seq, Stage, StageKind, StageMark, Step, Tag, TagFate, Task,
-    TaskChange, TaskDetails, TaskField, TaskFile, TaskLink, TaskName, TaskPlan, Template,
-    Timestamp, ValueIn, limits, search,
+    FoundTaskFiles, GoalStatus, Handoff, Happened, IdMint, KeyIn, Load, Message, MessageContent,
+    MinuteOfDay, NewTemplate, Outcome, PROTOCOL, Page, PlannedDue, PlannedStep, Position, Priority,
+    Project, ProjectFacts, RECORDS, Rank, Reaction, Record, RecordKey, Relation, RelationKind,
+    Repeat, ReplacedTag, SHOWN_FROM, SaidIn, Scope, Seq, Stage, StageKind, StageMark, Step, Tag,
+    TagFate, Task, TaskChange, TaskDetails, TaskField, TaskFile, TaskLink, TaskName, TaskPlan,
+    Template, Timestamp, ValueIn, limits, search,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_string, to_value};
@@ -211,6 +211,11 @@ fn records_return() {
         fields: fields
             .chain([field(40, FieldKind::Choice, options)])
             .collect(),
+        facts: ProjectFacts {
+            client: "PT Sumber Rejeki".into(),
+            deadline: Day::new(20_800),
+            health: Some(GoalStatus::AtRisk),
+        },
     });
     let comment = Record::Comment(Comment {
         id: id(70),
@@ -561,6 +566,23 @@ fn an_answer_names_tags_that_were_there() {
     returns(&replaced);
 }
 
+#[test]
+fn a_project_says_who_it_is_for_only_if_it_is_known() {
+    let mut wire = json!({
+        "record": "project", "id": 9, "name": "Gudang", "prefix": "GD", "is_private": false,
+        "is_archived": false, "stages": [], "facts": { "health": "paused" },
+    });
+    let Record::Project(project) = from_value(wire.clone()).expect("it can be read") else {
+        panic!("no project");
+    };
+    assert_eq!(project.facts.health, Some(GoalStatus::Unknown));
+    wire["facts"] = json!({ "client": "PT Sumber", "deadline": 20_800, "health": "on_track" });
+    let read: Record = from_value(wire.clone()).expect("it can be read");
+    is_written(&read, &wire);
+    let names = to_value(Capability::STEP_13).expect("JSON");
+    assert_eq!(names, json!(["project_facts"]));
+}
+
 /// A copy, a queue, or a server of step 3.
 #[test]
 fn what_step_3_wrote_is_still_read() {
@@ -586,7 +608,7 @@ fn what_step_3_wrote_is_still_read() {
     // Its copy stays readable until everything is loaded again, and nobody is told
     // to be outdated.
     assert!((SHOWN_FROM..RECORDS).contains(&3));
-    assert_eq!((PROTOCOL, RECORDS), (2, 12));
+    assert_eq!((PROTOCOL, RECORDS), (2, 13));
 }
 
 /// Newer servers say things that this application does not know.

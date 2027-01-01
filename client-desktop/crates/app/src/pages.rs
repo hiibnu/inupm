@@ -20,6 +20,7 @@ actions!(
         PeekEntry,
         NewEntry,
         EditEntry,
+        FindEntry,
         CheckIn,
         Approve,
         Decline,
@@ -40,6 +41,8 @@ pub const APPROVALS_CONTEXT: &str = "ApprovalList";
 /// One request in the panel beside the list.
 pub const APPROVAL_CONTEXT: &str = "ApprovalPanel";
 pub const RULES_CONTEXT: &str = "RuleList";
+/// The keyboard stays in the field of this page while the selection moves.
+pub const PROJECTS_CONTEXT: &str = "ProjectList";
 pub const THREADS_CONTEXT: &str = "ThreadList";
 /// What an address leads to, on the way in.
 pub const CHOICES_CONTEXT: &str = "SignInChoices";
@@ -55,6 +58,8 @@ pub fn init(cx: &mut App) {
     let approval = Some(approval.as_str());
     let threads = Some(THREADS_CONTEXT);
     let rules = Some(RULES_CONTEXT);
+    let projects = format!("{PROJECTS_CONTEXT} > Input");
+    let projects = Some(projects.as_str());
     let choices = format!("{CHOICES_CONTEXT} && !{CHOICE_CONTEXT}");
     let choices = Some(choices.as_str());
     // What is open in the field closes first.
@@ -81,6 +86,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(cmd!("z"), UndoEntry, threads),
         KeyBinding::new("escape", CloseEntry, threads),
         KeyBinding::new("escape", CloseEntry, Some(written.as_str())),
+        KeyBinding::new("down", SelectNext, projects),
+        KeyBinding::new("up", SelectPrevious, projects),
+        KeyBinding::new("enter", OpenEntry, projects),
+        KeyBinding::new(cmd!("enter"), EditEntry, projects),
+        KeyBinding::new("escape", CloseEntry, projects),
+        KeyBinding::new(cmd!("f"), FindEntry, projects),
+        KeyBinding::new(cmd!("f"), FindEntry, Some(PROJECTS_CONTEXT)),
     ];
     for list in [goals, approvals, threads, rules, choices] {
         keys.extend([

@@ -390,7 +390,9 @@ impl Shell {
             Place::Drafts => page(self.drafts.clone()),
             Place::Approvals => page(self.approvals.clone()),
             Place::Goals => page(self.goals.clone()),
-            Place::Automation | Place::Apps | Place::Members => page(self.render_manage()),
+            Place::Automation | Place::Apps | Place::Members | Place::Projects => {
+                page(self.render_manage())
+            }
             Place::Call => page(self.call_view().cloned()),
             Place::Threads => page(self.threads.clone()),
             Place::Settings => page(self.settings.clone()),

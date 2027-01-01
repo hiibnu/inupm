@@ -7,7 +7,7 @@ use std::{
 
 use inupm_protocol::{
     ChatLine, ConversationId, Delivery, MemberId, Message, MessageContent, MessageId, Position,
-    ProjectId, Record, RecordKey, Scope, ScopeContent, Seq, WorkspaceId,
+    ProjectFacts, ProjectId, Record, RecordKey, Scope, ScopeContent, Seq, WorkspaceId,
 };
 use sqlx::PgConnection;
 
@@ -423,6 +423,8 @@ pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Recor
             it.details.relations.retain(|it| !hidden(it.project));
             it.details.only.take_if(|it| *it != reader);
         }
+        // A guest may be the client, and how it goes is for the company.
+        Record::Project(it) if !visible.is_insider(reader) => it.facts = ProjectFacts::default(),
         _ => {}
     }
     record

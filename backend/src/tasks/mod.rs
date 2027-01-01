@@ -263,11 +263,11 @@ impl TaskRow {
     }
 }
 
-fn day(date: Date) -> Result<Day> {
+pub fn day(date: Date) -> Result<Day> {
     Ok(Day::try_from(date.to_julian_day() - FIRST_DAY)?)
 }
 
-fn date(day: Day) -> Result<Date> {
+pub fn date(day: Day) -> Result<Date> {
     Ok(Date::from_julian_day(day.get() + FIRST_DAY)?)
 }
 

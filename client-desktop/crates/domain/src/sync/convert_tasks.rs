@@ -8,11 +8,61 @@ use inupm_protocol as wire;
 use super::convert::{dates, day, status, wire_dates, wire_day};
 use crate::{
     Amount, CommentId, Dates, Due, Field, FieldId, FieldKind, FieldOption, FieldValue, FileSource,
-    OptionId, ProjectId, Relation, Repeat, Step, StepId, Tag, TagId, TaskFile, TaskStatus,
-    Template, TemplateId, Weekdays,
+    GoalStatus, OptionId, ProjectFacts, ProjectId, Relation, Repeat, Step, StepId, Tag, TagId,
+    TaskFile, TaskStatus, Template, TemplateId, Weekdays,
     tags::Fate,
     templates::{PlannedDue, TaskPlan},
 };
+
+pub(super) fn project_facts(of: &wire::ProjectFacts) -> ProjectFacts {
+    ProjectFacts {
+        client: of.client.as_str().into(),
+        deadline: of.deadline.map(day),
+        health: of.health.map(goal_status),
+    }
+}
+
+/// Also how a goal goes.
+pub(super) fn goal_status(of: wire::GoalStatus) -> GoalStatus {
+    match of {
+        wire::GoalStatus::OnTrack => GoalStatus::OnTrack,
+        wire::GoalStatus::AtRisk | wire::GoalStatus::Unknown => GoalStatus::AtRisk,
+        wire::GoalStatus::Behind => GoalStatus::Behind,
+    }
+}
+
+pub(super) fn wire_goal_status(of: GoalStatus) -> wire::GoalStatus {
+    match of {
+        GoalStatus::OnTrack => wire::GoalStatus::OnTrack,
+        GoalStatus::AtRisk => wire::GoalStatus::AtRisk,
+        GoalStatus::Behind => wire::GoalStatus::Behind,
+    }
+}
+
+/// What this person said about a project that the server does not know yet.
+pub(super) fn changed_facts(
+    shown: &ProjectFacts,
+    known: &wire::ProjectFacts,
+) -> Vec<wire::ProjectField> {
+    let before = project_facts(known);
+    let mut changes = Vec::new();
+    if shown.client != before.client {
+        changes.push(wire::ProjectField::Client {
+            value: shown.client.to_string(),
+        });
+    }
+    if shown.deadline != before.deadline {
+        changes.push(wire::ProjectField::Deadline {
+            day: shown.deadline.and_then(wire_day),
+        });
+    }
+    if shown.health != before.health {
+        changes.push(wire::ProjectField::Health {
+            status: shown.health.map(wire_goal_status),
+        });
+    }
+    changes
+}
 
 /// What a template does not say in a way that this version knows is left out.
 pub(super) fn template(of: &wire::Template) -> Template {

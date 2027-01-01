@@ -1,10 +1,10 @@
 //! The commands of step 4, and their names on the wire.
 
 use inupm_protocol::{
-    Batch, Command, CommandId, Dates, Emoji, FieldKind, FieldTrait, FieldValue, LabelField, LinkIs,
-    NewComment, NewDetails, NewField, NewMessage, NewOption, NewProject, NewStage, NewStep,
-    NewTask, NewTemplate, Origin, Priority, ProjectField, RelationIs, RelationKind, Repeat,
-    StageField, StageKind, StepField, TaskField,
+    Batch, Command, CommandId, Dates, Day, Emoji, FieldKind, FieldTrait, FieldValue, GoalStatus,
+    LabelField, LinkIs, NewComment, NewDetails, NewField, NewMessage, NewOption, NewProject,
+    NewStage, NewStep, NewTask, NewTemplate, Origin, Priority, ProjectField, RelationIs,
+    RelationKind, Repeat, StageField, StageKind, StepField, TaskField,
 };
 use serde_json::{json, to_value};
 
@@ -37,6 +37,27 @@ fn in_projects() -> Vec<Command> {
             project: id(9),
             to: ProjectField::Archived { is_archived: true },
             only_if: Some(ProjectField::Archived { is_archived: false }),
+        },
+        Command::ChangeProject {
+            project: id(9),
+            to: ProjectField::Client {
+                value: "PT Sumber Rejeki".into(),
+            },
+            only_if: None,
+        },
+        Command::ChangeProject {
+            project: id(9),
+            to: ProjectField::Deadline {
+                day: Day::new(20_800),
+            },
+            only_if: Some(ProjectField::Deadline { day: None }),
+        },
+        Command::ChangeProject {
+            project: id(9),
+            to: ProjectField::Health { status: None },
+            only_if: Some(ProjectField::Health {
+                status: Some(GoalStatus::Behind),
+            }),
         },
         Command::AddStage(NewStage {
             id: id(95),
@@ -306,8 +327,8 @@ fn commands_have_these_names() {
         json["command"].as_str().expect("a name").to_owned()
     };
     let names: Vec<_> = commands().iter().map(name).collect();
-    let expected = "create_project change_project add_stage change_stage place_stage delete_stage \
-        restore_stage add_field change_field place_field delete_field restore_field add_option \
+    let expected = "create_project change_project change_project change_project change_project add_stage \
+        change_stage place_stage delete_stage restore_stage add_field change_field place_field delete_field restore_field add_option \
         change_option delete_option restore_option create_tag change_tag merge_tag delete_tag \
         restore_tag save_template rename_template delete_template restore_template create_tasks \
         change_task change_task change_task tag_task set_helper move_task relate add_task_files \

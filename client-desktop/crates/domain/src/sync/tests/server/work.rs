@@ -347,6 +347,8 @@ impl Data {
                 (ProjectField::Archived { is_archived }, to.clone())
             }
             ProjectField::Unknown => return Err(Unsupported),
+            _ if project.is_archived => return Err(Unavailable),
+            fact => (project.facts.now(fact).expect("a fact"), to.clone()),
         };
         if !goes(&now, &to, only_if) {
             return Ok(());
@@ -362,7 +364,7 @@ impl Data {
                 }
                 project.is_archived = is_archived;
             }
-            ProjectField::Unknown => {}
+            fact => project.facts.take(&fact),
         }
         self.note_project(id);
         Ok(())

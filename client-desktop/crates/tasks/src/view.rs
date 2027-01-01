@@ -65,6 +65,8 @@ pub enum TasksEvent {
     ShowTab(ProjectId, ProjectTab),
     /// Show the statuses, fields, and templates of the project.
     SetUp(ProjectId),
+    /// Say who the project is for and how it goes.
+    Describe(ProjectId),
     /// Open an archived project again.
     Reopen(ProjectId),
     Create {

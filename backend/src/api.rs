@@ -150,6 +150,7 @@ impl App {
         let known = known.chain(Capability::STEP_10);
         let known = known.chain(Capability::STEP_11);
         let known = known.chain(Capability::STEP_12);
+        let known = known.chain(Capability::STEP_13);
         known.chain(calls).collect()
     }
 

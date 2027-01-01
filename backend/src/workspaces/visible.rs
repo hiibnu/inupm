@@ -10,6 +10,8 @@ use crate::Result;
 #[derive(Debug, Default)]
 pub struct Visible {
     active: HashSet<MemberId>,
+    /// Active and no guests.
+    insiders: HashSet<MemberId>,
     scopes: HashSet<(MemberId, Scope)>,
 }
 
@@ -17,6 +19,7 @@ impl Visible {
     /// Adds what was looked up later, in the same view of the database.
     pub fn extend(&mut self, more: Self) {
         self.active.extend(more.active);
+        self.insiders.extend(more.insiders);
         self.scopes.extend(more.scopes);
     }
 
@@ -29,6 +32,10 @@ impl Visible {
 
     pub fn is_active(&self, member: MemberId) -> bool {
         self.active.contains(&member)
+    }
+
+    pub fn is_insider(&self, member: MemberId) -> bool {
+        self.insiders.contains(&member)
     }
 
     /// Every scope that anyone here sees, with those that everyone has.
@@ -56,10 +63,13 @@ pub async fn visible(
         WHERE workspace_id = $1 AND id = ANY($2) AND is_active
     ";
     let query = sqlx::query_as::<_, (i64, bool)>(active).bind(workspace);
-    for (id, sees_goals) in query.bind(&members).fetch_all(&mut *conn).await? {
+    for (id, is_insider) in query.bind(&members).fetch_all(&mut *conn).await? {
         let id = id.try_into()?;
         visible.active.insert(id);
-        if with_goals && sees_goals {
+        if is_insider {
+            visible.insiders.insert(id);
+        }
+        if with_goals && is_insider {
             visible.scopes.insert((id, Scope::Goals));
         }
     }

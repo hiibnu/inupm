@@ -22,9 +22,9 @@ use inupm_protocol as wire;
 use wire::{
     Access, Answer, Batch, Capability, ChatLine, Command, CommandId, Conversation, ConversationId,
     ConversationKind, Dates, Delivery, Epoch, Hello, Member, MemberId, Message, MessageContent,
-    MessageId, NewTask, Outcome, PROTOCOL, Position, Posting, Priority, Project, ProjectId, Rank,
-    ReadMark, Record, RecordKey, Refusal, RefusalReason, Resume, Scope, ScopeContent, Seq,
-    Snapshot, Stage, StageId, StageKind, Task, TaskField, TaskId, limits,
+    MessageId, NewTask, Outcome, PROTOCOL, Position, Posting, Priority, Project, ProjectFacts,
+    ProjectId, Rank, ReadMark, Record, RecordKey, Refusal, RefusalReason, Resume, Scope,
+    ScopeContent, Seq, Snapshot, Stage, StageId, StageKind, Task, TaskField, TaskId, limits,
 };
 
 use super::asked::{Asked, is_waiting, was_turn};
@@ -158,9 +158,11 @@ impl Server {
     /// One that knows everything that this part of step 4 sends.
     pub fn with_work() -> Self {
         let mut server = Self::new();
-        server
-            .capabilities
-            .extend([Capability::Projects, Capability::TaskDetails]);
+        server.capabilities.extend([
+            Capability::Projects,
+            Capability::TaskDetails,
+            Capability::ProjectFacts,
+        ]);
         server.data.begin_work();
         server
     }
@@ -436,6 +438,7 @@ impl Data {
             is_archived: false,
             stages: stages.collect(),
             fields: Vec::new(),
+            facts: ProjectFacts::default(),
         };
         self.projects
             .insert(project.id, (project, keeper.map(member)));

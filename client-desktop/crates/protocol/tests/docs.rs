@@ -152,5 +152,5 @@ fn an_older_application_does_not_know_the_capability() {
     let older = Capability::STEP_5.into_iter().chain(Capability::STEP_6);
     let mut older = older.chain(Capability::STEP_7);
     assert!(older.all(|it| it != Capability::Documents));
-    assert_eq!(RECORDS, 12);
+    assert_eq!(RECORDS, 13);
 }

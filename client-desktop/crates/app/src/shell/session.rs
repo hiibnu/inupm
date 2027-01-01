@@ -42,7 +42,7 @@ const LAYOUTS: [(&str, Layout); 5] = [
 ];
 
 /// Pages that say nothing else about what they show.
-const PAGES: [(&str, Place); 12] = [
+const PAGES: [(&str, Place); 13] = [
     ("inbox", Place::Inbox),
     ("settings", Place::Settings),
     ("search", Place::Search),
@@ -55,6 +55,7 @@ const PAGES: [(&str, Place); 12] = [
     ("automation", Place::Automation),
     ("apps", Place::Apps),
     ("members", Place::Members),
+    ("projects", Place::Projects),
 ];
 
 /// The last state of the windows. What a file does not say stays empty.
@@ -416,9 +417,12 @@ pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
         Place::Doc(id) => data.doc(id).is_some(),
         // The list holds secrets there, and only managers get it.
         Place::Apps if data.is_on_server() => data.may(Permission::ConnectApps),
-        Place::Automation | Place::Apps | Place::Members | Place::Channels | Place::Goals => {
-            data.may(Permission::SeeOpenPlaces)
-        }
+        Place::Automation
+        | Place::Apps
+        | Place::Members
+        | Place::Projects
+        | Place::Channels
+        | Place::Goals => data.may(Permission::SeeOpenPlaces),
         Place::Task(_) | Place::Call => false,
         _ => true,
     }

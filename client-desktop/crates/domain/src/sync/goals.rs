@@ -17,13 +17,14 @@ use super::{
     Replica, UnsentPlace,
     bin::{Bin, Gone},
     convert,
+    convert_tasks::{goal_status, wire_goal_status},
     diff::Diff,
     queue::{Entry, Unsent},
     view::View,
     write::put,
 };
 use crate::{
-    Amount, CheckIn, Goal, GoalPlan, GoalStatus, KeyResult, Moment, Permission, Quarter, Workspace,
+    Amount, CheckIn, Goal, GoalPlan, KeyResult, Moment, Permission, Quarter, Workspace,
     goals::{GoalTrait, Link, Loaded},
 };
 
@@ -461,11 +462,7 @@ impl Diff<'_> {
                     self.push(Command::CheckInGoal {
                         id,
                         goal,
-                        status: match news.status {
-                            GoalStatus::OnTrack => wire::GoalStatus::OnTrack,
-                            GoalStatus::AtRisk => wire::GoalStatus::AtRisk,
-                            GoalStatus::Behind => wire::GoalStatus::Behind,
-                        },
+                        status: wire_goal_status(news.status),
                         note: news.note.to_string(),
                         values: values.collect(),
                     });
@@ -530,11 +527,7 @@ fn check_in_of(news: &wire::CheckIn, utc_offset: i64) -> CheckIn {
         id: news.id.into(),
         by: news.by.into(),
         at: Moment::of(news.at, utc_offset),
-        status: match news.status {
-            wire::GoalStatus::OnTrack => GoalStatus::OnTrack,
-            wire::GoalStatus::AtRisk | wire::GoalStatus::Unknown => GoalStatus::AtRisk,
-            wire::GoalStatus::Behind => GoalStatus::Behind,
-        },
+        status: goal_status(news.status),
         note: news.note.as_str().into(),
         values: values
             .map(|it| (it.result.into(), Amount::thousandths(it.value)))

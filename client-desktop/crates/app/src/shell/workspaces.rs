@@ -28,6 +28,7 @@ use crate::{
     apps::AppsView,
     automation::RulesView,
     members::{MembersView, Side, access_label, open_invite},
+    projects::ProjectsView,
     remote,
     welcome::{Arrival, NewWorkspace, NewWorkspaceEvent, PasteLink, SignIn, SignInEvent, initial},
 };
@@ -38,6 +39,7 @@ pub(super) struct Manage {
     pub rules: Option<Entity<RulesView>>,
     pub apps: Option<Entity<AppsView>>,
     pub members: Option<Entity<MembersView>>,
+    pub projects: Option<Entity<ProjectsView>>,
     pub cover: Option<Cover>,
     /// The server is asked to open a workspace. Dropping it drops the answer.
     pub entering: Option<Task<()>>,
@@ -98,6 +100,7 @@ impl Shell {
         match place {
             Place::Automation => self.ensure_rules(window, cx),
             Place::Apps => self.ensure_apps(window, cx),
+            Place::Projects => self.ensure_projects(window, cx),
             Place::Members if self.manage.members.is_none() => {
                 let workspace = self.workspace.clone();
                 let page = cx.new(|cx| MembersView::new(workspace, window, cx));
@@ -125,6 +128,7 @@ impl Shell {
             Place::Automation => self.manage.rules.as_ref().map(|it| it.focus_handle(cx)),
             Place::Apps => self.manage.apps.as_ref().map(|it| it.focus_handle(cx)),
             Place::Members => self.manage.members.as_ref().map(|it| it.focus_handle(cx)),
+            Place::Projects => self.manage.projects.as_ref().map(|it| it.focus_handle(cx)),
             _ => None,
         };
         let is_there = focus.is_some();
@@ -139,12 +143,16 @@ impl Shell {
             Place::Automation => self.manage.rules.clone()?.into_any_element(),
             Place::Apps => self.manage.apps.clone()?.into_any_element(),
             Place::Members => self.manage.members.clone()?.into_any_element(),
+            Place::Projects => self.manage.projects.clone()?.into_any_element(),
             _ => return None,
         };
         Some(div().size_full().child(page).into_any_element())
     }
 
     pub(super) fn refresh_manage(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(projects) = &self.manage.projects {
+            projects.update(cx, |projects, cx| projects.refresh_text(window, cx));
+        }
         if let Some(members) = &self.manage.members {
             members.update(cx, |members, cx| members.refresh_text(window, cx));
         }

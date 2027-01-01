@@ -2,8 +2,22 @@ use std::collections::HashMap;
 
 use inupm_protocol::{Field, FieldOption, Project, Record, Stage, Tag, TagFate, WorkspaceId};
 use sqlx::{FromRow, PgConnection};
+use time::Date;
 
+use super::facts;
 use crate::{Result, workspaces::word};
+
+#[derive(FromRow)]
+struct ProjectRow {
+    id: i64,
+    name: String,
+    prefix: String,
+    is_private: bool,
+    is_archived: bool,
+    client: String,
+    deadline: Option<Date>,
+    health: Option<String>,
+}
 
 /// These projects, with what is set up in them.
 pub async fn load(
@@ -18,21 +32,25 @@ pub async fn load(
     let mut stages = stages(conn, workspace, projects).await?;
     let mut fields = fields(conn, workspace, projects).await?;
     let query = "
-        SELECT id, name, prefix, keeper_id IS NOT NULL, is_archived FROM projects
+        SELECT id, name, prefix, keeper_id IS NOT NULL AS is_private, is_archived, client,
+            deadline, health
+        FROM projects
         WHERE workspace_id = $1 AND id = ANY($2)
     ";
-    let query = sqlx::query_as::<_, (i64, String, String, bool, bool)>(query);
+    let query = sqlx::query_as::<_, ProjectRow>(query);
     let query = query.bind(workspace).bind(projects);
     let mut records = Vec::new();
-    for (id, name, prefix, is_private, is_archived) in query.fetch_all(conn).await? {
+    for row in query.fetch_all(conn).await? {
+        let id = row.id;
         records.push(Record::Project(Project {
             id: id.try_into()?,
-            name,
-            prefix,
-            is_private,
-            is_archived,
+            name: row.name,
+            prefix: row.prefix,
+            is_private: row.is_private,
+            is_archived: row.is_archived,
             stages: stages.remove(&id).unwrap_or_default(),
             fields: fields.remove(&id).unwrap_or_default(),
+            facts: facts::read((row.client, row.deadline, row.health))?,
         }));
     }
     Ok(records)

@@ -1,6 +1,8 @@
 //! How a project is doing, on one page. Every number leads to the tasks it
 //! counts.
 
+mod facts;
+
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled,
@@ -118,7 +120,8 @@ impl TasksView {
             .w_full()
             .px_6()
             .pt_2()
-            .pb_8();
+            .pb_8()
+            .children(self.render_facts(cx));
         let page = if is_split {
             let column = || v_flex().min_w_0().gap_8();
             page.child(
@@ -170,6 +173,7 @@ impl TasksView {
         };
         let muted = cx.theme().muted_foreground;
         let tile = app_tokens(cx).pastel(0);
+        let is_first = !self.can_describe(cx);
         let lists: Vec<_> = concerns
             .iter()
             .filter(|(_, tasks)| !tasks.is_empty())
@@ -177,8 +181,9 @@ impl TasksView {
             .map(|(ix, (concern, tasks))| {
                 let concern = self.render_concern(*concern, tasks, cx);
                 let start = StartRing::new(&self.focus, rems(0.75));
-                // The keyboard goes on from the heading of the first one.
-                let start = (ix == 0).then(|| {
+                // The keyboard goes on from the heading of the first one, unless the
+                // line about the project is above it.
+                let start = (is_first && ix == 0).then(|| {
                     let place = div().absolute().top_0().h(rems(2.25));
                     place.left(rems(-0.75)).right(rems(-0.75)).child(start)
                 });

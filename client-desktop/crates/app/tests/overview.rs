@@ -153,9 +153,10 @@ async fn a_named_task_opens_next_to_the_overview(cx: &mut TestAppContext) {
 async fn the_overview_works_from_the_keyboard(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.open_overview(PROJECT);
+    // The line about the project comes first, then the first concern.
+    app.press("down");
     app.press("down");
     app.press("enter");
-    // The first thing on the page is the first concern.
     assert_eq!(app.tasks(TasksView::layout), Layout::List);
     app.open_overview(PROJECT);
     app.press(cmd!("f"));

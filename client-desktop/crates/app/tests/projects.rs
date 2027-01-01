@@ -7,7 +7,7 @@ mod common;
 use common::TestApp;
 use gpui_kit::{TestAppContext, component::WindowExt, test::TestWindowExt};
 use inupm::Shell;
-use inupm_domain::{Access, ProjectId, Scope, TaskId, TaskStatus, WorkspaceId};
+use inupm_domain::{Access, GoalStatus, ProjectId, Scope, TaskId, TaskStatus, WorkspaceId};
 use inupm_ui::cmd;
 
 const PORTAL: ProjectId = ProjectId(1);
@@ -20,7 +20,8 @@ const SEARCH: TaskId = TaskId(214);
 /// Entries of the menu of a project that can be used, counted from the top.
 const RENAME: usize = 1;
 const SETTINGS: usize = 2;
-const ARCHIVE: usize = 3;
+const DETAILS: usize = 3;
+const ARCHIVE: usize = 4;
 
 impl TestApp<'_> {
     fn shell(
@@ -255,6 +256,75 @@ async fn nothing_changes_in_an_archived_project(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_project_says_who_it_is_for(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.choose(SITE, DETAILS);
+    assert!(app.is_shown("project-form"));
+    app.input("PT Sumber Rejeki");
+    // Someone else says something meanwhile, which saving leaves alone.
+    app.workspace.update(app.cx, |data, cx| {
+        let mut facts = data.project(SITE).expect("it exists").facts.clone();
+        facts.deadline = Some(200);
+        assert!(data.set_project_facts(SITE, facts));
+        cx.notify();
+    });
+    app.click("health-behind");
+    app.click("confirm-form");
+    assert!(!app.has_dialog());
+    let facts = app.data(|data| data.project(SITE).expect("it exists").facts.clone());
+    assert_eq!(&*facts.client, "PT Sumber Rejeki");
+    assert_eq!(
+        (facts.deadline, facts.health),
+        (Some(200), Some(GoalStatus::Behind))
+    );
+}
+
+#[gpui_kit::test]
+async fn the_page_finds_a_project_by_its_client(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.click("all-projects");
+    let rows = |app: &mut TestApp<'_>| {
+        let shell = app.shell.clone();
+        shell.read_with(app.cx, |shell, cx| {
+            let page = shell.projects().expect("the page");
+            page.read(cx).rows()
+        })
+    };
+    // The private one is nobody else's business.
+    assert_eq!(rows(&mut app), [PORTAL, SITE, AUDIT]);
+    app.click("projects-overdue");
+    assert_eq!(rows(&mut app), [AUDIT]);
+    app.click("projects-open");
+    app.input("lintas");
+    app.settle();
+    assert_eq!(rows(&mut app), [PORTAL]);
+    app.press("escape");
+    app.settle();
+    assert_eq!(rows(&mut app).len(), 3);
+
+    // The keyboard chooses, says how it goes, and opens it.
+    app.press("down");
+    app.press(cmd!("enter"));
+    app.settle();
+    assert!(app.is_shown("project-form"));
+    app.press("escape");
+    app.settle();
+    assert!(!app.has_dialog());
+    app.press("enter");
+    app.settle();
+    let shell = app.shell.clone();
+    let shown = shell.read_with(app.cx, |shell, cx| {
+        let tasks = shell.tasks().expect("the page of the project");
+        tasks.read(cx).shown()
+    });
+    assert!(!shown.is_empty());
+    for id in shown {
+        let home = app.data(|data| data.task(id).expect("it exists").project);
+        assert_eq!(home, SITE);
+    }
+}
+
+#[gpui_kit::test]
 async fn one_shared_project_stays_open(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.choose(PORTAL, ARCHIVE);
@@ -281,6 +351,9 @@ async fn a_guest_is_offered_none_of_it(cx: &mut TestAppContext) {
     assert!(!app.is_shown("projects-menu") && !app.is_shown("project-settings"));
     app.shell(Shell::open_new_project);
     assert!(!app.has_dialog());
+    assert!(!app.is_shown("all-projects"));
+    app.shell(Shell::open_projects);
+    assert!(!app.is_shown("projects-open"));
     app.look_up("proyek baru");
     let shell = app.shell.clone();
     let offers = shell.read_with(app.cx, |shell, cx| {

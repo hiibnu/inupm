@@ -1,28 +1,34 @@
-//! Making projects, giving them another name, and putting them away.
+//! The page of all projects, and making projects, giving them another name,
+//! saying who they are for, and putting them away.
 
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, IntoElement, ParentElement, SharedString, Styled,
+    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
     WeakEntity, Window,
     assets::IconName as AppIcon,
     component::{
-        ActiveTheme, WindowExt,
+        ActiveTheme, Selectable, WindowExt,
         button::{Button, ButtonVariants},
         dialog::DialogFooter,
+        h_flex,
         menu::DropdownMenu,
     },
+    rems,
 };
 use inupm_domain::{Permission, Project, ProjectDraft, ProjectId};
 use inupm_tasks::{NameWords, NewProject, Scope, ask_name, project_setup::Section};
 use inupm_ui::{notice, text, text_with, undo_button};
 
 use super::{
-    Shell,
+    Mode, Place, Shell,
     conversations::Form,
     sidebar_menus::{add_button, entry, shortened},
 };
-use crate::nav::RowMenu;
+use crate::{
+    nav::RowMenu,
+    projects::{ProjectForm, ProjectsEvent, ProjectsView},
+};
 
 /// Identifies the notification about a project that was put away.
 struct ProjectArchived;
@@ -30,6 +36,57 @@ struct ProjectArchived;
 struct LastProject;
 
 impl Shell {
+    /// The page of all projects, once it was visited.
+    pub fn projects(&self) -> Option<&Entity<ProjectsView>> {
+        self.manage.projects.as_ref()
+    }
+
+    pub fn open_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(Place::Projects, window, cx);
+    }
+
+    pub(super) fn ensure_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.manage.projects.is_some() {
+            return;
+        }
+        let page = cx.new(|cx| ProjectsView::new(self.workspace.clone(), window, cx));
+        self.subscriptions.push(
+            cx.subscribe_in(&page, window, |this, _, event, window, cx| match *event {
+                ProjectsEvent::Open(id) => this.open_tasks(Scope::Project(id), window, cx),
+                ProjectsEvent::Edit(id) => this.open_project_facts(id, window, cx),
+                ProjectsEvent::Create => this.open_new_project(window, cx),
+            }),
+        );
+        self.manage.projects = Some(page);
+    }
+
+    /// Asks who a project is for, when it should be done, and how it goes.
+    pub(super) fn open_project_facts(
+        &mut self,
+        id: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.workspace.read(cx);
+        let project = data.project(id).filter(|_| data.can_set_project_facts(id));
+        let Some(project) = project.cloned() else {
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let form = cx.new(|cx| ProjectForm::new(workspace, &project, window, cx));
+        let field = form.clone();
+        Form {
+            title: text_with("project.facts_of", "name", &project.name),
+            confirm: "project.save",
+            body: form.clone().into(),
+            focus: Box::new(move |window, cx| {
+                field.update(cx, |form, cx| form.focus(window, cx));
+            }),
+            submit: Rc::new(move |_, cx| form.update(cx, |form, cx| form.save(cx))),
+        }
+        .open(window, cx);
+    }
+
     pub fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.workspace.read(cx).may(Permission::SetUpProjects) {
             return;
@@ -153,8 +210,30 @@ impl Shell {
 
     // Menus
 
+    /// What stands beside the heading of the projects.
+    pub(super) fn projects_buttons(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let all = self.is_open_to_me(Place::Projects, cx).then(|| {
+            Button::new("all-projects")
+                .ghost()
+                .size(rems(1.5))
+                .icon(AppIcon::List)
+                .selected(self.mode == Mode::Work && self.place == Place::Projects)
+                .accessibility_label(text("project.all"))
+                .tooltip(text("project.all"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx)))
+        });
+        let menu = self.projects_menu(cx);
+        (all.is_some() || menu.is_some()).then(|| {
+            h_flex()
+                .gap_0p5()
+                .children(all)
+                .children(menu)
+                .into_any_element()
+        })
+    }
+
     /// Makes a project, and leads to those that were put away.
-    pub(super) fn projects_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn projects_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.workspace.read(cx).may(Permission::SetUpProjects) {
             return None;
         }
@@ -200,6 +279,7 @@ impl Shell {
             let Some(project) = data.project(id) else {
                 return menu;
             };
+            let can_tell = data.can_set_project_facts(id);
             let menu = menu.label(shortened(&project.name));
             if project.is_archived {
                 return menu.item(entry(
@@ -208,20 +288,29 @@ impl Shell {
                     move |this, window, cx| this.set_project_archived(id, false, window, cx),
                 ));
             }
-            menu.item(entry(
-                &shell,
-                text("project.rename"),
-                move |this, window, cx| this.open_rename_project(id, window, cx),
-            ))
-            .item(entry(
-                &shell,
-                text("project.settings"),
-                move |this, window, cx| {
-                    this.open_project_setup(id, Section::default(), window, cx);
-                },
-            ))
-            .separator()
-            .item(entry(
+            let menu = menu
+                .item(entry(
+                    &shell,
+                    text("project.rename"),
+                    move |this, window, cx| this.open_rename_project(id, window, cx),
+                ))
+                .item(entry(
+                    &shell,
+                    text("project.settings"),
+                    move |this, window, cx| {
+                        this.open_project_setup(id, Section::default(), window, cx);
+                    },
+                ));
+            let menu = if can_tell {
+                menu.item(entry(
+                    &shell,
+                    text("project.facts_more"),
+                    move |this, window, cx| this.open_project_facts(id, window, cx),
+                ))
+            } else {
+                menu
+            };
+            menu.separator().item(entry(
                 &shell,
                 text("project.archive"),
                 move |this, window, cx| this.set_project_archived(id, true, window, cx),

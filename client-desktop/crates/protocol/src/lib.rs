@@ -85,8 +85,8 @@ pub use own::{
 };
 pub use people::{Access, Availability, Contact, Hair, Look, Member, Profile, Status, Zone};
 pub use projects::{
-    Field, FieldKind, FieldOption, FieldValue, PlannedDue, PlannedStep, Project, Stage, StageKind,
-    Tag, TagFate, TaskPlan, Template, ValueIn,
+    Field, FieldKind, FieldOption, FieldValue, PlannedDue, PlannedStep, Project, ProjectFacts,
+    Stage, StageKind, Tag, TagFate, TaskPlan, Template, ValueIn,
 };
 pub use records::{
     Conversation, ConversationKind, Posting, Record, RecordKey, Scope, ScopeContent, Workspace,
@@ -128,7 +128,7 @@ pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 12;
+pub const RECORDS: u32 = 13;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

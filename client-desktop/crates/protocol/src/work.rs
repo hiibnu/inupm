@@ -5,9 +5,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommentId, Dates, Due, FieldId, FieldKind, FieldValue, FileId, MemberId, OptionId, Priority,
-    ProjectId, RelationKind, Repeat, StageId, StageKind, StepId, TagId, TaskId, TaskPlan,
-    TemplateId, ValueIn,
+    CommentId, Dates, Day, Due, FieldId, FieldKind, FieldValue, FileId, GoalStatus, MemberId,
+    OptionId, Priority, ProjectId, RelationKind, Repeat, StageId, StageKind, StepId, TagId, TaskId,
+    TaskPlan, TemplateId, ValueIn,
 };
 
 /// Begins with the five standard stages, whose IDs follow from its own.
@@ -27,6 +27,20 @@ pub enum ProjectField {
     },
     Archived {
         is_archived: bool,
+    },
+    /// Who it is for. Empty takes it away.
+    Client {
+        value: String,
+    },
+    /// The day on which it should be done.
+    Deadline {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        day: Option<Day>,
+    },
+    /// How people say it goes.
+    Health {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<GoalStatus>,
     },
     #[serde(other)]
     Unknown,

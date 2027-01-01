@@ -22,6 +22,7 @@ mod perf;
 mod person_panel;
 mod person_row;
 mod pins;
+mod projects;
 mod relate_form;
 mod remote;
 mod reveal;
@@ -57,6 +58,7 @@ pub use automation::RulesView;
 pub use calls::CallView;
 pub use goals::GoalsView;
 pub use members::{MembersView, Side};
+pub use projects::ProjectsView;
 pub use shell::{
     Mode, Session, Shell, Subject, let_colleagues_answer, let_count_show, let_main_window_hide,
     let_notices_ring,

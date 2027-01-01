@@ -7,7 +7,7 @@ use std::{
 };
 
 use inupm_protocol as wire;
-use wire::{Capability, Command, RecordKey, TaskField, Timestamp, limits};
+use wire::{Capability, Command, ProjectField, RecordKey, TaskField, Timestamp, limits};
 
 use super::{
     bin::Bin,
@@ -489,6 +489,13 @@ pub(super) fn own_needs(command: &Command) -> Option<Capability> {
 /// For everything about projects, tags, and the parts of tasks.
 pub(super) fn work_needs(command: &Command) -> Option<Capability> {
     match command {
+        Command::ChangeProject {
+            to:
+                ProjectField::Client { .. }
+                | ProjectField::Deadline { .. }
+                | ProjectField::Health { .. },
+            ..
+        } => Some(Capability::ProjectFacts),
         Command::CreateProject(_)
         | Command::ChangeProject { .. }
         | Command::AddStage(_)

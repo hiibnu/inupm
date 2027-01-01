@@ -145,6 +145,7 @@ impl Shell {
             Place::Automation => page(self.manage.rules.as_ref()),
             Place::Apps => page(self.manage.apps.as_ref()),
             Place::Members => page(self.manage.members.as_ref()),
+            Place::Projects => page(self.manage.projects.as_ref()),
             Place::Task(_) => page(self.task_page.as_ref()),
             Place::Conversation(_) | Place::Call => None,
         }

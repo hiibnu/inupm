@@ -11,7 +11,8 @@ use crate::{
     workspaces::{Change, Step, Stop},
 };
 
-fn status_name(status: GoalStatus) -> Step<&'static str> {
+/// As the database calls it, also for a project.
+pub fn status_name(status: GoalStatus) -> Step<&'static str> {
     match status {
         GoalStatus::OnTrack => Ok("on_track"),
         GoalStatus::AtRisk => Ok("at_risk"),

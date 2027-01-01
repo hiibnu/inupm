@@ -1592,6 +1592,7 @@ Types in `protocol::{projects, tasks, work}`, tables in `0004_tasks.sql`. Sectio
 | `CreateProject` | `invalid`: name blank or above `PROJECT_NAME`, prefix not 2 to 5 of `A` to `Z`. R is no guest, the ID is free. `taken`: a shared project has the name (whatever its capitals) or the prefix, archived or not, or it is `private_prefix`. `full`: `PROJECTS` | the project with the five standard stages, IDs `project * 10 + kind` | project |
 | `ChangeProject` `Name` | manage P, not archived. `taken` as above | the name | project |
 | `ChangeProject` `Archived` | manage P. Closing the last shared one that is open: `unavailable` | the field. Tasks, links, and channels stay as they are | project |
+| `ChangeProject` `Client`, `Deadline`, `Health` | manage P, not archived (section 112) | the field | project |
 
 `only_if` as in `ChangeTask`, here and in every command that has one: another field is `invalid`, another value than the one there means that nothing happens. The same value: nothing.
 
@@ -3532,3 +3533,23 @@ Everyone else gets `unavailable`, as for a room that is not there.
 **In the application** the form marks a taken room. For a meeting that the reader sees it goes by the meeting itself, which may have a change that waits, and for others by `taken`. Renaming has no undo, deleting has one.
 
 **Offered** as the capability `meeting_rooms`, always. An older application skips the record and knows no room in a plan. If it changes a meeting, the room goes. `RECORDS` is 12.
+
+## 112. Who a project is for, and how it goes
+
+Columns: `migrations/0014_project_facts.sql`. Types: `ProjectFacts` and three kinds of `ProjectField` in `protocol`. Code: `projects/facts.rs`.
+
+A shared project can say whom it is for, the day on which it should be done, and how people say it goes, with the three words of goals. All three can be empty, and nothing computes them.
+
+| `ChangeProject` | Value | `invalid` |
+| --- | --- | --- |
+| `Client` | one clean line, empty for none | above `PROJECT_CLIENT` characters |
+| `Deadline` | a day, or none | |
+| `Health` | `on_track`, `at_risk`, `behind`, or none | another word |
+
+Each is a field of its own, so two people who change different ones at once both win. The private project has none of them, and an archived one keeps what it has. Otherwise `unavailable`.
+
+**No guest is told.** A guest may be the client. `for_reader` empties `Project.facts` for them, in every answer and delivery. When `SetAccess` makes somebody a guest or no guest any more, every project that has such facts is noted as changed, so the application forgets or learns them. Which ones that person still sees is decided at the end of the batch, as always. Everybody else gets the same record once more, which changes nothing.
+
+**In the application** the page of all projects counts tasks as the page of the project does. A project is overdue from the day after its deadline, unless it has tasks and all of them are finished. The private project is not on that page, and guests do not have the page.
+
+**Offered** as the capability `project_facts`, always. An older application skips the field and never sends these commands. `RECORDS` is 13.

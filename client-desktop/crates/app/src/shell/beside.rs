@@ -335,9 +335,13 @@ impl Shell {
         {
             self.turn_from(id, window, cx);
         }
-        // Whoever is a guest from now on sees no goals, no rules, and no apps.
+        // Whoever is a guest from now on sees no goals, no rules, no apps, and no
+        // list of projects.
         if self.mode == Mode::Work
-            && matches!(self.place, Place::Goals | Place::Automation | Place::Apps)
+            && matches!(
+                self.place,
+                Place::Goals | Place::Automation | Place::Apps | Place::Projects
+            )
             && !self.is_open_to_me(self.place, cx)
         {
             let writing = window.focused(cx).filter(|_| window.has_active_dialog(cx));

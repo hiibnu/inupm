@@ -2,8 +2,8 @@ use crate::codec::stored;
 use std::sync::Arc;
 
 use crate::{
-    Change, Comment, Due, FieldId, FieldValue, InboxItem, MemberId, Moment, ProjectId, Repeat,
-    StageId, Step, TagId, TaskFile, TaskId, TemplateId, repeat::FollowUp,
+    Change, Comment, Due, FieldId, FieldValue, InboxItem, MemberId, Moment, ProjectFacts,
+    ProjectId, Repeat, StageId, Step, TagId, TaskFile, TaskId, TemplateId, repeat::FollowUp,
 };
 
 /// No project gets here, so a number in a file from here on is damage.
@@ -51,6 +51,7 @@ pub struct Project {
     pub(crate) keeper: Option<MemberId>,
     /// Nobody works in it any more, until it is restored.
     pub is_archived: bool,
+    pub facts: ProjectFacts,
 }
 
 impl Project {
@@ -66,6 +67,7 @@ impl Project {
             prefix: prefix.into(),
             keeper: None,
             is_archived: false,
+            facts: ProjectFacts::default(),
         }
     }
 }
@@ -240,7 +242,9 @@ pub enum Placement {
 }
 
 stored! {
-    struct Project { id, name, prefix, keeper, is_archived }
+    struct Project {
+        id, name, prefix, keeper, is_archived, facts = ProjectFacts::default(),
+    }
     struct Task {
         id, number, key, former, title, description, project, status, stage, priority, owner,
         helpers, start, due, tags, history, steps, comments, files, parent, subtasks, fields,

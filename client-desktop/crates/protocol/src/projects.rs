@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Day, FieldId, MemberId, MinuteOfDay, OptionId, Priority, ProjectId, Repeat, StageId, TagId,
-    TemplateId,
+    Day, FieldId, GoalStatus, MemberId, MinuteOfDay, OptionId, Priority, ProjectId, Repeat,
+    StageId, TagId, TemplateId, work::ProjectField,
 };
 
 /// Shared ones stand in the order of their IDs, the private one after them.
@@ -23,6 +23,52 @@ pub struct Project {
     /// The living ones, in the order people gave them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
+    /// Empty for a guest, who may be the client.
+    #[serde(default, skip_serializing_if = "ProjectFacts::is_empty")]
+    pub facts: ProjectFacts,
+}
+
+/// Who a project is for, when it should be done, and how people say it goes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectFacts {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<Day>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<GoalStatus>,
+}
+
+impl ProjectFacts {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What is said here about the same thing as `like`, if it is one of these.
+    pub fn now(&self, like: &ProjectField) -> Option<ProjectField> {
+        Some(match like {
+            ProjectField::Client { .. } => ProjectField::Client {
+                value: self.client.clone(),
+            },
+            ProjectField::Deadline { .. } => ProjectField::Deadline { day: self.deadline },
+            ProjectField::Health { .. } => ProjectField::Health {
+                status: self.health,
+            },
+            ProjectField::Name { .. } | ProjectField::Archived { .. } | ProjectField::Unknown => {
+                return None;
+            }
+        })
+    }
+
+    /// Takes over one of these. Anything else changes nothing.
+    pub fn take(&mut self, to: &ProjectField) {
+        match to {
+            ProjectField::Client { value } => self.client.clone_from(value),
+            ProjectField::Deadline { day } => self.deadline = *day,
+            ProjectField::Health { status } => self.health = *status,
+            ProjectField::Name { .. } | ProjectField::Archived { .. } | ProjectField::Unknown => {}
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

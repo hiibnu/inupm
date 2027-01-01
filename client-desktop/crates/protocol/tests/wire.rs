@@ -7,9 +7,10 @@ use inupm_protocol::{
     ConversationId, ConversationKind, Dates, Day, Delivery, Due, Epoch, ErrorBody, ErrorCode,
     GoodbyeReason, Hello, Member, MemberId, Membership, Message, MessageContent, MessageId,
     MinuteOfDay, NewDetails, NewMessage, NewTask, Outcome, PROTOCOL, Position, Posting, Priority,
-    Profile, ProfileField, Project, ProjectId, Rank, ReadMark, Record, RecordKey, Refusal,
-    RefusalReason, Resume, Scope, ScopeContent, Seq, ServerFrame, SessionInfo, Snapshot, Stage,
-    StageId, StageKind, Task, TaskDetails, TaskField, TaskId, Timestamp, Workspace, WorkspaceId,
+    Profile, ProfileField, Project, ProjectFacts, ProjectId, Rank, ReadMark, Record, RecordKey,
+    Refusal, RefusalReason, Resume, Scope, ScopeContent, Seq, ServerFrame, SessionInfo, Snapshot,
+    Stage, StageId, StageKind, Task, TaskDetails, TaskField, TaskId, Timestamp, Workspace,
+    WorkspaceId,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_string, to_value};
@@ -141,6 +142,7 @@ fn records() -> Vec<Record> {
                 },
             ],
             fields: Vec::new(),
+            facts: ProjectFacts::default(),
         }),
         task(),
         message(MessageContent::Text {

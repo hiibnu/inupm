@@ -1,0 +1,99 @@
+//! Who the project is for, when it should be done, and how people say it goes.
+
+use gpui_kit::{
+    AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled,
+    assets::IconName as AppIcon,
+    component::{ActiveTheme, Icon, Sizable, h_flex},
+    div, rems,
+};
+use inupm_domain::{Moment, ProjectFacts, Scope};
+use inupm_ui::{
+    StartRing, TypeScale, date_label, goal_status_label, goal_status_mark, text, text_with,
+};
+
+use super::pressable;
+use crate::{TasksEvent, TasksView};
+
+impl TasksView {
+    /// Whether the line is there and can be pressed.
+    pub(super) fn can_describe(&self, cx: &App) -> bool {
+        let Scope::Project(id) = self.scope else {
+            return false;
+        };
+        let data = self.workspace.read(cx);
+        let project = data.project(id);
+        project.is_some_and(|it| it.facts != ProjectFacts::default())
+            && data.can_set_project_facts(id)
+    }
+
+    /// One line above everything else. Nothing if nobody said anything.
+    pub(super) fn render_facts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Scope::Project(id) = self.scope else {
+            return None;
+        };
+        let data = self.workspace.read(cx);
+        let project = data.project(id)?;
+        let facts = project.facts.clone();
+        if facts == ProjectFacts::default() {
+            return None;
+        }
+        let now = data.now();
+        let is_finished = self.overview.total > 0 && self.overview.done == self.overview.total;
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let client = (!facts.client.is_empty()).then(|| SharedString::from(&facts.client));
+        let deadline = facts.deadline.map(|day| {
+            let date = date_label(Moment::new(day, 12, 0), now);
+            let is_overdue = day < now.day() && !is_finished && !project.is_archived;
+            if is_overdue {
+                (text_with("project.overdue_since", "date", &date), danger)
+            } else {
+                (text_with("project.until", "date", &date), muted)
+            }
+        });
+        let label = [
+            client.clone(),
+            deadline.as_ref().map(|(words, _)| words.clone()),
+            facts.health.map(|it| goal_status_label(Some(it))),
+        ];
+        let label: Vec<_> = label.into_iter().flatten().collect();
+        let label = format!("{}: {}", text("project.facts"), label.join(", "));
+        let line = h_flex()
+            .min_h(rems(2.25))
+            .flex_wrap()
+            .gap_x_5()
+            .gap_y_1()
+            .type_row()
+            .children(client.map(|client| {
+                h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .child(Icon::new(AppIcon::Building2).small().text_color(muted))
+                    .child(div().min_w_0().truncate().child(client))
+            }))
+            .children(deadline.map(|(words, ink)| {
+                h_flex()
+                    .gap_2()
+                    .text_color(ink)
+                    .child(Icon::new(AppIcon::Calendar).small())
+                    .child(words)
+            }))
+            .children(facts.health.map(|it| goal_status_mark(Some(it), cx)));
+        if !self.can_describe(cx) {
+            return Some(div().pb_6().child(line).into_any_element());
+        }
+        let row = pressable(
+            "overview-facts",
+            label.into(),
+            cx,
+            cx.listener(move |_, _, _, cx| cx.emit(TasksEvent::Describe(id))),
+        );
+        // The keyboard goes on from here.
+        let start = div().absolute().top_0().bottom_0().left(rems(-0.75));
+        let start = start
+            .right(rems(-0.75))
+            .child(StartRing::new(&self.focus, rems(0.75)));
+        let row = div().relative().child(row.child(line)).child(start);
+        Some(div().pb_6().child(row).into_any_element())
+    }
+}

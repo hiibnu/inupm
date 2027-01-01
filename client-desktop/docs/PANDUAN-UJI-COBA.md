@@ -200,6 +200,15 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
 4. Klik **Arsipkan**.
    Proyek hilang dari daftar pilihan dan isinya hanya bisa dibaca. **Buka lagi** mengembalikannya. Dari sidebar, proyek itu ada di **+**, lalu **Proyek diarsipkan**.
 
+### Melihat semua proyek sekaligus
+
+1. Klik ikon daftar **Semua proyek** di samping **Proyek** di sidebar.
+   Setiap baris menampilkan klien, kesehatan, tenggat, dan jumlah tugas yang selesai dan terlambat.
+2. Klik **Lewat tenggat**.
+   Hanya proyek yang melewati tenggatnya dan belum selesai yang tersisa.
+3. Klik ikon pensil di salah satu baris. Isi **Klien**, pilih **Tenggat** dan **Kesehatan proyek**, lalu klik **Simpan**.
+   Baris itu langsung berubah, dan keterangan yang sama muncul di atas **Ringkasan** proyek.
+
 ## Target dan persetujuan
 
 ### Target

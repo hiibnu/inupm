@@ -73,6 +73,7 @@ impl Shell {
                 Place::Automation => Choice::Run(Command::Rules),
                 Place::Apps => Choice::Run(Command::Apps),
                 Place::Members => Choice::Run(Command::Members),
+                Place::Projects => Choice::Run(Command::Projects),
                 Place::Threads => Choice::Run(Command::Threads),
                 Place::Search => Choice::Run(Command::SearchMessages),
                 Place::Channels => Choice::Run(Command::BrowseChannels),
@@ -140,6 +141,9 @@ impl Shell {
         }
         if self.is_open_to_me(Place::Goals, cx) {
             commands.extend([Command::Goals, Command::NewGoal]);
+        }
+        if self.is_open_to_me(Place::Projects, cx) {
+            commands.push(Command::Projects);
         }
         if self.subject_here(cx).is_some() {
             commands.push(Command::NewWindow);
@@ -310,6 +314,7 @@ impl Shell {
             Command::NewChannel => self.open_new_channel(SharedString::default(), window, cx),
             Command::NewProject => self.open_new_project(window, cx),
             Command::BrowseChannels => self.open_channels(window, cx),
+            Command::Projects => self.open_projects(window, cx),
             Command::Inbox => self.go(Place::Inbox, window, cx),
             Command::Threads => self.open_threads(window, cx),
             Command::Saved => self.open_saved(window, cx),
