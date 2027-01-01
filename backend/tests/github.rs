@@ -230,7 +230,10 @@ async fn only_managers_learn_of_connections(pool: PgPool) {
     for hidden in ["setup", "secret", "url", REPOSITORY, &keuangan.to_string()] {
         assert!(!body.contains(hidden), "{hidden} in {body}");
     }
-    assert!(pushes(&budi.full_copy().await, keuangan).is_empty());
+    assert_eq!(
+        pushes(&budi.full_copy().await, keuangan),
+        [] as [(MemberId, Push); 0]
+    );
     assert_eq!(
         budi.try_connect(keuangan).await,
         Ok(GithubConnected::NoChannel)
