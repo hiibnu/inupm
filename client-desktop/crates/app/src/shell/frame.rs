@@ -24,7 +24,7 @@ use inupm_settings::Section;
 use inupm_tasks::Scope;
 use inupm_ui::{
     Elevation, News, PersonToken, Preferences, app_tokens, availability_label, presence_label,
-    switch_option, text,
+    switch_option, text, text_with,
 };
 
 use super::{
@@ -32,7 +32,7 @@ use super::{
     people::quiet_menu, session::is_there,
 };
 use crate::{
-    OpenSettings,
+    APP_NAME, OpenSettings,
     calls::call_bar,
     nav::{Dot, NavRow, RailItem},
 };
@@ -105,6 +105,7 @@ impl Shell {
         let is_apart = self.is_apart();
         let has_office = self.workspace.read(cx).offers(Capability::Office);
         TitleBar::new()
+            .on_close_window(Self::on_close_button(cx))
             .h(TITLE_BAR)
             .border_b_0()
             .bg(cx.theme().transparent)
@@ -304,8 +305,13 @@ impl Shell {
                 ))
                 .child(PersonToken::new(me).presence(data, app_tokens(cx).frame[0]))
                 .dropdown_menu(move |menu, window, cx| {
+                    // Closing the window does not end the application, and only macOS
+                    // shows its menu.
+                    let quit = PopupMenuItem::new(text_with("nav.quit_app", "name", APP_NAME));
+                    let quit = quit.on_click(|_, _, cx| cx.quit());
                     if !workspace.read(cx).offers(Capability::Presence) {
-                        return quiet_menu(menu, &shell, window, cx);
+                        let menu = quiet_menu(menu, &shell, window, cx);
+                        return menu.separator().item(quit);
                     }
                     let menu = menu.label(text("settings.my_status"));
                     let menu = Presence::OWN.into_iter().fold(menu, |menu, presence| {
@@ -333,6 +339,8 @@ impl Shell {
                     menu.separator()
                         .item(open("settings.set_status", Section::Status))
                         .item(open("settings.edit_profile", Section::Profile))
+                        .separator()
+                        .item(quit)
                 }),
         )
     }

@@ -153,6 +153,13 @@ const TEAMS: &str = "
         WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
     )
 ";
+/// Meetings that had one go on without it.
+const ROOMS: &str = "
+    DELETE FROM meeting_rooms WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM meeting_rooms
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
 /// Their files go after this, like all that nothing uses.
 const WAITING: &str = "
     DELETE FROM scheduled_messages WHERE workspace_id = $1 AND id IN (
@@ -182,6 +189,8 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM sections WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM saved_views WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM teams WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM meeting_rooms
+            WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM scheduled_messages
             WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM audit_entries WHERE at < now() - interval '365 days'
@@ -212,8 +221,8 @@ async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     while forget_tasks(pool, workspace.try_into()?).await? {}
     while forget_docs(pool, workspace.try_into()?).await? {}
     for statement in [
-        STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, RULES, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
-        AUDIT, PUSHES,
+        STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, RULES, EMOJI, SECTIONS, VIEWS, TEAMS, ROOMS,
+        WAITING, AUDIT, PUSHES,
     ] {
         while step(pool, workspace, statement).await? {}
     }

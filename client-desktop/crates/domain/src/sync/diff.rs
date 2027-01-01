@@ -65,6 +65,7 @@ impl Diff<'_> {
         self.placed_tasks(screen, &restored);
         self.templates(screen);
         self.talk(screen);
+        self.rooms(screen);
         self.meetings(screen);
         self.approvals(screen);
         self.goals(screen);
@@ -93,6 +94,7 @@ impl Diff<'_> {
             Command::DeleteCheckIn { check_in } => Some(RecordKey::CheckIn { id: *check_in }),
             Command::DeleteRule { rule } => Some(RecordKey::Rule { id: *rule }),
             Command::DeleteTeam { team } => Some(RecordKey::Team { id: *team }),
+            Command::DeleteRoom { room } => Some(RecordKey::MeetingRoom { id: *room }),
             Command::DeleteSection { section } => Some(RecordKey::Section { id: *section }),
             Command::DeleteView { view } => Some(RecordKey::SavedView { id: *view }),
             Command::DeleteScheduled { message } => {
@@ -405,7 +407,7 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
     first.into_iter().chain(second).chain(third)
 }
 
-/// For teams, messages that wait, meetings, requests for approval, documents,
+/// For teams, messages that wait, meetings and their rooms, requests for approval, documents,
 /// goals, rules, and what a member sets up for themselves.
 pub(super) fn own_needs(command: &Command) -> Option<Capability> {
     Some(match command {
@@ -420,6 +422,10 @@ pub(super) fn own_needs(command: &Command) -> Option<Capability> {
         | Command::SetTeamMember { .. }
         | Command::DeleteTeam { .. }
         | Command::RestoreTeam { .. } => Capability::Teams,
+        Command::CreateRoom { .. }
+        | Command::RenameRoom { .. }
+        | Command::DeleteRoom { .. }
+        | Command::RestoreRoom { .. } => Capability::MeetingRooms,
         Command::SetStar { .. }
         | Command::PutInSection { .. }
         | Command::CreateSection { .. }

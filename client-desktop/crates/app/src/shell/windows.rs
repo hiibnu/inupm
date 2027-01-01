@@ -1,9 +1,11 @@
 //! Conversations, tasks, and documents in windows of their own. They share the
 //! workspace, and the main window does everything that happens by the clock.
 
+use std::rc::Rc;
+
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, Focusable, Global,
-    IntoElement, ParentElement, Pixels, SharedString, Size, Styled, Task, TitlebarOptions,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, Entity, Focusable,
+    Global, IntoElement, ParentElement, Pixels, SharedString, Size, Styled, Task, TitlebarOptions,
     WeakEntity, Window, WindowBounds, WindowId, WindowOptions,
     assets::IconName as AppIcon,
     component::{
@@ -19,6 +21,7 @@ use inupm_ui::{Sight, TypeScale, notice, text};
 use super::{
     Mode, Place, Shell,
     kept_panel::KeptPanel,
+    news::show_count,
     returning::Returning,
     session::{Kept, display_of, is_there, on_screen, size_on_screen},
 };
@@ -89,7 +92,19 @@ struct Windows {
 
 impl Global for Windows {}
 
-/// Ends the application with its main window, and goes back to that window
+/// Puts the main window away. Tests and scripts leave it out, and there closing it
+/// ends the application.
+struct Hider(Rc<dyn Fn(&mut Window, &mut App)>);
+
+impl Global for Hider {}
+
+/// Lets the application go on without its main window, so that news and reminders
+/// still arrive. Call once at startup.
+pub fn let_main_window_hide(cx: &mut App, hide: impl Fn(&mut Window, &mut App) + 'static) {
+    cx.set_global(Hider(Rc::new(hide)));
+}
+
+/// Ends the application once its main window is gone, and goes back to that window
 /// when another one closes. Call once at startup.
 pub fn init(cx: &mut App) {
     cx.set_global(Windows::default());
@@ -443,19 +458,53 @@ impl Shell {
         let this = cx.weak_entity();
         let shells = &mut cx.global_mut::<Windows>().shells;
         shells.push((window.window_handle(), this.clone()));
-        window.on_window_should_close(cx, move |window, cx| {
-            // An error means the window is closing already.
-            _ = this.update(cx, |shell, cx| {
-                shell.finish(window, cx);
-                if !shell.is_apart() {
-                    // The other windows close after this one, and nobody closed
-                    // them.
-                    let session = shell.session(window, cx).encode();
-                    store::note_session(session, cx);
-                }
-            });
-            true
+        window.on_window_should_close(cx, move |window, cx| Self::may_close(&this, window, cx));
+    }
+
+    /// What the button does that the title bar draws itself on some Linux desktops.
+    /// Nothing else asks there before the window closes.
+    pub(super) fn on_close_button(
+        cx: &Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
+        let this = cx.weak_entity();
+        move |_, window, cx| {
+            if Self::may_close(&this, window, cx) {
+                window.remove_window();
+            }
+        }
+    }
+
+    /// Hides the window, or gets it ready to close and returns true.
+    fn may_close(this: &WeakEntity<Self>, window: &mut Window, cx: &mut App) -> bool {
+        // An error means the window is closing already.
+        let hide = this.update(cx, |shell, cx| shell.way_to_hide(window, cx));
+        if let Ok(Some(hide)) = hide {
+            hide(window, cx);
+            return false;
+        }
+        // The same.
+        _ = this.update(cx, |shell, cx| {
+            shell.finish(window, cx);
+            if !shell.is_apart() {
+                // The other windows close after this one, and nobody closed
+                // them.
+                let session = shell.session(window, cx).encode();
+                store::note_session(session, cx);
+            }
         });
+        true
+    }
+
+    /// How the window goes out of sight instead of closing. Nothing arrives for
+    /// someone who is not signed in, and Windows closes one that is minimized only if
+    /// someone asks for that in the taskbar. Some desktops cannot minimize at all.
+    fn way_to_hide(&self, window: &Window, cx: &App) -> Option<Rc<dyn Fn(&mut Window, &mut App)>> {
+        let is_meant = cfg!(windows) && !window.is_visible();
+        let can_hide = cfg!(target_os = "macos") || window.window_controls().minimize;
+        let goes_on = !self.is_apart() && self.workspace.read(cx).is_signed_in();
+        let hider = cx.try_global::<Hider>();
+        let hider = hider.filter(|_| goes_on && can_hide && !is_meant);
+        hider.map(|hider| hider.0.clone())
     }
 
     pub(super) fn start_place(
@@ -523,12 +572,17 @@ impl Shell {
 
     /// Keeps the name of the window in step with what it shows.
     pub(super) fn name_window(&self, window: &mut Window, cx: &App) {
-        let title = match (self.subject, self.waiting_count(cx)) {
-            (Some(subject), _) => self.title_of(subject, cx),
-            (None, 0) => APP_NAME.into(),
-            (None, count) => format!("({count}) {APP_NAME}").into(),
-        };
-        window.set_window_title(&title);
+        if let Some(subject) = self.subject {
+            window.set_window_title(&self.title_of(subject, cx));
+            return;
+        }
+        let count = self.waiting_count(cx);
+        if count == 0 {
+            window.set_window_title(APP_NAME);
+        } else {
+            window.set_window_title(&format!("({count}) {APP_NAME}"));
+        }
+        show_count(count, cx);
     }
 
     fn save_open_text(&self, window: &mut Window, cx: &mut Context<Self>) {

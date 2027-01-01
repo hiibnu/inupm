@@ -687,6 +687,10 @@ impl World {
                 self.obey_about_meeting(workspace, me, command);
                 return None;
             }
+            Some("create_room" | "rename_room" | "delete_room" | "restore_room") => {
+                self.obey_about_room(workspace, command);
+                return None;
+            }
             Some("rename_workspace") => {
                 command["name"]
                     .as_str()
@@ -745,6 +749,7 @@ impl World {
         if self.has_meetings {
             let mut all = inupm_protocol::Capability::STEP_3.to_vec();
             all.push(inupm_protocol::Capability::Meetings);
+            all.push(inupm_protocol::Capability::MeetingRooms);
             if self.has_calls {
                 all.push(inupm_protocol::Capability::Calls);
             }

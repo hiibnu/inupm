@@ -375,6 +375,8 @@ A page of its own, reached from the gear, Cmd+, or Cmd+K. Every change applies a
 - Every set of options is one Tab stop; the arrow keys choose.
 - Appearance, notification dots, and system settings belong to this Mac. Profile, status, muting, stars, sections, pins, and saved messages belong to the workspace. Both stay after quitting (6.22).
 - While nobody works in the main window, the system tells of the same news, calls, and reminders: who, and one line of the words. Choosing it leads there. The same settings hold for it. macOS shows it only for a packaged app; `scripts/mac_app.sh` makes one, with `--release` for other people.
+- **Closing the main window does not end the application** while someone is signed in: news, reminders, calls, and sending go on. macOS hides everything, and the icon in the Dock brings it back. On Windows and Linux the window is minimized to the taskbar; on Windows, closing it from there ends the application. **Keluar dari inupm** in the menu of one's own portrait, or Cmd+Q, always ends it. After that nothing arrives until the next start.
+- How much waits stands on the icon in the Dock, as in the title of the window. It follows the same settings and is empty during do not disturb. On Windows and Linux the title has it, and the taskbar marks the window.
 
 ### 6.11 Presence
 
@@ -488,9 +490,10 @@ In a workspace on this computer alone calls are only played: no camera is opened
 
 **In a workspace on a server:**
 
-- Everyone in the conversation sees the meeting, its line, and each change of it. Planning, changing, and cancelling work without a connection and are sent later. There are no rooms.
+- Everyone in the conversation sees the meeting, its line, and each change of it. Planning, changing, and cancelling work without a connection and are sent later.
+- Owners and admins set up the rooms of the company in **Pengaturan → Ruang rapat**: add, rename, delete with undo. Once there is one, the form offers them. A taken room is marked and refused, also when the meeting in it is out of sight; nobody learns more about that one than its time.
 - **Ikut rapat** opens the page of the call at once and asks the server for a seat. If it is full, or not open, over, or cancelled, one sentence says so. **Sambungkan lagi** leads back to the same meeting.
-- The reminder comes from the application, so only while it runs.
+- The reminder comes from the application, also while its window is closed or minimized (6.10). After quitting nothing arrives.
 - Where the server offers no calls, or the application cannot call on that system, everything about planning stays, and nothing offers a way in. The header then has a calendar in place of the phone.
 
 ### 6.19 Automation

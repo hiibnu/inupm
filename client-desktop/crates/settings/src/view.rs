@@ -42,6 +42,7 @@ pub enum Section {
     Appearance,
     Notifications,
     Teams,
+    Rooms,
     Tags,
     Emoji,
     System,
@@ -49,12 +50,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Profile,
         Self::Status,
         Self::Appearance,
         Self::Notifications,
         Self::Teams,
+        Self::Rooms,
         Self::Tags,
         Self::Emoji,
         Self::System,
@@ -65,6 +67,7 @@ impl Section {
     pub fn offered(data: &Workspace) -> impl Iterator<Item = Self> + use<> {
         let has_tags = data.may(Permission::SetUpProjects);
         let has_teams = data.may(Permission::ManageTeams);
+        let has_rooms = data.can_manage_rooms();
         let has_emoji = data.may(Permission::ManageEmoji);
         let has_presence = data.offers(Capability::Presence);
         let has_profile = data.offers(Capability::Profile);
@@ -73,6 +76,7 @@ impl Section {
         all.filter(move |section| match section {
             Self::Tags => has_tags,
             Self::Teams => has_teams,
+            Self::Rooms => has_rooms,
             Self::Emoji => has_emoji,
             Self::Profile => has_profile || has_contact,
             Self::Status => has_presence,
@@ -88,6 +92,7 @@ impl Section {
             Self::Appearance => "appearance",
             Self::Notifications => "notifications",
             Self::Teams => "teams",
+            Self::Rooms => "rooms",
             Self::Tags => "tags",
             Self::Emoji => "emoji",
             Self::System => "system",
@@ -110,6 +115,7 @@ impl Section {
             Self::Appearance => AppIcon::Palette,
             Self::Notifications => AppIcon::Bell,
             Self::Teams => AppIcon::UsersRound,
+            Self::Rooms => AppIcon::DoorOpen,
             Self::Tags => AppIcon::Tag,
             Self::Emoji => AppIcon::FaceSlightlySmiling,
             Self::System => AppIcon::SlidersHorizontal,
@@ -130,6 +136,7 @@ pub struct About {
 pub struct Managers {
     pub tags: AnyView,
     pub teams: AnyView,
+    pub rooms: AnyView,
     pub emoji: AnyView,
     pub data: AnyView,
 }
@@ -568,6 +575,7 @@ impl Render for SettingsView {
                 notifications::render(&self.workspace, &self.keyword, cx).into_any_element()
             }
             Section::Teams => manager(&self.managers.teams),
+            Section::Rooms => manager(&self.managers.rooms),
             Section::Tags => manager(&self.managers.tags),
             Section::Emoji => manager(&self.managers.emoji),
             Section::System => {

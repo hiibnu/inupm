@@ -8,7 +8,7 @@ use inupm_protocol::{self as wire, Capability, limits};
 
 use crate::{
     CallId, CallState, ChatLine, Connection, Conversation, ConversationId, MeetingId, MemberId,
-    MessageId, Moment, Permission, RoomId, RoomKind, Workspace,
+    MessageId, Moment, Permission, RoomId, Workspace,
     sync::convert::{is_same_plan, meeting_plan},
 };
 
@@ -177,14 +177,11 @@ impl Workspace {
         call.map(|call| call.id)
     }
 
-    /// The rooms of the office that a meeting can take, and whether each is
-    /// free at that time. None where there is no office.
+    /// The rooms that a meeting can take, and whether each is free at that time.
     pub fn meeting_rooms(&self, plan: &MeetingPlan, id: Option<MeetingId>) -> Vec<(RoomId, bool)> {
-        let rooms = self.floor.rooms.iter();
-        let has_office = self.offers(Capability::Office);
-        let rooms = rooms.filter(|room| has_office && room.kind == RoomKind::Meeting);
+        let rooms = self.bookable_rooms().into_iter();
         rooms
-            .map(|room| (room.id, self.is_room_free(room.id, plan, id)))
+            .map(|(room, _)| (room, self.is_room_free(room, plan, id)))
             .collect()
     }
 
@@ -193,7 +190,7 @@ impl Workspace {
     fn is_room_free(&self, room: RoomId, plan: &MeetingPlan, except: Option<MeetingId>) -> bool {
         !self.meetings.iter().any(|it| {
             !it.is_cancelled && Some(it.id) != except && it.room == Some(room) && it.overlaps(plan)
-        })
+        }) && !self.is_taken_unseen(room, plan, except)
     }
 
     fn check_meeting(
@@ -224,7 +221,11 @@ impl Workspace {
         if plan.at > now.plus_minutes(MOST_AHEAD * 24 * 60) {
             return Err(MeetingProblem::TooFar);
         }
-        plan.room.take_if(|_| !self.offers(Capability::Office));
+        // One that was deleted meanwhile, or none at all where there is no office.
+        plan.room.take_if(|room| {
+            let has_office = !self.is_on_server() && self.offers(Capability::Office);
+            !has_office && self.own_room(*room).is_none()
+        });
         if let Some(room) = plan.room
             && !self.is_room_free(room, &plan, id)
         {

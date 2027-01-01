@@ -1,9 +1,9 @@
 //! Meetings that people plan in a conversation. The rules are in
-//! `backend/docs/ARCHITECTURE.md`, sections 81 to 84.
+//! `backend/docs/ARCHITECTURE.md`, sections 81 to 84 and 111.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConversationId, MemberId, MessageId, Timestamp};
+use crate::{ConversationId, MemberId, MessageId, RoomId, Timestamp};
 
 /// A meeting has no ID of its own: the line about it in the conversation names
 /// it, like a [`Call`](crate::Call). It is a [`Record`](crate::Record) while it
@@ -32,6 +32,30 @@ pub struct MeetingPlan {
     pub people: Vec<MemberId>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The server leaves out one that is no more. A deleted one stays until the
+    /// meeting changes, so that the room can return with its meetings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<RoomId>,
+}
+
+/// A room that one meeting at a time can take. Everyone in the workspace sees all
+/// of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeetingRoom {
+    pub id: RoomId,
+    /// One line, never empty.
+    pub name: String,
+    /// The next meetings in it, the first one first. Also those in conversations
+    /// that the reader does not see, so nothing here tells what they are about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<Booking>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Booking {
+    pub meeting: MessageId,
+    pub at: Timestamp,
+    pub minutes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

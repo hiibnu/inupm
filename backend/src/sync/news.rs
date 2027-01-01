@@ -100,7 +100,7 @@ impl Records {
         let [mut project_ids, mut single_tasks, mut tags, mut emoji] = [const { Vec::new() }; 4];
         let [mut comments, mut templates, mut teams, mut docs] = [const { Vec::new() }; 4];
         let [mut doc_comments, mut single_goals, mut check_ins] = [const { Vec::new() }; 3];
-        let [mut single_rules, mut calls, mut meetings] = [const { Vec::new() }; 3];
+        let [mut single_rules, mut calls, mut meetings, mut rooms] = [const { Vec::new() }; 4];
         let mut with_workspace = false;
         for key in keys {
             match *key {
@@ -118,6 +118,7 @@ impl Records {
                 RecordKey::Team { id } => teams.push(id.into()),
                 RecordKey::Call { id } => calls.push(id.into()),
                 RecordKey::Meeting { id } => meetings.push(id.into()),
+                RecordKey::MeetingRoom { id } => rooms.push(id.into()),
                 RecordKey::Doc { id } => docs.push(id.into()),
                 RecordKey::DocComment { id } => doc_comments.push(id.into()),
                 RecordKey::Goal { id } => single_goals.push(id.into()),
@@ -152,6 +153,7 @@ impl Records {
             workspaces::load(conn, workspace, with_workspace, people.as_deref()).await?;
         found.extend(workspaces::load_emoji(conn, workspace, emoji.as_deref()).await?);
         found.extend(teams::load(conn, workspace, teams.as_deref()).await?);
+        found.extend(meetings::load_rooms(conn, workspace, is_single.then_some(&rooms)).await?);
         let whole = &whole_projects;
         found.extend(projects::load(conn, workspace, &project_ids).await?);
         found.extend(projects::load_tags(conn, workspace, &tags, !is_single, whole).await?);

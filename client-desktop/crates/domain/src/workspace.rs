@@ -4,10 +4,10 @@ use std::{collections::HashMap, sync::Arc};
 use crate::{
     Arrival, Attachment, AuditEntry, Call, Change, ChangeKind, Connection, Conversation,
     ConversationId, ConversationKind, Cue, CustomEmoji, Dates, DeletedComment, DeletedStep,
-    DeletedTask, Doc, Draft, Emoji, Floor, Group, InboxItem, Invite, InviteLink, Meeting, Member,
-    MemberId, Message, MessageId, MessagePath, Moment, OtherWords, Placement, Priority, Project,
-    ProjectId, Relation, Saved, Scheduled, Section, SharedTask, Tag, Task, TaskDraft, TaskId,
-    TaskStatus, Team, WorkClock, WorkspaceId,
+    DeletedTask, Doc, Draft, Emoji, Floor, Group, InboxItem, Invite, InviteLink, Meeting,
+    MeetingRoom, Member, MemberId, Message, MessageId, MessagePath, Moment, OtherWords, Placement,
+    Priority, Project, ProjectId, Relation, Saved, Scheduled, Section, SharedTask, Tag, Task,
+    TaskDraft, TaskId, TaskStatus, Team, WorkClock, WorkspaceId,
     calls::Served,
     chat_changes::ChatLog,
     colleagues::Company,
@@ -134,6 +134,9 @@ pub struct Workspace {
     pub(crate) calls: Vec<Call>,
     /// Also cancelled ones, so they can come back.
     pub(crate) meetings: Vec<Meeting>,
+    /// Those that a company set up on its server, also deleted ones, so they can
+    /// come back.
+    pub(crate) rooms: Vec<MeetingRoom>,
     /// The words searched for before, the newest first.
     pub(crate) recent_searches: Vec<Arc<str>>,
     pub(crate) robots: Robots,
@@ -660,7 +663,7 @@ stored! {
         spent_numbers, task_claims, last_names, late_steps, late_comments, bonds, bond_log,
         spot_log, parent_log, inbox, floor, next_message, sections, next_section, arrangement,
         chat_log, connection, outbox, saved, drafts, draft_marks, other_words, scheduled, docs, thread_marks, teams, emoji,
-        recent_emoji, next_keep, setup, quiet, arrivals, company, calls, meetings, recent_searches,
+        recent_emoji, next_keep, setup, quiet, arrivals, company, calls, meetings, rooms, recent_searches,
         robots, parked, account, owner, origin, opened, utc_offset = WIB,
     } except {
         clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),

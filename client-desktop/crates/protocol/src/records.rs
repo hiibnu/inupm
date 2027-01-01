@@ -7,18 +7,18 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Approval, ApprovalId, Call, ChatChoice, CheckIn, CheckInId, Comment, CommentId, ConversationId,
     CustomEmoji, Doc, DocComment, DocCommentId, DocId, Draft, DraftPlace, EmojiId, Goal, GoalId,
-    InboxCounts, InboxItem, InboxItemId, Meeting, Member, MemberId, Message, MessageId, Pin,
-    Position, Project, ProjectId, ReadMark, Rule, RuleId, Saved, SavedView, Scheduled, Section,
-    SectionId, Settings, Tag, TagId, Task, TaskId, Team, TeamId, Template, TemplateId, ThreadMark,
-    ViewId, WorkspaceId,
+    InboxCounts, InboxItem, InboxItemId, Meeting, MeetingRoom, Member, MemberId, Message,
+    MessageId, Pin, Position, Project, ProjectId, ReadMark, RoomId, Rule, RuleId, Saved, SavedView,
+    Scheduled, Section, SectionId, Settings, Tag, TagId, Task, TaskId, Team, TeamId, Template,
+    TemplateId, ThreadMark, ViewId, WorkspaceId,
 };
 
 /// A part of the workspace that someone sees as a whole or not at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum Scope {
-    /// The workspace itself, its members, its emoji, its teams, and the tags that
-    /// are not private. Everyone in it sees this.
+    /// The workspace itself, its members, its emoji, its teams, its rooms for
+    /// meetings, and the tags that are not private. Everyone in it sees this.
     Workspace,
     /// A conversation, its messages, pins, documents, and rules, and what the reader
     /// keeps about it: how far they read, threads, saved messages, what they chose.
@@ -78,6 +78,7 @@ pub enum Record {
     /// Only while it is not cancelled. One that was over for longer than
     /// [`limits::MEETING_DAYS`](crate::limits::MEETING_DAYS) is not loaded any more.
     Meeting(Meeting),
+    MeetingRoom(MeetingRoom),
     Doc(Doc),
     DocComment(DocComment),
     Goal(Goal),
@@ -153,6 +154,9 @@ pub enum RecordKey {
     Meeting {
         id: MessageId,
     },
+    MeetingRoom {
+        id: RoomId,
+    },
     Doc {
         id: DocId,
     },
@@ -222,6 +226,7 @@ impl Record {
             Self::Team(it) => RecordKey::Team { id: it.id },
             Self::Call(it) => RecordKey::Call { id: it.id },
             Self::Meeting(it) => RecordKey::Meeting { id: it.id },
+            Self::MeetingRoom(it) => RecordKey::MeetingRoom { id: it.id },
             Self::Doc(it) => RecordKey::Doc { id: it.id },
             Self::DocComment(it) => RecordKey::DocComment { id: it.id },
             Self::Goal(it) => RecordKey::Goal { id: it.id },
@@ -249,9 +254,11 @@ impl Record {
         let conversation = |id| Scope::Conversation { id };
         let project = |id| Scope::Project { id };
         match self {
-            Self::Workspace(_) | Self::Member(_) | Self::Emoji(_) | Self::Team(_) => {
-                Scope::Workspace
-            }
+            Self::Workspace(_)
+            | Self::Member(_)
+            | Self::Emoji(_)
+            | Self::Team(_)
+            | Self::MeetingRoom(_) => Scope::Workspace,
             Self::Conversation(it) => conversation(it.id),
             Self::Message(it) => conversation(it.conversation),
             Self::ReadMark(it) => conversation(it.conversation),

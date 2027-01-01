@@ -567,7 +567,7 @@ async fn the_name_of_the_window_tells_nobody_what_waits(cx: &mut TestAppContext)
         let mut window = VisualTestContext::from_window(app.window, app.cx);
         window.window_title().expect("a name")
     };
-    // Any change names it anew.
+    assert!(title(&mut app).starts_with('('), "from the start");
     app.connect(Connection::Failing);
     assert!(title(&mut app).starts_with('('));
     app.sign_out();

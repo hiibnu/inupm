@@ -1,7 +1,8 @@
 //! Meetings that people plan in a conversation, and when one can go there. The
-//! only place that writes them. Sections 81 to 83 of `docs/ARCHITECTURE.md`.
+//! only place that writes them. Sections 81 to 83 and 111 of `docs/ARCHITECTURE.md`.
 
 mod records;
+mod rooms;
 
 use inupm_domain::Permission;
 use inupm_protocol::{
@@ -20,6 +21,10 @@ use crate::{
 };
 
 pub use records::load;
+pub use rooms::{
+    create as create_room, delete as delete_room, load as load_rooms, rename as rename_room,
+    restore as restore_room,
+};
 
 /// How much the clock of an application may differ.
 const CLOCKS: Duration = Duration::MINUTE;
@@ -40,12 +45,14 @@ pub async fn plan(change: &mut Change<'_>, new: &NewMeeting) -> Step {
         is_cancelled: false,
     };
     meeting.plan.people = asked(change, &meeting, &new.plan.people).await?;
+    meeting.plan.room = rooms::book(change, meeting.id, &meeting.plan, new.plan.room).await?;
     let line = ChatLine::Meeting {
         meeting: meeting.clone(),
     };
     chat::tell_as(change, meeting.id, change.me, conversation, &line).await?;
     store(change, &meeting).await?;
     change.created(key(meeting.id), scope(&meeting));
+    rooms::tell(change, None, Some(&meeting.plan)).await?;
     Ok(())
 }
 
@@ -56,13 +63,15 @@ pub async fn change(change: &mut Change<'_>, id: MessageId, plan: &MeetingPlan) 
         return Err(Stop::UNAVAILABLE);
     }
     new.people = asked(change, &meeting, &plan.people).await?;
+    new.room = rooms::book(change, id, &new, plan.room).await?;
     if new == meeting.plan {
         return Ok(());
     }
-    meeting.plan = new;
+    let before = std::mem::replace(&mut meeting.plan, new);
     store(change, &meeting).await?;
     change.changed(line_key(id), scope(&meeting));
     change.changed(key(id), scope(&meeting));
+    rooms::tell(change, Some(&before), Some(&meeting.plan)).await?;
     Ok(())
 }
 
@@ -84,14 +93,17 @@ async fn set_cancelled(change: &mut Change<'_>, id: MessageId, is_cancelled: boo
     }
     if !is_cancelled {
         has_room(change, meeting.conversation).await?;
+        meeting.plan.room = rooms::keep(change, &meeting).await?;
     }
     meeting.is_cancelled = is_cancelled;
     store(change, &meeting).await?;
     change.changed(line_key(id), scope(&meeting));
     if is_cancelled {
         change.removed(key(id), scope(&meeting));
+        rooms::tell(change, Some(&meeting.plan), None).await?;
     } else {
         change.created(key(id), scope(&meeting));
+        rooms::tell(change, None, Some(&meeting.plan)).await?;
     }
     Ok(())
 }
@@ -144,7 +156,7 @@ async fn is_there(change: &mut Change<'_>, meeting: &Meeting) -> Result<bool> {
     Ok(query.fetch_one(&mut *change.conn).await?)
 }
 
-/// Everything but the people, if it makes sense and is not over.
+/// Everything but the people and the room, if it makes sense and is not over.
 fn cleaned(change: &Change<'_>, plan: &MeetingPlan) -> Step<MeetingPlan> {
     let title = title(&plan.title, limits::MEETING_TITLE)?;
     let note = limits::clean_text(&plan.note);
@@ -155,6 +167,7 @@ fn cleaned(change: &Change<'_>, plan: &MeetingPlan) -> Step<MeetingPlan> {
         minutes: plan.minutes,
         people: Vec::new(),
         note: note.to_owned(),
+        room: None,
     };
     if !is_length || !limits::fits(note, limits::MEETING_NOTE) || is_over(change, &plan)? {
         return Err(Stop::INVALID);
@@ -204,16 +217,17 @@ async fn has_room(change: &mut Change<'_>, conversation: ConversationId) -> Step
     is_room(query.fetch_one(&mut *change.conn).await?, limits::MEETINGS)
 }
 
-/// Writes the meeting and its line, which must be there. They never differ.
+/// Writes the meeting and its line, which must be there. They differ only once the
+/// cleaning forgot a room, which the line may still name.
 async fn store(change: &mut Change<'_>, meeting: &Meeting) -> Result<()> {
     let id = i64::from(meeting.id);
     let plan = &meeting.plan;
     let row = "
         INSERT INTO meetings (workspace_id, id, conversation_id, planned_by, title, note,
-            starts_at, ends_at, is_cancelled)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            starts_at, ends_at, is_cancelled, room_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (workspace_id, id) DO UPDATE SET title = $5, note = $6, starts_at = $7,
-            ends_at = $8, is_cancelled = $9
+            ends_at = $8, is_cancelled = $9, room_id = $10
     ";
     let query = sqlx::query(row).bind(change.workspace_id()).bind(id);
     let query = query.bind(i64::from(meeting.conversation));
@@ -221,6 +235,7 @@ async fn store(change: &mut Change<'_>, meeting: &Meeting) -> Result<()> {
     let query = query.bind(&plan.title).bind(&plan.note);
     let query = query.bind(time_of(plan.at)?).bind(end(plan)?);
     let query = query.bind(meeting.is_cancelled);
+    let query = query.bind(plan.room.map(i64::from));
     query.execute(&mut *change.conn).await?;
 
     let delete = "DELETE FROM meeting_people WHERE workspace_id = $1 AND meeting_id = $2";

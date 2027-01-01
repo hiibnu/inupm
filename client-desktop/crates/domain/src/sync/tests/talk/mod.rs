@@ -8,6 +8,7 @@ mod device;
 mod meetings;
 mod oracle;
 mod planned;
+mod rooms;
 mod scenes;
 mod server;
 mod walk;

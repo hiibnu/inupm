@@ -236,6 +236,11 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
    **Jangan ganggu** menyala selama satu jam. Tekan sekali lagi untuk mematikan.
 6. Tekan Cmd+, lalu pilih **Notifikasi**.
    Atur kabar untuk setiap obrolan, **Kata kunci**, dan **Jadwal mingguan** di sini.
+7. Tutup jendela utama dengan tombol merah, atau tombol silang di Windows dan Linux.
+   Aplikasi tetap berjalan: kabar masuk sebagai notifikasi sistem, dan angka muncul di ikon Dock.
+   Klik ikonnya untuk kembali.
+8. Klik foto Anda di kiri bawah, lalu **Keluar dari inupm**.
+   Aplikasi berhenti, dan tidak ada kabar sampai dibuka lagi.
 
 ## Panggilan dan rapat
 

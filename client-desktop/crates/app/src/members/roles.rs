@@ -23,6 +23,7 @@ fn permission_label(what: Permission) -> SharedString {
         Permission::MakeRules => "member.may_automate",
         Permission::InvitePeople => "member.may_invite",
         Permission::ConnectApps => "member.may_connect",
+        Permission::ManageRooms => "member.may_manage_rooms",
         Permission::ManageMembers => "member.may_manage",
         Permission::ManageOwners => "member.may_own",
     })
@@ -51,7 +52,12 @@ pub fn render(data: &Workspace, cx: &App) -> AnyElement {
     let first = std::iter::once((text("member.may_talk"), [true; 4]));
     // Whoever may do one of these may do both, so they are one row.
     let others = Permission::ALL.into_iter();
-    let others = others.filter(|what| *what != Permission::ManageEmoji);
+    let others = others.filter(|what| match what {
+        Permission::ManageEmoji => false,
+        // Elsewhere the rooms are those of the office.
+        Permission::ManageRooms => data.has_own_rooms(),
+        _ => true,
+    });
     let others = others.map(|what| {
         let may = Access::ALL.map(|access| access.may(what));
         (permission_label(what), may)

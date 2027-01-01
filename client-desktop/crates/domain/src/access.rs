@@ -27,7 +27,10 @@ impl Access {
             | Permission::SetUpProjects
             | Permission::ManageTeams
             | Permission::ManageEmoji => !matches!(self, Self::Guest),
-            Permission::InvitePeople | Permission::ManageMembers | Permission::ConnectApps => {
+            Permission::InvitePeople
+            | Permission::ManageMembers
+            | Permission::ManageRooms
+            | Permission::ConnectApps => {
                 matches!(self, Self::Owner | Self::Admin)
             }
             Permission::ManageOwners => matches!(self, Self::Owner),
@@ -48,6 +51,8 @@ pub enum Permission {
     MakeRules,
     InvitePeople,
     ConnectApps,
+    /// The rooms that meetings take, where a server has them.
+    ManageRooms,
     ManageMembers,
     ManageOwners,
 }
@@ -63,12 +68,13 @@ impl Permission {
             Self::ManageEmoji => Capability::Emoji,
             Self::MakeRules => Capability::Automation,
             Self::ConnectApps => Capability::Apps,
+            Self::ManageRooms => Capability::MeetingRooms,
             Self::InvitePeople => Capability::Invitations,
             Self::ManageMembers | Self::ManageOwners => Capability::Members,
         })
     }
 
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::SeeOpenPlaces,
         Self::CreateChannels,
         Self::SetUpProjects,
@@ -77,6 +83,7 @@ impl Permission {
         Self::MakeRules,
         Self::InvitePeople,
         Self::ConnectApps,
+        Self::ManageRooms,
         Self::ManageMembers,
         Self::ManageOwners,
     ];

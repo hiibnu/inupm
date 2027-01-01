@@ -625,6 +625,7 @@ impl Base {
             RecordKey::Call { id } => _ = self.calls.remove(&id),
             RecordKey::Meeting { id } => _ = self.meetings.remove(&id),
             RecordKey::Team { .. }
+            | RecordKey::MeetingRoom { .. }
             | RecordKey::ChatChoice { .. }
             | RecordKey::Settings
             | RecordKey::Section { .. }

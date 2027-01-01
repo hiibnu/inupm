@@ -73,10 +73,11 @@ use crate::{
 };
 
 pub use navigation::Mode;
-pub use news::{follow_system_notices, let_colleagues_answer, let_notices_ring};
+pub use news::{follow_system_notices, let_colleagues_answer, let_count_show, let_notices_ring};
 pub use session::{SMALLEST, Session};
 pub use windows::{
-    Subject, finish_others, finish_windows, init as follow_windows, session_now, tell_main,
+    Subject, finish_others, finish_windows, init as follow_windows, let_main_window_hide,
+    session_now, tell_main,
 };
 
 use self::{
@@ -189,6 +190,8 @@ impl Shell {
         Self::note_main(window, cx);
         shell.follow_session(window, cx);
         shell.chat.update(cx, |chat, cx| chat.focus(window, cx));
+        // Once it is known where the last session goes on.
+        cx.defer_in(window, |shell, window, cx| shell.name_window(window, cx));
         shell
     }
 

@@ -396,6 +396,10 @@ impl View {
                 let team = self.personal.teams.get(&id)?;
                 Some(wire::Record::Team(team.clone()))
             }
+            RecordKey::MeetingRoom { id } => {
+                let room = self.personal.rooms.get(&id)?;
+                Some(wire::Record::MeetingRoom(room.clone()))
+            }
             RecordKey::Section { id } => {
                 let section = self.section(id)?;
                 Some(wire::Record::Section(section.clone()))

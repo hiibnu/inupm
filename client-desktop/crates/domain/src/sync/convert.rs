@@ -9,8 +9,8 @@ use crate::{
     ConversationId, ConversationKind, Dates, DocCommentId, DocId, Due, Emoji, EmojiId, FileId,
     FileSource, GoalId, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId,
     MessagePath, Moment, Posting, Presence, Priority, ProjectId, Push, Quote, ReactionKind,
-    ResultId, Robot, RuleId, RunId, SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId,
-    ViewId, WorkspaceId, Zone, forward::NOWHERE,
+    ResultId, Robot, RoomId, RuleId, RunId, SectionId, Stage, StageId, Status, TaskId, TaskStatus,
+    TeamId, ViewId, WorkspaceId, Zone, forward::NOWHERE,
 };
 
 /// Where the files are that did not arrive yet.
@@ -40,6 +40,7 @@ from_wire!(
     MessageId,
     ProjectId,
     ResultId,
+    RoomId,
     RuleId,
     RunId,
     SectionId,
@@ -75,6 +76,7 @@ on_wire!(
     MessageId,
     ProjectId,
     ResultId,
+    RoomId,
     RuleId,
     SectionId,
     StageId,
@@ -459,14 +461,13 @@ pub(super) fn wire_dates(of: Dates) -> Option<wire::Dates> {
     Some(wire::Dates { start, due })
 }
 
-/// The office is not on the server, so no meeting there has a room.
 pub(crate) fn meeting_plan(of: &wire::MeetingPlan, utc_offset: i64) -> MeetingPlan {
     MeetingPlan {
         title: of.title.as_str().into(),
         at: Moment::of(of.at, utc_offset),
         minutes: meeting_minutes(of),
         people: people(&of.people),
-        room: None,
+        room: of.room.map(Into::into),
         note: of.note.as_str().into(),
     }
 }
@@ -483,15 +484,17 @@ pub(super) fn wire_meeting_plan(of: &MeetingPlan, at: wire::Timestamp) -> wire::
         minutes: of.minutes,
         people: of.people.iter().filter_map(|it| it.on_wire()).collect(),
         note: of.note.to_string(),
+        room: of.room.and_then(RoomId::on_wire),
     }
 }
 
-/// Whether both say the same, apart from the room.
+/// Whether both say the same.
 pub(crate) fn is_same_plan(shown: &MeetingPlan, known: &wire::MeetingPlan, offset: i64) -> bool {
     *shown.title == *known.title
         && *shown.note == *known.note
         && shown.at == Moment::of(known.at, offset)
         && shown.minutes == meeting_minutes(known)
+        && shown.room == known.room.map(Into::into)
         && are_same(&shown.people, &known.people)
 }
 

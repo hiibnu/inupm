@@ -1,15 +1,14 @@
-//! Keeps macOS from slowing the application down during a call.
+//! Keeps macOS from slowing the application down during a call, and from letting news
+//! wait while its windows are out of sight.
 
 use objc2::{
     rc::Retained,
     runtime::{NSObjectProtocol, ProtocolObject},
 };
-use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
+use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString, ns_string};
 
-/// While it lives, the computer does not fall asleep by itself, and App Nap leaves
-/// the application alone. Without it a call whose window lay behind others for half
-/// a minute went from 30 pictures a second to 6. The screen may still go dark.
-pub(crate) struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+/// While it lives, App Nap leaves the application alone.
+pub struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 
 // SAFETY: It is only a token. `NSProcessInfo` is safe to use from every thread, and
 // nothing but `endActivity` ever takes the token.
@@ -17,9 +16,20 @@ pub(crate) struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 unsafe impl Send for Awake {}
 
 impl Awake {
-    pub fn new() -> Self {
-        let reason = ns_string!("A call");
-        let options = NSActivityOptions::UserInitiated;
+    /// The computer does not fall asleep by itself either. Without it a call whose
+    /// window lay behind others for half a minute went from 30 pictures a second to
+    /// 6. The screen may still go dark.
+    pub(crate) fn during_a_call() -> Self {
+        Self::because(ns_string!("A call"), NSActivityOptions::UserInitiated)
+    }
+
+    /// Timers and the network go on behind hidden windows. The computer may sleep.
+    pub fn for_news() -> Self {
+        let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep;
+        Self::because(ns_string!("Messages and reminders"), options)
+    }
+
+    fn because(reason: &NSString, options: NSActivityOptions) -> Self {
         Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, reason))
     }
 }

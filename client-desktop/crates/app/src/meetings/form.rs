@@ -17,8 +17,8 @@ use gpui_kit::{
 };
 use inupm_channels::PeoplePicker;
 use inupm_domain::{
-    Capability, ConversationId, ConversationKind, Dates, Due, LENGTHS, Meeting, MeetingId,
-    MeetingPlan, MeetingProblem, MemberId, Moment, RoomId, Workspace,
+    ConversationId, ConversationKind, Dates, Due, LENGTHS, Meeting, MeetingId, MeetingPlan,
+    MeetingProblem, MemberId, Moment, RoomId, Workspace,
 };
 use inupm_tasks::{Calendar, DateField, Spot, menus::Floating, note_bounds};
 use inupm_ui::{Choices, TypeScale, choose, length_label, plan_title, text, text_with};
@@ -316,7 +316,7 @@ fn line<E: IntoElement>(
 impl Render for MeetingForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let has_rooms = self.workspace.read(cx).offers(Capability::Office);
+        let has_rooms = !self.workspace.read(cx).bookable_rooms().is_empty();
         let title = [MeetingProblem::NoTitle, MeetingProblem::LongTitle];
         let people = if self.is_mine {
             "meeting.people"

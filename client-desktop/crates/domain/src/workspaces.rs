@@ -192,6 +192,7 @@ impl Workspace {
             company: Company::default(),
             calls: Vec::new(),
             meetings: Vec::new(),
+            rooms: Vec::new(),
             recent_searches: Vec::new(),
             robots: Robots::default(),
             parked: Vec::new(),

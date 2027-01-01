@@ -242,3 +242,58 @@ async fn without_calls_a_meeting_is_planned_and_told_but_has_no_way_in(cx: &mut 
     });
     assert!(run.data(|data| data.meeting(id).is_none()));
 }
+
+#[gpui_kit::test]
+async fn a_room_is_set_up_and_taken_for_a_meeting(cx: &mut TestAppContext) {
+    let (folder, server) = (Folder::new("meet-room"), FakeServer::start());
+    server.world().has_meetings = true;
+    let (mut run, _) = sit_down(cx, &folder, &server).await;
+    run.click("chat-meeting");
+    assert!(!run.is_shown("meeting-room"), "there is none yet");
+    run.press("escape");
+
+    let shell = run.shell.clone();
+    run.act(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_settings(Some(inupm_settings::Section::Rooms), window, cx);
+        });
+    });
+    run.settle();
+    run.click("new-room");
+    run.click("confirm-form");
+    assert!(run.is_shown("confirm-form"), "it needs a name");
+    run.write("Aula");
+    run.click("confirm-form");
+    let rooms = |run: &mut Run<'_>| run.data(Workspace::bookable_rooms);
+    run.until("the server has it", |run| {
+        let world = server.world();
+        let mut sent = world.batches.iter().map(|(_, batch)| &batch["commands"][0]);
+        let is_sent = sent.any(|it| it["command"] == "create_room" && it["name"] == "Aula");
+        drop(world);
+        is_sent && rooms(run).len() == 1
+    });
+    let room = rooms(&mut run)[0].0;
+    run.click(("delete-room", room.0));
+    assert_eq!(rooms(&mut run), []);
+    run.click("undo-room");
+    assert_eq!(rooms(&mut run).len(), 1);
+
+    let plan = |data: &Workspace| MeetingPlan {
+        title: "Cek rak".into(),
+        at: data.now().plus_minutes(60),
+        minutes: 30,
+        people: Vec::new(),
+        room: Some(room),
+        note: "".into(),
+    };
+    let id = run.change(|data| data.plan_meeting(GENERAL, plan(data)).expect("free"));
+    run.until("the server has the meeting", |_| {
+        let world = server.world();
+        let mut sent = world.batches.iter().map(|(_, batch)| &batch["commands"][0]);
+        sent.any(|it| it["command"] == "plan_meeting" && it["room"] == json!(room.0))
+    });
+    let taken = run.data(|data| data.meeting_rooms(&plan(data), None));
+    assert_eq!(taken, [(room, false)]);
+    run.show(id);
+    assert!(run.is_shown("meeting-panel"));
+}

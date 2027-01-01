@@ -3,10 +3,10 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use common::TestApp;
-use gpui_kit::{TestAppContext, component::WindowExt, test::TestWindowExt};
+use gpui_kit::{TestAppContext, VisualTestContext, component::WindowExt, test::TestWindowExt};
 use inupm_domain::{
     Attention, ConversationId, Days, Has, InboxId, InboxReason, InboxSource, MemberId,
     MessageFilter, Workspace, mock,
@@ -134,6 +134,31 @@ async fn a_notice_opens_what_it_tells_about(cx: &mut TestAppContext) {
     app.click("open-news");
     assert_eq!(app.here(), rani);
     assert_eq!(app.notices(), 0);
+}
+
+#[gpui_kit::test]
+async fn news_arrives_after_the_window_was_closed(cx: &mut TestAppContext) {
+    let (hidden, waiting) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (hides, counts) = (hidden.clone(), waiting.clone());
+    cx.update(|cx| {
+        inupm::let_main_window_hide(cx, move |_, _| hides.set(hides.get() + 1));
+        inupm::let_count_show(cx, move |count| counts.set(count));
+    });
+    let mut app = TestApp::open(cx).await;
+    let rani = app.with_rani();
+    let mut window = VisualTestContext::from_window(app.window, app.cx);
+    assert!(!window.simulate_close());
+    assert_eq!(hidden.get(), 1);
+
+    let told = app.cx.shown_system_notifications().len();
+    app.change(|data| data.say_by(rani, None, RANI, "Denahnya sudah saya kirim."));
+    assert_eq!(app.cx.shown_system_notifications().len(), told + 1);
+    assert!(waiting.get() > 0);
+    // Someone who wants to be left alone sees no count either.
+    app.cx
+        .update(|cx| Preferences::change(cx, |it| it.news = News::Nothing));
+    app.settle();
+    assert_eq!(waiting.get(), 0);
 }
 
 #[gpui_kit::test]

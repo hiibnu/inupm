@@ -1,5 +1,5 @@
-//! Sound and picture of a call, and the [`Bell`] of a notice. Nobody else knows
-//! LiveKit, tokio, or a device.
+//! Sound and picture of a call, the [`Bell`] of a notice, and what macOS has to know
+//! of an application in the background. Nobody else knows LiveKit, tokio, or a device.
 //!
 //! - [`Media`] is one for the whole application. It has threads of its own, so
 //!   nothing here ever waits: every call returns at once, and what comes of it is
@@ -17,6 +17,8 @@
 
 #[cfg(target_os = "macos")]
 mod awake;
+#[cfg(target_os = "macos")]
+mod badge;
 mod bell;
 mod camera;
 mod capture;
@@ -39,6 +41,10 @@ use std::sync::Arc;
 use inupm_protocol::CallPass;
 use tokio::runtime::{Builder, Runtime};
 
+#[cfg(target_os = "macos")]
+pub use awake::Awake;
+#[cfg(target_os = "macos")]
+pub use badge::Badge;
 pub use bell::Bell;
 pub use facts::{
     Device, DeviceChoice, Devices, End, Fact, Facts, Line, Person, Quality, Reaction, Source,

@@ -16,7 +16,7 @@ use sqlx::PgConnection;
 use time::{Duration, OffsetDateTime};
 
 use crate::{
-    Result, approvals, chat, inbox, tasks, teams,
+    Result, approvals, chat, inbox, meetings, tasks, teams,
     workspaces::{Change, Step, Stop},
 };
 
@@ -24,7 +24,7 @@ pub use cleaning::forget;
 pub use drafts::{forget_of_tasks, forget_of_threads};
 pub use settings::end_quiet;
 
-/// Commands about messages that wait, teams, and what belongs to one member.
+/// Commands about messages that wait, teams, rooms, and what belongs to one member.
 /// The others go on to the tasks.
 pub async fn run(change: &mut Change<'_>, command: &Command) -> Step {
     match command {
@@ -49,6 +49,10 @@ pub async fn run(change: &mut Change<'_>, command: &Command) -> Step {
         } => teams::set_member(change, *team, *member, *is_in).await,
         Command::DeleteTeam { team } => teams::delete(change, *team).await,
         Command::RestoreTeam { team } => teams::restore(change, *team).await,
+        Command::CreateRoom { id, name } => meetings::create_room(change, *id, name).await,
+        Command::RenameRoom { room, name } => meetings::rename_room(change, *room, name).await,
+        Command::DeleteRoom { room } => meetings::delete_room(change, *room).await,
+        Command::RestoreRoom { room } => meetings::restore_room(change, *room).await,
         Command::SetStar {
             conversation,
             is_starred,

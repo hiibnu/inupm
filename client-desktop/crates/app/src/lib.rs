@@ -26,6 +26,7 @@ mod relate_form;
 mod remote;
 mod reveal;
 mod room_panel;
+mod rooms;
 mod section_form;
 mod shell;
 mod shortcuts;
@@ -37,7 +38,11 @@ mod threads;
 mod welcome;
 
 use std::path::Path;
+#[cfg(not(any(feature = "driver", feature = "perf")))]
+use std::time::Duration;
 
+#[cfg(not(any(feature = "driver", feature = "perf")))]
+use gpui_kit::Window;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Entity, KeyBinding, Menu, MenuItem, Result, Task, TaskExt,
     TitlebarOptions, WindowOptions, actions, component::TitleBar, point, px,
@@ -52,7 +57,10 @@ pub use automation::RulesView;
 pub use calls::CallView;
 pub use goals::GoalsView;
 pub use members::{MembersView, Side};
-pub use shell::{Mode, Session, Shell, Subject, let_colleagues_answer, let_notices_ring};
+pub use shell::{
+    Mode, Session, Shell, Subject, let_colleagues_answer, let_count_show, let_main_window_hide,
+    let_notices_ring,
+};
 pub use shortcuts::SHORTCUTS;
 pub use switcher::{Choice, Command, Switcher};
 pub use threads::ThreadsView;
@@ -111,11 +119,44 @@ pub fn run() {
             {
                 let bell = inupm_media::Bell::new();
                 let_notices_ring(cx, move || bell.ring());
+                let_main_window_hide(cx, put_away);
+                #[cfg(target_os = "macos")]
+                {
+                    let (badge, awake) = (
+                        inupm_media::Badge::default(),
+                        inupm_media::Awake::for_news(),
+                    );
+                    let_count_show(cx, move |count| badge.show(count));
+                    // It lasts as long as the application.
+                    std::mem::forget(awake);
+                }
             }
             cx.on_action(|_: &Quit, cx| cx.quit());
             launch(store::folder().as_deref(), cx).detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+/// Takes the main window out of sight while the application goes on. macOS hides the
+/// whole application, and its icon in the Dock brings it back. Elsewhere the window
+/// waits in the taskbar.
+#[cfg(not(any(feature = "driver", feature = "perf")))]
+fn put_away(window: &mut Window, cx: &mut App) {
+    /// How long macOS takes to end a full screen. It hides none.
+    const LEAVES: Duration = Duration::from_secs(1);
+
+    if !cfg!(target_os = "macos") {
+        window.minimize_window();
+    } else if window.is_fullscreen() {
+        window.toggle_fullscreen();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(LEAVES).await;
+            cx.update(|cx| cx.hide());
+        })
+        .detach();
+    } else {
+        cx.hide();
+    }
 }
 
 /// Opens the main window as the application does: a folder without anything in

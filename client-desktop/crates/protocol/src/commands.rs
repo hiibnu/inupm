@@ -9,9 +9,9 @@ use crate::{
     InboxSubject, Kept, KeyResult, LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId,
     NewApproval, NewComment, NewField, NewMeeting, NewOption, NewProject, NewScheduled, NewStage,
     NewStep, NewTask, NewTeam, NewTemplate, OptionId, Passage, Position, Posting, ProjectField,
-    ProjectId, Quarter, QuietHours, RelationIs, RelationKind, ResultValue, RowOrder, RuleId,
-    RulePlan, SavedView, SectionId, Seq, Shelf, StageField, StageId, Status, StepField, StepId,
-    TagId, TaskField, TaskId, TeamId, TemplateId, Timestamp, ViewId,
+    ProjectId, Quarter, QuietHours, RelationIs, RelationKind, ResultValue, RoomId, RowOrder,
+    RuleId, RulePlan, SavedView, SectionId, Seq, Shelf, StageField, StageId, Status, StepField,
+    StepId, TagId, TaskField, TaskId, TeamId, TemplateId, Timestamp, ViewId,
 };
 
 /// What one action of a person changes. The server accepts all of it or
@@ -484,6 +484,23 @@ pub enum Command {
     },
     RestoreMeeting {
         meeting: MessageId,
+    },
+
+    // Rooms that meetings take. Only whoever runs the workspace sets them up.
+    CreateRoom {
+        id: RoomId,
+        name: String,
+    },
+    RenameRoom {
+        room: RoomId,
+        name: String,
+    },
+    /// Its meetings go on without one, unless it returns.
+    DeleteRoom {
+        room: RoomId,
+    },
+    RestoreRoom {
+        room: RoomId,
     },
 
     // Approvals. Only whoever asked and the approvers know of one.

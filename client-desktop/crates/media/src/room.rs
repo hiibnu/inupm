@@ -72,7 +72,7 @@ pub(crate) async fn stay((url, token): (&str, &str), place: Place) -> End {
     } = place;
     // Elsewhere the application keeps the computer awake, by GPUI.
     #[cfg(target_os = "macos")]
-    let _awake = crate::awake::Awake::new();
+    let _awake = crate::awake::Awake::during_a_call();
     // An error means that nobody listens any more, and then the session goes too.
     _ = place.tell.send(Fact::Line(Line::Connecting));
     let mut options = RoomOptions::default();

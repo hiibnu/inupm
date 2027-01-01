@@ -246,6 +246,8 @@ pub enum Capability {
     SavedViews,
     /// The words of drafts, not their files.
     SharedDrafts,
+    /// Setting up rooms, and taking them for meetings.
+    MeetingRooms,
     #[serde(other)]
     Unknown,
 }
@@ -365,4 +367,5 @@ impl Capability {
     pub const STEP_9: [Self; 1] = [Self::Goals];
     pub const STEP_10: [Self; 2] = [Self::Automation, Self::Audit];
     pub const STEP_11: [Self; 1] = [Self::Apps];
+    pub const STEP_12: [Self; 1] = [Self::MeetingRooms];
 }

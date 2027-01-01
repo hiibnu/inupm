@@ -131,7 +131,7 @@ fn facts(
             length_label(meeting.minutes),
             cx,
         ))
-        .children(data.offers(Capability::Office).then(|| {
+        .children((!data.bookable_rooms().is_empty()).then(|| {
             let room = room_name(meeting.room, data);
             fact(label("meeting.room"), room, cx)
         }))

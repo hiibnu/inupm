@@ -1,5 +1,5 @@
-//! What commands do in a view that are about teams, about messages that wait,
-//! and about what a member sets up for themselves. The rules are in
+//! What commands do in a view that are about teams, about rooms for meetings,
+//! about messages that wait, and about what a member sets up for themselves. The rules are in
 //! `backend/docs/ARCHITECTURE.md`, sections 56 and 58 to 61.
 
 use std::{collections::HashMap, sync::Arc};
@@ -35,6 +35,7 @@ impl View {
     /// Tells whether the command is about any of this.
     pub(super) fn apply_own(&mut self, command: &Command, made: Timestamp, bin: &Bin) -> bool {
         self.apply_teams(command, bin)
+            || self.apply_rooms(command, bin)
             || self.apply_later(command, made, bin)
             || self.apply_sidebar(command, bin)
             || self.apply_quiet(command)
@@ -81,6 +82,33 @@ impl View {
             Command::RestoreTeam { team } => {
                 if let Some(Record::Team(it)) = bin.get(RecordKey::Team { id: *team }) {
                     teams.entry(*team).or_insert_with(|| it.clone());
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn apply_rooms(&mut self, command: &Command, bin: &Bin) -> bool {
+        let rooms = &mut self.personal.rooms;
+        match command {
+            Command::CreateRoom { id, name } => {
+                rooms.entry(*id).or_insert_with(|| wire::MeetingRoom {
+                    id: *id,
+                    name: name.clone(),
+                    taken: Vec::new(),
+                });
+            }
+            Command::RenameRoom { room, name } => {
+                if let Some(room) = rooms.get_mut(room) {
+                    room.name.clone_from(name);
+                }
+            }
+            Command::DeleteRoom { room } => _ = rooms.remove(room),
+            Command::RestoreRoom { room } => {
+                let key = RecordKey::MeetingRoom { id: *room };
+                if let Some(Record::MeetingRoom(it)) = bin.get(key) {
+                    rooms.entry(*room).or_insert_with(|| it.clone());
                 }
             }
             _ => return false,

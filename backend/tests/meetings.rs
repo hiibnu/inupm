@@ -4,11 +4,11 @@
 
 mod common;
 
-use common::{calls::*, own::*, *};
+use common::{calls::*, own::*, work::TAKEN, *};
 use inupm_protocol::{
     CallAnswer, CallState, ChannelField, ChatLine, Command, ConversationId, Meeting, MeetingPlan,
-    MemberId, MessageContent, MessageId, NewMeeting, Outcome, Posting, Record, RecordKey,
-    RefusalReason::Full, Timestamp, limits,
+    MeetingRoom, MemberId, MessageContent, MessageId, NewMeeting, Outcome, Posting, Record,
+    RecordKey, RefusalReason::Full, RoomId, Timestamp, limits,
 };
 use inupm_server::MIGRATOR;
 use sqlx::PgPool;
@@ -26,6 +26,7 @@ fn a_plan(at: i64, people: &[MemberId]) -> MeetingPlan {
         minutes: 30,
         people: people.to_vec(),
         note: String::new(),
+        room: None,
     }
 }
 
@@ -678,4 +679,155 @@ async fn one_goes_there_when_it_is_time(pool: PgPool) {
     let live = "SELECT count(*) FROM calls WHERE ended_at IS NULL";
     assert_eq!(world.number(live).await, 0);
     assert_eq!(rani.try_meet(umum, meeting).await, Err(404));
+}
+
+fn creates_room(name: &str) -> (RoomId, Command) {
+    let (id, name) = (content().into(), name.to_owned());
+    (id, Command::CreateRoom { id, name })
+}
+
+fn renames_room(room: RoomId, name: &str) -> Command {
+    let name = name.to_owned();
+    Command::RenameRoom { room, name }
+}
+
+fn in_room(room: RoomId, at: i64) -> MeetingPlan {
+    with(&a_plan(at, &[]), |it| it.room = Some(room))
+}
+
+impl Person {
+    async fn adds_room(&self, name: &str) -> RoomId {
+        let (id, command) = creates_room(name);
+        self.act(command).await;
+        id
+    }
+}
+
+impl Copy {
+    fn room(&self, id: RoomId) -> Option<&MeetingRoom> {
+        match self.records.get(&RecordKey::MeetingRoom { id })? {
+            Record::MeetingRoom(it) => Some(it),
+            _ => None,
+        }
+    }
+
+    /// The meetings in a room that is there.
+    fn taken(&self, id: RoomId) -> Vec<MessageId> {
+        let room = self.room(id).expect("it is there");
+        room.taken.iter().map(|it| it.meeting).collect()
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn admins_set_up_rooms(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi) = (&world.rani, &world.dewi);
+    let mut copy = dewi.copy().await;
+    let mut live = dewi.follow(&copy).await;
+    let room = rani.adds_room("  Ruang   Lantai 2 ").await;
+    let seq = rani.act(renames_room(room, "Studio")).await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(copy.room(room).unwrap().name, "Studio");
+
+    for command in [
+        creates_room("Dapur").1,
+        renames_room(room, "Dapur"),
+        Command::DeleteRoom { room },
+        Command::RestoreRoom { room },
+    ] {
+        dewi.is_refused(command.clone()).await;
+        if !matches!(command, Command::CreateRoom { .. }) {
+            world.sari.is_refused(command).await;
+        }
+    }
+    let long = "a".repeat(limits::MEETING_ROOM_NAME + 1);
+    for name in ["", " ", &long] {
+        rani.refused(creates_room(name).1, INVALID).await;
+    }
+    rani.refused(creates_room("STUDIO").1, TAKEN).await;
+    let again = Command::CreateRoom {
+        id: room,
+        name: "Aula".to_owned(),
+    };
+    rani.is_refused(again).await;
+
+    let last = world.number(LAST).await;
+    rani.act(renames_room(room, "Studio")).await;
+    rani.act(Command::RestoreRoom { room }).await;
+    assert_eq!(world.number(LAST).await, last);
+
+    let seq = rani.act(Command::DeleteRoom { room }).await;
+    copy.follow_to(&mut live, seq).await;
+    assert!(copy.room(room).is_none());
+    copy.must_match(dewi).await;
+    rani.is_refused(renames_room(room, "Aula")).await;
+    let other = rani.adds_room("studio").await;
+    rani.refused(Command::RestoreRoom { room }, TAKEN).await;
+    rani.act(Command::DeleteRoom { room: other }).await;
+    let seq = rani.act(Command::RestoreRoom { room }).await;
+    copy.follow_to(&mut live, seq).await;
+    copy.must_match(dewi).await;
+
+    let many = (1..limits::MEETING_ROOMS).map(|n| creates_room(&format!("Ruang {n}")).1);
+    let answer = rani.send(&batch(many.collect())).await;
+    assert_eq!(answer.outcome, Outcome::Accepted);
+    rani.refused(creates_room("Satu lagi").1, Full).await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_room_has_one_meeting_at_a_time(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi, budi) = (&world.rani, &world.dewi, &world.budi);
+    let umum = rani.channel("umum").await;
+    let hidden = rani.make_channel("rahasia", true, &[]).await;
+    let room = rani.adds_room("Aula").await;
+    let mut copy = budi.copy().await;
+    let mut live = budi.follow(&copy).await;
+
+    // Everyone hears that it is taken, and nothing else of the meeting.
+    let first = rani.plans(hidden, &in_room(room, DAY)).await;
+    let (_, overlaps) = plans(umum, &in_room(room, DAY + 29 * MINUTE));
+    dewi.refused(overlaps, TAKEN).await;
+    let next = dewi.plans(umum, &in_room(room, DAY + 31 * MINUTE)).await;
+    let into_it = in_room(room, DAY + 20 * MINUTE);
+    dewi.refused(changes(next, &into_it), TAKEN).await;
+    let seq = dewi
+        .act(changes(next, &in_room(room, DAY + 40 * MINUTE)))
+        .await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(copy.taken(room), [first, next]);
+    assert!(copy.meeting(first).is_none() && copy.message(first).is_none());
+    assert_eq!(copy.told(next).unwrap().plan.room, Some(room));
+    copy.must_match(budi).await;
+
+    // Somebody takes it while the first one is off.
+    rani.act(cancels(first)).await;
+    let other = dewi.plans(umum, &in_room(room, DAY)).await;
+    let seq = rani.act(restores(first)).await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(copy.taken(room), [other, next]);
+    copy.must_match(budi).await;
+    assert_eq!(rani.copy().await.told(first).unwrap().plan.room, None);
+
+    // One that is no more is left out, and returns with its meetings.
+    rani.act(Command::DeleteRoom { room }).await;
+    let without = dewi.plans(umum, &in_room(room, DAY)).await;
+    let changed = with(&a_plan(2 * DAY, &[]), |it| it.room = Some(room));
+    let seq = dewi.act(changes(other, &changed)).await;
+    copy.follow_to(&mut live, seq).await;
+    assert!(copy.room(room).is_none());
+    for id in [without, other] {
+        assert_eq!(copy.told(id).unwrap().plan.room, None);
+    }
+    copy.must_match(budi).await;
+    let seq = rani.act(Command::RestoreRoom { room }).await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(copy.taken(room), [next]);
+    copy.must_match(budi).await;
+
+    // A room of another company is none here.
+    let theirs = world.sari.adds_room("Aula").await;
+    let meeting = rani.plans(umum, &in_room(theirs, 3 * DAY)).await;
+    let copy = rani.copy().await;
+    assert_eq!(copy.told(meeting).unwrap().plan.room, None);
 }

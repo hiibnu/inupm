@@ -353,7 +353,7 @@ fn what_of_work(command: &Command) -> SharedString {
     })
 }
 
-/// The same for messages that wait, meetings, approvals, teams, the sidebar,
+/// The same for messages that wait, meetings and their rooms, approvals, teams, the sidebar,
 /// saved views, documents, goals, and rules.
 fn what_of_ones_own(command: &Command) -> SharedString {
     text(match command {
@@ -369,6 +369,10 @@ fn what_of_ones_own(command: &Command) -> SharedString {
         Command::ChangeMeeting { .. }
         | Command::CancelMeeting { .. }
         | Command::RestoreMeeting { .. } => "server.refused_meeting_change",
+        Command::CreateRoom { name, .. } => return text_with("server.refused_room", "name", name),
+        Command::RenameRoom { .. } | Command::DeleteRoom { .. } | Command::RestoreRoom { .. } => {
+            "server.refused_room_change"
+        }
         Command::AskApproval(new) => {
             return text_with("server.refused_approval", "title", &new.title);
         }
@@ -440,6 +444,9 @@ fn why_no_more(command: &Command) -> Option<SharedString> {
         Command::SaveMessage { .. } => ("server.why_saved", limits::SAVED),
         Command::PlanMeeting(_) | Command::RestoreMeeting { .. } => {
             ("server.why_meetings", limits::MEETINGS)
+        }
+        Command::CreateRoom { .. } | Command::RestoreRoom { .. } => {
+            ("server.why_rooms", limits::MEETING_ROOMS)
         }
         Command::AskApproval(_) => ("server.why_approvals", limits::APPROVALS),
         Command::SaveTemplate(_) => ("server.why_templates", limits::TEMPLATES),
@@ -538,6 +545,9 @@ fn why(command: Option<&Command>, reason: RefusalReason, is_own: bool) -> Shared
             "server.why_meeting_over"
         }
         (RefusalReason::Invalid, _) => "server.why_invalid",
+        (RefusalReason::Taken, Some(Command::PlanMeeting(_) | Command::ChangeMeeting { .. })) => {
+            "server.why_room_taken"
+        }
         (RefusalReason::Taken, _) => "server.why_taken",
         (
             RefusalReason::Full,
@@ -668,6 +678,7 @@ mod tests {
             minutes: 30,
             people: Vec::new(),
             note: String::new(),
+            room: None,
         };
         let new = Command::PlanMeeting(inupm_protocol::NewMeeting {
             id: meeting,
@@ -677,6 +688,8 @@ mod tests {
         assert!(what(Some(&new)).contains("Cek rak"));
         let full = why(Some(&new), RefusalReason::Full, false);
         assert!(full.contains(&limits::MEETINGS.to_string()), "{full}");
+        let taken = why(Some(&new), RefusalReason::Taken, false);
+        assert_eq!(taken, text("server.why_room_taken"));
         let change = Command::ChangeMeeting { meeting, plan };
         for command in [&new, &change] {
             let over = why(Some(command), RefusalReason::Invalid, false);

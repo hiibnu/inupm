@@ -57,6 +57,22 @@ pub fn let_notices_ring(cx: &mut App, ring: impl Fn() + 'static) {
     cx.set_global(Ringer(Box::new(ring)));
 }
 
+/// Shows how much waits outside the window. Tests and scripts leave it out.
+struct Counter(Box<dyn Fn(usize)>);
+
+impl Global for Counter {}
+
+/// Lets the icon of the application show how much waits. Call once at startup.
+pub fn let_count_show(cx: &mut App, show: impl Fn(usize) + 'static) {
+    cx.set_global(Counter(Box::new(show)));
+}
+
+pub(super) fn show_count(count: usize, cx: &App) {
+    if let Some(Counter(show)) = cx.try_global() {
+        show(count);
+    }
+}
+
 /// Goes where a notice of the system leads as soon as someone chooses it. Call once
 /// at startup.
 pub fn follow_system_notices(cx: &mut App) {
@@ -354,6 +370,10 @@ impl Shell {
             body: as_plain(body.collect::<Vec<_>>().join("\n")).into(),
             actions: Vec::new(),
         });
+        // The Dock has a count instead.
+        if !cfg!(target_os = "macos") {
+            window.request_attention();
+        }
         self.live.told.insert(tag, leads_to);
     }
 
@@ -425,7 +445,7 @@ impl Shell {
         }
     }
 
-    /// How much waits, for the name of the window. It says nothing while the
+    /// How much waits, for the name of the window and the icon. It says nothing while the
     /// current member wants to be left alone, or while nobody is in.
     pub(super) fn waiting_count(&self, cx: &App) -> usize {
         let data = self.workspace.read(cx);

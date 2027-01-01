@@ -19,7 +19,7 @@ pub fn meeting_time(plan: &MeetingPlan, now: Moment) -> SharedString {
 
 /// The name of its room, or that it has none.
 fn room_name(room: Option<RoomId>, data: &Workspace) -> SharedString {
-    let mut rooms = data.floor().rooms.iter();
-    let room = room.and_then(|id| rooms.find(|room| room.id == id));
-    room.map_or_else(|| text("meeting.no_room"), |room| (&room.name).into())
+    let mut rooms = data.bookable_rooms().into_iter();
+    let room = room.and_then(|id| rooms.find(|(room, _)| *room == id));
+    room.map_or_else(|| text("meeting.no_room"), |(_, name)| (&*name).into())
 }

@@ -9,7 +9,15 @@ impl World {
     /// and people.
     pub fn meet(&mut self, workspace: u64, id: u64, by: u64, plan: &Value) {
         let mut meeting = json!({ "id": id, "conversation": GENERAL, "by": by });
-        for key in ["title", "at", "minutes", "people", "note", "is_cancelled"] {
+        for key in [
+            "title",
+            "at",
+            "minutes",
+            "people",
+            "note",
+            "room",
+            "is_cancelled",
+        ] {
             if !plan[key].is_null() {
                 meeting[key] = plan[key].clone();
             }
@@ -53,6 +61,20 @@ impl World {
         }
         plan["is_cancelled"] = json!(what == "cancel_meeting");
         self.meet(workspace, id, by, &plan);
+    }
+
+    /// Nothing else is kept of a room, so only its first connection hears of it.
+    pub(super) fn obey_about_room(&mut self, workspace: u64, command: &Value) {
+        let id = [&command["id"], &command["room"]].into_iter();
+        let id = id.cloned().find(Value::is_u64).expect("an ID");
+        if command["command"] == "delete_room" {
+            let gone = json!([{ "record": "meeting_room", "id": id }]);
+            self.tell_all(workspace, &json!([]), &gone);
+        } else {
+            let name = command["name"].as_str().unwrap_or("Aula");
+            let room = json!({ "record": "meeting_room", "id": id, "name": name });
+            self.tell(workspace, &json!([room]));
+        }
     }
 
     pub(super) fn has_meeting(&self, workspace: u64, id: u64) -> bool {

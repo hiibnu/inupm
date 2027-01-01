@@ -100,6 +100,8 @@ id!(
     ProjectId below 52,
     ConversationId below 55,
     MessageId below 55,
+    /// Of a room that meetings take.
+    RoomId below 55,
     TaskId below 55,
     StageId below 56,
     FileId below 55,
@@ -146,6 +148,7 @@ macro_rules! minted {
 
 minted!(
     MessageId,
+    RoomId,
     TaskId,
     ConversationId,
     FileId,

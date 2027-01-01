@@ -8,8 +8,8 @@ use inupm_ui::Preferences;
 
 use super::{Place, Shell, later::Waiting};
 use crate::{
-    custom_emoji::EmojiManager, data::DataManager, panel::Panel, shortcuts::SHORTCUTS,
-    teams::TeamManager,
+    custom_emoji::EmojiManager, data::DataManager, panel::Panel, rooms::RoomManager,
+    shortcuts::SHORTCUTS, teams::TeamManager,
 };
 
 impl Shell {
@@ -54,6 +54,7 @@ impl Shell {
             let managers = Managers {
                 tags: tags.into(),
                 teams: cx.new(|cx| TeamManager::new(workspace.clone(), cx)).into(),
+                rooms: cx.new(|cx| RoomManager::new(workspace.clone(), cx)).into(),
                 emoji: cx
                     .new(|cx| EmojiManager::new(workspace.clone(), window, cx))
                     .into(),
@@ -97,6 +98,8 @@ impl Shell {
             self.locale = locale;
             self.refresh_text(window, cx);
         }
+        // What counts as waiting is a preference too.
+        self.name_window(window, cx);
         cx.notify();
     }
 

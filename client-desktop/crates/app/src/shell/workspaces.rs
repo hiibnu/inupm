@@ -380,6 +380,7 @@ impl Shell {
                 .size_full()
                 .child(
                     TitleBar::new()
+                        .on_close_window(Self::on_close_button(cx))
                         .h(TITLE_BAR)
                         .border_b_0()
                         .bg(cx.theme().transparent),

@@ -25,7 +25,7 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 
 | Scope | R sees it if |
 | --- | --- |
-| workspace | always. Holds the workspace, all members, also those who left, all teams, and all tags that are not private |
+| workspace | always. Holds the workspace, all members, also those who left, all teams, all rooms for meetings, and all tags that are not private |
 | conversation | R is in it, or it is not private and R is no guest. Direct conversations and groups are always private |
 | project with a keeper | R is the keeper |
 | project without a keeper | R is no guest, or R is in any conversation linked to it |
@@ -202,7 +202,8 @@ An event says that a record changed, and who could see it. It never holds conten
 | `LinkMessage`, `SendMessage` with `shares` | section 42 | | message |
 | `ReadInbox`, `MarkInbox`, `ClearInbox`, `PutOff` | section 50 | | inbox_item |
 | `Schedule` .. `RestoreScheduled` | section 56 | | scheduled, message |
-| `PlanMeeting` .. `RestoreMeeting` | section 82 | | meeting, message |
+| `PlanMeeting` .. `RestoreMeeting` | section 82 | | meeting, message, meeting_room |
+| `CreateRoom` .. `RestoreRoom` | section 111 | | meeting_room |
 | `AskApproval` .. `DeleteApproval` | section 86 | | approval, message, inbox_item |
 | `CreateDoc` .. `RestoreDocComment`, `SendMessage` with `shares_doc` | section 90 | | doc, doc_comment, message |
 | `CreateGoal` .. `RestoreCheckIn` | section 96. For a guest `unavailable` comes before every other check, also before `invalid` | | goal, check_in, inbox_item |
@@ -1464,6 +1465,7 @@ All in memory, for one process, and gone when it restarts. A bucket holds `burst
 | something can be put off, planned, or paused for | 730 days |
 | waiting messages of a member, with those that could not go out | 200 |
 | living teams, people in one | 200, 500 |
+| living rooms for meetings; a name of one, in characters; meetings that a room tells of | 100; 40; 200 |
 | sections, saved views, keywords, drafts of a member | 50, 200, 30, 500 |
 | other words that a draft keeps | 5 |
 | conversations in the order of a member | 5,000 |
@@ -3085,7 +3087,7 @@ A meeting belongs to a conversation, and everyone who sees that sees the meeting
 
 **Records and events.** `Record::Meeting` is in the scope of its conversation while the meeting is not cancelled. Every change writes the row and the line in one transaction and makes two events in one number: `message` and `meeting` (created, changed, or removed). The record and the line come from the same rows. A meeting that was over for more than 60 days (`MEETING_DAYS`) is not loaded any more, neither in a snapshot nor with a scope that is gained, and of one conversation at most the latest 400 are. Those ahead are always among them. The line still tells of each. `RECORDS` is 6.
 
-**No rooms of the office,** because the office is not on the server. The form and the panel leave them out unless `office` is offered.
+**Rooms** are those that the company set up (section 111), not those of the office, which is not on the server. Without any, the form and the panel say nothing about them.
 
 ## 82. Commands about meetings
 
@@ -3102,6 +3104,8 @@ A meeting belongs to a conversation, and everyone who sees that sees the meeting
 
 **People:** the one who planned it first, then those of the list who are in the conversation and active, each once. The others are left out without a word, because somebody may have left while the plan waited. Leaving a conversation later does not change the plan: the name goes with the next change.
 
+**The room:** section 111.
+
 ## 83. Going to a meeting
 
 `StartCall { conversation, meeting }` goes into the call of that meeting, or begins it. The rights are those of any call in the conversation, so also somebody who was not asked can come. Besides:
@@ -3116,7 +3120,7 @@ The call of a meeting **never rings and does not end when one of two is left**, 
 ## 84. Meetings in the application
 
 - `MeetingId` is the number of the line on a server. `diff` finds what the person did to `Workspace::meetings` and says it with the four commands. `write` replaces them all with what the view and the lines tell. What only this device knows stays: whether it reminded already.
-- **Reminders** are made by each application by its own clock, 10 minutes before, for those who are asked. Nothing goes over the wire for that, and nobody is reminded while the application is closed. After a start it reminds once more of a meeting that is on. Whoever plans something that begins right away is not reminded of it, but the others are.
+- **Reminders** are made by each application by its own clock, 10 minutes before, for those who are asked. Nothing goes over the wire for that, and nobody is reminded after the application was quit. Closing its window is not quitting. After a start it reminds once more of a meeting that is on. Whoever plans something that begins right away is not reminded of it, but the others are.
 - `Workspace::join_meeting` never makes a call on a server. The application asks for a seat with the meeting, as it does for a call.
 
 ## 85. Requests for approval
@@ -3503,3 +3507,28 @@ Then the line, the hash of the body, and the time are stored in one transaction.
 - A repository must look like `owner/name`, and a hash like 40 or 64 hex digits. Otherwise the request is malformed.
 - The application makes `https://github.com/{repository}/commit/{hash}` itself. No address that came with a push is ever opened.
 - `messages.author_id` is whoever made the connection, because it has to be a member. The line never shows them, and names at GitHub are not linked to members.
+
+## 111. Rooms for meetings
+
+Tables: `migrations/0013_meeting_rooms.sql`. Types: `MeetingRoom` and `Booking` in `protocol/src/meetings.rs`. Code: `meetings/rooms.rs`.
+
+A company sets up the rooms that it has. A meeting can take one, and **a room has one meeting at a time**. One may begin when the other ends.
+
+| Command | Who | Notes |
+| --- | --- | --- |
+| `CreateRoom` | owners and admins | The ID must be free. One clean line, 1 to 40 characters. `taken` if a living room has the name, whatever its case. At most 100 living ones (`full`) |
+| `RenameRoom` | the same | A living one. Without a difference it does nothing |
+| `DeleteRoom` | the same | Nothing if it is deleted already |
+| `RestoreRoom` | the same | For 30 days. `taken` if another one has the name by now |
+
+Everyone else gets `unavailable`, as for a room that is not there.
+
+**Taking one.** `MeetingPlan.room` goes with `PlanMeeting` and `ChangeMeeting`. If another meeting that is not cancelled has the room at that time, the whole command is refused as `taken`. All changes of a workspace wait for each other, so two people can never both get it. A room that is deleted or unknown is left out without a word, because it may have gone while the plan waited for a connection. A cancelled meeting holds no room: if somebody took it meanwhile, the meeting returns without one.
+
+**A deleted room** leaves the plans at once, but the rows keep it, and it returns with its meetings. Nobody can take it meanwhile. Changing a meeting during that time lets go of it. After 30 days the cleaning removes the row, without an event. The line of a meeting, or a copy, may still name that room, and applications show none for it.
+
+**Records and events.** `Record::MeetingRoom` is in the scope of the workspace, also for guests. Besides the name it tells of the next 200 meetings in the room: ID, beginning, and length, **also of those in conversations that the reader does not see**. Otherwise the form would offer a room that is refused. So everyone learns that a room is taken and when, but not by whom, where, or for what. A change of a meeting makes an event of its room only if room or time are different.
+
+**In the application** the form marks a taken room. For a meeting that the reader sees it goes by the meeting itself, which may have a change that waits, and for others by `taken`. Renaming has no undo, deleting has one.
+
+**Offered** as the capability `meeting_rooms`, always. An older application skips the record and knows no room in a plan. If it changes a meeting, the room goes. `RECORDS` is 12.

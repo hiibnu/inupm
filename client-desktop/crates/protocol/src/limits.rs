@@ -202,6 +202,13 @@ pub const MEETINGS: usize = 200;
 pub const MEETING_DAYS: i64 = 60;
 /// Minutes before it begins from when on people can go there.
 pub const MEETING_OPENS: u32 = 10;
+/// Living rooms for meetings in a workspace.
+pub const MEETING_ROOMS: usize = 100;
+/// Of a room for meetings, in characters.
+pub const MEETING_ROOM_NAME: usize = 40;
+/// The next meetings in a room that its record tells of. The server checks the
+/// later ones too.
+pub const ROOM_BOOKINGS: usize = 200;
 
 /// Of a request for approval, in characters.
 pub const APPROVAL_TITLE: usize = 120;

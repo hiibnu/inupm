@@ -101,6 +101,37 @@ impl Diff<'_> {
         }
     }
 
+    /// Before the meetings that take them.
+    pub(super) fn rooms(&mut self, screen: &Workspace) {
+        for room in &screen.rooms {
+            let Some(id) = room.id.on_wire() else {
+                continue;
+            };
+            let is_known = self.view.personal.rooms.contains_key(&id);
+            if room.is_deleted {
+                if is_known {
+                    self.push(Command::DeleteRoom { room: id });
+                }
+                continue;
+            }
+            let name = room.name.to_string();
+            if !is_known {
+                self.push(if self.bin.holds(RecordKey::MeetingRoom { id }) {
+                    Command::RestoreRoom { room: id }
+                } else {
+                    Command::CreateRoom {
+                        id,
+                        name: name.clone(),
+                    }
+                });
+            }
+            let known = self.view.personal.rooms.get(&id);
+            if known.is_some_and(|it| it.name != name) {
+                self.push(Command::RenameRoom { room: id, name });
+            }
+        }
+    }
+
     // Messages that wait
 
     fn scheduled(&mut self, screen: &Workspace) {

@@ -19,7 +19,8 @@ use wire::{
 use super::super::{asked::Asked, server::COMPANY};
 use crate::clock::real_time;
 
-pub const CAPABILITIES: [Capability; 19] = [
+pub const CAPABILITIES: [Capability; 20] = [
+    Capability::MeetingRooms,
     Capability::Approvals,
     Capability::Meetings,
     Capability::Calls,
@@ -66,6 +67,8 @@ pub struct Data {
     pub pins: BTreeMap<MessageId, Pin>,
     pub saved: BTreeMap<(MemberId, MessageId), Saved>,
     pub asked: Asked,
+    /// Their names, and whether they were deleted.
+    pub rooms: BTreeMap<wire::RoomId, (String, bool)>,
     /// Counts up, so that two marks never have the same time.
     pub time: i64,
 }
@@ -597,6 +600,7 @@ impl Data {
             }
         }
         all.extend(self.marks(me));
+        all.extend(self.told_rooms().map(Record::MeetingRoom));
         all.extend(self.asked.read_by(me).cloned().map(Record::Approval));
         all.into_iter().map(|it| (it.key(), it)).collect()
     }

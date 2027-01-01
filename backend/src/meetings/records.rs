@@ -45,6 +45,7 @@ struct Row {
     starts_at: OffsetDateTime,
     minutes: i32,
     is_cancelled: bool,
+    room_id: Option<i64>,
     people: Vec<i64>,
 }
 
@@ -57,7 +58,7 @@ async fn read(
 ) -> Result<Vec<Meeting>> {
     let find = "
         SELECT t.id, t.conversation_id, t.planned_by, t.title, t.note, t.starts_at, t.is_cancelled,
-            (extract(epoch FROM t.ends_at - t.starts_at) / 60)::integer AS minutes,
+            t.room_id, (extract(epoch FROM t.ends_at - t.starts_at) / 60)::integer AS minutes,
             ARRAY(
                 SELECT p.member_id FROM meeting_people p
                 WHERE p.workspace_id = t.workspace_id AND p.meeting_id = t.id
@@ -96,6 +97,7 @@ fn meeting(row: Row) -> Result<Meeting> {
             minutes: row.minutes.try_into()?,
             people,
             note: row.note,
+            room: row.room_id.map(TryInto::try_into).transpose()?,
         },
         is_cancelled: row.is_cancelled,
     })

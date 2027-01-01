@@ -23,17 +23,17 @@ fn at(minutes: i64) {
     still::TIME.set(Some(time));
 }
 
-struct Team {
-    server: Server,
-    rani: Device,
-    dewi: Device,
+pub(super) struct Team {
+    pub server: Server,
+    pub rani: Device,
+    pub dewi: Device,
     /// The second computer of Rani.
-    laptop: Device,
-    chat: ConversationId,
+    pub laptop: Device,
+    pub chat: ConversationId,
 }
 
 impl Team {
-    fn new() -> Self {
+    pub fn new() -> Self {
         at(0);
         let mut server = Server::new(&[(RANI, "Rani"), (DEWI, "Dewi")], 10);
         let mut rani = Device::new(RANI, 1, &server);
@@ -63,7 +63,7 @@ impl Team {
         [&mut self.rani, &mut self.dewi, &mut self.laptop]
     }
 
-    fn meet(&mut self) {
+    pub fn meet(&mut self) {
         for _ in 0..2 {
             for device in [&mut self.rani, &mut self.dewi, &mut self.laptop] {
                 device.settle(&mut self.server);
@@ -88,7 +88,7 @@ impl Team {
     }
 }
 
-fn plan(data: &Workspace, title: &str, ahead: u32) -> MeetingPlan {
+pub(super) fn plan(data: &Workspace, title: &str, ahead: u32) -> MeetingPlan {
     MeetingPlan {
         title: title.into(),
         at: data.now().plus_minutes(ahead),

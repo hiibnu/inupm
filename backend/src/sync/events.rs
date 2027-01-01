@@ -133,6 +133,7 @@ impl Columns {
             Some(RecordKey::Team { id }) => ("team", Some(id.into())),
             Some(RecordKey::Call { id }) => ("call", Some(id.into())),
             Some(RecordKey::Meeting { id }) => ("meeting", Some(id.into())),
+            Some(RecordKey::MeetingRoom { id }) => ("meeting_room", Some(id.into())),
             Some(RecordKey::Doc { id }) => ("doc", Some(id.into())),
             Some(RecordKey::DocComment { id }) => ("doc_comment", Some(id.into())),
             Some(RecordKey::Goal { id }) => ("goal", Some(id.into())),
@@ -257,6 +258,9 @@ fn event(row: &EventRow) -> Result<Event> {
         ("comment", Some(id), None) => What::Record(RecordKey::Comment { id: id.try_into()? }),
         ("call", Some(id), None) => What::Record(RecordKey::Call { id: id.try_into()? }),
         ("meeting", Some(id), None) => What::Record(RecordKey::Meeting { id: id.try_into()? }),
+        ("meeting_room", Some(id), None) => {
+            What::Record(RecordKey::MeetingRoom { id: id.try_into()? })
+        }
         ("doc", Some(id), None) => What::Record(RecordKey::Doc { id: id.try_into()? }),
         ("doc_comment", Some(id), None) => {
             What::Record(RecordKey::DocComment { id: id.try_into()? })

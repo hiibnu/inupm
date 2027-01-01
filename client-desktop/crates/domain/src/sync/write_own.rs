@@ -12,8 +12,9 @@ use super::{
     write::{Here, put, put_text},
 };
 use crate::{
-    ConversationId, Moment, RowOrder, SavedView, Scheduled, Section, SectionId, Shelf, Team,
-    TeamId, ViewId, ViewSetup, Workspace, setup::Entry, views::ViewTrait,
+    ConversationId, MeetingRoom, Moment, RoomId, RowOrder, SavedView, Scheduled, Section,
+    SectionId, Shelf, Team, TeamId, ViewId, ViewSetup, Workspace, rooms::Booking, setup::Entry,
+    views::ViewTrait,
 };
 
 /// What the server does not offer stays as this device has it.
@@ -21,6 +22,9 @@ pub(super) fn write_own(screen: &mut Workspace, view: &View, here: &Here<'_>) ->
     let mut is_changed = false;
     if screen.offers(Capability::Teams) {
         is_changed |= write_teams(screen, view);
+    }
+    if screen.offers(Capability::MeetingRooms) {
+        is_changed |= write_rooms(screen, view);
     }
     if screen.offers(Capability::ScheduledMessages) {
         is_changed |= write_scheduled(screen, view, here);
@@ -113,6 +117,40 @@ fn write_teams(screen: &mut Workspace, view: &View) -> bool {
     let known = &view.personal.teams;
     let is_known = |id: TeamId| id.on_wire().is_some_and(|id| known.contains_key(&id));
     for shown in screen.teams.iter_mut().filter(|it| !is_known(it.id)) {
+        is_changed |= put(&mut shown.is_deleted, true);
+    }
+    is_changed
+}
+
+/// As with teams.
+fn write_rooms(screen: &mut Workspace, view: &View) -> bool {
+    let mut is_changed = false;
+    let offset = screen.utc_offset;
+    for room in view.personal.rooms.values() {
+        let id = RoomId::from(room.id);
+        let taken = room.taken.iter().map(|it| Booking {
+            meeting: it.meeting.into(),
+            at: Moment::of(it.at, offset),
+            minutes: it.minutes.min(wire::limits::MEETING_MINUTES),
+        });
+        let taken: Vec<_> = taken.collect();
+        if let Some(shown) = screen.rooms.iter_mut().find(|it| it.id == id) {
+            is_changed |= put_text(&mut shown.name, &room.name);
+            is_changed |= put(&mut shown.taken, taken);
+            is_changed |= put(&mut shown.is_deleted, false);
+        } else {
+            is_changed = true;
+            screen.rooms.push(MeetingRoom {
+                id,
+                name: room.name.as_str().into(),
+                taken,
+                is_deleted: false,
+            });
+        }
+    }
+    let known = &view.personal.rooms;
+    let is_known = |id: RoomId| id.on_wire().is_some_and(|id| known.contains_key(&id));
+    for shown in screen.rooms.iter_mut().filter(|it| !is_known(it.id)) {
         is_changed |= put(&mut shown.is_deleted, true);
     }
     is_changed

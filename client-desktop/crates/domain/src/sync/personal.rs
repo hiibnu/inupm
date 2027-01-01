@@ -1,17 +1,19 @@
-//! The records of teams, of requests for approval, and of what a member sets up
+//! The records of teams, of rooms for meetings, of requests for approval, and of what a member sets up
 //! for themselves. The copy of the server and the view hold them in the same
-//! shape. See `backend/docs/ARCHITECTURE.md`, sections 56, 58 to 61, and 85.
+//! shape. See `backend/docs/ARCHITECTURE.md`, sections 56, 58 to 61, 85, and 111.
 
 use std::collections::BTreeMap;
 
 use inupm_protocol as wire;
 use wire::{
-    ApprovalId, ConversationId, DraftPlace, MessageId, Record, RecordKey, Scope, TeamId, ViewId,
+    ApprovalId, ConversationId, DraftPlace, MessageId, Record, RecordKey, RoomId, Scope, TeamId,
+    ViewId,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Personal {
     pub teams: BTreeMap<TeamId, wire::Team>,
+    pub rooms: BTreeMap<RoomId, wire::MeetingRoom>,
     /// Missing if nothing is chosen for a conversation.
     pub choices: BTreeMap<ConversationId, wire::ChatChoice>,
     pub settings: Option<wire::Settings>,
@@ -29,6 +31,7 @@ impl Personal {
     pub fn put(&mut self, record: Record) -> Option<Record> {
         match record {
             Record::Team(it) => _ = self.teams.insert(it.id, it),
+            Record::MeetingRoom(it) => _ = self.rooms.insert(it.id, it),
             Record::ChatChoice(it) => _ = self.choices.insert(it.conversation, it),
             Record::Settings(it) => self.settings = Some(it),
             Record::Section(it) => {
@@ -52,6 +55,7 @@ impl Personal {
     pub fn remove(&mut self, key: RecordKey) {
         match key {
             RecordKey::Team { id } => _ = self.teams.remove(&id),
+            RecordKey::MeetingRoom { id } => _ = self.rooms.remove(&id),
             RecordKey::ChatChoice { conversation } => _ = self.choices.remove(&conversation),
             RecordKey::Settings => self.settings = None,
             RecordKey::Section { id } => self.sections.retain(|it| it.id != id),
@@ -66,7 +70,10 @@ impl Personal {
     /// What of it belongs to a scope goes. A choice goes with its conversation.
     pub fn lose(&mut self, scope: Scope) {
         match scope {
-            Scope::Workspace => self.teams.clear(),
+            Scope::Workspace => {
+                self.teams.clear();
+                self.rooms.clear();
+            }
             Scope::Conversation { id } => _ = self.choices.remove(&id),
             Scope::Own => {
                 self.settings = None;
@@ -82,6 +89,7 @@ impl Personal {
 
     pub fn records(&self) -> impl Iterator<Item = Record> {
         let teams = self.teams.values().cloned().map(Record::Team);
+        let rooms = self.rooms.values().cloned().map(Record::MeetingRoom);
         let choices = self.choices.values().copied().map(Record::ChatChoice);
         let settings = self.settings.iter().cloned().map(Record::Settings);
         let sections = self.sections.iter().cloned().map(Record::Section);
@@ -91,7 +99,7 @@ impl Personal {
         let own = settings.chain(sections).chain(views).chain(drafts);
         let approvals = self.approvals.values().cloned().map(Record::Approval);
         let own = own.chain(scheduled).chain(approvals);
-        teams.chain(choices).chain(own)
+        teams.chain(rooms).chain(choices).chain(own)
     }
 
     /// Where a message that waits will go.
