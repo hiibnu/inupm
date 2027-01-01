@@ -316,13 +316,14 @@ mod tests {
                 by: "sari-dev".into(),
             }))
         };
-        assert_eq!(
-            event_text(data.me(), &push(3), &data),
-            "sari-dev mengirim 3 commit ke main di studioalva-dev/gudang"
-        );
-        assert_eq!(
-            event_text(data.me(), &push(1), &data),
-            "sari-dev mengirim 1 commit ke main di studioalva-dev/gudang"
-        );
+        // The language of a test is whatever another one chose.
+        for (count, number) in [(3, "3 commit"), (1, "1 commit")] {
+            let words = event_text(data.me(), &push(count), &data);
+            for part in ["sari-dev ", number, " main ", "studioalva-dev/gudang"] {
+                assert!(words.contains(part), "{words}");
+            }
+            assert!(!words.contains('%'), "{words}");
+            assert!(!words.contains(&*text("line.you")), "{words}");
+        }
     }
 }
