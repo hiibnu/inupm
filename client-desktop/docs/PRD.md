@@ -513,13 +513,23 @@ In a workspace on this computer alone calls are only played: no camera is opened
 - The panel loads what a rule did when it opens, and again after each run. A place, a task, or a message that the reader cannot open is not named.
 - While a form is open it follows what others change, part by part. What someone changed themselves stays, and a line says so if a colleague changed the same part. If the rule is deleted or its place closes meanwhile, the words stay there to copy. What someone saved without a connection is put together with the changes of others in the same way.
 - Words end at their limits while someone types. What the server refuses gives the words back and says why.
-- Missing on a server: apps (6.20) and the virtual office, so no rule can use them. If the runs cannot be loaded, the application tries again by itself and offers no button for it.
+- Missing on a server: messages by apps (6.20) and the virtual office, so no rule can use them. If the runs cannot be loaded, the application tries again by itself and offers no button for it.
 
 ### 6.20 Apps
 
 - **Aplikasi** offers Google Calendar, Google Drive, GitHub, and a webhook as examples. All say "Contoh, belum tersambung", and nothing leaves this computer.
 - An added app belongs to one channel. **Kirim contoh** posts a sample message there. Apps and rules have a square tile with a sign instead of a face, and a word beside their name.
 - Nobody can edit what an app or a rule said. Whoever may set up rules can delete what a rule said where they may post, and owners and admins what an app said.
+
+**In a workspace on a server:**
+
+- **Aplikasi** offers only GitHub, and only to owners and admins. There are no examples.
+- An owner or admin connects a repository to one channel that they can write in. The page shows what has to be entered at GitHub, and says by itself when GitHub answered for the first time.
+- Each push to a branch then shows as a quiet line: who pushed, how many commits, the branch, the repository, and the last commit, with **Buka di GitHub**. It is not unread, makes no notice, is not found by the search, and cannot be deleted.
+- The names come from GitHub and are not linked to members.
+- **Ganti secret** ends the old secret, and **Lepas** the connection. Both ask first, and both show in the history of the workspace. A connection goes on when whoever made it leaves.
+- A connection to a channel that the reader cannot open names neither the channel nor the repository, and can only be removed.
+- Missing: pull requests, issues, GitHub Enterprise on its own address, a link between commits and tasks, and all other services.
 
 ### 6.21 Accounts, roles, and workspaces
 

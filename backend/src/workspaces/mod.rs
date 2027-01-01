@@ -27,7 +27,9 @@ pub use founding::found;
 #[cfg(debug_assertions)]
 pub use founding::{Company, add_private_project};
 pub use held::Held;
-pub use invitations::{Inviter, change_link, check_manager, invite, list, resend, withdraw};
+pub use invitations::{
+    Inviter, change_link, check_manager, invite, is_open_to, list, open, resend, withdraw,
+};
 pub use joining::{decline, invitations_for, join, look};
 pub use managing::{is_manager, may, title};
 pub use people::load;

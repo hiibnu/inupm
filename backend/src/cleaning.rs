@@ -127,6 +127,14 @@ const AUDIT: &str = "
     )
 ";
 
+/// What GitHub sent so long ago it does not send again.
+const PUSHES: &str = "
+    DELETE FROM github_pushes WHERE workspace_id = $1 AND (hook_id, body_hash) IN (
+        SELECT hook_id, body_hash FROM github_pushes
+        WHERE workspace_id = $1 AND at < now() - interval '30 days' LIMIT $2
+    )
+";
+
 const SECTIONS: &str = "
     DELETE FROM sections WHERE workspace_id = $1 AND id IN (
         SELECT id FROM sections
@@ -177,6 +185,7 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM scheduled_messages
             WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM audit_entries WHERE at < now() - interval '365 days'
+        UNION SELECT workspace_id FROM github_pushes WHERE at < now() - interval '30 days'
         UNION SELECT workspace_id FROM chat_choices
         UNION SELECT workspace_id FROM saved_views
         UNION SELECT workspace_id FROM drafts
@@ -204,7 +213,7 @@ async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     while forget_docs(pool, workspace.try_into()?).await? {}
     for statement in [
         STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, RULES, EMOJI, SECTIONS, VIEWS, TEAMS, WAITING,
-        AUDIT,
+        AUDIT, PUSHES,
     ] {
         while step(pool, workspace, statement).await? {}
     }

@@ -31,6 +31,7 @@ impl Remote {
         // An error is not possible, because nothing comes from the server.
         _ = self.step(cx, |replica, data| Ok(replica.notice(data)));
         self.follow_call(cx);
+        self.drop_hooks_out_of_reach(cx);
     }
 
     /// Import and sample data can bring an older workspace of this server. It

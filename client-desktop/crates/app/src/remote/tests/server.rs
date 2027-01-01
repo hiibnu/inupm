@@ -3,6 +3,7 @@
 //! and invitations, and does everything else in the simplest way.
 
 mod calls;
+mod hooks;
 mod meetings;
 mod storage;
 mod wire;
@@ -24,6 +25,8 @@ use serde_json::{Value, json};
 use super::super::Address;
 pub use calls::CALL;
 use calls::Talk;
+pub use hooks::ADDRESS;
+use hooks::Hook;
 use storage::Storage;
 pub use storage::Stored;
 use wire::serve;
@@ -98,6 +101,9 @@ pub struct World {
     pub has_audit: bool,
     /// Whether meetings can be planned.
     pub has_meetings: bool,
+    /// Whether repositories at GitHub can be connected.
+    pub has_apps: bool,
+    hooks: Vec<Hook>,
     talks: Vec<Talk>,
     /// The latest stay of anyone in a call.
     stays: u64,
@@ -578,6 +584,7 @@ impl World {
                     "outcome": outcome }),
                 )
             }
+            ["hooks", rest @ ..] => self.answer_hook(id, me, rest, body),
             ["invitations", rest @ ..] => {
                 let access = &company.members[usize::try_from(me - 1).expect("small")]["access"];
                 if !matches!(access.as_str(), Some("owner" | "admin")) {
@@ -727,6 +734,10 @@ fn epoch(workspace: u64) -> String {
 
 impl World {
     fn capabilities(&self) -> Value {
+        if self.has_apps {
+            let all = inupm_protocol::Capability::STEP_3.to_vec();
+            return json!([all, inupm_protocol::Capability::STEP_11.to_vec()].concat());
+        }
         if self.has_audit {
             let all = inupm_protocol::Capability::STEP_3.to_vec();
             return json!([all, vec![inupm_protocol::Capability::Audit]].concat());

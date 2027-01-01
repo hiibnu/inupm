@@ -15,6 +15,7 @@ use inupm_ui::text;
 
 pub use invite::{invite_problem, open_invite};
 pub use page::{MembersView, Side};
+pub(crate) use requests::request_words;
 
 pub fn access_label(access: Access) -> SharedString {
     text(match access {

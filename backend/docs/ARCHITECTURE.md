@@ -2,7 +2,7 @@
 
 The contract between `backend/` and `client-desktop/`. The types are in `client-desktop/crates/protocol`, the tables in `migrations/`. If the code and this document disagree, one of them has a bug: fix it in the same change.
 
-"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what. Sections 31 to 45 are the whole tasks of step 4, with 46 and 47 as 29 and 30. Sections 48 to 62 are step 5: what belongs to one member, from the inbox to drafts, with 63 and 64 as 29 and 30. Sections 65 to 70 are the VPS, and 71 to 80 calls.
+"Must" is tested. Sections 2 to 5 bind the server, 6 to 10 the application, 1 and 11 both. Sections 13 to 17 are about people and how they get in, and 18 about what the application does with that. Sections 20 to 28 are the whole chat of step 3: parts of a history, conversations that two people make at once, unread counts, frames without a number, files, pictures, looking for things, limits, configuration. Section 29 maps all of it to the domain of the application, and 30 says who builds what. Sections 31 to 45 are the whole tasks of step 4, with 46 and 47 as 29 and 30. Sections 48 to 62 are step 5: what belongs to one member, from the inbox to drafts, with 63 and 64 as 29 and 30. Sections 65 to 70 are the VPS, and 71 to 80 calls. Sections 107 to 110 are pushes at GitHub.
 
 ## 1. The model
 
@@ -3441,7 +3441,7 @@ The items that follow from other deeds (`assigned`, `mention`, `approval`) come 
 
 ## 106. The audit
 
-Who made the workspace, changed access, deactivated or brought somebody back, invited, took an invitation back, turned it down, came, switched or renewed the link, and made, changed, switched, or deleted a rule. `Audited` has all of it. Bringing a rule back is `rule_made`.
+Who made the workspace, changed access, deactivated or brought somebody back, invited, took an invitation back, turned it down, came, switched or renewed the link, made, changed, switched, or deleted a rule, and connected, renewed, or removed a repository (section 108). `Audited` has all of it. Bringing a rule back is `rule_made`.
 
 - Each entry is written in the transaction of what it is about, or not at all: nothing that changed nothing is noted. A batch of invitations makes one entry for each address, and sending one again makes none. Leaving the workspace oneself is `deactivated` with oneself.
 - It is a request, `GET /v1/workspaces/{id}/audit`, for owners and admins as for invitations (section 17). Everybody else gets 404. No event, record, answer, or count tells others that there is anything. Open pages load it again when they come back to sight and after one's own change.
@@ -3449,3 +3449,57 @@ Who made the workspace, changed access, deactivated or brought somebody back, in
 - Entries are never changed. They go after `AUDIT_DAYS` days, each hour in steps of 500. It holds addresses of people who were invited, so it is in no log.
 - It begins with this version. The application says so below the last entry of a workspace that is older.
 - Offered as `audit_log`, to everyone, because the capability says what the server can do and not what the reader may.
+
+## 107. Pushes at GitHub
+
+Sections 107 to 110 are about repositories at GitHub whose pushes show in a channel. Tables: `migrations/0012_github.sql`. Types: `protocol/src/github.rs`. The guide for people: [GITHUB.md](GITHUB.md).
+
+**A connection** leads from a webhook at GitHub to one channel. Two channels need two webhooks. It goes on when whoever made it leaves or is no admin any more, because a connection that stops without a word would surprise the team. Deleting it deletes its row. The lines stay, because each holds all that it shows. A workspace has at most `HOOKS`.
+
+**The server never asks GitHub for anything.** It holds no token of GitHub and reads no code. It only takes what a repository sends.
+
+**Offered** as the capability `connected_apps`, always. An older application knows the name `apps` and has the simulation behind it. It skips the line and the entries of the audit. `RECORDS` is 11.
+
+## 108. Who connects
+
+Requests, as for invitations (section 17): `GET` and `POST /v1/workspaces/{id}/hooks`, `POST …/{hook}/renew`, and `POST …/{hook}/remove`. Each takes the lock, and none makes an event. Everybody but owners and admins gets 404. Open pages ask again every 30 seconds.
+
+- Whoever connects must be able to write in the channel. If not, if it is archived, or if it does not exist, the answer is `no_channel`.
+- For a channel that the reader does not see, an answer holds neither the channel, the repository, the address, nor the secret. Such a connection cannot be renewed, because nobody would get the new secret, but it can be removed.
+- **The secret is not stored.** It is `Keys::mac` of the workspace, the connection, and a nonce. So managers can look it up again, and a stolen backup forges nothing. Renewing makes another nonce and ends the old secret at once. Another `INUPM_SECRET` ends all of them.
+- **The address holds a key**, a mac of the workspace and the connection. It stays when the secret is renewed. It proves nothing and only keeps out those who count through the numbers, before anything of theirs is read or looked up.
+- Connecting, renewing, and removing are entries of the audit (section 106), with the channel. It is left out if the reader does not see it.
+
+## 109. What GitHub sends
+
+`POST /v1/hooks/github/{workspace}/{hook}/{key}`, without a session and without the header of the protocol.
+
+| Step | Rule | Otherwise |
+| --- | --- | --- |
+| 1 | The key fits, and the connection exists | 404 |
+| 2 | One of 2 places of the workspace and of 8 places of all is free within a second | 503 |
+| 3 | The body has at most 5 MiB and arrives within 8 seconds | 413, 503 |
+| 4 | `X-Hub-Signature-256` fits the body as it came, compared in constant time | 404 |
+| 5 | The type is `application/json` | 415 |
+| 6 | It can be read | 400 |
+| 7 | `X-GitHub-Event` is `ping`, or `push` with commits on a branch. Tags, deleted branches, and other events are nothing | 204 |
+| 8 | The connection has pushes left: 30 at once, then one every 6 seconds | 429 |
+| 9 | The workspace is free within 7 seconds | 503 |
+| 10 | Under the lock: the connection is there with the same nonce, and the channel is not archived | 404 |
+| 11 | This body did not come before | 204 |
+
+Then the line, the hash of the body, and the time are stored in one transaction. A `ping` only leaves the time, and the repository if it names one.
+
+- **GitHub waits 10 seconds and never tries again by itself.** What is refused, or sent while the server is off, is missing until somebody sends it again under "Recent deliveries".
+- A delivery that is sent again has the same body. Its hash is kept for 30 days, per connection. `X-GitHub-Delivery` is not signed, so it counts for nothing.
+- The work ends even if GitHub hangs up, as with every batch.
+- Logs never hold the address, a repository, a name, or a message.
+
+## 110. The line of a push
+
+`ChatLine::Push` holds the repository, the branch, the number of commits, the whole hash of the last one, the first line of its message, and what whoever pushed is called at GitHub. It is quiet like every line: not unread, no item, no notice, not found by the search, and nobody can delete it.
+
+- **The words come from outside**, also when they are signed: whoever may push chooses them. Control characters and marks that turn the direction of text go, and lengths end at `limits`. They are shown as plain text and never call anyone.
+- A repository must look like `owner/name`, and a hash like 40 or 64 hex digits. Otherwise the request is malformed.
+- The application makes `https://github.com/{repository}/commit/{hash}` itself. No address that came with a push is ever opened.
+- `messages.author_id` is whoever made the connection, because it has to be a member. The line never shows them, and names at GitHub are not linked to members.

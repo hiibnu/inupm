@@ -141,7 +141,7 @@ Of 73 features, inupm has 63 and has 10 in part. Everything starts from mock dat
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
-| No-code automation, slash commands and connected apps | Yes | Yes | Partial | Needed | Rules in one sentence per channel or project, with a test run, a history, and a stop against loops, and nine slash commands. In a workspace on a server the server runs the rules, also while the app is closed, with the access of whoever saved them last. Missing: real connections; four example apps post samples only, and not on a server. In a local workspace rules rest while the app is closed. Slash commands are listed for Slack only; Swit lists Google, Microsoft, store apps and webhooks. |
+| No-code automation, slash commands and connected apps | Yes | Yes | Partial | Needed | Rules in one sentence per channel or project, with a test run, a history, and a stop against loops, and nine slash commands. In a workspace on a server the server runs the rules, also while the app is closed, with the access of whoever saved them last. On a server, pushes to a GitHub repository show in a channel. Missing: other services, and pull requests and issues of GitHub; in a local workspace four example apps post samples only. In a local workspace rules rest while the app is closed. Slash commands are listed for Slack only; Swit lists Google, Microsoft, store apps and webhooks. |
 
 ## Admin
 

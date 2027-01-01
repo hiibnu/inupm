@@ -73,7 +73,9 @@ pub async fn page(
     let has_older = rows.len() > limits::AUDIT_PAGE;
     rows.truncate(limits::AUDIT_PAGE);
     let homes = rows.iter().filter_map(|it| it.4.as_ref());
-    let homes = homes.map(|it| it.0).collect();
+    let homes = homes.map(|it| it.0);
+    let places = rows.iter().filter_map(|it| channel_of(&it.3));
+    let homes = homes.chain(places).collect();
     let visible = visible(&mut tx, reader.workspace, &[reader.member], Some(&homes)).await?;
     tx.commit().await?;
     let entries = rows.into_iter().map(|(id, by, at, Json(mut what), home)| {
@@ -81,6 +83,9 @@ pub async fn page(
             && !home.is_some_and(|it| visible.sees(reader.member, it.0))
         {
             *name = None;
+        }
+        if channel_of(&what).is_some_and(|it| !visible.sees(reader.member, it)) {
+            forget_channel(&mut what);
         }
         Ok(AuditEntry {
             id: id.try_into()?,
@@ -101,5 +106,24 @@ fn name_in(what: &mut Audited) -> Option<&mut Option<String>> {
         | Audited::RuleSwitched { name, .. }
         | Audited::RuleDeleted { name, .. } => Some(name),
         _ => None,
+    }
+}
+
+fn channel_of(what: &Audited) -> Option<Scope> {
+    let (Audited::GithubConnected { channel }
+    | Audited::GithubRenewed { channel }
+    | Audited::GithubRemoved { channel }) = what
+    else {
+        return None;
+    };
+    channel.map(|id| Scope::Conversation { id })
+}
+
+fn forget_channel(what: &mut Audited) {
+    if let Audited::GithubConnected { channel }
+    | Audited::GithubRenewed { channel }
+    | Audited::GithubRemoved { channel } = what
+    {
+        *channel = None;
     }
 }

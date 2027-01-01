@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use inupm_protocol::{self as wire, AuditId, Capability};
 
-use crate::{Access, AppId, MemberId, Moment, Permission, RuleId, Workspace};
+use crate::{Access, AppId, ConversationId, MemberId, Moment, Permission, RuleId, Workspace};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuditEntry {
@@ -42,6 +42,10 @@ pub enum AuditKind {
     RuleDeleted(RuleId),
     AppAdded(AppId),
     AppRemoved(AppId),
+    /// To a channel, unless it is out of sight.
+    GithubConnected(Option<ConversationId>),
+    GithubRenewed(Option<ConversationId>),
+    GithubRemoved(Option<ConversationId>),
 }
 
 /// The part of the audit of a server that was asked for, the newest first. It
@@ -98,6 +102,11 @@ impl AuditEntry {
                 AuditKind::RuleSwitched((*rule).into(), *is_on)
             }
             Audited::RuleDeleted { rule, .. } => AuditKind::RuleDeleted((*rule).into()),
+            Audited::GithubConnected { channel } => {
+                AuditKind::GithubConnected(channel.map(Into::into))
+            }
+            Audited::GithubRenewed { channel } => AuditKind::GithubRenewed(channel.map(Into::into)),
+            Audited::GithubRemoved { channel } => AuditKind::GithubRemoved(channel.map(Into::into)),
             Audited::Unknown => return None,
         };
         Some(Self {
@@ -204,6 +213,7 @@ stored! {
         Created, Access { who, from, to }, Deactivated(it), Restored(it), Invited(one, two),
         InviteWithdrawn(it), Link(it), LinkRenewed, RuleMade(it), RuleChanged(it),
         RuleSwitched(one, two), RuleDeleted(it), AppAdded(it), AppRemoved(it),
-        InviteDeclined(it), Joined(one, two),
+        InviteDeclined(it), Joined(one, two), GithubConnected(it), GithubRenewed(it),
+        GithubRemoved(it),
     }
 }

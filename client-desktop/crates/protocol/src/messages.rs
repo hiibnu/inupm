@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ByRule, Call, ConversationId, DocLink, Emoji, EmojiId, File, Meeting, MemberId, MessageId,
-    Position, Posting, ProjectId, TaskId, Timestamp,
+    Position, Posting, ProjectId, Push, TaskId, Timestamp,
 };
 
 /// A deleted message is no record: it is removed, and comes back whole. Only
@@ -165,6 +165,11 @@ pub enum ChatLine {
     /// Changes with the meeting, whose ID is that of the message.
     Meeting {
         meeting: Meeting,
+    },
+    /// From GitHub. The author is whoever connected the repository, and must not
+    /// be shown: they did nothing here.
+    Push {
+        push: Push,
     },
     #[serde(other)]
     Unknown,

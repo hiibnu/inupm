@@ -4,6 +4,8 @@
 use crate::codec::stored;
 use std::sync::Arc;
 
+use inupm_protocol as wire;
+
 use crate::{
     CallId, Conversation, ConversationId, ConversationKind, Delivery, MeetingId, MemberId, Message,
     MessageId, Posting, ProjectId, SharedTask, TaskId, Workspace, ledger::Ledger,
@@ -38,6 +40,45 @@ pub enum ChatLine {
     Meeting(MeetingId),
     /// A rule of the channel made a task, which looked like this.
     TaskMade(TaskId, Arc<SharedTask>),
+    /// From GitHub. Not by the author of the line, who only connected it.
+    Push(Arc<Push>),
+}
+
+/// New commits on a branch, in words that came from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Push {
+    pub repository: Arc<str>,
+    pub branch: Arc<str>,
+    pub commits: u32,
+    /// The whole hash of the last one.
+    pub head: Arc<str>,
+    /// What the last one says, in one line. May be empty.
+    pub title: Arc<str>,
+    /// What whoever pushed is called at GitHub.
+    pub by: Arc<str>,
+}
+
+impl Push {
+    pub(crate) fn of(it: &wire::Push) -> Self {
+        Self {
+            repository: it.repository.as_str().into(),
+            branch: it.branch.as_str().into(),
+            commits: it.commits,
+            head: it.head.as_str().into(),
+            title: it.title.as_str().into(),
+            by: it.by.as_str().into(),
+        }
+    }
+
+    /// As people write it.
+    pub fn short_head(&self) -> &str {
+        self.head.get(..7).unwrap_or(&self.head)
+    }
+
+    /// Where the last commit can be read, if that is beyond doubt.
+    pub fn page(&self) -> Option<String> {
+        wire::github::commit_page(&self.repository, &self.head)
+    }
 }
 
 /// Something about a conversation that can change.
@@ -264,6 +305,10 @@ stored! {
     enum ChatLine {
         Renamed { from, to }, Described(it), Closed(it), Posting(it), Project(it), Archived(it),
         Joined, Left, Added(it), Removed(it), Manager(one, two), Call(it), Meeting(it),
-        TaskMade(one, two), PurposeChanged, ProjectUnseen,
+        TaskMade(one, two), PurposeChanged, ProjectUnseen, Push(it),
     }
+}
+
+stored! {
+    struct Push { repository, branch, commits, head, title, by }
 }

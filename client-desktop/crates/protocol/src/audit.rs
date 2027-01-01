@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Access, AuditId, MemberId, RuleId, Timestamp, WorkspaceId};
+use crate::{Access, AuditId, ConversationId, MemberId, RuleId, Timestamp, WorkspaceId};
 
 /// `GET`, answered with [`AuditPage`]. Without `before` the newest entries, and
 /// with it those right before that one.
@@ -30,7 +30,7 @@ pub struct AuditEntry {
 }
 
 /// The name of a rule is that of the moment. It is left out if the reader does
-/// not see where the rule is.
+/// not see where the rule is, and so is a channel out of sight.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum Audited {
@@ -87,6 +87,20 @@ pub enum Audited {
         rule: RuleId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+    },
+    /// The pushes of a repository at GitHub show in this channel from now on.
+    GithubConnected {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<ConversationId>,
+    },
+    /// With another secret.
+    GithubRenewed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<ConversationId>,
+    },
+    GithubRemoved {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<ConversationId>,
     },
     /// The application leaves out the entry.
     #[serde(other)]

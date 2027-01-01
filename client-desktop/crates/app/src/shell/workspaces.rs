@@ -105,14 +105,17 @@ impl Shell {
             }
             _ => {}
         }
-        self.show_members(cx);
+        self.show_manage(cx);
     }
 
-    /// Tells the page of the people whether it is on screen.
-    pub(super) fn show_members(&self, cx: &mut Context<Self>) {
-        let is_shown = self.mode == Mode::Work && self.place == Place::Members;
+    /// Tells the pages that ask a server whether they are on screen.
+    pub(super) fn show_manage(&self, cx: &mut Context<Self>) {
+        let is_shown = |place| self.mode == Mode::Work && self.place == place;
         if let Some(page) = &self.manage.members {
-            page.update(cx, |page, cx| page.set_shown(is_shown, cx));
+            page.update(cx, |page, cx| page.set_shown(is_shown(Place::Members), cx));
+        }
+        if let Some(page) = &self.manage.apps {
+            page.update(cx, |page, cx| page.set_shown(is_shown(Place::Apps), cx));
         }
     }
 

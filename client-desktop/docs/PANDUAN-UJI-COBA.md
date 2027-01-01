@@ -450,7 +450,7 @@ Tahap ini menguji tampilan dan alur kerja. Belum ada server.
 - **Rekan:** menjawab sendiri dengan kalimat yang sudah disiapkan. Mereka tidak memahami isi pesan Anda.
 - **Siapa yang menjawab:** pesan biasa di kanal hanya mendapat reaksi. Pertanyaan, sebutan, dan pesan langsung mendapat jawaban. Dewi Kartika (Jangan ganggu) dan Tio Pranata (offline) tidak menjawab.
 - **Panggilan:** tanpa suara, gambar, atau layar sungguhan.
-- **Aplikasi:** Google Calendar, Google Drive, GitHub, dan webhook belum tersambung.
+- **Aplikasi:** Google Calendar, Google Drive, GitHub, dan webhook belum tersambung di ruang kerja contoh. Di ruang kerja pada server, GitHub bisa disambungkan sungguhan.
 - **Undangan:** tidak mengirim email.
 - **Masuk akun:** hanya demo dan tidak melindungi data. Kode tidak dikirim, tombol Google tidak menghubungi Google, dan akun belum berbagi data karena belum ada server. Siapa pun yang memakai Mac Anda bisa membukanya.
 - **Satu komputer:** data tidak tersinkron ke perangkat atau orang lain.

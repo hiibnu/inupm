@@ -81,7 +81,10 @@ async fn a_hint_shows_whole_or_not_at_all(cx: &mut TestAppContext) {
 async fn a_dialog_leaves_room_below_its_title(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.press(cmd!("n"));
-    let (close, content) = (app.bounds("close"), app.bounds("dialog-content"));
+    let content = app.bounds("dialog-content");
+    // On Windows the title bar has a button of this name too, above the dialog.
+    let close = app.step(|window, _| window.find_all("close").pop());
+    let close = close.expect("a button to close").bounds();
     assert!(
         content.top() - close.top() >= px(42.),
         "{close:?} {content:?}"

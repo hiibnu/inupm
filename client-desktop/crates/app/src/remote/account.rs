@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Failure, Phase, Remote, RemoteEvent, Reply, Sending, Stop,
+    hooks::Hooks,
     invites::Asked,
     keys::Keys,
     line::{dice, is_same},
@@ -760,6 +761,7 @@ impl Remote {
         self.invitations.clear();
         self.turned_down.clear();
         self.asked = Asked::default();
+        self.hooks = Hooks::default();
         let left = self.workspace.update(cx, |data: &mut Workspace, cx| {
             data.forget_servers();
             cx.notify();

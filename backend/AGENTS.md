@@ -33,6 +33,7 @@ The server that several people share a workspace through. One Rust process with 
 | `src/docs/` | Documents of channels and projects, and the only place that writes them. `writing.rs` puts together what two people wrote and keeps versions, `places.rs` which line a comment is about, `comments.rs`, `records.rs`, `versions.rs` a page of older ones, `forget.rs` what goes for good |
 | `src/goals/` | Goals of a quarter with their results, links, and check-ins, and the only place that writes them. `mod.rs` keeps guests out before anything else, `writing.rs` the goals, `check_ins.rs`, `records.rs`, `forget.rs` what happens to one when a task that it counts goes for good |
 | `src/rules/` | Rules that people make without code. `mod.rs` finds one and says who may save it, `writing.rs` the commands, `plans.rs` what a plan may say, `hearing.rs` which rules have something to answer, `clock.rs` times and late tasks, `running.rs` and `deeds.rs` how one answers, `words.rs` what it is about, `records.rs` |
+| `src/github/` | Repositories at GitHub that write into a channel. `hooks.rs` who connects one, `receiving.rs` the one request that comes without a session, `push.rs` what of it counts |
 | `src/audit.rs` | What people did to run the workspace: writing an entry, and a page for managers |
 | `src/teams.rs` | Teams, and who is called in a text |
 | `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |
@@ -48,6 +49,7 @@ The server that several people share a workspace through. One Rust process with 
 | `scripts/chat.py` | The whole chat in three stages side by side: `talk`, `files`, and `past`, each with a server, a database, and applications of its own. A picture of every step. What the stages share is in `scripts/chat_stage.py` |
 | `scripts/tasks.py` | Projects and tasks in three stages side by side: `project`, `panel`, and `links`, with the classes of `chat.py`. What the stages share is in `scripts/tasks_stage.py` |
 | `scripts/inbox.py` | What is for one person, with three applications, two of them of one member, in three stages side by side: `news` (inbox, notices, muting, teams), `later` (planned messages, reminders, dates), and `own` (drafts, stars, sections, views, refusals). What the stages share is in `scripts/inbox_stage.py` |
+| `scripts/github.py` | Connecting a repository in the application, and signed pushes as GitHub sends them, which two people see. A picture of every step |
 | `scripts/calls.py` | Calls with made sound and pictures, on macOS and with Docker, in three stages side by side, each with a LiveKit of its own: `direct` (ringing, two devices, everything inside of a call, what it costs), `channel` (three people, losing access, the line afterwards), and `breaks` (the server, LiveKit, and an application killed). What the stages share is in `scripts/calls_stage.py` |
 | `scripts/load.py` | A thousand open connections of several hundred people, how long a message takes to all of them, and all of them coming back at once. Only against a database to throw away |
 | `scripts/deploy.py` | The server as on a VPS, with nothing but the commands of `docs/INSTALL.md`, in six stages side by side: `life` (two applications, an update, the way back, a lost VPS), `trouble` (wrong settings, full disks, everything killed in the middle), `harm` (a second VPS, a wrong clock, a damaged place, a backup beside busy people, a kill before every command of `backup.sh`), `updates` (cut off at each step, there and back), `outside` (what is reached, slow callers, HTTPS, secrets), and `calls` (the media server: ways in, older installations, without it). What the stages share is in `scripts/deploy_stage.py`; `scripts/deploy_kills.sh` runs inside of a container |
@@ -55,6 +57,7 @@ The server that several people share a workspace through. One Rust process with 
 | `Dockerfile` | The image of the server and that of the backups. Built from the root of the repository. `Dockerfile.dockerignore` names the only files that get in |
 | `deploy/` | The server on a VPS: `inupm` (every command), `compose.yml`, `Caddyfile`, `backup.sh`, `.env.example`. Sections 65 to 70 of `docs/ARCHITECTURE.md` say why |
 | `docs/INSTALL.md` | The guide for whoever installs it on a VPS |
+| `docs/GITHUB.md` | The guide for whoever connects a repository |
 
 May depend by path on `inupm-protocol`, and on `inupm-domain` for pure rules such as `Access::may`. On nothing else in `client-desktop/`.
 
@@ -137,6 +140,7 @@ scripts/accounts.py /tmp/accounts   # also needs the mailbox
 scripts/chat.py /tmp/chat           # or one stage: scripts/chat.py /tmp/chat past
 scripts/tasks.py /tmp/tasks         # or one stage: scripts/tasks.py /tmp/tasks panel
 scripts/inbox.py /tmp/inbox         # or one stage: scripts/inbox.py /tmp/inbox own
+scripts/github.py /tmp/github
 # cargo test in client-desktop builds the application without the driver: build it again first
 scripts/calls.py /tmp/calls         # or one stage: scripts/calls.py /tmp/calls breaks
 ```

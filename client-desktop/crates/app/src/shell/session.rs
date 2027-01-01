@@ -414,6 +414,8 @@ pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
         Place::Tasks(scope) => is_scope_there(scope, data),
         Place::Files(id) | Place::Docs(id) => data.project(id).is_some(),
         Place::Doc(id) => data.doc(id).is_some(),
+        // The list holds secrets there, and only managers get it.
+        Place::Apps if data.is_on_server() => data.may(Permission::ConnectApps),
         Place::Automation | Place::Apps | Place::Members | Place::Channels | Place::Goals => {
             data.may(Permission::SeeOpenPlaces)
         }

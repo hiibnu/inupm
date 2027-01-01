@@ -110,7 +110,11 @@ impl Disk {
     pub fn open(folder: &Path) -> Self {
         // An error comes back with the first save, which can tell someone.
         _ = fs::create_dir_all(folder);
-        let lock = File::create(folder.join(LOCK)).ok();
+        // Never emptied: Windows may refuse that while another copy holds it, and then
+        // this one would not know that it is the second.
+        let mut how = File::options();
+        let how = how.write(true).create(true).truncate(false);
+        let lock = how.open(folder.join(LOCK)).ok();
         let held = lock.as_ref().map(File::try_lock);
         let is_busy = matches!(held, Some(Err(fs::TryLockError::WouldBlock)));
         // Not every disk has locks. Without one this copy still saves.

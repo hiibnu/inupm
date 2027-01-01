@@ -46,7 +46,7 @@ pub struct Inviter {
 
 /// Opens a transaction with the lock held, if the reader still runs the
 /// workspace.
-async fn open(app: &App, reader: Reader) -> Result<Transaction<'static, Postgres>, Refused> {
+pub async fn open(app: &App, reader: Reader) -> Result<Transaction<'static, Postgres>, Refused> {
     let mut tx = app.pool.begin().await?;
     lock(&mut tx, reader.workspace)
         .await?
@@ -314,8 +314,8 @@ fn language_word(language: Language) -> &'static str {
     }
 }
 
-/// Whether the inviter writes in the channel.
-async fn is_open_to(
+/// Whether the reader writes in the channel.
+pub async fn is_open_to(
     conn: &mut PgConnection,
     reader: Reader,
     channel: ConversationId,

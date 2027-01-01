@@ -2,6 +2,7 @@
 
 mod calls;
 mod files;
+mod github;
 mod search;
 mod sign_in;
 mod workspaces;
@@ -95,6 +96,9 @@ pub struct App {
     pub door: Door,
     pub depot: Arc<Depot>,
     pub traffic: Traffic,
+    /// Requests of GitHub that are in memory, of one workspace and of all.
+    pub hooks: Shares<WorkspaceId>,
+    pub all_hooks: Shares<()>,
     pub searches: Shares<WorkspaceId>,
     /// The same for all workspaces together.
     pub all_searches: Shares<()>,
@@ -129,6 +133,8 @@ impl App {
             door: Door::default(),
             depot: Arc::new(depot),
             traffic: Traffic::default(),
+            hooks: Shares::new(crate::github::AT_ONCE),
+            all_hooks: Shares::new(crate::github::AT_ONCE * 4),
             searches: Shares::new(crate::search::AT_ONCE),
             all_searches: Shares::new(places(connections / 2)),
             is_stopping,
@@ -142,6 +148,7 @@ impl App {
         let known = known.chain(Capability::STEP_7).chain(Capability::STEP_8);
         let known = known.chain(Capability::STEP_9);
         let known = known.chain(Capability::STEP_10);
+        let known = known.chain(Capability::STEP_11);
         known.chain(calls).collect()
     }
 
@@ -177,6 +184,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route(HEALTH_PATH, get(health))
         .merge(calls::routes())
         .merge(files::routes())
+        .merge(github::routes())
         .merge(search::routes())
         .merge(sign_in::routes())
         .merge(workspaces::routes())
@@ -318,13 +326,17 @@ impl FromRequestParts<Arc<App>> for Caller {
 
 /// The JSON of a request.
 fn read<T: DeserializeOwned>(body: Result<Bytes, BytesRejection>) -> Result<T, Refused> {
-    let body = body.map_err(|error| {
+    serde_json::from_slice(&whole(body)?).map_err(|_| Refused::MALFORMED)
+}
+
+/// A body that arrived and is not too large.
+fn whole(body: Result<Bytes, BytesRejection>) -> Result<Bytes, Refused> {
+    body.map_err(|error| {
         Refused::Malformed(match error.status() {
             StatusCode::PAYLOAD_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
             _ => StatusCode::BAD_REQUEST,
         })
-    })?;
-    serde_json::from_slice(&body).map_err(|_| Refused::MALFORMED)
+    })
 }
 
 fn is_supported(headers: &HeaderMap) -> bool {

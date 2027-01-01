@@ -1,8 +1,9 @@
-//! Services that could post into a channel. All of them are examples: nothing
-//! here reaches the network.
+//! Services that post into a channel. On this computer alone all of them are
+//! examples and nothing reaches the network. `server.rs` has the real ones.
 
 mod form;
 mod page;
+mod server;
 
 use gpui_kit::SharedString;
 use inupm_domain::Service;

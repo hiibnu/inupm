@@ -339,6 +339,7 @@ impl Shell {
             Place::Doc(id) => data.doc(id).is_some(),
             Place::Goals => data.can_set_goals(),
             Place::Automation => data.may(Permission::MakeRules),
+            Place::Apps => is_there(Place::Apps, data),
             _ => true,
         };
         self.visited.retain(is_there);

@@ -14,6 +14,7 @@ mod audit;
 mod cache;
 mod calls;
 mod find;
+mod hooks;
 mod invites;
 mod keys;
 mod line;
@@ -193,6 +194,7 @@ pub struct Remote {
     /// The new workspace whose first people were asked already.
     made: Option<CommandId>,
     asked: invites::Asked,
+    hooks: hooks::Hooks,
     /// Someone proved who they are, and the view that asked has not said yet
     /// whether that counts.
     proved: Option<SignedIn>,
@@ -361,6 +363,7 @@ impl Remote {
             turned_down: Vec::new(),
             made: None,
             asked: invites::Asked::default(),
+            hooks: hooks::Hooks::default(),
             proved: None,
             errands: HashMap::new(),
             next_errand: 0,

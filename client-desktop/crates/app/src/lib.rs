@@ -229,7 +229,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", ClosePanel, shell),
         KeyBinding::new(cmd!("w"), CloseView, shell),
         KeyBinding::new(cmd!("shift-u"), ToggleUnreadOnly, shell),
-        KeyBinding::new(cmd!("shift-i"), OpenLatestNews, shell),
+        // Without a place: outside macOS, the kit opens its inspector with this in a
+        // debug build, and only a later binding of the same kind comes before it.
+        KeyBinding::new(cmd!("shift-i"), OpenLatestNews, None),
         KeyBinding::new(cmd!("shift-m"), ToggleQuiet, shell),
         KeyBinding::new(cmd!("enter"), OpenBeside, row),
         // More specific than the bindings of the field itself.

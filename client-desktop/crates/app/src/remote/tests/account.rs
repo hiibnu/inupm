@@ -1,5 +1,6 @@
 //! The whole way in and out of an account, against a small server of this test.
 
+mod apps;
 mod attacks;
 mod audit;
 mod calls;

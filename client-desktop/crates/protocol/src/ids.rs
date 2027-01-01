@@ -95,6 +95,8 @@ id!(
     WorkspaceId below 32,
     MemberId below 40,
     InviteId below 40,
+    /// Of a repository at GitHub that is connected to a channel.
+    HookId below 40,
     ProjectId below 52,
     ConversationId below 55,
     MessageId below 55,

@@ -200,6 +200,9 @@ pub enum Capability {
     /// What people did to run the workspace, for managers.
     #[serde(rename = "audit_log")]
     Audit,
+    // An application of step 10 has only the simulation behind `apps`.
+    /// Repositories at GitHub whose pushes show in a channel, for managers.
+    #[serde(rename = "connected_apps")]
     Apps,
     Office,
     // Parts of `People`, which the server has from step 2 on.
@@ -361,4 +364,5 @@ impl Capability {
     pub const STEP_8: [Self; 1] = [Self::Documents];
     pub const STEP_9: [Self; 1] = [Self::Goals];
     pub const STEP_10: [Self; 2] = [Self::Automation, Self::Audit];
+    pub const STEP_11: [Self; 1] = [Self::Apps];
 }

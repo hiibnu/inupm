@@ -1,14 +1,19 @@
-//! The quiet line about a change of the conversation itself.
+//! The quiet line about a change of the conversation itself, or about what
+//! happened outside.
 
 use gpui_kit::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt,
     assets::IconName as AppIcon,
-    component::{ActiveTheme, Icon, Sizable, h_flex, v_flex},
+    component::{
+        ActiveTheme, Icon, Sizable,
+        button::{Button, ButtonVariants},
+        h_flex, v_flex,
+    },
     div, rems,
 };
 use inupm_domain::{
-    Call, CallEnd, CallId, CallState, ChatLine, MemberId, Message, Posting, Workspace,
+    Call, CallEnd, CallId, CallState, ChatLine, MemberId, Message, Posting, Push, Workspace,
 };
 use inupm_ui::{
     TypeScale, actor_name, length_label, moment_label, plan_label, text, text_count, text_with,
@@ -32,6 +37,10 @@ pub fn event_line(
     let words = event_text(message.author, event, data);
     let time = moment_label(message.at);
     let theme = cx.theme();
+    let commit = match event {
+        ChatLine::Push(push) => Some(commit_row(message, push, cx)),
+        _ => None,
+    };
     let is_running = matches!(event, ChatLine::Call(id) if runs(*id, data));
     let tint = if is_running {
         theme.link
@@ -72,8 +81,46 @@ pub fn event_line(
                         .child(div().min_w_0().tabular().child(words))
                         .child(div().flex_none().tabular().child(time)),
                 )
+                .children(commit)
                 .children(below),
         )
+}
+
+/// The last commit of a push. Its words came from outside, so they stay plain.
+fn commit_row(message: &Message, push: &Push, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let head = SharedString::from(push.short_head().to_owned());
+    let open = push.page().map(|page| {
+        Button::new(("open-commit", message.id.0))
+            .small()
+            .ghost()
+            .label(text("line.open_commit"))
+            .on_click(move |_, _, cx| cx.open_url(&page))
+    });
+    let label = text_with_all(
+        "line.last_commit",
+        &[("head", &head), ("title", &push.title)],
+    );
+    h_flex()
+        .id(("commit", message.id.0))
+        .test_support()
+        .aria_label(label)
+        .min_w_0()
+        .gap_2()
+        .child(
+            div()
+                .flex_none()
+                .font_family(theme.mono_font_family.clone())
+                .child(head),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_color(theme.foreground)
+                .child(SharedString::from(&push.title)),
+        )
+        .children(open)
+        .into_any_element()
 }
 
 fn runs(call: CallId, data: &Workspace) -> bool {
@@ -99,6 +146,7 @@ fn icon(event: &ChatLine, data: &Workspace) -> AppIcon {
         },
         ChatLine::Meeting(_) => AppIcon::CalendarDays,
         ChatLine::TaskMade(..) => AppIcon::Workflow,
+        ChatLine::Push(_) => AppIcon::GitBranch,
     }
 }
 
@@ -153,6 +201,19 @@ pub fn event_text(by: MemberId, event: &ChatLine, data: &Workspace) -> SharedStr
                 return say("line.task_made_unseen", &[]);
             }
             say("line.task_made", &[("key", key), ("title", title)])
+        }
+        ChatLine::Push(push) => {
+            let values = [
+                ("who", &*push.by),
+                ("count", &push.commits.to_string()),
+                ("branch", &push.branch),
+                ("repository", &push.repository),
+            ];
+            let key = match push.commits {
+                1 => "line.pushed_one",
+                _ => "line.pushed",
+            };
+            text_with_all(key, &values)
         }
         ChatLine::Meeting(id) => {
             let Some(meeting) = data.any_meeting(*id) else {
@@ -231,5 +292,37 @@ fn names(people: &[MemberId], data: &Workspace) -> SharedString {
         }
         Some((only, _)) => only.clone(),
         None => text_with("channel.members", "count", "0"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use inupm_domain::mock;
+
+    use super::*;
+
+    #[test]
+    fn a_push_names_who_pushed_and_not_who_connected_it() {
+        let data = mock::workspace();
+        let push = |commits| {
+            ChatLine::Push(Arc::new(Push {
+                repository: "studioalva-dev/gudang".into(),
+                branch: "main".into(),
+                commits,
+                head: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".into(),
+                title: "Perbaiki cetak struk".into(),
+                by: "sari-dev".into(),
+            }))
+        };
+        assert_eq!(
+            event_text(data.me(), &push(3), &data),
+            "sari-dev mengirim 3 commit ke main di studioalva-dev/gudang"
+        );
+        assert_eq!(
+            event_text(data.me(), &push(1), &data),
+            "sari-dev mengirim 1 commit ke main di studioalva-dev/gudang"
+        );
     }
 }

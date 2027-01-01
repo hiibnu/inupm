@@ -1,8 +1,8 @@
 //! The forms of an app: where it posts, and a message to try it with.
 
 use gpui_kit::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     component::{
         ActiveTheme, Icon, IconName, Sizable,
         button::Button,
@@ -16,10 +16,66 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{App, AppDraft, AppProblem, ConversationId, Service, Workspace};
-use inupm_ui::{IconTile, TypeScale, choose, robot_tint, service_icon, text};
+use inupm_ui::{Choices, IconTile, TypeScale, choose, robot_tint, service_icon, text};
 
 use super::words;
 use crate::automation::channels;
+
+/// The channel an app posts into, as a line of a form.
+pub(super) fn render_channel(
+    choices: Choices<ConversationId>,
+    current: Option<ConversationId>,
+    pick: impl Fn(Option<ConversationId>, &mut gpui_kit::App) + Clone + 'static,
+    cx: &gpui_kit::App,
+) -> AnyElement {
+    let known = choices.iter().find(|it| Some(it.0) == current);
+    let value = known.map_or_else(|| text("rule.choose"), |it| it.1.clone());
+    let theme = cx.theme();
+    let (muted, border) = (theme.muted_foreground, theme.border);
+    let chat = Button::new("app-channel")
+        .outline()
+        .border_color(border)
+        .accessibility_label(format!("{}: {value}", text("app.channel")))
+        .child(
+            h_flex()
+                .gap_2()
+                .type_row()
+                .child(value)
+                .child(Icon::new(IconName::ChevronDown).xsmall().text_color(muted)),
+        )
+        .dropdown_menu(move |menu, _, _| {
+            let choices: Vec<_> = choices
+                .iter()
+                .map(|(id, name)| (Some(*id), name.clone()))
+                .collect();
+            let pick = pick.clone();
+            choose(menu, &choices, current, move |chat, _, cx| pick(chat, cx))
+        });
+    h_flex()
+        .gap_3()
+        .type_row()
+        .child(
+            div()
+                .flex_none()
+                .w(rems(6.))
+                .text_color(muted)
+                .child(text("app.channel")),
+        )
+        .child(chat)
+        .into_any_element()
+}
+
+/// Why a form cannot go on.
+pub(super) fn problem_line(words: SharedString, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+    div()
+        .id("app-problem")
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(words.clone())
+        .type_meta()
+        .text_color(cx.theme().danger)
+        .child(words)
+}
 
 pub struct AppForm {
     workspace: Entity<Workspace>,
@@ -80,37 +136,20 @@ impl AppForm {
 impl Render for AppForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let choices = channels(self.workspace.read(cx));
-        let current = self.chat;
-        let known = choices.iter().find(|it| Some(it.0) == current);
-        let value = known.map_or_else(|| text("rule.choose"), |it| it.1.clone());
-        let theme = cx.theme();
-        let (muted, border, danger) = (theme.muted_foreground, theme.border, theme.danger);
+        let muted = cx.theme().muted_foreground;
         let form = cx.weak_entity();
-        let chat = Button::new("app-channel")
-            .outline()
-            .border_color(border)
-            .accessibility_label(format!("{}: {value}", text("app.channel")))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .type_row()
-                    .child(value)
-                    .child(Icon::new(IconName::ChevronDown).xsmall().text_color(muted)),
-            )
-            .dropdown_menu(move |menu, _, _| {
-                let form = form.clone();
-                let choices: Vec<_> = choices
-                    .iter()
-                    .map(|(id, name)| (Some(*id), name.clone()))
-                    .collect();
-                choose(menu, &choices, current, move |chat, _, cx| {
-                    // An error means the dialog closed.
-                    _ = form.update(cx, |form, cx| {
-                        form.chat = chat;
-                        cx.notify();
-                    });
-                })
-            });
+        let chat = render_channel(
+            choices,
+            self.chat,
+            move |chat, cx| {
+                // An error means the dialog closed.
+                _ = form.update(cx, |form, cx| {
+                    form.chat = chat;
+                    cx.notify();
+                });
+            },
+            cx,
+        );
         let problem = self.problem.map(|problem| match problem {
             AppProblem::NoName => "app.name_missing",
             AppProblem::LongName => "app.name_long",
@@ -139,28 +178,8 @@ impl Render for AppForm {
                     ),
             )
             .child(Input::new(&self.name).large().aria_label(text("app.name")))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .type_row()
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(rems(6.))
-                            .text_color(muted)
-                            .child(text("app.channel")),
-                    )
-                    .child(chat),
-            )
-            .children(problem.map(|words| {
-                div()
-                    .id("app-problem")
-                    .test_support()
-                    .role(Role::Alert)
-                    .type_meta()
-                    .text_color(danger)
-                    .child(text(words))
-            }))
+            .child(chat)
+            .children(problem.map(|words| problem_line(text(words), cx)))
             .child(
                 div()
                     .type_meta()
@@ -217,8 +236,7 @@ impl SampleForm {
 
 impl Render for SampleForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let muted = cx.theme().muted_foreground;
         v_flex()
             .pt_2()
             .gap_4()
@@ -235,15 +253,7 @@ impl Render for SampleForm {
             }))
             .child(Textarea::new(&self.body).aria_label(text("app.sample")))
             .when(self.is_missing, |form| {
-                form.child(
-                    div()
-                        .id("app-problem")
-                        .test_support()
-                        .role(Role::Alert)
-                        .type_meta()
-                        .text_color(danger)
-                        .child(text("app.sample_missing")),
-                )
+                form.child(problem_line(text("app.sample_missing"), cx))
             })
             .child(
                 div()

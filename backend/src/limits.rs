@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use inupm_protocol::{ConversationId, WorkspaceId};
+use inupm_protocol::{ConversationId, HookId, WorkspaceId};
 
 use crate::{api::Reader, inbox::Felt};
 
@@ -33,6 +33,8 @@ pub struct Limits {
     pub rule_items: Buckets<(WorkspaceId, i64)>,
     /// How often someone brings up the same words by reacting to them.
     pub raises: Buckets<(Reader, Felt)>,
+    /// What GitHub sends from one repository.
+    pub pushes: Buckets<(WorkspaceId, HookId)>,
 }
 
 impl Default for Limits {
@@ -47,6 +49,7 @@ impl Default for Limits {
             items: Buckets::new(50_000, Duration::from_millis(100)),
             rule_items: Buckets::new(50_000, Duration::from_millis(100)),
             raises: Buckets::new(3, Duration::from_mins(20)),
+            pushes: Buckets::new(30, Duration::from_secs(6)),
         }
     }
 }

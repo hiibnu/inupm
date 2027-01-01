@@ -6,10 +6,11 @@ use gpui_kit::{
     component::{ActiveTheme, h_flex, v_flex},
     div, rems,
 };
-use inupm_domain::{AppId, AuditEntry, AuditKind, MemberId, RuleId, Workspace};
+use inupm_domain::{AppId, AuditEntry, AuditKind, ConversationId, MemberId, RuleId, Workspace};
 use inupm_ui::{Actor, TokenSize, TypeScale, text, text_with_all, when_label};
 
 use super::access_label;
+use crate::automation::chat_name;
 
 /// Entries that a page lists. Older ones say little.
 const MOST: usize = 100;
@@ -125,12 +126,25 @@ pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
         AuditKind::RuleDeleted(id) => say("member.did_drop_rule", &[("name", &rule(*id))]),
         AuditKind::AppAdded(id) => say("member.did_app", &[("name", &app(*id, data))]),
         AuditKind::AppRemoved(id) => say("member.did_drop_app", &[("name", &app(*id, data))]),
+        AuditKind::GithubConnected(chat) => {
+            say("member.did_github", &[("place", &place(*chat, data))])
+        }
+        AuditKind::GithubRenewed(chat) => {
+            say("member.did_github_new", &[("place", &place(*chat, data))])
+        }
+        AuditKind::GithubRemoved(chat) => {
+            say("member.did_drop_github", &[("place", &place(*chat, data))])
+        }
     }
 }
 
 fn person(id: MemberId, data: &Workspace) -> SharedString {
     data.member(id)
         .map_or_default(|member| (&member.name).into())
+}
+
+fn place(chat: Option<ConversationId>, data: &Workspace) -> SharedString {
+    chat.map_or_else(|| text("rule.channel_unseen"), |id| chat_name(id, data))
 }
 
 fn app(id: AppId, data: &Workspace) -> SharedString {
@@ -142,7 +156,7 @@ fn app(id: AppId, data: &Workspace) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use inupm_domain::{AppDraft, ConversationId, Service, mock};
+    use inupm_domain::{AppDraft, Service, mock};
 
     use super::*;
 

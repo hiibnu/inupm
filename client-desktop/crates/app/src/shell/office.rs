@@ -33,7 +33,7 @@ impl Shell {
             self.build_office(window, cx);
         }
         self.show_office(window, cx);
-        self.show_members(cx);
+        self.show_manage(cx);
         self.watch_call(window, cx);
         self.focus_main(window, cx);
         // What was left in the meantime still lies underneath.

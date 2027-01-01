@@ -107,7 +107,7 @@ pub use automation::{
 };
 pub use calls::{Call, CallEnd, CallState, Caller, CallerFacts};
 pub use channels::{ChannelDraft, NameProblem, channel_name};
-pub use chat_changes::{ChatChange, ChatLine};
+pub use chat_changes::{ChatChange, ChatLine, Push};
 pub use clock::{Moment, Month, WorkClock, real_time};
 pub use colleagues::{Cue, TalkPlace};
 pub use comments::{Comment, DeletedComment};

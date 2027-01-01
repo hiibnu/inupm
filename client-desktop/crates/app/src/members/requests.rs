@@ -341,8 +341,8 @@ impl Render for ServerInvites {
     }
 }
 
-/// Why a request about people did not work.
-pub(super) fn request_words(failure: Failure) -> SharedString {
+/// Why a request of a manager did not work.
+pub(crate) fn request_words(failure: Failure) -> SharedString {
     match failure {
         Failure::Unreachable => text("member.ask_offline"),
         Failure::Unavailable => text("member.ask_gone"),

@@ -8,9 +8,9 @@ use crate::{
     Access, Amount, ApprovalId, ApprovalKind, Attachment, CallId, ChatLine, CheckInId, Contact,
     ConversationId, ConversationKind, Dates, DocCommentId, DocId, Due, Emoji, EmojiId, FileId,
     FileSource, GoalId, Hair, InviteId, Look, MeetingId, MeetingPlan, MemberId, Message, MessageId,
-    MessagePath, Moment, Posting, Presence, Priority, ProjectId, Quote, ReactionKind, ResultId,
-    Robot, RuleId, RunId, SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId, ViewId,
-    WorkspaceId, Zone, forward::NOWHERE,
+    MessagePath, Moment, Posting, Presence, Priority, ProjectId, Push, Quote, ReactionKind,
+    ResultId, Robot, RuleId, RunId, SectionId, Stage, StageId, Status, TaskId, TaskStatus, TeamId,
+    ViewId, WorkspaceId, Zone, forward::NOWHERE,
 };
 
 /// Where the files are that did not arrive yet.
@@ -520,6 +520,7 @@ pub(super) fn line(of: &wire::ChatLine) -> Option<ChatLine> {
         },
         wire::ChatLine::Call { call } => ChatLine::Call(CallId(call.id.get())),
         wire::ChatLine::Meeting { meeting } => ChatLine::Meeting(meeting.id.into()),
+        wire::ChatLine::Push { push } => ChatLine::Push(Arc::new(Push::of(push))),
         wire::ChatLine::Unknown => return None,
     })
 }

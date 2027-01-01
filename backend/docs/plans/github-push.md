@@ -1,6 +1,14 @@
 # Plan: GitHub pushes in a channel
 
-Status: approved on 2027-01-01, with all decisions as they stand here. Nothing of it is built. Step 1 starts once goals are finished and committed.
+Status: approved on 2027-01-01 and built on 2027-01-02, with all decisions as they stand here. What counts from now on is `docs/ARCHITECTURE.md`, sections 107 to 110. Still open: a real repository against the VPS, once, by hand.
+
+Different from what stands below:
+
+- Automation and the audit came first, so it is `0012_github.sql`, `STEP_11`, and `RECORDS` 11.
+- The address ends with a key, so that strangers who count through the numbers take no places.
+- Places for bodies are 2 for each workspace and 8 for all, and a body has 8 seconds. With 4 for all, one slow sender could have held up everybody.
+- A repeated delivery is known by the hash of its body, not by its signature, so it also counts once after the secret was renewed.
+- Connecting, renewing, and removing are entries of the audit.
 
 ## What it does
 

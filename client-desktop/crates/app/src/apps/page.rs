@@ -1,9 +1,10 @@
 //! The apps that are in a channel, and the services that could be.
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
+    Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, IconName,
@@ -23,9 +24,10 @@ use inupm_ui::{
     text_with_all,
 };
 
-use super::words;
-use crate::{automation::chat_name, pages};
+use super::{server::ServerApps, words};
+use crate::{automation::chat_name, pages, remote};
 
+/// Only the examples tell of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppsEvent {
     Add(Service),
@@ -41,6 +43,8 @@ pub struct AppsView {
     scroll: ScrollHandle,
     marks: Marks,
     focus: FocusHandle,
+    /// What is really connected, in place of the examples.
+    on_server: Option<Entity<ServerApps>>,
     _subscription: Subscription,
 }
 
@@ -68,13 +72,51 @@ impl Returns for AppsView {
 impl AppsView {
     pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&workspace, |_, _, cx| cx.notify());
+        let focus = cx.focus_handle();
+        let on_server = remote::current(cx).map(|remote| {
+            let (workspace, focus) = (workspace.clone(), focus.clone());
+            cx.new(|cx| ServerApps::new(workspace, remote, focus, cx))
+        });
         Self {
             workspace,
             scroll: ScrollHandle::new(),
             marks: Marks::default(),
-            focus: cx.focus_handle(),
+            focus,
+            on_server,
             _subscription: subscription,
         }
+    }
+
+    /// What a server keeps is only asked for while someone can read it.
+    pub fn set_shown(&self, is_shown: bool, cx: &mut Context<Self>) {
+        if let Some(server) = &self.on_server {
+            server.update(cx, |it, cx| it.set_shown(is_shown, cx));
+        }
+    }
+
+    fn render_examples(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ids: Vec<_> = self.workspace.read(cx).apps().map(|app| app.id).collect();
+        let is_empty = ids.is_empty();
+        let apps: Vec<_> = ids
+            .into_iter()
+            .filter_map(|id| self.render_app(id, cx))
+            .collect();
+        let services = self.render_services(cx);
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .gap_8()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(heading("app.added"))
+                    .children(apps)
+                    .when(is_empty, |list| {
+                        let none = div().px_3().type_row().text_color(muted);
+                        list.child(none.child(text("app.none")))
+                    }),
+            )
+            .children(services)
+            .into_any_element()
     }
 
     fn render_app(&self, id: AppId, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -163,55 +205,17 @@ impl AppsView {
         if !self.workspace.read(cx).may(Permission::ConnectApps) {
             return None;
         }
-        let theme = cx.theme();
-        let (muted, border, ring, hover) = (
-            theme.muted_foreground,
-            theme.border,
-            theme.ring,
-            theme.list_hover,
-        );
-        let tint = robot_tint(cx);
-        let cards = Service::ALL.into_iter().enumerate().map(|(ix, service)| {
-            let [name, hint, _] = words(service);
-            h_flex()
-                .id(("service", ix))
-                .test_support()
-                .role(Role::Button)
-                .aria_label(format!(
-                    "{}. {hint}",
-                    text_with("app.add_named", "name", &name)
-                ))
-                .focusable()
-                .tab_index(0)
-                .flex_1()
-                .min_w(relative(0.4))
-                .items_start()
-                .p_4()
-                .gap_3()
-                .rounded(rems(1.))
-                .border_1()
-                .border_color(border)
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .focus_visible(move |style| style.border_color(ring))
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(AppsEvent::Add(service))))
-                .child(IconTile::new(service_icon(service), tint, 2.5))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(div().type_row().font_weight(FontWeight::MEDIUM).child(name))
-                        .child(div().type_meta().text_color(muted).child(hint))
-                        .child(
-                            div()
-                                .type_meta()
-                                .text_color(muted)
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(text("app.not_connected")),
-                        ),
-                )
-        });
+        let cards: Vec<_> = Service::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(ix, service)| {
+                let [name, hint, _] = words(service);
+                let label = text_with("app.add_named", "name", &name);
+                let note = Some(text("app.not_connected"));
+                let add = cx.listener(move |_, _, _, cx| cx.emit(AppsEvent::Add(service)));
+                service_card(("service", ix), service, (label, hint), note, add, cx)
+            })
+            .collect();
         Some(
             v_flex()
                 .gap_3()
@@ -229,7 +233,57 @@ impl AppsView {
     }
 }
 
-fn heading(words: &str) -> impl IntoElement + use<> {
+/// A service that can be connected. The label says what a click does.
+pub(super) fn service_card(
+    id: impl Into<ElementId>,
+    service: Service,
+    (label, hint): (SharedString, SharedString),
+    note: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let (muted, ring, hover) = (theme.muted_foreground, theme.ring, theme.list_hover);
+    let [name, ..] = words(service);
+    h_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Button)
+        .aria_label(format!("{label}. {hint}"))
+        .focusable()
+        .tab_index(0)
+        .flex_1()
+        .min_w(relative(0.4))
+        .items_start()
+        .p_4()
+        .gap_3()
+        .rounded(rems(1.))
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .focus_visible(move |style| style.border_color(ring))
+        .on_click(on_click)
+        .child(IconTile::new(service_icon(service), robot_tint(cx), 2.5))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(div().type_row().font_weight(FontWeight::MEDIUM).child(name))
+                .child(div().type_meta().text_color(muted).child(hint))
+                .children(note.map(|note| {
+                    div()
+                        .type_meta()
+                        .text_color(muted)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(note)
+                })),
+        )
+        .into_any_element()
+}
+
+pub(super) fn heading(words: &str) -> impl IntoElement + use<> {
     div()
         .px_3()
         .type_row()
@@ -239,21 +293,23 @@ fn heading(words: &str) -> impl IntoElement + use<> {
 
 impl Render for AppsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ids: Vec<_> = self.workspace.read(cx).apps().map(|app| app.id).collect();
-        let is_empty = ids.is_empty();
-        let apps: Vec<_> = ids
-            .into_iter()
-            .filter_map(|id| self.render_app(id, cx))
-            .collect();
-        let services = self.render_services(cx);
-        let muted = cx.theme().muted_foreground;
+        // Nothing is made up in a workspace on a server, also without its answer.
+        let (hint, body) = match &self.on_server {
+            _ if !self.workspace.read(cx).is_on_server() => {
+                ("app.page_hint", Some(self.render_examples(cx)))
+            }
+            server => {
+                let server = server.clone().map(IntoElement::into_any_element);
+                ("app.server_hint", server)
+            }
+        };
         v_flex()
             .size_full()
             .child(pages::header(
                 AppIcon::Blocks,
                 robot_tint(cx),
                 text("app.page"),
-                text("app.page_hint"),
+                text(hint),
                 cx,
             ))
             .child(
@@ -269,29 +325,7 @@ impl Render for AppsView {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .child(
-                                v_flex()
-                                    .px_3()
-                                    .pt_2()
-                                    .pb_8()
-                                    .gap_8()
-                                    .child(
-                                        v_flex()
-                                            .gap_1()
-                                            .child(heading("app.added"))
-                                            .children(apps)
-                                            .when(is_empty, |list| {
-                                                list.child(
-                                                    div()
-                                                        .px_3()
-                                                        .type_row()
-                                                        .text_color(muted)
-                                                        .child(text("app.none")),
-                                                )
-                                            }),
-                                    )
-                                    .children(services),
-                            ),
+                            .child(v_flex().px_3().pt_2().pb_8().children(body)),
                     )
                     .vertical_scrollbar(&self.scroll),
             )

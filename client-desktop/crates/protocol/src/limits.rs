@@ -282,6 +282,17 @@ pub const AUDIT_PAGE: usize = 100;
 /// Days until an entry goes for good.
 pub const AUDIT_DAYS: i64 = 365;
 
+/// Repositories at GitHub that a workspace is connected to.
+pub const HOOKS: usize = 20;
+/// `owner/name` at GitHub, in characters.
+pub const REPOSITORY: usize = 140;
+/// Of a branch, in characters. What is longer is cut, like the two below.
+pub const BRANCH: usize = 255;
+/// Of the first line of a commit, in characters.
+pub const COMMIT_TITLE: usize = 200;
+/// Of a person at GitHub, in characters.
+pub const GITHUB_NAME: usize = 100;
+
 /// Addresses in one [`Invite`](crate::Invite).
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.
@@ -314,14 +325,26 @@ pub fn clean_title(typed: &str) -> String {
 /// than a name: slashes, control characters, and signs that turn the direction
 /// of writing. Empty if nothing is left.
 pub fn clean_file_name(typed: &str) -> String {
-    let is_plain = |it: &char| {
-        !it.is_control()
-            && !matches!(it, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    };
     let name = typed.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name = clean_title(&name.chars().filter(is_plain).collect::<String>());
+    let name = clean_title(&name.chars().filter(|it| is_plain(*it)).collect::<String>());
     let is_only_dots = name.chars().all(|it| it == '.');
     if is_only_dots { String::new() } else { name }
+}
+
+/// Neither a control character nor a sign that turns the direction of writing.
+fn is_plain(it: char) -> bool {
+    !it.is_control()
+        && !matches!(it, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// One line of words that nobody here typed, without anything that could look
+/// like more than words, and cut after so many characters.
+pub fn clean_line(told: &str, most: usize) -> String {
+    let words = told
+        .chars()
+        .filter(|it| it.is_whitespace() || is_plain(*it));
+    let line = clean_title(&words.collect::<String>());
+    line.chars().take(most).collect()
 }
 
 /// Messages and descriptions keep their lines.
