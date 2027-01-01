@@ -136,11 +136,11 @@ pub async fn receive(
     let body_hash = Sha256::digest(&body).into();
     // Waiting for the lock takes no memory worth a place.
     drop((body, places));
-    let work = Arc::clone(app);
+    let worker = Arc::clone(app);
     app.finish(async move {
-        let done = write(&work, (workspace, id), &nonce, told, body_hash).await;
+        let done = write(&worker, (workspace, id), &nonce, told, body_hash).await;
         // Also after an error, which may hide a commit that went through.
-        work.hub.wake(workspace);
+        worker.hub.wake(workspace);
         done
     })
     .await
@@ -166,12 +166,12 @@ async fn write(
     told: Told,
     body_hash: [u8; 32],
 ) -> Result<(), Refused> {
-    let begin = async {
+    let opening = async {
         let turn = app.turn(workspace).await?;
         let alone = Alone::begin(&app.pool, workspace).await?;
         Ok::<_, Error>(alone.map(|it| (turn, it)))
     };
-    let begun = timeout(TURN, begin).await;
+    let begun = timeout(TURN, opening).await;
     let begun = begun.map_err(|_| Error::Busy("a workspace had no time for GitHub"))??;
     let (_turn, mut alone) = begun.ok_or(Refused::Unavailable)?;
     let now = alone.now;
