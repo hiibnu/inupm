@@ -307,7 +307,7 @@ fn a_request_waits_for_its_files_and_can_be_undone_before_they_are_there() {
     let undo = undo.expect("it can be undone");
     rani.act(|it| it.undo_setup(undo));
     assert!(rani.waiting().is_empty(), "{:?}", rani.waiting());
-    assert!(rani.replica.uploads().is_empty());
+    assert_eq!(rani.replica.uploads(), []);
     assert_eq!(rani.replica.take_dropped(), [file]);
 
     let (id, _) = rani.act(|it| it.ask_approval(draft)).expect("complete");

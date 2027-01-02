@@ -60,8 +60,9 @@ async fn found_by(person: &Person, place: ConversationId, author: MemberId) -> V
 
 fn tells_nothing(texts: &[String], ids: &[String]) {
     for text in texts {
-        // The two names that everyone may know.
+        // The three names that everyone may know.
         let text = text.replace("asks_approval", "");
+        let text = text.replace("\"approval_files\"", "");
         let text = text.replace("approval_requests", "").to_lowercase();
         for secret in ["rahasia", "987654321", "approv", "answered"]
             .into_iter()
@@ -119,13 +120,12 @@ async fn nothing_leaks(world: &World, asker: &Person, approver: &Person, outside
     let id = asker.asks(new).await;
     let bare = new_approval(&[approver.id]);
     let without = asker.asks(bare).await;
-    for command in [
-        no(id, REASON),
-        takes_back(id),
-        yes(id),
-        yes(without),
-        takes_back(without),
-    ] {
+    // A delivery tells what is there when it leaves, so the answer stays until
+    // everyone heard what they may.
+    let seq = approver.act(no(id, REASON)).await;
+    copy.follow_to(&mut live, seq).await;
+    known.follow_to(&mut watching, seq).await;
+    for command in [takes_back(id), yes(id), yes(without), takes_back(without)] {
         approver.act(command).await;
     }
     asker.act(withdraws(without, true)).await;

@@ -48,11 +48,16 @@ jobs:
       - name: Format
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings 2>&1 | tee clippy.log
+        id: clippy
+        run: cargo clippy --all-targets --locked --keep-going -- -D warnings 2>&1 | tee clippy.log
         shell: bash
       - name: Start the database, the mailbox, and LiveKit
+        id: services
+        # Also after what clippy refuses, so that one run shows everything.
+        if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), steps.clippy.outcome) }}
         run: docker compose up --detach --wait --wait-timeout 180
       - name: Test
+        if: ${{ !cancelled() && steps.services.outcome == 'success' }}
         # Without --no-fail-fast, one run shows only the first broken test file.
         run: cargo test --locked --no-fail-fast 2>&1 | tee test.log
         shell: bash

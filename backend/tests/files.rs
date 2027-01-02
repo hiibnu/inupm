@@ -353,12 +353,13 @@ async fn a_crash_between_disk_and_database_loses_nothing(pool: PgPool) {
     let query = query.bind(i64::from(new.id));
     query.execute(&mut *held).await.unwrap();
     let cut = async {
-        world.wait_for_blocked(1).await;
+        // Only the part: the first cleaning can wait for the same row.
         let end = "
             SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
             WHERE datname = current_database() AND wait_event_type = 'Lock'
+                AND query LIKE 'SELECT 1 FROM files %FOR UPDATE'
         ";
-        assert_eq!(world.number(end).await, 1);
+        until(async || world.number(end).await == 1).await;
     };
     let (answer, ()) = tokio::join!(rani.put(new.id, 0, &bytes[..PART]), cut);
     assert_eq!(answer, Err((503, ErrorCode::Failed)));
