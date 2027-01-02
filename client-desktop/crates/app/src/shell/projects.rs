@@ -45,7 +45,8 @@ impl Shell {
 
     pub(super) fn project_commands(project: ProjectId, data: &Workspace) -> Vec<Command> {
         let templates = data.templates(project);
-        let templates = templates.filter(|_| data.offers(Capability::Templates));
+        let can_use = data.offers(Capability::Templates) && data.can_work_in(project);
+        let templates = templates.filter(|_| can_use);
         let templates = templates.map(|template| Command::UseTemplate(template.id));
         let settings = data.may(Permission::SetUpProjects);
         let settings = settings.then_some(Command::ProjectSettings(project));
@@ -139,15 +140,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let data = self.workspace.read(cx);
-        let Some(found) = data.template(template) else {
+        let found = data.template(template);
+        let Some(found) = found.filter(|it| data.can_work_in(it.project)) else {
             return;
         };
         let project = found.project;
         if found.is_single() {
-            let Some(mut draft) = self.blank_draft(window, cx) else {
+            let Some(draft) = self.blank_draft(Some(project), window, cx) else {
                 return;
             };
-            draft.project = project;
             self.open_new_task_from(draft, template, window, cx);
             return;
         }

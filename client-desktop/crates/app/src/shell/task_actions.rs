@@ -41,8 +41,7 @@ impl Shell {
             self.refuse("private.no_others", task, window, cx);
             return;
         }
-        if !action.only_reads() && !self.workspace.read(cx).can_change_task(task) {
-            self.refuse("project.task_archived", task, window, cx);
+        if !action.only_reads() && self.refuse_archived(task, window, cx) {
             return;
         }
         match action {
@@ -82,14 +81,21 @@ impl Shell {
     // People
 
     fn open_helpers(&mut self, task: TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(found) = self.workspace.read(cx).task(task) else {
+        let data = self.workspace.read(cx);
+        let Some(found) = data.task(task) else {
             return;
         };
         let title = text_with("helper.choose", "key", &found.key);
-        let (owner, helpers) = (found.owner, found.helpers().collect());
+        let helpers: Vec<_> = found.helpers().collect();
+        let (owner, project) = (found.owner, found.project);
+        // Whoever does not see the project can only stop helping.
+        let everyone = data.members().iter().map(|member| member.id);
+        let without = everyone
+            .filter(|id| *id == owner || !data.sees_project(*id, project) && !helpers.contains(id));
+        let without = without.collect();
         let people = cx.new(|cx| {
             let workspace = self.workspace.clone();
-            PeoplePicker::new(workspace, vec![owner], "channel.find_people", window, cx)
+            PeoplePicker::new(workspace, without, "channel.find_people", window, cx)
                 .starting_with(helpers, cx)
         });
         let then = move |shell: &mut Self,

@@ -1,7 +1,8 @@
 //! What a rule does, through the same functions as the commands of a person.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use inupm_domain::{RuleWord, has_rule_word};
 use inupm_protocol::{
     ApprovalKind, Command, ConversationId, Dates, LinkIs, MemberId, NewApproval, NewDetails,
     NewMessage, NewTask, Priority, ProjectId, RefusalReason, RuleDeed, RuleHome, RunFailure,
@@ -16,7 +17,7 @@ use crate::{
     Result, chat,
     inbox::Words,
     projects::meanings,
-    tasks::Workplace,
+    tasks::{Workplace, may_work},
     workspaces::{Change, Step, Stop, visible},
 };
 
@@ -116,16 +117,43 @@ impl Run<'_> {
             RuleDeed::SetStage { stage } => set_stage(change, task, *stage).await,
             RuleDeed::AddTag { tag } => add_tag(change, task, *tag).await,
             RuleDeed::Ask { member, title } => {
+                self.may_hear(change, *member, title, task).await?;
                 let title = limits::clean_title(&self.about.fill(title, task));
                 self.ask(change, *member, cut(&title, limits::APPROVAL_TITLE))
                     .await
             }
             RuleDeed::Tell { member, text } => {
+                self.may_hear(change, *member, text, task).await?;
                 let text = cut(&self.about.fill(text, task), limits::RULE_TEXT);
                 self.tell(change, *member, text).await
             }
             RuleDeed::Unknown => Err(Left::Out(RunFailure::Other)),
         }
+    }
+
+    /// A text stays with whoever gets it, so they have to see the task and the
+    /// project that it names.
+    async fn may_hear(
+        &self,
+        change: &mut Change<'_>,
+        member: MemberId,
+        text: &str,
+        task: Option<&TaskNow>,
+    ) -> Done<()> {
+        let mut scopes = BTreeSet::new();
+        if let Some(task) = task
+            && has_rule_word(text, &[RuleWord::Task, RuleWord::Owner])
+        {
+            scopes.insert(task.scope()?);
+        }
+        if let RuleHome::Project { project } = self.home
+            && has_rule_word(text, &[RuleWord::Place])
+        {
+            scopes.insert(Scope::Project { id: project });
+        }
+        let visible = visible(change.conn, change.workspace, &[member], Some(&scopes)).await?;
+        let sees_all = scopes.into_iter().all(|it| visible.sees(member, it));
+        or(sees_all, RunFailure::NoPerson)
     }
 
     /// From the message that set the rule off, if it is about no other task
@@ -144,7 +172,8 @@ impl Run<'_> {
             Some(keeper) => keeper.try_into()?,
             None => owner,
         };
-        works_here(change, owner).await?;
+        let can_own = may_work(change, &place, owner).await?;
+        or(can_own, RunFailure::NoPerson)?;
         let first = "
             SELECT id FROM stages WHERE workspace_id = $1 AND project_id = $2
                 AND deleted_at IS NULL

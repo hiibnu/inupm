@@ -68,6 +68,8 @@ impl TasksView {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let data = self.workspace.read(cx);
         let is_private = matches!(self.scope, Scope::Project(project) if data.is_private(project));
+        let is_restricted = matches!(self.scope, Scope::Project(id)
+            if data.project(id).is_some_and(|project| project.is_restricted));
         let (title, icon, tint) = match self.scope {
             // The name of a channel stands above the page.
             Scope::Mine | Scope::Channel(_) => (
@@ -78,7 +80,7 @@ impl TasksView {
             Scope::Project(id) => (
                 data.project(id)
                     .map_or_default(|project| (&project.name).into()),
-                if is_private {
+                if is_private || is_restricted {
                     AppIcon::Lock
                 } else {
                     AppIcon::FolderKanban
@@ -94,11 +96,17 @@ impl TasksView {
         if is_private {
             count = format!("{count} · {}", text("private.page")).into();
         }
+        if is_restricted {
+            count = format!("{count} · {}", text("project.members_only")).into();
+        }
+        if !self.takes_tasks(cx) && self.archived(cx).is_none() {
+            count = format!("{count} · {}", text("project.read_only")).into();
+        }
         let is_overview = self.layout() == Layout::Overview;
         let below = self.view_below_title(cx).filter(|_| !is_overview);
         let below = below.unwrap_or(count);
         let has_tasks = self.page.is_none();
-        let can_create = has_tasks && self.archived(cx).is_none();
+        let can_create = has_tasks && self.takes_tasks(cx);
         let views = (has_tasks && !is_overview).then(|| self.render_views(cx).into_any_element());
         let set_up = self.render_set_up(cx);
         let layouts = has_tasks.then(|| {

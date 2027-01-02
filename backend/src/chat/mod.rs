@@ -31,7 +31,7 @@ use crate::{
 
 pub use about::{about, tasks_in};
 pub use attached::{remove_file, restore_file};
-pub use channels::{change_channel, create_channel, set_manager};
+pub use channels::{change_channel, create_channel, note_everyone, set_manager};
 pub use chats::start;
 pub use counts::{Threads, load_read_marks, load_thread_marks};
 pub use keep::{Of, load_pins, load_saved, pin, save, unpin, unsave};

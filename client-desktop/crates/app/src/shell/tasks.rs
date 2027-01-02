@@ -95,6 +95,9 @@ impl Shell {
                     this.open_project_setup(project, SetupSection::default(), window, cx);
                 }
                 TasksEvent::Describe(project) => this.open_project_facts(project, window, cx),
+                TasksEvent::ChoosePeople(project) => {
+                    this.open_project_members(project, window, cx);
+                }
                 TasksEvent::ReadUpdates(project) => {
                     this.open_project_updates(project, window, cx);
                 }
@@ -107,10 +110,9 @@ impl Shell {
                     group,
                     due,
                 } => {
-                    let Some(mut draft) = this.blank_draft(window, cx) else {
+                    let Some(mut draft) = this.blank_draft(project, window, cx) else {
                         return;
                     };
-                    draft.project = project.unwrap_or(draft.project);
                     draft.due = due.or(draft.due);
                     if let Some(group) = group {
                         group.fill(&mut draft, this.workspace.read(cx));
@@ -179,15 +181,18 @@ impl Shell {
         }
     }
 
-    /// A guest may be in channels without a project, where a task has no place.
+    /// A task for a project, or for the first one where someone here can make it.
+    /// A guest may have none.
     pub(super) fn blank_draft(
         &self,
+        project: Option<ProjectId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TaskDraft> {
         let data = self.workspace.read(cx);
-        let first = data.projects().first().map(|project| project.id);
-        if let Some(project) = first {
+        let others = data.projects().into_iter().map(|project| project.id);
+        let mut projects = project.into_iter().chain(others);
+        if let Some(project) = projects.find(|id| data.can_work_in(*id)) {
             return Some(TaskDraft::blank(project, data.me()));
         }
         let sorry = notice(|| text("task.no_project")).autohide(true);
@@ -202,12 +207,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut draft) = self.blank_draft(window, cx) else {
+        let Some(draft) = self.blank_draft(project, window, cx) else {
             return;
         };
-        // An archived one takes no more.
-        let project = project.filter(|id| self.workspace.read(cx).is_project_open(*id));
-        draft.project = project.unwrap_or(draft.project);
         self.open_new_task(draft, None, window, cx);
     }
 
@@ -223,11 +225,10 @@ impl Shell {
         };
         // People who already track work from this conversation mean that project.
         let project = data.recent_project(path.chat);
-        let Some(mut draft) = self.blank_draft(window, cx) else {
+        let Some(mut draft) = self.blank_draft(project, window, cx) else {
             return;
         };
         draft.title = title;
-        draft.project = project.unwrap_or(draft.project);
         self.open_new_task(
             draft,
             Some(TaskSource::Message(path.chat, path.id)),

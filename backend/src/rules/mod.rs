@@ -134,7 +134,8 @@ async fn may_save(change: &mut Change<'_>, home: RuleHome) -> Result<bool> {
             ";
             let query = sqlx::query_scalar(open).bind(change.workspace_id());
             let query = query.bind(i64::from(project));
-            Ok(query.fetch_one(&mut *change.conn).await?)
+            let is_open: bool = query.fetch_one(&mut *change.conn).await?;
+            Ok(is_open && change.sees(Scope::Project { id: project }).await?)
         }
         RuleHome::Unknown => Ok(false),
     }

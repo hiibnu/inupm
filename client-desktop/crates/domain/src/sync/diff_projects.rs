@@ -8,7 +8,7 @@ use wire::{
 };
 
 use super::{convert_tasks as convert, diff::Diff, facts::Fact, order};
-use crate::{Field, Project, ProjectId, Tag, TagId, Workspace, tags::Fate};
+use crate::{Field, MemberId, Project, ProjectId, Tag, TagId, Workspace, tags::Fate};
 
 impl Diff<'_> {
     pub(super) fn projects(&mut self, screen: &Workspace) {
@@ -41,8 +41,43 @@ impl Diff<'_> {
             for value in facts {
                 self.set_fact(Fact::Project { project: id, value });
             }
+            self.project_members(screen, project, id);
             self.stages(screen, project);
             self.fields(screen, project);
+        }
+    }
+
+    /// Whoever comes sees it before others stop seeing it, and whoever goes away
+    /// by themselves goes last. Somebody who left the workspace stays in it.
+    fn project_members(&mut self, screen: &Workspace, project: &Project, id: wire::ProjectId) {
+        let Some(known) = self.view.projects.get(&project.id) else {
+            return;
+        };
+        let (was_restricted, known) = (known.is_restricted, known.members.clone());
+        let set = |member, is_in| Command::SetProjectMember {
+            project: id,
+            member,
+            is_in,
+        };
+        let came = project.members.iter().filter_map(|it| it.on_wire());
+        for member in came.filter(|it| !known.contains(it)) {
+            self.push(set(member, true));
+        }
+        if project.is_restricted != was_restricted {
+            let is_restricted = project.is_restricted;
+            self.set_fact(Fact::Project {
+                project: id,
+                value: ProjectField::Restricted { is_restricted },
+            });
+        }
+        let is_gone = |it: &wire::MemberId| {
+            let it = MemberId::from(*it);
+            screen.is_active(it) && !project.members.contains(&it)
+        };
+        let mut gone: Vec<_> = known.into_iter().filter(is_gone).collect();
+        gone.sort_by_key(|it| it.get() == self.view.me.0);
+        for member in gone {
+            self.push(set(member, false));
         }
     }
 

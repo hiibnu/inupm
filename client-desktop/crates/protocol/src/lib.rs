@@ -139,7 +139,7 @@ pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 16;
+pub const RECORDS: u32 = 17;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

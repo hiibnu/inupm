@@ -115,7 +115,7 @@ impl Walk {
         let Some(id) = self.any_project(data) else {
             return;
         };
-        match self.dice.roll(6) {
+        match self.dice.roll(7) {
             0 | 1 if data.projects.len() < 6 => {
                 let name = self.name().to_owned();
                 let prefix = self.dice.pick(&["RA", "RB", "RC"]).expect("one").to_owned();
@@ -134,6 +134,11 @@ impl Walk {
                     health,
                 };
                 _ = data.set_project_facts(id, facts);
+            }
+            5 => {
+                let everyone: Vec<_> = data.members().iter().map(|it| it.id).collect();
+                let one = self.dice.pick(&everyone).expect("one");
+                _ = data.set_project_members(id, self.dice.roll(3) == 0, &[one]);
             }
             _ => {
                 let closed: Vec<_> = data.archived_projects().iter().map(|it| it.id).collect();

@@ -1,4 +1,4 @@
-//! The project that only one person sees.
+//! Who sees a project, and the one that only one person sees.
 
 use crate::{MemberId, Permission, Project, ProjectId, Task, TaskId, Workspace};
 
@@ -25,14 +25,41 @@ impl Workspace {
     }
 
     fn can_see_project(&self, project: &Project) -> bool {
-        let is_linked = || {
-            let mut mine = self.conversations.iter().filter(|chat| self.is_in(chat));
-            mine.any(|chat| chat.project == Some(project.id))
-        };
-        match project.keeper {
-            Some(keeper) => keeper == self.me,
-            None => self.may(Permission::SeeOpenPlaces) || is_linked(),
+        self.is_open_to(project, self.me)
+    }
+
+    /// Whether someone sees a project, as far as this copy can tell: a guest may
+    /// see it through a channel that is not here.
+    pub fn sees_project(&self, member: MemberId, id: ProjectId) -> bool {
+        let mut projects = self.projects.iter();
+        projects.any(|project| project.id == id && self.is_open_to(project, member))
+    }
+
+    fn is_open_to(&self, project: &Project, member: MemberId) -> bool {
+        let is_in = project.members.contains(&member);
+        self.would_see(project, member, (project.is_restricted, is_in))
+    }
+
+    /// Whether someone would see a project if it were restricted or not, and
+    /// they a member of it or not. Section 117 of the architecture of the server
+    /// has the same rule.
+    pub fn would_see(
+        &self,
+        project: &Project,
+        member: MemberId,
+        (is_restricted, is_in): (bool, bool),
+    ) -> bool {
+        if let Some(keeper) = project.keeper {
+            return keeper == member;
         }
+        let access = self.access_of(member);
+        let is_linked = || {
+            let mut linked = self.conversations.iter();
+            linked.any(|chat| chat.project == Some(project.id) && chat.members.contains(&member))
+        };
+        access.may(Permission::ManageMembers)
+            || is_in
+            || !is_restricted && (access.may(Permission::SeeOpenPlaces) || is_linked())
     }
 
     /// Whether only the current member sees a project.
@@ -48,7 +75,11 @@ impl Workspace {
 
     /// Whether someone can hold a task or do a part of it.
     pub fn can_work_on(&self, id: TaskId, member: MemberId) -> bool {
-        self.is_active(member) && (member == self.me || !self.is_private_task(id))
+        let sees_it = || {
+            let task = self.tasks.get(&id);
+            task.is_some_and(|task| self.sees_project(member, task.project))
+        };
+        self.is_active(member) && (member == self.me || sees_it())
     }
 
     /// Whether nobody else had to do with a task and its parts, so that hiding

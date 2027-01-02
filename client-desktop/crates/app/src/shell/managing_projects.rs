@@ -1,5 +1,5 @@
 //! The page of all projects, and making projects, giving them another name,
-//! saying who they are for, and putting them away.
+//! saying who they are for and who works on them, and putting them away.
 
 use std::rc::Rc;
 
@@ -29,7 +29,7 @@ use crate::{
     nav::RowMenu,
     panel::Panel,
     project_updates::UpdatesPanel,
-    projects::{ProjectForm, ProjectsEvent, ProjectsView},
+    projects::{MembersForm, ProjectForm, ProjectsEvent, ProjectsView},
     remote,
 };
 
@@ -80,6 +80,35 @@ impl Shell {
         let field = form.clone();
         Form {
             title: text_with("project.facts_of", "name", &project.name),
+            confirm: "project.save",
+            body: form.clone().into(),
+            focus: Box::new(move |window, cx| {
+                field.update(cx, |form, cx| form.focus(window, cx));
+            }),
+            submit: Rc::new(move |_, cx| form.update(cx, |form, cx| form.save(cx))),
+        }
+        .open(window, cx);
+    }
+
+    /// Asks who works on a project, and whether only they see it.
+    pub(super) fn open_project_members(
+        &mut self,
+        id: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.workspace.read(cx);
+        let project = data
+            .project(id)
+            .filter(|_| data.can_set_project_members(id));
+        let Some(project) = project.cloned() else {
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let form = cx.new(|cx| MembersForm::new(workspace, &project, window, cx));
+        let field = form.clone();
+        Form {
+            title: text_with("project.people_of", "name", &project.name),
             confirm: "project.save",
             body: form.clone().into(),
             focus: Box::new(move |window, cx| {
@@ -303,6 +332,7 @@ impl Shell {
                 return menu;
             };
             let can_tell = data.can_set_project_facts(id);
+            let can_choose = data.can_set_project_members(id);
             let menu = menu.label(shortened(&project.name));
             if project.is_archived {
                 return menu.item(entry(
@@ -329,6 +359,15 @@ impl Shell {
                     &shell,
                     text("project.facts_more"),
                     move |this, window, cx| this.open_project_facts(id, window, cx),
+                ))
+            } else {
+                menu
+            };
+            let menu = if can_choose {
+                menu.item(entry(
+                    &shell,
+                    text("project.people_more"),
+                    move |this, window, cx| this.open_project_members(id, window, cx),
                 ))
             } else {
                 menu

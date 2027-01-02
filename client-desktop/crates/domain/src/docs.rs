@@ -207,9 +207,17 @@ impl Workspace {
         }
     }
 
-    /// Whether the current member may write documents there and comment on
-    /// them.
+    /// Whether the current member may write documents there. Guests only read
+    /// those of a project and comment on them.
     pub fn can_write_docs(&self, home: DocHome) -> bool {
+        let can_work = match home {
+            DocHome::Channel(_) => true,
+            DocHome::Project(project) => self.can_work_in(project),
+        };
+        can_work && self.can_comment_docs(home)
+    }
+
+    pub fn can_comment_docs(&self, home: DocHome) -> bool {
         if !self.offers(Capability::Documents) {
             return false;
         }
@@ -232,6 +240,14 @@ impl Workspace {
     fn writable_doc(&mut self, id: DocId) -> Option<&mut Doc> {
         let home = self.doc(id)?.home;
         if !self.can_write_docs(home) {
+            return None;
+        }
+        self.any_doc_mut(id)
+    }
+
+    fn commentable_doc(&mut self, id: DocId) -> Option<&mut Doc> {
+        let home = self.doc(id)?.home;
+        if !self.can_comment_docs(home) {
             return None;
         }
         self.any_doc_mut(id)
@@ -559,7 +575,7 @@ impl Workspace {
     ) -> Option<DocCommentId> {
         let (next, body) = (DocCommentId(self.next_doc_id()), self.sound(body));
         let body = limits::clean_text(&body);
-        let doc = self.writable_doc(id).filter(|_| !body.is_empty())?;
+        let doc = self.commentable_doc(id).filter(|_| !body.is_empty())?;
         doc.comments.push(DocComment {
             id: next,
             author,
@@ -575,7 +591,7 @@ impl Workspace {
     }
 
     fn doc_comment_mut(&mut self, doc: DocId, id: DocCommentId) -> Option<&mut DocComment> {
-        let mut comments = self.writable_doc(doc)?.comments.iter_mut();
+        let mut comments = self.commentable_doc(doc)?.comments.iter_mut();
         comments.find(|comment| comment.id == id)
     }
 
@@ -611,9 +627,22 @@ impl Workspace {
         true
     }
 
+    /// Whoever may only comment resolves only their own.
+    pub fn can_resolve(&self, doc: DocId, comment: &DocComment) -> bool {
+        let home = self.doc(doc).map(|doc| doc.home);
+        home.is_some_and(|home| {
+            self.can_write_docs(home) || self.can_comment_docs(home) && comment.author == self.me
+        })
+    }
+
     /// Says that a comment is dealt with, or opens it again.
     pub fn resolve_doc_comment(&mut self, doc: DocId, id: DocCommentId, is_resolved: bool) -> bool {
         let me = self.me;
+        let mut comments = self.doc(doc).into_iter().flat_map(|doc| &doc.comments);
+        let found = comments.find(|comment| comment.id == id);
+        if !found.is_some_and(|comment| self.can_resolve(doc, comment)) {
+            return false;
+        }
         let comment = self.doc_comment_mut(doc, id);
         let Some(comment) = comment.filter(|it| it.resolved.is_some() != is_resolved) else {
             return false;

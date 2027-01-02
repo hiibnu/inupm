@@ -2,7 +2,7 @@
 //! that stand for something else in its texts.
 
 use inupm_domain::{RuleWord, fill_in};
-use inupm_protocol::{MemberId, Priority, RuleCondition, RuleHome, RunSubject, limits};
+use inupm_protocol::{MemberId, Priority, RuleCondition, RuleHome, RunSubject, Scope, limits};
 use sqlx::FromRow;
 
 use super::columns;
@@ -37,7 +37,17 @@ impl TaskNow {
         ";
         let query = sqlx::query_as(find).bind(change.workspace_id());
         let query = query.bind(id).bind(i64::from(change.me));
-        Ok(query.fetch_optional(&mut *change.conn).await?)
+        let found: Option<Self> = query.fetch_optional(&mut *change.conn).await?;
+        let Some(task) = found else {
+            return Ok(None);
+        };
+        let is_seen = change.sees(task.scope()?).await?;
+        Ok(is_seen.then_some(task))
+    }
+
+    pub fn scope(&self) -> Result<Scope> {
+        let id = self.project_id.try_into()?;
+        Ok(Scope::Project { id })
     }
 
     /// What its tags mean now.

@@ -47,15 +47,19 @@ pub struct Project {
     pub name: Arc<str>,
     /// Starts the key of every task, as in "PG-214".
     pub prefix: Arc<str>,
-    /// The only person who sees it. Everyone sees a project without one.
+    /// The only person who sees it.
     pub(crate) keeper: Option<MemberId>,
     /// Nobody works in it any more, until it is restored.
     pub is_archived: bool,
+    /// Only its members see it, with owners and admins.
+    pub is_restricted: bool,
+    /// Who works on it, also those who left the workspace.
+    pub members: Vec<MemberId>,
     pub facts: ProjectFacts,
 }
 
 impl Project {
-    /// One that everyone sees.
+    /// One that everyone but guests sees.
     pub(crate) fn new(
         id: ProjectId,
         name: impl Into<Arc<str>>,
@@ -67,6 +71,8 @@ impl Project {
             prefix: prefix.into(),
             keeper: None,
             is_archived: false,
+            is_restricted: false,
+            members: Vec::new(),
             facts: ProjectFacts::default(),
         }
     }
@@ -244,6 +250,7 @@ pub enum Placement {
 stored! {
     struct Project {
         id, name, prefix, keeper, is_archived, facts = ProjectFacts::default(),
+        is_restricted = false, members = Vec::new(),
     }
     struct Task {
         id, number, key, former, title, description, project, status, stage, priority, owner,

@@ -10,7 +10,7 @@ use inupm_protocol::{
 use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 
-use super::{free_name, is_room, set_up, title};
+use super::{free_name, is_room, title};
 use crate::{
     Result,
     tasks::{RESTORE_DAYS, Workplace, clean_repeat},
@@ -36,7 +36,7 @@ impl TemplateRow {
         let query = query.bind(i64::from(id));
         let found = query.fetch_optional(&mut *change.conn).await?;
         let template = found.ok_or(Stop::UNAVAILABLE)?;
-        let project = set_up(change, template.project_id.try_into()?).await?;
+        let project = Workplace::find(change, template.project_id.try_into()?).await?;
         Ok((template, project))
     }
 }
@@ -188,7 +188,7 @@ async fn keep_known_tags(
 pub async fn save(change: &mut Change<'_>, new: &NewTemplate) -> Step {
     let name = title(&new.name, limits::TEMPLATE_NAME)?;
     let mut plans = clean(&new.plans)?;
-    let project = set_up(change, new.project).await?;
+    let project = Workplace::find(change, new.project).await?;
     let id = i64::from(new.id);
     let is_free = "
         SELECT NOT EXISTS (SELECT 1 FROM templates WHERE workspace_id = $1 AND id = $2)

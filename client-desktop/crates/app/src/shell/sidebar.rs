@@ -422,7 +422,7 @@ impl Shell {
             ("project", project.id.0),
             &project.name,
             IconTile::new(
-                Icon::new(if project.is_private() {
+                Icon::new(if project.is_private() || project.is_restricted {
                     AppIcon::Lock
                 } else {
                     AppIcon::FolderKanban

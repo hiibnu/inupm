@@ -118,7 +118,8 @@ impl Work {
                 || new.details.whole.is_some_and(|it| task(&it))
         };
         match command {
-            Command::ChangeProject { project: id, .. } => project(id),
+            Command::ChangeProject { project: id, .. }
+            | Command::SetProjectMember { project: id, .. } => project(id),
             Command::AddStage(new) => project(&new.project),
             Command::ChangeStage { stage: id, .. }
             | Command::PlaceStage { stage: id, .. }

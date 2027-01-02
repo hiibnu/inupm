@@ -11,7 +11,7 @@ use gpui_kit::{
     },
     div, px, rems,
 };
-use inupm_domain::{MemberId, Workspace};
+use inupm_domain::{MemberId, ProjectId, Workspace};
 
 use crate::{TypeScale, text};
 
@@ -26,6 +26,13 @@ pub fn people(workspace: &Workspace) -> Choices<MemberId> {
         .iter()
         .map(|member| (member.id, (&member.name).into()))
         .collect()
+}
+
+/// Everybody who can have work in a project, because they see it.
+pub fn people_in(workspace: &Workspace, project: ProjectId) -> Choices<MemberId> {
+    let mut everyone = people(workspace);
+    everyone.retain(|(id, _)| workspace.sees_project(*id, project));
+    everyone
 }
 
 /// Adds one checkable item per choice.

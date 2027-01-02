@@ -200,6 +200,7 @@ fn a_rule_rests_outside_its_channel_and_in_an_archive() {
     other.trigger = Trigger::Late;
     let other = rani.make_rule(&other);
     meet(&mut server, &mut [&mut rani, &mut dewi]);
+    assert_eq!(rani.root.rule_rest(rani.rule(other)), None);
     server.archive_project(STORE, true);
     rani.settle(&mut server);
     assert_eq!(

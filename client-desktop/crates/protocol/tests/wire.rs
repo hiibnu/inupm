@@ -127,6 +127,8 @@ fn records() -> Vec<Record> {
             prefix: "PG".into(),
             is_private: false,
             is_archived: false,
+            is_restricted: false,
+            members: Vec::new(),
             stages: vec![
                 Stage {
                     id: id(90),

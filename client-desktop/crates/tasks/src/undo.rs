@@ -1,7 +1,7 @@
 //! Offers to take back a change to what a project or a page keeps.
 
 use gpui_kit::{App, Entity, SharedString, Window, component::WindowExt};
-use inupm_domain::{SetupChange, TaskId, Workspace};
+use inupm_domain::{SetupChange, Task, TaskId, Workspace};
 use inupm_ui::{notice, status_label, text, text_with, undo_button};
 
 /// Identifies the notification about such a change.
@@ -43,6 +43,15 @@ pub fn offer_setup_undo(
 /// Identifies the notification that a task stays as it is.
 struct Refused;
 
+/// Why nobody here changes a task.
+pub fn why_fixed(task: &Task, data: &Workspace) -> &'static str {
+    if data.is_project_open(task.project) {
+        "project.task_read_only"
+    } else {
+        "project.task_archived"
+    }
+}
+
 /// Whether nothing about one of these tasks changes, because its project was
 /// archived while a dialog or a way back stood open. Says so.
 pub fn refuse_archived(
@@ -56,8 +65,12 @@ pub fn refuse_archived(
     let Some(task) = tasks.find(|task| !data.can_change_task(task.id)) else {
         return false;
     };
-    let (id, key) = (task.id, SharedString::from(&task.key));
-    let refusal = notice(move || text_with("project.task_archived", "key", &key));
+    let (id, key, why) = (
+        task.id,
+        SharedString::from(&task.key),
+        why_fixed(task, data),
+    );
+    let refusal = notice(move || text_with(why, "key", &key));
     let refusal = refusal.id1::<Refused>(("fixed", id.0));
     window.push_notification(refusal.autohide(true), cx);
     true

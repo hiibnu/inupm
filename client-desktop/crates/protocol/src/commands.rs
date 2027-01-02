@@ -193,6 +193,11 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only_if: Option<ProjectField>,
     },
+    SetProjectMember {
+        project: ProjectId,
+        member: MemberId,
+        is_in: bool,
+    },
     AddStage(NewStage),
     ChangeStage {
         stage: StageId,

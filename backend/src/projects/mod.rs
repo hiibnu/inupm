@@ -2,6 +2,7 @@
 
 mod facts;
 mod fields;
+mod members;
 mod records;
 mod stages;
 mod tags;
@@ -22,6 +23,7 @@ use crate::{
 
 pub use facts::tell_again as tell_facts_again;
 pub use fields::{is_option, value_field};
+pub use members::tell_again as tell_restricted_again;
 pub use records::{load, load_tags};
 pub use stages::{StageRow, stages_of};
 pub use tags::{TagRow, find_tag, meanings, share_tag};
@@ -36,6 +38,11 @@ pub async fn run(change: &mut Change<'_>, command: &Command) -> Step {
             to,
             only_if,
         } => set(change, *project, to, only_if.as_ref()).await,
+        Command::SetProjectMember {
+            project,
+            member,
+            is_in,
+        } => members::set(change, *project, *member, *is_in).await,
         Command::AddStage(new) => stages::add(change, new).await,
         Command::ChangeStage { stage, to, only_if } => {
             stages::set(change, *stage, to, only_if.as_ref()).await
@@ -80,15 +87,6 @@ pub async fn run(change: &mut Change<'_>, command: &Command) -> Step {
         Command::RestoreTemplate { template } => templates::restore(change, *template).await,
         _ => Err(Stop::UNSUPPORTED),
     }
-}
-
-/// A project that whoever changes something may set up: a guest only their own.
-async fn set_up(change: &mut Change<'_>, id: ProjectId) -> Step<Workplace> {
-    let project = Workplace::find(change, id).await?;
-    if change.is_guest() && project.keeper.is_none() {
-        return Err(Stop::UNAVAILABLE);
-    }
-    Ok(project)
 }
 
 fn note_project(change: &mut Change<'_>, project: &Workplace) {
@@ -243,7 +241,8 @@ fn clean(field: &ProjectField) -> Step<ProjectField> {
         } => return Err(Stop::INVALID),
         ProjectField::Archived { .. }
         | ProjectField::Deadline { .. }
-        | ProjectField::Health { .. } => field.clone(),
+        | ProjectField::Health { .. }
+        | ProjectField::Restricted { .. } => field.clone(),
         ProjectField::Unknown => return Err(Stop::UNSUPPORTED),
     })
 }
@@ -258,6 +257,12 @@ async fn set(
     let only_if = only_if.map(clean).transpose()?;
     if only_if.as_ref().is_some_and(|it| !it.is_same_field(&to)) {
         return Err(Stop::INVALID);
+    }
+    if !change.sees(Scope::Project { id }).await? {
+        return Err(Stop::UNAVAILABLE);
+    }
+    if let ProjectField::Restricted { is_restricted } = to {
+        return members::restrict(change, id, is_restricted, only_if.as_ref()).await;
     }
     if !matches!(
         to,

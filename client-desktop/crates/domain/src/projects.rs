@@ -3,7 +3,7 @@
 use std::{iter, sync::Arc};
 
 use crate::{
-    NameProblem, Permission, Project, ProjectId, TaskId, Workspace,
+    Access, NameProblem, Permission, Project, ProjectId, TaskId, Workspace,
     setup::{check_free_name, check_name},
     stages::standard_stages,
 };
@@ -92,8 +92,25 @@ impl Workspace {
         self.project(id).is_some_and(|project| !project.is_archived)
     }
 
-    /// Whether a task takes changes. Those of an archived project do not.
+    /// Whether the current member may make and change tasks there. Guests only
+    /// read and comment, except in their own.
+    pub fn can_work_in(&self, id: ProjectId) -> bool {
+        self.is_project_open(id) && !self.only_reads(id)
+    }
+
+    fn only_reads(&self, id: ProjectId) -> bool {
+        self.access() == Access::Guest && !self.is_private(id)
+    }
+
+    /// Whether the current member may change a task. Nobody changes those of an
+    /// archived project.
     pub fn can_change_task(&self, id: TaskId) -> bool {
+        let task = self.tasks.get(&id);
+        self.can_comment_on(id) && task.is_some_and(|task| !self.only_reads(task.project))
+    }
+
+    /// Whether a task takes comments. Those of an archived project do not.
+    pub fn can_comment_on(&self, id: TaskId) -> bool {
         let task = self.tasks.get(&id);
         task.is_some_and(|task| !self.is_put_away(task.project))
     }
@@ -114,8 +131,12 @@ impl Workspace {
     }
 
     /// Whether a project is the only one that people share. Work needs at least
-    /// one, so this one is not archived.
+    /// one, so this one is not archived. Only the server knows it for those who
+    /// do not see every project.
     pub fn is_last_project(&self, id: ProjectId) -> bool {
+        if self.is_on_server() && !self.may(Permission::ManageMembers) {
+            return false;
+        }
         let is_shared = |project: &&Project| !project.is_archived && !project.is_private();
         let mut shared = self.projects.iter().filter(is_shared);
         shared.all(|project| project.id == id)

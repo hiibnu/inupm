@@ -345,12 +345,10 @@ impl Shell {
             return;
         };
         let (id, chat) = (call.id, call.chat);
-        let Some(mut draft) = self.blank_draft(window, cx) else {
+        let project = chat.and_then(|chat| data.recent_project(chat));
+        let Some(draft) = self.blank_draft(project, window, cx) else {
             return;
         };
-        if let Some(project) = chat.and_then(|chat| self.workspace.read(cx).recent_project(chat)) {
-            draft.project = project;
-        }
         self.open_new_task(draft, Some(TaskSource::Call(id)), window, cx);
     }
 

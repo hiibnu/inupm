@@ -125,13 +125,21 @@ impl Data {
 
     /// Whether they may write there.
     fn can_write_docs(&self, by: MemberId, home: DocHome) -> Outcomes {
+        self.can_talk_docs(by, home)?;
+        if let DocHome::Project { project } = home {
+            self.can_work(by, project)?;
+        }
+        Ok(())
+    }
+
+    fn can_talk_docs(&self, by: MemberId, home: DocHome) -> Outcomes {
         match home {
             DocHome::Channel { conversation } => {
                 let chat = self.can_write(by, conversation)?;
                 let is_channel = chat.kind == ConversationKind::Channel;
                 is_channel.then_some(()).ok_or(Unavailable)
             }
-            DocHome::Project { project } => self.can_work(by, project).map(|_| ()),
+            DocHome::Project { project } => self.can_talk(by, project).map(|_| ()),
             DocHome::Unknown => Err(Invalid),
         }
     }
@@ -142,9 +150,15 @@ impl Data {
         (!row.is_deleted).then_some(row).ok_or(Unavailable)
     }
 
+    fn seen_doc(&self, by: MemberId, id: DocId) -> Outcomes<&Row> {
+        let row = self.docs.rows.get(&id).ok_or(Unavailable)?;
+        self.can_talk_docs(by, row.it.home)?;
+        (!row.is_deleted).then_some(row).ok_or(Unavailable)
+    }
+
     fn commented(&self, by: MemberId, id: DocCommentId) -> Outcomes<&DocComment> {
         let kept = self.docs.comments.get(&id).ok_or(Unavailable)?;
-        self.writable(by, kept.it.doc)?;
+        self.seen_doc(by, kept.it.doc)?;
         (!kept.is_deleted).then_some(&kept.it).ok_or(Unavailable)
     }
 
@@ -405,7 +419,7 @@ impl Data {
         body: &str,
     ) -> Outcomes {
         let body = text(body, limits::COMMENT)?;
-        let home = self.writable(by, doc)?.it.home;
+        let home = self.seen_doc(by, doc)?.it.home;
         if self.knows_doc_comment(id) {
             return Err(Unavailable);
         }
@@ -463,7 +477,7 @@ impl Data {
 
     fn set_doc_comment(&mut self, by: MemberId, id: DocCommentId, is_deleted: bool) -> Outcomes {
         let kept = self.docs.comments.get(&id).ok_or(Unavailable)?.clone();
-        let row = self.writable(by, kept.it.doc)?;
+        let row = self.seen_doc(by, kept.it.doc)?;
         if kept.it.author != by {
             return Err(Unavailable);
         }

@@ -212,6 +212,17 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
    Kategori yang sudah dipakai proyek lain muncul di bawah isiannya dan bisa langsung diklik.
    Baris itu langsung berubah, dan keterangan yang sama muncul di atas **Ringkasan** proyek.
 
+### Anggota proyek
+
+1. Klik kanan sebuah proyek di sidebar, lalu pilih **Anggota proyek…**.
+   Orang yang masih memegang tugas di proyek itu sudah terpilih.
+2. Nyalakan **Hanya anggota proyek**, lalu klik **Simpan**.
+   Ikon proyek berubah menjadi gembok, dan keterangan **Hanya anggota** muncul di bawah namanya.
+3. Di ruang kerja pada server, minta anggota yang tidak terpilih membuka aplikasinya.
+   Proyek itu hilang dari sidebar mereka. Pemilik dan admin tetap melihatnya.
+4. Pilih seorang tamu sebagai anggota proyek, lalu minta tamu itu membuka salah satu tugasnya.
+   Tamu bisa menulis komentar, tetapi tidak bisa mengubah tugas atau dokumen.
+
 ### Menyalin laporan proyek
 
 1. Buka sebuah proyek, pilih **Ringkasan**, lalu klik **Salin laporan**.

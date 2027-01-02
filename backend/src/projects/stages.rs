@@ -4,7 +4,7 @@ use inupm_protocol::{NewStage, StageField, StageId, StageKind, StageMark, limits
 use sqlx::FromRow;
 use time::OffsetDateTime;
 
-use super::{color, free_name, is_room, label, note_project, set_up};
+use super::{color, free_name, is_room, label, note_project};
 use crate::{
     Result,
     tasks::{RESTORE_DAYS, TaskRow, Workplace, set_stage},
@@ -43,7 +43,7 @@ impl StageRow {
         let query = query.bind(i64::from(id));
         let found = query.fetch_optional(&mut *change.conn).await?;
         let stage = found.ok_or(Stop::UNAVAILABLE)?;
-        let project = set_up(change, stage.project_id.try_into()?).await?;
+        let project = Workplace::find(change, stage.project_id.try_into()?).await?;
         Ok((stage, project))
     }
 }
@@ -116,7 +116,7 @@ pub async fn add(change: &mut Change<'_>, new: &NewStage) -> Step {
     if new.after == Some(new.id) {
         return Err(Stop::INVALID);
     }
-    let project = set_up(change, new.project).await?;
+    let project = Workplace::find(change, new.project).await?;
     let id = i64::from(new.id);
     let is_free = "SELECT NOT EXISTS (SELECT 1 FROM stages WHERE workspace_id = $1 AND id = $2)";
     let query = sqlx::query_scalar(is_free).bind(change.workspace_id());

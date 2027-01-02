@@ -28,13 +28,13 @@ The contract between `backend/` and `client-desktop/`. The types are in `client-
 | workspace | always. Holds the workspace, all members, also those who left, all teams, all rooms for meetings, and all tags that are not private |
 | conversation | R is in it, or it is not private and R is no guest. Direct conversations and groups are always private |
 | project with a keeper | R is the keeper |
-| project without a keeper | R is no guest, or R is in any conversation linked to it |
+| project without a keeper | R is owner or admin, or a member of the project. Also if it is not restricted, and R is no guest or is in any conversation linked to it (section 117) |
 | goals | R is no guest. One for the workspace, with all goals and check-ins (section 95) |
 | own | always, and nobody else ever does (section 48). A request for approval is in that of several people (section 85) |
 
 A project holds its stages and fields, its templates, its tasks, and the comments on them; a private one also the tags that only its keeper has. Comments are never sent with their scope (section 43). A channel and a project also hold their documents, whose comments do come with them (section 89), and their rules, unless the project is private (section 100).
 
-No role gives access to a private channel or a private project, not even owner. `may_see_open = access is not guest`, as `Permission::SeeOpenPlaces` in the domain.
+No role gives access to a private channel or a private project, not even owner. A restricted project is not private: owners and admins see it. `may_see_open = access is not guest`, as `Permission::SeeOpenPlaces` in the domain.
 
 ### IDs
 
@@ -145,14 +145,15 @@ An event says that a record changed, and who could see it. It never holds conten
 - A comment that is added, deleted, or restored notes its task as changed, because the count in it did. Moving or deleting a task notes none of its comments (section 36).
 - What a task says about others changes with them: section 38 lists what a move notes, 37 what a relation does.
 - A reply that is sent, deleted, or restored notes its root as changed, because `replies` in it did.
-- `access`: `member_id` may see the scope in `after` differently than before. For every member whom a command can affect, compute `V` before the first such change of the batch and after its last command, and note one `access` event per scope that differs. Those are the members that `AddToChannel`, `RemoveFromChannel`, `CreateChannel`, and `StartChat` name; every active member for `ChangeChannel` with `Privacy` or `Project`, with this channel and the projects before and after; with the scopes of the command; and the one that `SetAccess`, `DeactivateMember` and `RestoreMember` name, with every scope of the workspace, `Scope::Workspace` included. Someone who is not active sees nothing. A guest who enters a linked channel also gains its project.
+- `access`: `member_id` may see the scope in `after` differently than before. For every member whom a command can affect, compute `V` before the first such change of the batch and after its last command, and note one `access` event per scope that differs. Those are the members that `AddToChannel`, `RemoveFromChannel`, `CreateChannel`, and `StartChat` name; every active member for `ChangeChannel` with `Privacy` or `Project`, with this channel and the projects before and after, and for `ChangeProject` with `Restricted`, with that project; the one that `SetProjectMember` names, with that project; with the scopes of the command; and the one that `SetAccess`, `DeactivateMember` and `RestoreMember` name, with every scope of the workspace, `Scope::Workspace` included. Someone who is not active sees nothing. A guest who enters a linked channel also gains its project.
 
 ### Commands
 
 `unavailable` is the one answer for missing, deleted, taken, and forbidden. Write each check as one query or one function that returns only yes or no, so the difference cannot leak. `invalid` depends on the command alone and never on the data. A value or command that reads as `Unknown` is `unsupported`. Check `unsupported` and `invalid` first, then `unavailable`. Only commands about goals differ (section 96).
 
 - **write in C**: R is in C and C is not archived. **post in C**: write, and everyone may post or R is a manager.
-- **work in P**: P is in `V(R)` and not archived.
+- **talk in P**: P is in `V(R)` and not archived.
+- **work in P**: talk in P, and R is no guest or keeps P. A guest reads and comments, and changes nothing else.
 - Texts are cleaned with `limits::clean_title` or `clean_text`, then checked with `limits::fits`, and compared and stored clean.
 - "Nothing" means accepted without an event.
 
@@ -1585,8 +1586,8 @@ Tests that both sides owe each other: the model server in `domain/src/sync/tests
 
 Types in `protocol::{projects, tasks, work}`, tables in `0004_tasks.sql`. Sections 31 to 47 are step 4. For every command in them, section 3 holds as it is: cleaned values, `unsupported` and `invalid` first, then `unavailable`, then `taken` and `full`. What is missing, deleted, someone else's, and forbidden is `unavailable`, with nothing to tell them apart.
 
-- **set up in P**: work in P (section 3), and R is no guest. For statuses, fields, and templates. Everyone sets up their own private project.
-- **manage P**: P has no keeper, and R is no guest. Also if P is archived.
+- **set up in P**: work in P (section 3). For statuses, fields, and templates. Everyone sets up their own private project.
+- **manage P**: P is in `V(R)` and has no keeper, and R is no guest. Also if P is archived.
 
 | Command | Needs | Does | Events |
 | --- | --- | --- | --- |
@@ -1594,6 +1595,7 @@ Types in `protocol::{projects, tasks, work}`, tables in `0004_tasks.sql`. Sectio
 | `ChangeProject` `Name` | manage P, not archived. `taken` as above | the name | project |
 | `ChangeProject` `Archived` | manage P. Closing the last shared one that is open: `unavailable` | the field. Tasks, links, and channels stay as they are | project |
 | `ChangeProject` `Client`, `Deadline`, `Health` | manage P, not archived (section 112) | the field | project |
+| `ChangeProject` `Restricted`, `SetProjectMember` | manage P, not archived (section 117) | section 117 | project, `access` |
 
 `only_if` as in `ChangeTask`, here and in every command that has one: another field is `invalid`, another value than the one there means that nothing happens. The same value: nothing.
 
@@ -1739,10 +1741,10 @@ A guest sees the names of all shared tags, also of those on tasks that they do n
 | `AddStep` | work in P, the task is there, the ID is free, text as a title and at most `STEP`, the owner fits, `after` is a step of the task, also a deleted one. `full`: `STEPS` | the step | task |
 | `ChangeStep`, `PlaceStep` | work in the P of its task, both are there, the value fits | the field, the place | task |
 | `DeleteStep`, `RestoreStep` | the same; to restore, at most 30 days ago. In a private project a step whose owner is someone else comes back without one | `deleted_at` | task |
-| `AddComment` | work in P, the task is there, the ID is free, body or files, at most `COMMENT` characters and `FILES` files, `answers` is a living comment of the task. `full`: `COMMENTS` | `position` = `last_comment` + 1 | comment, task |
-| `EditComment` | work in P, R wrote it, both are there, body not blank unless it has files | body, `is_edited` | comment |
-| `DeleteComment`, `RestoreComment` | work in P, the task is there, R wrote it; to restore, at most 30 days ago, and `full`: `COMMENTS` | `deleted_at`. Position, files, reactions, and the answers to it stay | comment, task |
-| `ReactToComment` | work in P, both are there, the rest as `React` | the row | comment |
+| `AddComment` | talk in P, the task is there, the ID is free, body or files, at most `COMMENT` characters and `FILES` files, `answers` is a living comment of the task. `full`: `COMMENTS` | `position` = `last_comment` + 1 | comment, task |
+| `EditComment` | talk in P, R wrote it, both are there, body not blank unless it has files | body, `is_edited` | comment |
+| `DeleteComment`, `RestoreComment` | talk in P, the task is there, R wrote it; to restore, at most 30 days ago, and `full`: `COMMENTS` | `deleted_at`. Position, files, reactions, and the answers to it stay | comment, task |
+| `ReactToComment` | talk in P, both are there, the rest as `React` | the row | comment |
 | `AddTaskFiles` | at least one file, none twice (else `invalid`). Work in P, the task is there. Each file: for a task (`FilePurpose::Task`), ready, uploaded by R, on no task yet. `full`: `TASK_FILES` | rows without a comment | task |
 | `RemoveTaskFile` | of the task: work in P, whoever added it, as `can_remove_file` in the domain and section 6.5 of the PRD. Of a comment: R wrote it, it is there, and words or another file stay | `removed_at`, and `file_names` of the comment | task, or comment |
 | `RestoreTaskFile` | the same, removed at most 30 days ago. Of the task, `full`: `TASK_FILES` | clears it | the same |
@@ -1902,7 +1904,7 @@ A message is about at most one task: `messages.task_id`. In the domain several c
 
 | Command | Needs | Does | Events |
 | --- | --- | --- | --- |
-| `LinkMessage` with a task | write in C, the message is there, no line, and shares no task. The task is there and shared, work in its P | the link | message |
+| `LinkMessage` with a task | write in C, the message is there, no line, and shares no task. The task is there and shared, talk in its P | the link | message |
 | `LinkMessage` without | write in C, the message is there and shares no task | no link | message |
 | `SendMessage` with `shares` | what it needs without; the task is there, shared, and in `V(R)`, also in an archived project | the message with the link, `shares_task`, and the key and title of now | as before |
 
@@ -3184,7 +3186,7 @@ The card itself makes no item of its own that says more than any message without
 
 Sections 89 to 94. Tables: `migrations/0009_docs.sql`. Types: `protocol/src/docs.rs`.
 
-A document belongs to one channel or one project for good, and is in the scope of that. **Whoever sees the home reads the document with its comments, versions, and answers.** Nobody else learns that it exists. One in a private project is there for its keeper alone. "May write" below means: **write in C** for the channel, or **work in P** for the project, both as in section 3. A direct conversation and a group have none.
+A document belongs to one channel or one project for good, and is in the scope of that. **Whoever sees the home reads the document with its comments, versions, and answers.** Nobody else learns that it exists. One in a private project is there for its keeper alone. "May say" below means: **write in C** for the channel, or **talk in P** for the project. "May write" is the same with **work in P**, both as in section 3. A direct conversation and a group have none.
 
 **Offered** as the capability `shared_documents`, always. An older application knows the name `documents` and has the simulation behind it. It skips the records, and shows a message that only shares a document without anything in it. As with approvals, `InboxCounts` can have a number without a row for it. `RECORDS` is 8.
 
@@ -3204,10 +3206,10 @@ Whoever does not see the document gets `unavailable` for all of them, the same a
 | `WriteDoc` | may write | section 91 | doc, and comments whose line went |
 | `DeleteDoc` | may write. With `only_if_blank` only if it has no word, one version, and no living comment; otherwise it is accepted and does nothing | `deleted_at` | doc |
 | `RestoreDoc` | may write, deleted at most 30 days ago. `full`: `DOCS` | clears it | doc, and its living comments |
-| `CommentDoc` | may write, the ID is free. `full`: `DOC_COMMENTS` living ones | the comment. A `passage` whose part does not say its text any more is looked for by its text; if it is nowhere, the comment keeps the words without a place | comment, and doc if it has a place |
-| `AnswerDocComment` | may write, the comment is there. `full`: `DOC_ANSWERS` | the answer, and opens it again | comment |
-| `ResolveDocComment` | may write, the comment is there | who said so. Already so: nothing | comment |
-| `DeleteDocComment`, `RestoreDocComment` | may write, R wrote it; to restore, at most 30 days ago, and `full`: `DOC_COMMENTS` | `deleted_at`. Answers and place stay | comment, and doc if it has a place |
+| `CommentDoc` | may say, the ID is free. `full`: `DOC_COMMENTS` living ones | the comment. A `passage` whose part does not say its text any more is looked for by its text; if it is nowhere, the comment keeps the words without a place | comment, and doc if it has a place |
+| `AnswerDocComment` | may say, the comment is there. `full`: `DOC_ANSWERS` | the answer, and opens it again | comment |
+| `ResolveDocComment` | may write, or may say and R wrote the comment; it is there | who said so. Already so: nothing | comment |
+| `DeleteDocComment`, `RestoreDocComment` | may say, R wrote it; to restore, at most 30 days ago, and `full`: `DOC_COMMENTS` | `deleted_at`. Answers and place stay | comment, and doc if it has a place |
 | `SendMessage` with `shares_doc` | what it needs without; the document is there, in `V(R)`, and not in a private project. Not together with `shares` (`invalid`) | the message with the link, and the title of now | as before |
 
 **`invalid`:** a title that is not one clean line of at most `DOC_TITLE` characters, a body above `DOC`, a comment or an answer that is blank or above `COMMENT`, a home that is unknown, and what is refused in every text. The same holds for `from`.
@@ -3277,7 +3279,7 @@ Sections 95 to 99. Tables: `migrations/0010_goals.sql`. Types: `protocol/src/goa
 
 **Offered** as the capability `shared_goals`, always, also to guests. An older application knows the name `goals` and has the simulation behind it. It skips the scope, the records, and the items, but `InboxCounts.all` has them, as with approvals. `RECORDS` is 9.
 
-**How far a goal is, is never sent.** The reader computes it from the check-ins and from the tasks that they hold. Everyone but guests holds all tasks of all shared projects, so everyone gets the same number.
+**How far a goal is, is never sent.** The reader computes it from the check-ins and from the tasks that they hold. Whoever does not see a restricted project (section 117) does not count its tasks, so two people can get different numbers for a goal that is linked to one.
 
 - The living check-in with the latest `at`, and then the highest ID, says the status. A goal without one has none.
 - A result that is a number stands where the last living check-in that names it put it, or at `from`.
@@ -3377,7 +3379,7 @@ Sections 100 to 105 are about rules that act when something happens, 106 is abou
 - A trigger fits its home, as `automation.rs` says. `Owner`, `Priority`, and `Tag` need a trigger about a task, `Author` one about a message. `Assign`, `SetStage`, and `AddTag` need a task: that of the trigger, or one that an earlier deed makes.
 - Anything unknown, and everything above that does not hold, is `invalid`.
 - What it names must be within reach of the sender, or it is `unavailable`: a channel or conversation to post in where they may post, a project to make tasks in that they see and that is open, a status of the project, a tag that is no private one. People exist in the workspace. What is in the plan already, in the same place, is not checked again: otherwise nobody could repair the rest. It simply fails when the rule runs.
-- The project of a deed may be private to the sender. Then others read the number and no name.
+- The project of a deed may be private to the sender, or restricted. Then others read the number and no name.
 
 Saving and switching on start afresh: what is late already, and a time that is past, are no news to it. Nothing that was heard before is answered: the rows in `rule_calls` go. The last save stays, as everywhere.
 
@@ -3681,3 +3683,30 @@ From time to time somebody says how a shared project goes: one of the three word
 A deleted update goes for good after 30 days.
 
 **Offered** as the capability `project_updates`, always. `RECORDS` stays 16. A workspace on one computer has no log.
+
+## 117. Who works on a project, and who sees it
+
+Tables: `migrations/0020_project_members.sql`. Code: `projects/members.rs`, `workspaces/visible.rs`, and `private.rs` in the domain, which has the same rule.
+
+A shared project has **members**, a list of those who work on it, and may be **restricted** to them. `Project.members` has them in the order they came in, `Project.is_restricted` says the other. Every project begins open and without members, also those from before.
+
+| Access | Open project | Restricted project |
+| --- | --- | --- |
+| owner, admin | sees it and works in it | the same, always |
+| member | sees it and works in it | only as a member of the project |
+| guest | reads and comments, as a member of the project or in a linked channel | reads and comments, only as a member of the project |
+
+| Command | Needs | Does | Events |
+| --- | --- | --- | --- |
+| `ChangeProject` `Restricted` | manage P, not archived | the field. A member of the workspace who restricts it becomes a member of it, so nobody shuts themselves out | project, `access` for everyone who gains or loses it |
+| `SetProjectMember` | manage P, not archived. To put in: an active member of the workspace, guests too | the row, or no row. Already so: nothing | project, `access` |
+
+Both, and `SetAccess` to or from owner and admin for every restricted project, also note the linked channels and the tasks that are related to one of the project, because those name it only to readers who see it.
+
+**Who is given work.** An owner, a helper, the owner of a step, and a person in a field must see the project when they are chosen. Those who were chosen before stay when they lose sight of it, and when a task moves to a project that they do not see. What is made from such a task, by copying or repeating, leaves them out. Rules follow the same: `make_task` and `assign` fail as `no_person`. So do `ask` and `tell` if their text names the task, its owner, or the project of the rule (`{tugas}`, `{pemilik}`, `{tempat}`) to somebody who does not see it. A rule in a project rests while `runs_as` does not see that.
+
+**Whoever leaves the workspace stays in the list,** and is a member again when they come back.
+
+**What others can still learn** of a restricted project, and no more than that: that a name or a prefix is taken, its number in a goal, a request for approval, or a rule that they see, and what its people say elsewhere, also by a rule that posts into a channel.
+
+**Offered** as the capability `project_members`, always. `RECORDS` is 17, so that every application loads both fields. An older application cannot change them.

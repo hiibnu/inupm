@@ -55,7 +55,7 @@ pub use character::{
     FIGURE_FEET, FIGURE_HEIGHT, FIGURE_WIDTH, Facing, LookColors, Step, figure_svg, look_colors,
     portrait_svg,
 };
-pub use choose::{Choices, FILTER_VALUE, choose, filter_button, people};
+pub use choose::{Choices, FILTER_VALUE, choose, filter_button, people, people_in};
 pub use chosen::{Chosen, code_of, value_of};
 pub use color::{color, to_hex};
 pub use command_key::COMMAND_KEY;

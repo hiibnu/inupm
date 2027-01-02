@@ -15,7 +15,7 @@ use inupm_domain::{
     Capability, Due, Moment, Priority, ProjectId, Repeat, StageId, Task, TaskStatus, Weekdays,
     Workspace,
 };
-pub(crate) use inupm_ui::{Choices, choose, people};
+pub(crate) use inupm_ui::{Choices, choose, people, people_in};
 use inupm_ui::{date_label, due_date_label, priority_label, stage_label, text};
 
 use crate::{DateField, labels::repeat_label};
@@ -206,7 +206,7 @@ pub fn property(
         }),
         Property::Owner => choose(
             menu,
-            &people(workspace.read(cx)),
+            &people_in(workspace.read(cx), task.project),
             task.owner,
             move |owner, _, cx| {
                 edit(&shared, cx, |data| data.set_task_owner(id, owner));
@@ -242,8 +242,10 @@ pub fn property(
             )
         }
         Property::Project => {
-            let projects = workspace.read(cx).projects().into_iter();
+            let data = workspace.read(cx);
+            let projects = data.projects().into_iter();
             let projects: Choices<_> = projects
+                .filter(|project| data.can_work_in(project.id))
                 .map(|project| (project.id, (&project.name).into()))
                 .collect();
             let ask = Rc::new(ask);

@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use inupm_chat::{Composer, ComposerEvent, MessageText};
 use inupm_domain::{
-    DocComment, DocCommentId, DocId, MemberId, Moment, Passage, TalkPlace, Workspace,
+    DocComment, DocCommentId, DocHome, DocId, MemberId, Moment, Passage, TalkPlace, Workspace,
     markup::plain_text, page,
 };
 use inupm_ui::{
@@ -47,11 +47,17 @@ impl DocView {
         cx: &mut Context<Self>,
     ) -> Entity<Composer> {
         // Nobody else sees a page of one's own.
-        let is_private = workspace.read(cx).is_doc_mine(id);
+        let data = workspace.read(cx);
+        let is_private = data.is_doc_mine(id);
+        let project = data.doc(id).and_then(|doc| match doc.home {
+            DocHome::Project(project) => Some(project),
+            DocHome::Channel(_) => None,
+        });
         let workspace = workspace.clone();
         cx.new(|cx| {
             let mut composer = Composer::new(workspace, window, cx).compact();
             composer.set_private(is_private);
+            composer.set_project(project);
             composer
         })
     }
@@ -245,7 +251,7 @@ impl DocView {
                     })),
             )
         });
-        let can_write = self.can_write(cx);
+        let can_comment = self.can_comment(cx);
         v_flex()
             .size_full()
             .key_context("DocSide")
@@ -263,7 +269,7 @@ impl DocView {
                     .children(toggle)
                     .child(div().h_4()),
             )
-            .when(can_write, |side| {
+            .when(can_comment, |side| {
                 side.child(
                     v_flex()
                         .flex_none()
@@ -387,7 +393,7 @@ impl DocView {
                 .child(self.render_said(answer.author, answer.at, &answer.body, cx))
         });
         let actions = self
-            .can_write(cx)
+            .can_comment(cx)
             .then(|| self.comment_actions(comment, cx));
         v_flex()
             .id(("doc-comment", id.0))
@@ -416,7 +422,9 @@ impl DocView {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = comment.id;
-        let is_mine = comment.author == self.workspace.read(cx).me();
+        let data = self.workspace.read(cx);
+        let is_mine = comment.author == data.me();
+        let can_resolve = data.can_resolve(self.id, comment);
         let is_resolved = comment.resolved.is_some();
         let muted = cx.theme().muted_foreground;
         let label = if is_resolved {
@@ -438,7 +446,7 @@ impl DocView {
                         this.comment.update(cx, |field, cx| field.focus(window, cx));
                     })),
             )
-            .child(
+            .children(can_resolve.then(|| {
                 Button::new(("resolve-doc-comment", id.0))
                     .ghost()
                     .small()
@@ -448,8 +456,8 @@ impl DocView {
                         this.resolve(id, !is_resolved, cx);
                         // The row may be gone now.
                         this.comment.update(cx, |field, cx| field.focus(window, cx));
-                    })),
-            )
+                    }))
+            }))
             .child(div().flex_1())
             .when(is_mine, |actions| {
                 actions.child(

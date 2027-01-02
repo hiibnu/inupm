@@ -5,7 +5,12 @@
 mod common;
 
 use common::TestApp;
-use gpui_kit::{TestAppContext, component::WindowExt, test::TestWindowExt};
+use gpui_kit::{
+    TestAppContext,
+    component::WindowExt,
+    point, px,
+    test::{ClickOptions, TestWindowExt},
+};
 use inupm::Shell;
 use inupm_domain::{Access, GoalStatus, ProjectId, Scope, TaskId, TaskStatus, WorkspaceId};
 use inupm_ui::cmd;
@@ -17,11 +22,15 @@ const PERSONAL: ProjectId = ProjectId(4);
 /// A task of the portal with steps and comments.
 const SEARCH: TaskId = TaskId(214);
 
+/// The field for a comment on a task.
+const COMMENT: &str = "composer";
+
 /// Entries of the menu of a project that can be used, counted from the top.
 const RENAME: usize = 1;
 const SETTINGS: usize = 2;
 const DETAILS: usize = 3;
-const ARCHIVE: usize = 4;
+const MEMBERS: usize = 4;
+const ARCHIVE: usize = 5;
 
 impl TestApp<'_> {
     fn shell(
@@ -280,6 +289,79 @@ async fn a_project_says_who_it_is_for(cx: &mut TestAppContext) {
         (facts.deadline, facts.health),
         (Some(200), Some(GoalStatus::Behind))
     );
+}
+
+#[gpui_kit::test]
+async fn a_project_is_for_its_members_only(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.open_project(PORTAL);
+    app.choose(PORTAL, MEMBERS);
+    assert!(app.is_shown("project-members-form"));
+    // Whoever has tasks there is chosen already, so nobody loses them.
+    let at_work = app.data(|data| data.people_at_work(PORTAL));
+    assert!(at_work.len() > 1);
+    app.click("project-restricted");
+    assert!(!app.is_shown("project-members-problem"));
+    let managers = |data: &inupm_domain::Workspace, id| {
+        let member = data.member(id).expect("it exists");
+        member.access == Access::Owner || member.access == Access::Admin
+    };
+    let me = app.data(inupm_domain::Workspace::me);
+    let plain = app.data(|data| {
+        let mut people = at_work.iter();
+        let plain = people.find(|id| **id != me && !managers(data, **id));
+        *plain.expect("someone without rights has a task")
+    });
+    app.click(("remove-person", plain.0));
+    assert!(app.is_shown("project-members-problem"));
+    app.click("confirm-form");
+    assert!(!app.has_dialog());
+    app.data(|data| {
+        let project = data.project(PORTAL).expect("it exists");
+        assert!(project.is_restricted && !project.members.contains(&plain));
+        assert!(!data.sees_project(plain, PORTAL));
+    });
+    // It opens with what was saved.
+    app.choose(PORTAL, MEMBERS);
+    app.click("project-restricted");
+    app.click("confirm-form");
+    assert!(app.data(|data| data.sees_project(plain, PORTAL)));
+}
+
+#[gpui_kit::test]
+async fn a_guest_comments_and_changes_nothing(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.workspace.update(app.cx, |data, cx| {
+        let me = data.me();
+        assert!(data.set_project_members(PORTAL, false, &[me]));
+        data.set_access(me, Access::Guest).expect("another owner");
+        cx.notify();
+    });
+    app.open_project(PORTAL);
+    assert!(!app.is_shown("new-task-button") && !app.is_shown("archived-bar"));
+    app.shell(|shell, window, cx| shell.open_task(SEARCH, true, window, cx));
+    for gone in ["task-status", "new-subtask", "relate-task", "delete-task"] {
+        assert!(!app.is_shown(gone), "{gone}");
+    }
+    let count = |data: &inupm_domain::Workspace| data.task(SEARCH).expect("it").comments.len();
+    let before = app.data(count);
+    let words = ClickOptions::new().with_offset(point(px(40.), px(20.)));
+    app.step(|window, cx| window.click_with_options(COMMENT, words, cx));
+    app.input("Bagus");
+    app.press("enter");
+    app.settle();
+    assert_eq!(app.data(count), before + 1);
+    // A task made from anywhere is for this person only.
+    app.shell(|shell, window, cx| shell.new_task_in(Some(PORTAL), window, cx));
+    app.input("Di tempat sendiri");
+    app.press("enter");
+    app.settle();
+    let home = app.data(|data| {
+        let mut tasks = data.tasks();
+        let made = tasks.find(|task| &*task.title == "Di tempat sendiri");
+        made.expect("a new task").project
+    });
+    assert_eq!(home, PERSONAL);
 }
 
 #[gpui_kit::test]

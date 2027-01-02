@@ -4,7 +4,7 @@
 
 use inupm_protocol::{
     Access, ProjectField, ProjectId, ProjectUpdate, ProjectUpdateId, ProjectUpdates, RefusalReason,
-    SayUpdate, limits,
+    SayUpdate, Scope, limits,
 };
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
@@ -14,7 +14,7 @@ use crate::{
     Result,
     api::{App, Reader, Refused},
     goals::status_name,
-    workspaces::{Alone, Change, Step, Stop, access_of, timestamp, word},
+    workspaces::{Alone, Change, Step, Stop, access_of, timestamp, visible, word},
 };
 
 #[derive(FromRow)]
@@ -61,8 +61,16 @@ async fn find(
         WHERE workspace_id = $1 AND id = $2 AND keeper_id IS NULL
     ";
     let query = sqlx::query_scalar::<_, bool>(find).bind(i64::from(reader.workspace));
-    let is_open = query.bind(i64::from(project)).fetch_optional(conn).await?;
-    Ok((access, is_open.ok_or(Refused::Unavailable)?))
+    let query = query.bind(i64::from(project));
+    let is_open = query.fetch_optional(&mut *conn).await?;
+    let is_open = is_open.ok_or(Refused::Unavailable)?;
+    let (scope, member) = (Scope::Project { id: project }, reader.member);
+    let scopes = [scope].into();
+    let visible = visible(conn, reader.workspace, &[member], Some(&scopes)).await?;
+    let is_seen = visible.sees(member, scope);
+    is_seen
+        .then_some((access, is_open))
+        .ok_or(Refused::Unavailable)
 }
 
 pub async fn page(

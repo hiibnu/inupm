@@ -165,8 +165,8 @@ pub struct TaskPanel {
     closes_tags: bool,
     /// A comment that somebody went to and that is not loaded yet.
     coming: Option<CommentId>,
-    /// Its project was archived when the data changed last.
-    was_fixed: bool,
+    /// Whether it only showed when the data changed last, and took no comments.
+    was_fixed: (bool, bool),
     history: Extent,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -295,7 +295,7 @@ impl TaskPanel {
             tag_picker: None,
             closes_tags: false,
             coming: None,
-            was_fixed: false,
+            was_fixed: (false, false),
             history: Extent::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -349,12 +349,17 @@ impl TaskPanel {
         self.follow_fields(cx);
     }
 
-    /// The task may have become private, or no longer be.
+    /// The task may have gone to another project, or one that only this person
+    /// sees.
     fn follow_people(&mut self, cx: &mut Context<Self>) {
-        let is_private = self.workspace.read(cx).is_private_task(self.task);
-        if self.comment.read(cx).is_private() != is_private {
+        let data = self.workspace.read(cx);
+        let is_private = data.is_private_task(self.task);
+        let project = data.task(self.task).map(|task| task.project);
+        let field = self.comment.read(cx);
+        if field.is_private() != is_private || field.project() != project {
             self.comment.update(cx, |field, cx| {
                 field.set_private(is_private);
+                field.set_project(project);
                 cx.notify();
             });
         }
@@ -613,10 +618,13 @@ fn comment_field(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Composer> {
-    let is_private = workspace.read(cx).is_private_task(task);
+    let data = workspace.read(cx);
+    let is_private = data.is_private_task(task);
+    let project = data.task(task).map(|task| task.project);
     cx.new(|cx| {
         let mut composer = Composer::new(workspace.clone(), window, cx).compact();
         composer.set_private(is_private);
+        composer.set_project(project);
         composer.write_to(DraftPlace::Task(task), window, cx);
         composer
     })

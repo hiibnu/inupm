@@ -19,7 +19,7 @@ use super::{
     uploads::Upload,
     view::View,
 };
-use crate::{StageId, Task, TaskId, Workspace};
+use crate::{Access, StageId, Task, TaskId, Workspace};
 
 /// Collects commands, and does each one in the view at once.
 pub(super) struct Diff<'a> {
@@ -342,11 +342,10 @@ impl Diff<'_> {
         let now: Vec<_> = self.view.order.iter().filter(is_there).copied().collect();
         let wanted = screen.task_order.iter().filter(is_in_both);
         let wanted: Vec<_> = wanted.copied().collect();
-        let has_fixed = screen.projects.iter().any(|project| project.is_archived);
-        let is_fixed = |id| {
-            let is_put_away = |task: &Task| screen.is_put_away(task.project);
-            has_fixed && screen.tasks.get(&id).is_some_and(is_put_away)
-        };
+        let has_fixed = screen.access() == Access::Guest
+            || screen.projects.iter().any(|project| project.is_archived);
+        let is_fixed =
+            |id| has_fixed && screen.tasks.contains_key(&id) && !screen.can_change_task(id);
         for ix in order::moves(&now, &wanted, is_fixed) {
             let after = ix.checked_sub(1).and_then(|ix| wanted[ix].on_wire());
             if let Some(task) = wanted[ix].on_wire() {
@@ -500,6 +499,11 @@ pub(super) fn work_needs(command: &Command) -> Option<Capability> {
             to: ProjectField::Category { .. },
             ..
         } => Some(Capability::ProjectCategories),
+        Command::ChangeProject {
+            to: ProjectField::Restricted { .. },
+            ..
+        }
+        | Command::SetProjectMember { .. } => Some(Capability::ProjectMembers),
         Command::CreateProject(_)
         | Command::ChangeProject { .. }
         | Command::AddStage(_)

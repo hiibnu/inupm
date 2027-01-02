@@ -245,7 +245,7 @@ impl TasksView {
             && self.drop_spot.is_some_and(|spot| spot.group == group)
             && !self.is_arranged_by_hand();
         let add = text_with("task.new_in", "status", &label);
-        let can_add = self.archived(cx).is_none();
+        let can_add = self.takes_tasks(cx);
         let cards = list(
             column.scroll.clone(),
             cx.processor(move |this, slot: usize, _, cx| this.render_slot(ix, slot, settle, cx)),
@@ -557,6 +557,14 @@ impl TasksView {
         {
             // This explains why nobody else can have it.
             cx.emit(TasksEvent::Act(id, TaskAction::Helpers));
+            return;
+        }
+        if let Group::Owner(owner) = group
+            && !data.can_work_on(id, owner)
+            && let Some(name) = data.member(owner).map(|it| SharedString::from(&it.name))
+        {
+            let sorry = notice(move || text_with("project.not_seen_by", "name", &name));
+            window.push_notification(sorry.autohide(true), cx);
             return;
         }
         let tags = data.task(id).map_or_default(|task| data.tags_on(task));

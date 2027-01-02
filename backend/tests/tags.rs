@@ -95,9 +95,9 @@ async fn a_word_means_one_tag(pool: PgPool) {
     ] {
         budi.refused(command, UNAVAILABLE).await;
     }
-    // But a guest can use one.
-    budi.act(tags(task, laci, true)).await;
-    assert_eq!(tags_on(rani, task).await, [rak, laci]);
+    // Nor does a guest put one on a task.
+    budi.refused(tags(task, laci, true), UNAVAILABLE).await;
+    assert_eq!(tags_on(rani, task).await, [rak]);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

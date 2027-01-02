@@ -18,12 +18,16 @@ impl Task {
 }
 
 impl Workspace {
-    /// Says who helps with a task. Leaves out its owner, anyone unknown, and
-    /// everyone else on a private task.
+    /// Says who helps with a task. Leaves out its owner, and anyone new who does
+    /// not see the task.
     pub fn set_helpers(&mut self, id: TaskId, people: &[MemberId]) -> bool {
         let mut to: Vec<MemberId> = Vec::new();
+        let task = self.task(id);
+        let helps = |person| task.is_some_and(|task| task.helpers.contains(&person));
         for person in people {
-            if self.can_work_on(id, *person) && !to.contains(person) {
+            let can_help =
+                self.can_work_on(id, *person) || self.is_active(*person) && helps(*person);
+            if can_help && !to.contains(person) {
                 to.push(*person);
             }
         }

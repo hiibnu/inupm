@@ -46,6 +46,10 @@ pub enum ProjectField {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status: Option<GoalStatus>,
     },
+    /// Whether only its members see it, with owners and admins.
+    Restricted {
+        is_restricted: bool,
+    },
     #[serde(other)]
     Unknown,
 }

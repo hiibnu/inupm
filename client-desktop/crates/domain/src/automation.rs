@@ -9,7 +9,7 @@ mod tests;
 mod undo;
 
 pub(crate) use management::tidy;
-pub use steps::fill_in;
+pub use steps::{fill_in, has_rule_word};
 
 use crate::codec::stored;
 use std::sync::Arc;
@@ -165,7 +165,7 @@ pub enum RuleRest {
     Left,
     /// They are a guest by now.
     Guest,
-    /// They are not in its channel.
+    /// They are not in its channel, or do not see its project.
     Outside,
 }
 

@@ -139,13 +139,13 @@ fn taking_back_two_changes_goes_all_the_way_back() {
 fn a_task_that_went_out_of_sight_leaves_no_words_behind() {
     at(0);
     let mut server = Server::with_talk();
-    server.limit_to_shop(BUDI);
     let (mut rani, mut budi) = (Client::new(RANI, &server), Client::new(BUDI, &server));
     let branch = ProjectDraft {
         name: "Cabang".into(),
         prefix: "CB".into(),
     };
     let branch = rani.act(|it| it.create_project(&branch)).expect("made");
+    assert!(rani.act(|it| it.set_project_members(branch, true, &[])));
     let task = budi.act(|it| it.create_task(&draft("Gaji pegawai", STORE)));
     let task = task.expect("made");
     budi.act(|it| it.add_step(task, "Potongan utang"));
@@ -217,13 +217,13 @@ fn a_comment_that_went_and_came_back_counts_once_also_after_a_restart() {
 fn a_task_out_of_sight_leaves_no_words_when_its_end_is_refused() {
     at(0);
     let mut server = Server::with_work();
-    server.limit_to_shop(BUDI);
     let (mut rani, mut budi) = (Client::new(RANI, &server), Client::new(BUDI, &server));
     let branch = ProjectDraft {
         name: "Cabang".into(),
         prefix: "CB".into(),
     };
     let branch = rani.act(|it| it.create_project(&branch)).expect("made");
+    assert!(rani.act(|it| it.set_project_members(branch, true, &[])));
     let tasks = ["Gaji pegawai", "Gaji direktur"]
         .map(|title| rani.act(|it| it.create_task(&draft(title, STORE))));
     let [early, late] = tasks.map(|it| it.expect("made"));

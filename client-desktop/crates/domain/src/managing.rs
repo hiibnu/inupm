@@ -131,7 +131,7 @@ impl Workspace {
         id: ConversationId,
         project: Option<ProjectId>,
     ) -> Option<ChatChange> {
-        let is_open = project.is_none_or(|it| self.is_project_open(it) && !self.is_private(it));
+        let is_open = project.is_none_or(|it| self.can_work_in(it) && !self.is_private(it));
         if !is_open || !self.can_change(self.conversation(id)?) {
             return None;
         }

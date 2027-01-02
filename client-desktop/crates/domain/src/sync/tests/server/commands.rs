@@ -570,7 +570,7 @@ impl Data {
         self.chats.get_mut(&id).expect("it was checked")
     }
 
-    fn note_chat(&mut self, id: ConversationId) {
+    pub(super) fn note_chat(&mut self, id: ConversationId) {
         let scope = Some(Scope::Conversation { id });
         self.note(RecordKey::Conversation { id }, scope, scope);
     }

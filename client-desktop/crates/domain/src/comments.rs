@@ -108,7 +108,7 @@ impl Workspace {
         files: Vec<Attachment>,
     ) -> Option<CommentId> {
         let body = body.trim();
-        if body.is_empty() && files.is_empty() || !self.can_change_task(task) {
+        if body.is_empty() && files.is_empty() || !self.can_comment_on(task) {
             return None;
         }
         let id = self.mint_id().unwrap_or_else(|| self.next_entry());
@@ -148,7 +148,7 @@ impl Workspace {
         kind: ReactionKind,
         by: MemberId,
     ) -> bool {
-        if !self.can_change_task(task) {
+        if !self.can_comment_on(task) {
             return false;
         }
         let mut comments = self.tasks.get_mut(task).into_iter();
@@ -168,7 +168,7 @@ impl Workspace {
 
     /// Changes one's own comment. Blank text changes nothing without files.
     pub fn edit_comment(&mut self, task: TaskId, id: CommentId, body: &str) -> bool {
-        if !self.can_change_task(task) {
+        if !self.can_comment_on(task) {
             return false;
         }
         let (me, body) = (self.me, body.trim());
@@ -190,7 +190,7 @@ impl Workspace {
 
     /// Deletes one's own comment.
     pub fn delete_comment(&mut self, task: TaskId, id: CommentId) -> Option<DeletedComment> {
-        if !self.can_change_task(task) {
+        if !self.can_comment_on(task) {
             return None;
         }
         let me = self.me;

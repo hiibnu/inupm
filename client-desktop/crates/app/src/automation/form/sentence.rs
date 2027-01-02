@@ -13,9 +13,11 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Condition, Deed, Priority, RuleHome, RuleProblem, RuleWord, Trigger, Weekdays};
+use inupm_domain::{
+    Condition, Deed, Priority, ProjectId, RuleHome, RuleProblem, RuleWord, Trigger, Weekdays,
+};
 use inupm_protocol::limits;
-use inupm_ui::{Choices, Locale, TypeScale, people, priority_label, text, text_with};
+use inupm_ui::{Choices, Locale, TypeScale, people, people_in, priority_label, text, text_with};
 
 use super::{
     super::form_parts::{complaint, days, pick, remove, row, word},
@@ -23,8 +25,8 @@ use super::{
 };
 
 use super::{
-    Act, Check, Event, MOST_LISTENS, RuleForm, channels, check_label, most_letters, projects,
-    stages, tags,
+    Act, Check, Event, MOST_LISTENS, RuleForm, channels, check_label, most_letters, project_of,
+    projects, stages, tags,
 };
 use crate::goals::full_note;
 
@@ -312,14 +314,26 @@ impl RuleForm {
             .into_any_element()
     }
 
+    /// Where the task of a deed is: the one that an earlier line makes, or the
+    /// one that sets the rule off.
+    fn project_before(&self, ix: usize) -> Option<ProjectId> {
+        let made = self.lines[..ix].iter().rev().find_map(|it| match it.deed {
+            Deed::MakeTask { project, .. } => Some(project),
+            _ => None,
+        });
+        made.or_else(|| project_of(self.home))
+    }
+
     /// What a deed is about: a channel, a project, a person, a status, a tag.
     pub(super) fn render_target(&self, ix: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (form, data) = (cx.weak_entity(), self.workspace.read(cx));
-        let who = |id| {
+        let who = |id, project: Option<ProjectId>| {
+            // Nobody gets work or words about a project that they do not see.
+            let everyone = project.map_or_else(|| people(data), |it| people_in(data, it));
             pick(
                 ("rule-person", ix),
                 "rule.person",
-                with_current(people(data), id, || person(id, data)),
+                with_current(everyone, id, || person(id, data)),
                 id,
                 &form,
                 move |form, id, _, _| {
@@ -361,10 +375,15 @@ impl RuleForm {
                     with_current(projects(data), *project, || project_name(*project, data)),
                     *project,
                     &form,
-                    move |form, id, _, _| {
+                    move |form, id, _, cx| {
+                        let workspace = form.workspace.clone();
+                        let data = workspace.read(cx);
                         form.set_deed(ix, |deed| {
-                            if let Deed::MakeTask { project, .. } = deed {
+                            if let Deed::MakeTask { project, owner, .. } = deed {
                                 *project = id;
+                                if !data.sees_project(*owner, id) {
+                                    *owner = data.me();
+                                }
                             }
                         });
                     },
@@ -372,10 +391,13 @@ impl RuleForm {
                 )
                 .into_any_element(),
                 word("rule.for"),
-                who(*owner),
+                who(*owner, Some(*project)),
             ],
-            Deed::Assign(id) | Deed::Ask { who: id, .. } | Deed::Tell { who: id, .. } => {
-                vec![who(*id)]
+            Deed::Assign(id) => {
+                vec![who(*id, self.project_before(ix))]
+            }
+            Deed::Ask { who: id, .. } | Deed::Tell { who: id, .. } => {
+                vec![who(*id, project_of(self.home))]
             }
             Deed::Status(id) => vec![
                 pick(

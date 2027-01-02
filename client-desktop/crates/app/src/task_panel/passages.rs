@@ -50,7 +50,8 @@ impl TaskPanel {
 
     /// Opens a field in place of the text, or returns to the one that is open.
     pub(super) fn write(&mut self, passage: Passage, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refuse_archived(window, cx) {
+        let is_fixed = passage == Passage::Description || self.is_closed(cx);
+        if is_fixed && self.refuse_archived(window, cx) {
             return;
         }
         if !self.passages.contains_key(&passage) {
@@ -60,6 +61,7 @@ impl TaskPanel {
             };
             let body = SharedString::from(body);
             let is_private = data.is_private_task(self.task);
+            let project = data.task(self.task).map(|task| task.project);
             let workspace = self.workspace.clone();
             let composer = cx.new(|cx| {
                 let composer = Composer::new(workspace, window, cx);
@@ -69,6 +71,7 @@ impl TaskPanel {
                 };
                 composer.set_placeholder(passage.hint(), window, cx);
                 composer.set_private(is_private);
+                composer.set_project(project);
                 composer
             });
             let events = cx.subscribe_in(&composer, window, move |this, _, event, window, cx| {

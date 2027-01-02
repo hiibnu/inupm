@@ -208,6 +208,11 @@ impl Data {
                 to,
                 only_if,
             } => self.change_project(by, *project, to, only_if.as_ref()),
+            Command::SetProjectMember {
+                project,
+                member,
+                is_in,
+            } => self.set_project_member(by, *project, *member, *is_in),
             Command::AddStage(new) => self.add_stage(by, new),
             Command::ChangeStage { stage, to, only_if } => {
                 self.change_stage(by, *stage, to, only_if.as_ref())
@@ -249,10 +254,7 @@ impl Data {
     // Projects
 
     pub(super) fn can_set_up(&self, by: MemberId, id: ProjectId) -> Outcomes {
-        self.can_work(by, id)?;
-        let is_own = self.projects[&id].1.is_some();
-        let may = is_own || !self.is_guest(by);
-        may.then_some(()).ok_or(Unavailable)
+        self.can_work(by, id).map(|_| ())
     }
 
     pub(super) fn note_project(&mut self, id: ProjectId) {
@@ -327,7 +329,8 @@ impl Data {
             return Err(Invalid);
         }
         let (project, keeper) = self.projects.get(&id).ok_or(Unavailable)?;
-        if keeper.is_some() || self.is_guest(by) {
+        let is_seen = self.sees(by, Scope::Project { id });
+        if keeper.is_some() || self.is_guest(by) || !is_seen {
             return Err(Unavailable);
         }
         let (now, to) = match to {
@@ -348,6 +351,10 @@ impl Data {
             }
             ProjectField::Unknown => return Err(Unsupported),
             _ if project.is_archived => return Err(Unavailable),
+            ProjectField::Restricted { .. } => {
+                let is_restricted = project.is_restricted;
+                (ProjectField::Restricted { is_restricted }, to.clone())
+            }
             fact => (project.facts.now(fact).expect("a fact"), to.clone()),
         };
         if !goes(&now, &to, only_if) {
@@ -355,6 +362,7 @@ impl Data {
         }
         let mut open = self.projects.values();
         let has_other = open.any(|it| it.0.id != id && it.1.is_none() && !it.0.is_archived);
+        let is_member = self.members[&by].access == Access::Member;
         let project = &mut self.projects.get_mut(&id).expect("it").0;
         match to {
             ProjectField::Name { value } => project.name = value,
@@ -364,10 +372,54 @@ impl Data {
                 }
                 project.is_archived = is_archived;
             }
+            ProjectField::Restricted { is_restricted } => {
+                project.is_restricted = is_restricted;
+                if is_restricted && is_member && !project.members.contains(&by) {
+                    project.members.push(by);
+                }
+                self.note_named(id);
+            }
             fact => project.facts.take(&fact),
         }
         self.note_project(id);
         Ok(())
+    }
+
+    fn set_project_member(
+        &mut self,
+        by: MemberId,
+        id: ProjectId,
+        member: MemberId,
+        is_in: bool,
+    ) -> Outcomes {
+        let is_active = self.members.get(&member).is_some_and(|it| it.is_active);
+        if self.can_work(by, id)?.is_private || is_in && !is_active {
+            return Err(Unavailable);
+        }
+        let members = &mut self.projects.get_mut(&id).expect("it").0.members;
+        if members.contains(&member) == is_in {
+            return Ok(());
+        }
+        members.retain(|it| *it != member);
+        members.extend(is_in.then_some(member));
+        self.note_project(id);
+        self.note_named(id);
+        Ok(())
+    }
+
+    /// What names a project that others begin or stop to see.
+    fn note_named(&mut self, id: ProjectId) {
+        let chats = self.chats.values().filter(|it| it.project == Some(id));
+        for chat in chats.map(|it| it.id).collect::<Vec<_>>() {
+            self.note_chat(chat);
+        }
+        let is_there = |task: &TaskId| self.tasks[task].it.project == id;
+        let pairs = self.work.relations.keys();
+        let pairs = pairs.filter(|(one, other)| is_there(one) != is_there(other));
+        let related = pairs.map(|(one, other)| if is_there(one) { *other } else { *one });
+        for task in related.collect::<Vec<_>>() {
+            self.touch(task);
+        }
     }
 
     // Statuses

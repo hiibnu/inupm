@@ -61,6 +61,18 @@ fn in_projects() -> Vec<Command> {
                 status: Some(GoalStatus::Behind),
             }),
         },
+        Command::ChangeProject {
+            project: id(9),
+            to: ProjectField::Restricted {
+                is_restricted: true,
+            },
+            only_if: None,
+        },
+        Command::SetProjectMember {
+            project: id(9),
+            member: id(2),
+            is_in: true,
+        },
         Command::AddStage(NewStage {
             id: id(95),
             project: id(9),
@@ -343,7 +355,7 @@ fn commands_have_these_names() {
     };
     let names: Vec<_> = commands().iter().map(name).collect();
     let expected = "create_project change_project change_project change_project change_project \
-        change_project add_stage change_stage place_stage delete_stage restore_stage add_field change_field place_field delete_field restore_field add_option \
+        change_project change_project set_project_member add_stage change_stage place_stage delete_stage restore_stage add_field change_field place_field delete_field restore_field add_option \
         change_option delete_option restore_option create_tag change_tag merge_tag delete_tag \
         restore_tag save_template rename_template delete_template restore_template create_tasks \
         change_task change_task change_task tag_task set_helper move_task relate add_task_files \

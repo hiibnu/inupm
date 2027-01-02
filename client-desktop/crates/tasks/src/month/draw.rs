@@ -540,7 +540,7 @@ impl TasksView {
                     )
                     // The narrowest days have no room beside the number.
                     .children(
-                        (scale.detail != Detail::Status && self.archived(cx).is_none())
+                        (scale.detail != Detail::Status && self.takes_tasks(cx))
                             .then(|| Self::render_add(day, group, cx)),
                     ),
             )

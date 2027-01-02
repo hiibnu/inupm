@@ -68,15 +68,24 @@ fn columns(home: DocHome) -> (Option<i64>, Option<i64>) {
     }
 }
 
-/// Whether whoever changes something may write documents there.
+/// Whether whoever changes something may write documents there. Guests may say
+/// something about those of a project, and no more.
 async fn may_write(change: &mut Change<'_>, home: DocHome) -> Step {
+    may_say(change, home).await?;
+    if let DocHome::Project { project } = home {
+        Workplace::find(change, project).await?;
+    }
+    Ok(())
+}
+
+async fn may_say(change: &mut Change<'_>, home: DocHome) -> Step {
     match home {
         DocHome::Channel { conversation } => {
             let room = Room::find(change, conversation).await?;
             let is_open = room.is_channel() && room.may_write();
             is_open.then_some(()).ok_or(Stop::UNAVAILABLE)
         }
-        DocHome::Project { project } => Workplace::find(change, project).await.map(|_| ()),
+        DocHome::Project { project } => Workplace::seen(change, project).await.map(|_| ()),
         DocHome::Unknown => Err(Stop::INVALID),
     }
 }
@@ -93,6 +102,20 @@ struct Head {
 impl Head {
     /// Also a deleted one, where whoever changes something may write.
     async fn find(change: &mut Change<'_>, id: DocId) -> Step<Self> {
+        let doc = Self::read(change, id).await?;
+        may_write(change, doc.home()?).await?;
+        Ok(doc)
+    }
+
+    /// One that they may say something about.
+    async fn seen(change: &mut Change<'_>, id: DocId) -> Step<Self> {
+        let doc = Self::read(change, id).await?;
+        may_say(change, doc.home()?).await?;
+        let is_there = doc.deleted_at.is_none();
+        is_there.then_some(doc).ok_or(Stop::UNAVAILABLE)
+    }
+
+    async fn read(change: &mut Change<'_>, id: DocId) -> Step<Self> {
         let find = "
             SELECT id, conversation_id, project_id, deleted_at FROM docs
             WHERE workspace_id = $1 AND id = $2
@@ -100,9 +123,7 @@ impl Head {
         let query = sqlx::query_as::<_, Self>(find).bind(change.workspace_id());
         let query = query.bind(i64::from(id));
         let found = query.fetch_optional(&mut *change.conn).await?;
-        let doc = found.ok_or(Stop::UNAVAILABLE)?;
-        may_write(change, doc.home()?).await?;
-        Ok(doc)
+        found.ok_or(Stop::UNAVAILABLE)
     }
 
     async fn living(change: &mut Change<'_>, id: DocId) -> Step<Self> {

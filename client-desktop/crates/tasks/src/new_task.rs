@@ -104,7 +104,7 @@ impl NewTask {
         let title = self.title.read(cx).value();
         self.is_title_missing = title.trim().is_empty();
         cx.notify();
-        let is_open = self.workspace.read(cx).is_project_open(self.draft.project);
+        let is_open = self.workspace.read(cx).can_work_in(self.draft.project);
         (!self.is_title_missing && is_open).then(|| self.typed(cx))
     }
 
@@ -538,9 +538,10 @@ impl NewTask {
         let mut projects: Choices<_> = data
             .projects()
             .into_iter()
+            .filter(|project| data.can_work_in(project.id))
             .map(|project| (project.id, (&project.name).into()))
             .collect();
-        let is_closed = !data.is_project_open(draft.project);
+        let is_closed = !data.can_work_in(draft.project);
         if is_closed && let Some(project) = data.project(draft.project) {
             projects.push((project.id, (&project.name).into()));
         }
@@ -587,12 +588,18 @@ impl NewTask {
                         cx,
                     ));
                 }
+                // As the task will have it, if they do not see this project.
+                let owner = if data.sees_project(draft.owner, draft.project) {
+                    draft.owner
+                } else {
+                    data.me()
+                };
                 fields.child(Self::choice(
                     "new-task-owner",
                     AppIcon::UserRound,
                     "task.owner",
-                    menus::people(data),
-                    draft.owner,
+                    menus::people_in(data, draft.project),
+                    owner,
                     |draft, owner| draft.owner = owner,
                     cx,
                 ))

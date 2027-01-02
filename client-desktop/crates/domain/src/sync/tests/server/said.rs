@@ -300,7 +300,7 @@ impl Data {
     }
 
     fn add_comment(&mut self, by: MemberId, new: &NewComment) -> Outcomes {
-        self.living_task(by, new.task)?;
+        self.seen_task(by, new.task)?;
         let body = limits::clean_text(&new.body);
         if body.is_empty() && new.files.is_empty()
             || !limits::fits(body, limits::COMMENT)
@@ -338,7 +338,7 @@ impl Data {
 
     fn comment(&mut self, by: MemberId, id: CommentId) -> Outcomes<&mut Kept<Comment>> {
         let task = self.said.comments.get(&id).ok_or(Unavailable)?.it.task;
-        self.living_task(by, task)?;
+        self.seen_task(by, task)?;
         self.said.comments.get_mut(&id).ok_or(Unavailable)
     }
 
@@ -682,7 +682,7 @@ impl Data {
         }
         let to = match task {
             Some(task) => {
-                let project = self.living_task(by, task)?.project;
+                let project = self.seen_task(by, task)?.project;
                 if self.projects[&project].1.is_some() {
                     return Err(Unavailable);
                 }

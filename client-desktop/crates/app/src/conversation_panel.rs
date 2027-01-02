@@ -264,7 +264,7 @@ fn project_row(
                 .child(text("channel.project_hint")),
         );
     let shared = data.projects().into_iter();
-    let shared = shared.filter(|project| !project.is_private());
+    let shared = shared.filter(|it| !it.is_private() && data.can_work_in(it.id));
     let mut choices = vec![(None, text("channel.no_project"))];
     choices.extend(shared.map(|it| (Some(it.id), SharedString::from(&it.name))));
     let (id, shell) = (chat.id, shell.clone());

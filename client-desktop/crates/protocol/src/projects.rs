@@ -18,6 +18,12 @@ pub struct Project {
     /// Only the reader sees it.
     pub is_private: bool,
     pub is_archived: bool,
+    /// Only its members see it, with owners and admins.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_restricted: bool,
+    /// Who works on it, in the order they came, also those who left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<MemberId>,
     /// The living ones, in the order people gave them.
     pub stages: Vec<Stage>,
     /// The living ones, in the order people gave them.
@@ -62,9 +68,10 @@ impl ProjectFacts {
             ProjectField::Health { .. } => ProjectField::Health {
                 status: self.health,
             },
-            ProjectField::Name { .. } | ProjectField::Archived { .. } | ProjectField::Unknown => {
-                return None;
-            }
+            ProjectField::Name { .. }
+            | ProjectField::Archived { .. }
+            | ProjectField::Restricted { .. }
+            | ProjectField::Unknown => return None,
         })
     }
 
@@ -75,7 +82,10 @@ impl ProjectFacts {
             ProjectField::Category { value } => self.category.clone_from(value),
             ProjectField::Deadline { day } => self.deadline = *day,
             ProjectField::Health { status } => self.health = *status,
-            ProjectField::Name { .. } | ProjectField::Archived { .. } | ProjectField::Unknown => {}
+            ProjectField::Name { .. }
+            | ProjectField::Archived { .. }
+            | ProjectField::Restricted { .. }
+            | ProjectField::Unknown => {}
         }
     }
 }

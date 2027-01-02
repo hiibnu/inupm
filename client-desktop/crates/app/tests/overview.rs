@@ -153,7 +153,9 @@ async fn a_named_task_opens_next_to_the_overview(cx: &mut TestAppContext) {
 async fn the_overview_works_from_the_keyboard(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.open_overview(PROJECT);
-    // The line about the project comes first, then the report and the first concern.
+    // The line about the project comes first, then its people, the report, and
+    // the first concern.
+    app.press("down");
     app.press("down");
     app.press("down");
     app.press("down");

@@ -37,6 +37,8 @@ pub(super) fn write_projects(screen: &mut Workspace, view: &View) -> bool {
         is_changed |= put_text(&mut shown.prefix, &project.prefix);
         is_changed |= put(&mut shown.keeper, project.is_private.then_some(view.me));
         is_changed |= put(&mut shown.is_archived, project.is_archived);
+        is_changed |= put(&mut shown.is_restricted, project.is_restricted);
+        is_changed |= put(&mut shown.members, convert::people(&project.members));
         let facts = convert_tasks::project_facts(&project.facts);
         is_changed |= put(&mut shown.facts, facts);
     }

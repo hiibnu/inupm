@@ -61,6 +61,9 @@ pub(super) fn workspace(clock: WorkClock) -> Workspace {
     data.setup = Setup::new(&data.projects);
     data.conversations = conversations(&mut data.next_message);
     data.arrangement = Arrangement::of(&data.conversations);
+    // A guest could not make them.
+    let access = data.members.iter_mut().find(|it| it.id == ME);
+    let access = access.map(|it| std::mem::replace(&mut it.access, Access::Member));
     for (title, status, priority, owner, due) in TASKS.into_iter().rev() {
         let draft = TaskDraft {
             title: title.into(),
@@ -76,6 +79,9 @@ pub(super) fn workspace(clock: WorkClock) -> Workspace {
                 (change.by, change.at) = (RATNA, Moment::new(TODAY - 4, 10, 0));
             }
         }
+    }
+    if let Some((member, access)) = data.member_mut(ME).zip(access) {
+        member.access = access;
     }
     // Nobody waits for an answer yet.
     _ = data.take_cue();

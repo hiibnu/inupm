@@ -55,7 +55,7 @@ impl TaskPanel {
     }
 
     fn start_answer(&mut self, id: CommentId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refuse_archived(window, cx) {
+        if self.is_closed(cx) && self.refuse_archived(window, cx) {
             return;
         }
         self.set_answering(Some(id), cx);
@@ -367,16 +367,16 @@ impl TaskPanel {
                         .children(reactions),
                 )
         };
-        let is_fixed = self.is_fixed(cx);
+        let is_closed = self.is_closed(cx);
         let editor = self.passages.get(&Passage::Comment(id));
-        if let Some(editor) = editor.filter(|_| !is_fixed) {
+        if let Some(editor) = editor.filter(|_| !is_closed) {
             // Letters typed in the field must not act on the comment.
             let field = editor.composer.clone().into_any_element();
             return row(title, field).into_any_element();
         }
         let is_mine = comment.author == data.me();
         let panel = cx.entity().downgrade();
-        let menu = Self::comment_menu(panel, comment, is_mine, is_fixed);
+        let menu = Self::comment_menu(panel, comment, is_mine, is_closed);
         let group = SharedString::from(format!("comment-{}", id.0));
         let label = text_with("task.comment_actions", "name", author.first_name());
         // Laid over the line, which keeps its height.
@@ -388,7 +388,7 @@ impl TaskPanel {
                 ("comment-more", id.0),
                 group.clone(),
                 label,
-                (!is_fixed).then(|| self.comment_tools(comment, target, cx)),
+                (!is_closed).then(|| self.comment_tools(comment, target, cx)),
                 menu.clone(),
             ));
         let spoken = format!("{}: {}", author.first_name(), plain_text(&comment.text()));
@@ -458,7 +458,7 @@ impl TaskPanel {
         panel: WeakEntity<Self>,
         comment: &Comment,
         is_mine: bool,
-        is_fixed: bool,
+        is_closed: bool,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static
     {
         let (id, words) = (comment.id, SharedString::from(&*comment.text()));
@@ -469,13 +469,13 @@ impl TaskPanel {
                 // An error means the panel closed.
                 _ = answering.update(cx, |panel, cx| panel.start_answer(id, window, cx));
             });
-            let menu = menu.when(!is_fixed, |menu| menu.item(reply));
+            let menu = menu.when(!is_closed, |menu| menu.item(reply));
             let menu = menu.item(PopupMenuItem::new(text("chat.copy_text")).on_click(
                 move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(words.to_string()));
                 },
             ));
-            if !is_mine || is_fixed {
+            if !is_mine || is_closed {
                 return menu;
             }
             let (editing, deleting) = (panel.clone(), panel.clone());

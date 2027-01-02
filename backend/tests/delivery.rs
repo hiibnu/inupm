@@ -147,7 +147,9 @@ async fn everyone_ends_with_the_same_whatever_they_do_at_once(pool: PgPool) {
         (&world.dewi, dewi),
         (&world.budi, budi),
     ] {
-        assert!(accepted > 15, "{accepted} of {last:?}");
+        // Budi is a guest, who may do less.
+        let least = if person.id == world.budi.id { 5 } else { 15 };
+        assert!(accepted > least, "{accepted} of {last:?}");
         let mut connection = person.follow(&copy).await;
         copy.follow_to(&mut connection, last).await;
         copy.must_match(person).await;

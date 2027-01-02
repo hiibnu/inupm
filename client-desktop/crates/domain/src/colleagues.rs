@@ -238,10 +238,11 @@ impl Workspace {
     /// Whether what a cue is about still takes an answer.
     fn takes_answers(&self, cue: Cue) -> bool {
         match cue {
-            Cue::Commented(id, _) | Cue::Gave(id) => self.can_change_task(id),
+            Cue::Commented(id, _) => self.can_comment_on(id),
+            Cue::Gave(id) => self.can_change_task(id),
             Cue::CommentedDoc(id, _) => {
                 let doc = self.doc(id);
-                doc.is_some_and(|doc| self.can_write_docs(doc.home))
+                doc.is_some_and(|doc| self.can_comment_docs(doc.home))
             }
             Cue::Said(_) | Cue::Asked(_) => true,
         }

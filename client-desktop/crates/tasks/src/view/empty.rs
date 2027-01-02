@@ -24,10 +24,21 @@ impl TasksView {
         (!is_open).then_some(project)
     }
 
+    /// Whether someone here can make a task on this page.
+    pub(crate) fn takes_tasks(&self, cx: &App) -> bool {
+        let data = self.workspace.read(cx);
+        let project = match self.scope {
+            Scope::Mine => None,
+            Scope::Project(project) => Some(project),
+            Scope::Channel(chat) => data.channel_project(chat),
+        };
+        project.is_none_or(|project| data.can_work_in(project))
+    }
+
     pub(super) fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_filtered = self.setup.filter.is_active();
         let is_project = matches!(self.scope, Scope::Project(_));
-        let is_new = is_project && !is_filtered && self.archived(cx).is_none();
+        let is_new = is_project && !is_filtered && self.takes_tasks(cx);
         let message = match (is_filtered, self.scope) {
             (true, _) => "task.no_match",
             (false, Scope::Mine) => "task.none_mine",

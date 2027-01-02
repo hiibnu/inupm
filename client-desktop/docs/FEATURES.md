@@ -2,7 +2,7 @@
 
 Researched on 24 December 2026 from the public help pages of both products. "No" means that those pages do not mention the feature, which is not proof that it does not exist. Plans and regions can differ.
 
-Of 77 features, inupm has 67 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
+Of 78 features, inupm has 68 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
 
 "Backend" marks features that need a server before they can really work. The rest can be built in the UI phase.
 
@@ -116,6 +116,7 @@ Of 77 features, inupm has 67 and has 10 in part. What is wanted but not started 
 | Calendar view of tasks | No | Yes | Done |  | By month or week, for a project and for My tasks. Drag or use the keyboard to change dates. A start date makes a task a bar across its days. |
 | Timeline (Gantt) and project dashboards | No | Yes | Done |  | Bars, zoom, and lines between blocking tasks, for a project and for My tasks. Each project has an overview whose numbers open the matching list. It cannot be arranged. |
 | All projects on one page, with client, category, deadline and health | No | No | Done |  | Each row also counts finished and late tasks. Search by name, client, category or prefix, with choices for one category and for projects at risk, overdue or archived. A project has one category, typed freely, with those in use to choose from. People set the health themselves. Guests see none of it. On a server, a project also has a log of status updates with notes, and each one sets its health. A report of one project can be copied from its overview. Missing: renaming a category in all projects at once. |
+| Members of a project, and projects for them only | No | No | Done |  | Everybody but guests can say who works on a project, and whether only they see it. Owners and admins always do. Guests read and comment in projects, and change nothing. Also in a workspace on a server. A goal counts only the tasks that the reader sees, so it can show a lower number to whoever does not see a restricted project. |
 | Goals (OKR) and approval requests | No | Yes | Done |  | Goals per quarter with results, check-ins, and links to work. Requests with one or several approvers, in chat, tasks, and the inbox. Both also work in a workspace on a server: everybody but guests shares the goals, and only whoever asked and the approvers read a request. Mock only: the sample colleagues who answer in a local workspace. Both are plug-ins in Swit. |
 | Leave | No | No | Done |  | Annual, sick, permit, and unpaid, as approval requests. 12 days of annual leave a year, only work days count, and two leaves of one person cannot meet. Approvers see what is due meanwhile, and everybody but guests sees who is away in the next 30 days, without the type or the reason. Also in a workspace on a server. National holidays count as work days. |
 | Attendance | No | No | Done | Needed | People check in and out themselves, with breaks and work outside the office, by the clock of the server. Everyone sees their own 31 days; owners and admins see everybody for today only. Only in a workspace on a server. A shift over midnight counts as two days. |
@@ -155,11 +156,7 @@ Of 77 features, inupm has 67 and has 10 in part. What is wanted but not started 
 
 ## Wanted next
 
-Not started. Each needs the server as well as the application.
-
-| Feature | What it does | What is there already |
-|---|---|---|
-| Members per project | Says who works on a project. | Everybody but guests sees every shared project. |
+Nothing at the moment.
 
 ## Suggested order
 

@@ -51,7 +51,7 @@ pub use sentence::{change_sentence, first_name};
 pub use tag_manager::{TagManager, open_tag_manager};
 pub use tags::{TagPicker, tag_names, tag_pills};
 pub use timeline::Zoom;
-pub use undo::{offer_setup_undo, refuse_archived};
+pub use undo::{offer_setup_undo, refuse_archived, why_fixed};
 pub use view::{ProjectTab, Spot, TasksEvent, TasksView, note_bounds};
 pub use weekdays::WeekdayPicker;
 

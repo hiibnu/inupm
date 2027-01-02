@@ -72,11 +72,13 @@ impl Workspace {
             .map(|step| Step {
                 id: self.next_step_id(),
                 is_done: false,
-                owner: step.owner.filter(|owner| self.is_active(*owner)),
+                owner: step.owner.filter(|owner| self.can_work_on(copy, *owner)),
                 ..step.clone()
             })
             .collect();
-        let helpers = task.helpers().filter(|helper| self.is_active(*helper));
+        let helpers = task
+            .helpers()
+            .filter(|helper| self.can_work_on(copy, *helper));
         let helpers = helpers.collect();
         let new = self.tasks.get_mut(copy)?;
         new.steps = steps;

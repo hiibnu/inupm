@@ -59,6 +59,21 @@ pub(super) enum Fact {
     },
 }
 
+fn project_now(known: &wire::Project, like: &ProjectField) -> Option<ProjectField> {
+    Some(match like {
+        ProjectField::Name { .. } => ProjectField::Name {
+            value: known.name.clone(),
+        },
+        ProjectField::Archived { .. } => ProjectField::Archived {
+            is_archived: known.is_archived,
+        },
+        ProjectField::Restricted { .. } => ProjectField::Restricted {
+            is_restricted: known.is_restricted,
+        },
+        other => return known.facts.now(other),
+    })
+}
+
 impl Fact {
     pub fn relation(task: wire::TaskId, other: wire::TaskId, kind: Option<RelationKind>) -> Self {
         if task < other {
@@ -329,15 +344,7 @@ impl Fact {
                 let known = view.projects.get(&(*project).into())?;
                 Self::Project {
                     project: *project,
-                    value: match value {
-                        ProjectField::Name { .. } => ProjectField::Name {
-                            value: known.name.clone(),
-                        },
-                        ProjectField::Archived { .. } => ProjectField::Archived {
-                            is_archived: known.is_archived,
-                        },
-                        other => known.facts.now(other)?,
-                    },
+                    value: project_now(known, value)?,
                 }
             }
             Self::Stage { stage, value } => {

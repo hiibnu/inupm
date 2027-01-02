@@ -532,11 +532,10 @@ impl Shell {
             DocHome::Project(project) => Some(project),
             DocHome::Channel(chat) => data.channel_project(chat),
         };
-        let Some(mut draft) = self.blank_draft(window, cx) else {
+        let Some(mut draft) = self.blank_draft(project, window, cx) else {
             return;
         };
         draft.title = title_from(&line.text);
-        draft.project = project.unwrap_or(draft.project);
         self.open_new_task(draft, Some(TaskSource::Line(id, part, body)), window, cx);
     }
 }

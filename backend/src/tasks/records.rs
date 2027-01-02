@@ -83,7 +83,7 @@ pub async fn name_to_share(change: &mut Change<'_>, id: TaskId) -> Result<Option
 
 /// Whether whoever changes something may say that a message is about this task.
 pub async fn may_be_linked(change: &mut Change<'_>, id: TaskId) -> Step {
-    let (_, project) = TaskRow::living(change, id).await?;
+    let (_, project) = TaskRow::seen(change, id).await?;
     let is_shared = project.keeper.is_none();
     is_shared.then_some(()).ok_or(Stop::UNAVAILABLE)
 }

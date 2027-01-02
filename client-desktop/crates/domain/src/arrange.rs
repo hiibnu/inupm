@@ -109,7 +109,7 @@ pub enum Row {
 /// Whether a page is about a task. Work that you help with is yours too.
 pub fn covers(scope: Scope, task: &Task, data: &Workspace) -> bool {
     match scope {
-        Scope::Mine => task.is_worked_on_by(data.me()) && data.can_change_task(task.id),
+        Scope::Mine => task.is_worked_on_by(data.me()) && data.can_comment_on(task.id),
         Scope::Project(project) => task.project == project,
         Scope::Channel(chat) => data.is_task_of_channel(chat, task.id),
     }

@@ -760,7 +760,7 @@ impl Data {
             DraftPlace::Thread { id } => self.messages.get(&id).is_some_and(|it| {
                 !it.is_deleted && it.it.reply.is_none() && sees_chat(it.it.conversation)
             }),
-            DraftPlace::Task { id } => self.living_task(by, id).is_ok(),
+            DraftPlace::Task { id } => self.seen_task(by, id).is_ok(),
             DraftPlace::Unknown => false,
         }
     }

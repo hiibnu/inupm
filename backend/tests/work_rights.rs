@@ -179,8 +179,7 @@ async fn what_is_forbidden_looks_like_nothing(pool: PgPool) {
     ] {
         rani.refused(command, UNAVAILABLE).await;
     }
-    // A guest who sees the project works in it as everyone does, and sets
-    // nothing up.
+    // A guest who sees the project reads and comments, and no more.
     rani.act(sets_channel(
         umum,
         ChannelField::Project {
@@ -189,6 +188,12 @@ async fn what_is_forbidden_looks_like_nothing(pool: PgPool) {
     ))
     .await;
     budi.comment(shared.task, "Aku juga").await;
+    budi.refused(sets(shared.task, title("Aku")), UNAVAILABLE)
+        .await;
+    let task = new_task(gudang, "Aku", budi.id);
+    budi.refused(Command::CreateTask(task), UNAVAILABLE).await;
+    let step = adds_step(shared.task, new_step("Aku"), None);
+    budi.refused(step, UNAVAILABLE).await;
     let template = new_template(gudang, "Tamu", vec![plan_of("", budi.id)]);
     budi.refused(Command::SaveTemplate(template), UNAVAILABLE)
         .await;

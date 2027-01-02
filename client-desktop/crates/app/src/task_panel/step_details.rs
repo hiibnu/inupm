@@ -13,7 +13,7 @@ use inupm_tasks::{
     refuse_archived,
 };
 use inupm_ui::{
-    PersonToken, TokenSize, TypeScale, choose, due_date_label, notice, people, text, text_with,
+    PersonToken, TokenSize, TypeScale, choose, due_date_label, notice, people_in, text, text_with,
     undo_button,
 };
 
@@ -111,7 +111,10 @@ impl TaskPanel {
         choice: StepChoice,
         data: &Workspace,
     ) -> PopupMenu {
-        let Some(step) = data.task(task).and_then(|task| task.step(id)) else {
+        let Some(task) = data.task(task) else {
+            return menu;
+        };
+        let Some(step) = task.step(id) else {
             return menu;
         };
         let set = {
@@ -123,7 +126,7 @@ impl TaskPanel {
         };
         match choice {
             StepChoice::Owner => {
-                let everyone = people(data).into_iter();
+                let everyone = people_in(data, task.project).into_iter();
                 let everyone: Vec<_> = everyone.map(|(id, name)| (Some(id), name)).collect();
                 let pick = move |owner, window: &mut Window, cx: &mut gpui_kit::App| {
                     set(StepDetail::Owner(owner), window, cx);

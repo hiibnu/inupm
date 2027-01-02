@@ -187,11 +187,11 @@ impl Workspace {
         if !query.is_blank() {
             let found = self.score_tasks(query, usize::MAX).into_iter();
             let found = found.map(|(task, _)| task.id);
-            return found.filter(|id| self.can_change_task(*id)).collect();
+            return found.filter(|id| self.can_comment_on(*id)).collect();
         }
         let mut tasks: Vec<_> = self
             .tasks()
-            .filter(|task| self.can_change_task(task.id))
+            .filter(|task| self.can_comment_on(task.id))
             .collect();
         tasks.sort_by_key(|task| {
             let is_near = Some(task.project) == near;

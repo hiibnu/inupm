@@ -584,7 +584,9 @@ fn whoever_loses_a_project_keeps_nothing_of_it() {
         .expect("made");
     meet(&mut server, [&mut rani, &mut budi]);
     assert_eq!(steps(&budi, task), ["Rahasia dagang"]);
-    // A guest works on tasks, but sets nothing up.
+    // A guest reads and comments, and changes nothing else.
+    assert!(!budi.root.add_step(task, "Curi"));
+    assert!(budi.act(|it| it.answer_comment(task, None, "Bagus")));
     assert_eq!(
         budi.root.add_field(SHOP, "Rugi", FieldKind::Number),
         Err(NameProblem::NotAllowed)
@@ -602,6 +604,33 @@ fn whoever_loses_a_project_keeps_nothing_of_it() {
         let is_there = data.windows(word.len()).any(|it| it == word.as_bytes());
         assert!(!is_there, "{word} is in the file of the workspace");
     }
+}
+
+#[test]
+fn only_its_people_hear_of_a_restricted_project() {
+    let (mut server, mut rani, mut dewi) = company();
+    let mut budi = Client::new(BUDI, &server);
+    let task = shared(&mut server, &mut rani, &mut dewi, "Gaji pegawai");
+    budi.settle(&mut server);
+    assert!(budi.root.task(task).is_some());
+
+    assert!(rani.act(|it| it.set_project_members(SHOP, true, &[])));
+    meet(&mut server, [&mut rani, &mut budi]);
+    assert!(budi.root.project(SHOP).is_none() && budi.root.task(task).is_none());
+
+    let him = MemberId(BUDI);
+    assert!(rani.act(|it| it.set_project_members(SHOP, true, &[him])));
+    meet(&mut server, [&mut rani, &mut budi]);
+    assert!(budi.root.task(task).is_some());
+    // He changes who works on it while he is taken out.
+    budi.cut();
+    assert!(budi.act(|it| it.set_project_members(SHOP, false, &[him])));
+    assert!(rani.act(|it| it.set_project_members(SHOP, true, &[])));
+    rani.settle(&mut server);
+    budi.connect(&server);
+    meet(&mut server, [&mut rani, &mut budi]);
+    assert_eq!(budi.refused.len(), 1);
+    assert!(budi.root.task(task).is_none() && rani.root.task(task).is_some());
 }
 
 #[test]

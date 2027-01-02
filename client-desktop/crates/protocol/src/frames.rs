@@ -260,6 +260,8 @@ pub enum Capability {
     ProjectCategories,
     /// A log of how a project goes.
     ProjectUpdates,
+    /// Who works on a project, and keeping it to them.
+    ProjectMembers,
     #[serde(other)]
     Unknown,
 }
@@ -386,4 +388,5 @@ impl Capability {
     pub const STEP_16: [Self; 1] = [Self::Sales];
     pub const STEP_17: [Self; 1] = [Self::ProjectCategories];
     pub const STEP_18: [Self; 1] = [Self::ProjectUpdates];
+    pub const STEP_19: [Self; 1] = [Self::ProjectMembers];
 }

@@ -50,6 +50,18 @@ impl View {
     fn set_up(&mut self, command: &Command, bin: &Bin) -> bool {
         match command {
             Command::CreateProject(new) => self.create_project(new),
+            Command::SetProjectMember {
+                project,
+                member,
+                is_in,
+            } => {
+                if let Some(project) = self.project_mut(*project) {
+                    project.members.retain(|it| it != member || *is_in);
+                    if *is_in && !project.members.contains(member) {
+                        project.members.push(*member);
+                    }
+                }
+            }
             Command::AddStage(new) => {
                 let stage = wire::Stage {
                     id: new.id,
@@ -258,6 +270,9 @@ impl View {
                         ProjectField::Archived { is_archived } => {
                             project.is_archived = *is_archived;
                         }
+                        ProjectField::Restricted { is_restricted } => {
+                            project.is_restricted = *is_restricted;
+                        }
                         other => project.facts.take(other),
                     }
                 }
@@ -396,6 +411,8 @@ impl View {
                 prefix: new.prefix.clone(),
                 is_private: false,
                 is_archived: false,
+                is_restricted: false,
+                members: Vec::new(),
                 stages: standard_stages(id),
                 fields: Vec::new(),
                 facts: wire::ProjectFacts::default(),

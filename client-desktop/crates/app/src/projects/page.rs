@@ -565,8 +565,10 @@ impl ProjectsView {
 
 /// The name, and below it who the project is for and what kind of work it is.
 fn render_name(project: &Project, cx: &App) -> impl IntoElement + use<> {
-    let facts = [&*project.facts.client, &*project.facts.category].into_iter();
-    let facts: Vec<_> = facts.filter(|it| !it.is_empty()).collect();
+    let only = project.is_restricted.then(|| text("project.members_only"));
+    let facts = [&project.facts.client, &project.facts.category].into_iter();
+    let facts = facts.filter(|it| !it.is_empty()).map(SharedString::from);
+    let facts: Vec<_> = only.into_iter().chain(facts).collect();
     v_flex()
         .flex_1()
         .min_w_0()
@@ -666,6 +668,7 @@ fn fits(project: &Project, query: &Query) -> bool {
 fn row_label(project: &Project, summary: &ProjectSummary, data: &Workspace) -> SharedString {
     let facts = &project.facts;
     let mut parts = vec![SharedString::from(&project.name)];
+    parts.extend(project.is_restricted.then(|| text("project.members_only")));
     let words = [&facts.client, &facts.category].into_iter();
     parts.extend(words.filter(|it| !it.is_empty()).map(SharedString::from));
     parts.extend(facts.health.map(|it| goal_status_label(Some(it))));

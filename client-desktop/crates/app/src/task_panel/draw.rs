@@ -261,7 +261,7 @@ impl Render for TaskPanel {
                 details.child(self.render_comments(task, data, cx))
             })
             .child(actions::render(task, data, cx));
-        if self.is_fixed(cx) {
+        if self.is_closed(cx) {
             let bar = self.render_archived(task, data, cx);
             return root.child(details).child(bar);
         }

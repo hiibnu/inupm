@@ -1,5 +1,7 @@
 //! What happens to a goal itself, its results, and what it is linked to.
 
+use std::collections::BTreeSet;
+
 use inupm_protocol::{
     GoalChange, GoalId, KeyResult, Measure, MemberId, ProjectId, Quarter, RecordKey, ResultId,
     Scope, TaskId, limits,
@@ -11,7 +13,7 @@ use crate::{
     Error, Result,
     projects::is_room,
     tasks::{RESTORE_DAYS, name_to_share},
-    workspaces::{Change, Step, Stop, title},
+    workspaces::{Change, Step, Stop, title, visible},
 };
 
 /// A goal that somebody plans.
@@ -130,7 +132,8 @@ async fn may_own(change: &mut Change<'_>, member: MemberId) -> Step {
     may_own.then_some(()).ok_or(Stop::UNAVAILABLE)
 }
 
-/// No project may be there twice.
+/// Whether whoever changes the goal sees them, and nobody keeps one for
+/// themselves. No project may be there twice.
 async fn are_shared(change: &mut Change<'_>, projects: &[i64]) -> Step {
     let shared = "
         SELECT count(*) = cardinality($2::bigint[]) FROM projects
@@ -138,7 +141,18 @@ async fn are_shared(change: &mut Change<'_>, projects: &[i64]) -> Step {
     ";
     let query = sqlx::query_scalar::<_, bool>(shared).bind(change.workspace_id());
     let are_shared = query.bind(projects).fetch_one(&mut *change.conn).await?;
-    are_shared.then_some(()).ok_or(Stop::UNAVAILABLE)
+    if !are_shared {
+        return Err(Stop::UNAVAILABLE);
+    }
+    let scopes = projects.iter().map(|id| {
+        let id = (*id).try_into()?;
+        Ok(Scope::Project { id })
+    });
+    let scopes = scopes.collect::<Result<BTreeSet<_>>>()?;
+    let visible = visible(change.conn, change.workspace, &[change.me], Some(&scopes)).await?;
+    let mut scopes = scopes.into_iter();
+    let are_seen = scopes.all(|it| visible.sees(change.me, it));
+    are_seen.then_some(()).ok_or(Stop::UNAVAILABLE)
 }
 
 /// Returns how many are new.

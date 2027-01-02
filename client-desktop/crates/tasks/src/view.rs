@@ -67,6 +67,8 @@ pub enum TasksEvent {
     SetUp(ProjectId),
     /// Say who the project is for and how it goes.
     Describe(ProjectId),
+    /// Say who works on the project.
+    ChoosePeople(ProjectId),
     /// Show what people said about how the project goes.
     ReadUpdates(ProjectId),
     /// Copy how the project is doing.
@@ -645,7 +647,7 @@ impl TasksView {
         due: Option<Due>,
         cx: &mut Context<Self>,
     ) {
-        if self.archived(cx).is_some() {
+        if !self.takes_tasks(cx) {
             return;
         }
         let project = match self.scope {

@@ -202,6 +202,8 @@ fn records_return() {
         prefix: "GD".into(),
         is_private: false,
         is_archived: true,
+        is_restricted: true,
+        members: vec![id(2), id(1)],
         stages: vec![Stage {
             id: id(90),
             kind: StageKind::Done,
@@ -586,6 +588,12 @@ fn a_project_says_who_it_is_for_only_if_it_is_known() {
     assert_eq!(names, json!(["project_facts"]));
     let names = to_value(Capability::STEP_17).expect("JSON");
     assert_eq!(names, json!(["project_categories"]));
+    wire["is_restricted"] = json!(true);
+    wire["members"] = json!([2, 1]);
+    let read: Record = from_value(wire.clone()).expect("it can be read");
+    is_written(&read, &wire);
+    let names = to_value(Capability::STEP_19).expect("JSON");
+    assert_eq!(names, json!(["project_members"]));
 }
 
 /// A copy, a queue, or a server of step 3.
@@ -613,7 +621,7 @@ fn what_step_3_wrote_is_still_read() {
     // Its copy stays readable until everything is loaded again, and nobody is told
     // to be outdated.
     assert!((SHOWN_FROM..RECORDS).contains(&3));
-    assert_eq!((PROTOCOL, RECORDS), (2, 16));
+    assert_eq!((PROTOCOL, RECORDS), (2, 17));
 }
 
 /// Newer servers say things that this application does not know.

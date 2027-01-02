@@ -138,7 +138,7 @@ struct Held {
 
 impl Held {
     async fn find(change: &mut Change<'_>, task: TaskId, file: FileId) -> Step<Self> {
-        let (task, _) = TaskRow::living(change, task).await?;
+        let (task, _) = TaskRow::seen(change, task).await?;
         let find = "
             SELECT comment_id, removed_at FROM task_files
             WHERE workspace_id = $1 AND task_id = $2 AND file_id = $3
@@ -148,15 +148,15 @@ impl Held {
         let query = query.bind(i64::from(file));
         let found = query.fetch_optional(&mut *change.conn).await?;
         let (comment, removed_at) = found.ok_or(Stop::UNAVAILABLE)?;
-        let comment = match comment {
-            Some(id) => {
-                let (comment, _) = CommentRow::mine(change, id.try_into()?).await?;
-                if comment.deleted_at.is_some() {
-                    return Err(Stop::UNAVAILABLE);
-                }
-                Some(comment)
+        let comment = if let Some(id) = comment {
+            let (comment, _) = CommentRow::mine(change, id.try_into()?).await?;
+            if comment.deleted_at.is_some() {
+                return Err(Stop::UNAVAILABLE);
             }
-            None => None,
+            Some(comment)
+        } else {
+            TaskRow::living(change, task.task()?).await?;
+            None
         };
         Ok(Self {
             task,

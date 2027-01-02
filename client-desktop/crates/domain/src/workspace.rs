@@ -300,23 +300,24 @@ impl Workspace {
         is_changed || from != to
     }
 
-    /// Adds a task at the top of the list. A blank title or an unknown project
-    /// creates nothing. A private one always belongs to its keeper.
+    /// Adds a task at the top of the list. A blank title, or a project where the
+    /// current member may not work, creates nothing. A private one always belongs to its keeper.
     pub fn create_task(&mut self, draft: &TaskDraft) -> Option<TaskId> {
         let title = title_line(&draft.title);
         if title.is_empty() {
             return None;
         }
         let project = self.project(draft.project);
-        let project = project.filter(|project| !project.is_archived)?;
+        let project = project.filter(|project| self.can_work_in(project.id))?;
         let (prefix, keeper) = (project.prefix.clone(), project.keeper);
         let dates = Dates {
             start: draft.start,
             due: None,
         }
         .due_on(draft.due);
-        // Nobody gets new work after they left.
-        let owner = Some(draft.owner).filter(|owner| self.is_active(*owner));
+        // Nobody gets new work after they left, or where they do not see it.
+        let owner = Some(draft.owner)
+            .filter(|owner| self.is_active(*owner) && self.sees_project(*owner, draft.project));
         let number = self.next_number(draft.project);
         let id = self.next_task_id();
         let wanted = draft.stage.filter(|stage| {

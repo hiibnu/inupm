@@ -120,13 +120,16 @@ pub async fn visible(
                 AND ($3::bigint[] IS NULL OR p.id = ANY($3))
                 AND CASE
                     WHEN p.keeper_id IS NOT NULL THEN p.keeper_id = m.id
-                    ELSE m.access <> 'guest' OR EXISTS (
+                    ELSE m.access IN ('owner', 'admin') OR EXISTS (
+                        SELECT 1 FROM project_members i
+                        WHERE i.workspace_id = $1 AND i.project_id = p.id AND i.member_id = m.id
+                    ) OR (NOT p.is_restricted AND (m.access <> 'guest' OR EXISTS (
                         SELECT 1
                         FROM conversations c JOIN conversation_members i
                             ON i.workspace_id = c.workspace_id AND i.conversation_id = c.id
                         WHERE c.workspace_id = $1 AND c.project_id = p.id
                             AND i.member_id = m.id
-                    )
+                    )))
                 END
         ";
         let query = sqlx::query_as::<_, (i64, i64)>(projects).bind(workspace);

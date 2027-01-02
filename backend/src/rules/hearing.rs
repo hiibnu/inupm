@@ -147,6 +147,10 @@ async fn listening(
         WHERE r.workspace_id = $1 AND r.project_id = $3 AND r.event = $4 AND r.is_awake
             AND r.id IS DISTINCT FROM $5
             AND m.is_active AND m.access <> 'guest' AND NOT p.is_archived AND p.keeper_id IS NULL
+            AND (NOT p.is_restricted OR m.access IN ('owner', 'admin') OR EXISTS (
+                SELECT 1 FROM project_members i
+                WHERE i.workspace_id = $1 AND i.project_id = p.id AND i.member_id = m.id
+            ))
     ";
     let (conversation, project) = columns(home);
     let query = sqlx::query_as::<_, (i64, Json<RuleTrigger>)>(listening);

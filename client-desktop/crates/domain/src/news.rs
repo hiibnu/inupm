@@ -106,9 +106,7 @@ impl Workspace {
     /// Whether the date of an open task of the current member asks for
     /// attention.
     fn due_reason(&self, task: &Task) -> Option<InboxReason> {
-        if task.owner != self.me
-            || task.status == TaskStatus::Done
-            || !self.can_change_task(task.id)
+        if task.owner != self.me || task.status == TaskStatus::Done || !self.can_comment_on(task.id)
         {
             return None;
         }

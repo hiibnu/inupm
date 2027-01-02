@@ -133,13 +133,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut draft) = self.blank_draft(window, cx) else {
-            return;
-        };
         let data = self.workspace.read(cx);
         let project = data.channel_project(chat);
         let project = project.or_else(|| data.recent_project(chat));
-        draft.project = project.unwrap_or(draft.project);
+        let Some(mut draft) = self.blank_draft(project, window, cx) else {
+            return;
+        };
+        let data = self.workspace.read(cx);
         draft.title = title;
         if is_reminder {
             draft.due = Some(Due::at(data.now().next_mornings().0));

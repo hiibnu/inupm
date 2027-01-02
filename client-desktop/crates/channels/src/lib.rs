@@ -12,6 +12,7 @@ use inupm_ui::cmd;
 
 pub use browse::{ChannelsEvent, ChannelsView, Shown};
 pub use edit_channel::EditChannel;
+pub use fields::switch_row;
 pub use new_channel::NewChannel;
 pub use picker::PeoplePicker;
 

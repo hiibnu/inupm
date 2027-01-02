@@ -5,7 +5,7 @@ use sqlx::FromRow;
 use time::OffsetDateTime;
 use tokio::task::spawn_blocking;
 
-use super::{Head, places};
+use super::{Head, may_write, places};
 use crate::{
     Result, inbox,
     projects::is_room,
@@ -43,7 +43,7 @@ impl Row {
         let query = query.bind(i64::from(id));
         let found = query.fetch_optional(&mut *change.conn).await?;
         let comment = found.ok_or(Stop::UNAVAILABLE)?;
-        let doc = Head::living(change, comment.doc_id.try_into()?).await?;
+        let doc = Head::seen(change, comment.doc_id.try_into()?).await?;
         Ok((comment, doc))
     }
 
@@ -107,7 +107,7 @@ pub async fn add(
     if passage.is_some_and(|it| it.text.contains('\0')) {
         return Err(Stop::INVALID);
     }
-    let head = Head::living(change, doc).await?;
+    let head = Head::seen(change, doc).await?;
     let free = "SELECT NOT EXISTS (SELECT 1 FROM doc_comments WHERE workspace_id = $1 AND id = $2)";
     let query = sqlx::query_scalar(free).bind(change.workspace_id());
     let query = query.bind(i64::from(id));
@@ -172,6 +172,9 @@ async fn set_resolved(change: &mut Change<'_>, comment: &Row, by: Option<i64>) -
 
 pub async fn resolve(change: &mut Change<'_>, id: DocCommentId, is_resolved: bool) -> Step {
     let (comment, doc) = Row::living(change, id).await?;
+    if comment.author_id != i64::from(change.me) {
+        may_write(change, doc.home()?).await?;
+    }
     if comment.resolved_by.is_some() == is_resolved {
         return Ok(());
     }

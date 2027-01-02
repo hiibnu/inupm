@@ -117,6 +117,15 @@ impl TasksView {
                 TasksEvent::ReadUpdates,
             )
         });
+        let can_choose = self.workspace.read(cx).can_set_project_members(id);
+        let people = can_choose.then(|| {
+            way(
+                "overview-people",
+                AppIcon::Users,
+                "project.people",
+                TasksEvent::ChoosePeople,
+            )
+        });
         let report = way(
             "overview-report",
             AppIcon::Copy,
@@ -124,7 +133,12 @@ impl TasksView {
             TasksEvent::CopyReport,
         );
         let ways = h_flex().flex_wrap().gap_2().pb_6();
-        Some(ways.children(updates).child(report).into_any_element())
+        Some(
+            ways.children(updates)
+                .children(people)
+                .child(report)
+                .into_any_element(),
+        )
     }
 }
 

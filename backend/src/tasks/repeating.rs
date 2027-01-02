@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use inupm_domain as domain;
-use inupm_protocol::{Day, Happened, RecordKey, Repeat, StageKind, TaskId};
+use inupm_protocol::{Day, Happened, MemberId, RecordKey, Repeat, Scope, StageKind, TaskId};
 use time::{Date, Duration, UtcOffset};
 
 use super::{
@@ -14,7 +14,7 @@ use crate::{
     Error, Result,
     inbox::{self, Whose},
     projects::{StageRow, meanings},
-    workspaces::{Change, Step, word},
+    workspaces::{Change, Step, visible, word},
 };
 
 /// What follows after `tasks` got a status of the kind `to`. The rows hold the
@@ -145,8 +145,21 @@ async fn make_next(change: &mut Change<'_>, task: &TaskRow, stored: &str, stage:
     Ok(inbox::settle(change, Whose::Tasks(&ids)).await?)
 }
 
+/// Everybody who can work on tasks there.
+async fn who_sees(change: &mut Change<'_>, scope: Scope) -> Result<Vec<i64>> {
+    let members = "SELECT id FROM members WHERE workspace_id = $1 AND is_active";
+    let query = sqlx::query_scalar::<_, i64>(members).bind(change.workspace_id());
+    let members = query.fetch_all(&mut *change.conn).await?;
+    let members = members.into_iter().map(MemberId::try_from);
+    let members = members.collect::<Result<Vec<_>, _>>()?;
+    let scopes = [scope].into();
+    let visible = visible(change.conn, change.workspace, &members, Some(&scopes)).await?;
+    let seeing = members.into_iter().filter(|it| visible.sees(*it, scope));
+    Ok(seeing.map(i64::from).collect())
+}
+
 /// The next tasks themselves, each one behind the one before it, and the first
-/// one behind the finished one. Whoever does not work here any more gives way
+/// one behind the finished one. Whoever does not see the project any more gives way
 /// to the one who finished it.
 async fn insert(
     change: &mut Change<'_>,
@@ -164,6 +177,7 @@ async fn insert(
         .bind(plan[0].project_id)
         .bind(i32::try_from(ids.len())?);
     let mut number = query.fetch_one(&mut *change.conn).await?;
+    let people = who_sees(change, plan[0].scope()?).await?;
     let mut before = plan[0].task()?;
     for (nth, (old, id)) in plan.iter().zip(ids).enumerate() {
         number += 1;
@@ -179,7 +193,7 @@ async fn insert(
                 coalesce(m.id, $6), $7, $8, t.due_minute, $9, $6, $10, coalesce($11, t.whole_id),
                 CASE WHEN $11::bigint IS NULL THEN t.repeat END
             FROM tasks t LEFT JOIN members m
-                ON m.workspace_id = t.workspace_id AND m.id = t.owner_id AND m.is_active
+                ON m.workspace_id = t.workspace_id AND m.id = t.owner_id AND m.id = ANY($12)
             WHERE t.workspace_id = $1 AND t.id = $2
         ";
         let is_next = nth == 0;
@@ -195,6 +209,7 @@ async fn insert(
         let query = query.bind(start_on).bind(due_on).bind(rank);
         let query = query.bind(change.now);
         let query = query.bind((!is_next).then_some(i64::from(ids[0])));
+        let query = query.bind(&people);
         query.execute(&mut *change.conn).await?;
     }
     Ok(())
@@ -222,7 +237,7 @@ async fn copy_details(
         SELECT h.workspace_id, copy.new, h.member_id
         FROM unnest($2::bigint[], $3::bigint[]) AS copy (old, new)
             JOIN task_helpers h ON h.workspace_id = $1 AND h.task_id = copy.old
-            JOIN members m ON m.workspace_id = $1 AND m.id = h.member_id AND m.is_active
+            JOIN members m ON m.workspace_id = $1 AND m.id = h.member_id AND m.id = ANY($4)
         ORDER BY h.place
     ";
     let values = "
@@ -241,11 +256,13 @@ async fn copy_details(
             ))
             AND (v.person_id IS NULL OR EXISTS (
                 SELECT 1 FROM members m
-                WHERE m.workspace_id = $1 AND m.id = v.person_id AND m.is_active
+                WHERE m.workspace_id = $1 AND m.id = v.person_id AND m.id = ANY($4)
             ))
     ";
+    let people = who_sees(change, plan[0].scope()?).await?;
     for copy in [helpers, values] {
         let query = sqlx::query(copy).bind(workspace).bind(&old).bind(&new);
+        let query = query.bind(&people);
         query.execute(&mut *change.conn).await?;
     }
     let files = "
@@ -282,10 +299,15 @@ async fn copy_details(
             tags::insert(change, *new, wanted).await?;
         }
     }
-    copy_steps(change, &old, &new, later).await
+    copy_steps(change, (&old, &new), &people, later).await
 }
 
-async fn copy_steps(change: &mut Change<'_>, old: &[i64], new: &[i64], later: Duration) -> Step {
+async fn copy_steps(
+    change: &mut Change<'_>,
+    (old, new): (&[i64], &[i64]),
+    people: &[i64],
+    later: Duration,
+) -> Step {
     let steps = "
         SELECT id, due_on FROM task_steps
         WHERE workspace_id = $1 AND task_id = ANY($2) AND deleted_at IS NULL
@@ -307,11 +329,11 @@ async fn copy_steps(change: &mut Change<'_>, old: &[i64], new: &[i64], later: Du
             JOIN task_steps s ON s.workspace_id = $1 AND s.id = step.old
             JOIN unnest($5::bigint[], $6::bigint[]) AS task (old, new) ON task.old = s.task_id
             LEFT JOIN members m
-                ON m.workspace_id = $1 AND m.id = s.owner_id AND m.is_active
+                ON m.workspace_id = $1 AND m.id = s.owner_id AND m.id = ANY($7)
     ";
     let query = sqlx::query(copy).bind(change.workspace_id());
     let query = query.bind(from).bind(to).bind(due_on);
-    let query = query.bind(old).bind(new);
+    let query = query.bind(old).bind(new).bind(people);
     query.execute(&mut *change.conn).await?;
     Ok(())
 }

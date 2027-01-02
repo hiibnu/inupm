@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use inupm_protocol::{Field, FieldOption, Project, Record, Stage, Tag, TagFate, WorkspaceId};
+use inupm_protocol::{
+    Field, FieldOption, MemberId, Project, Record, Stage, Tag, TagFate, WorkspaceId,
+};
 use sqlx::{FromRow, PgConnection};
 use time::Date;
 
@@ -14,6 +16,8 @@ struct ProjectRow {
     prefix: String,
     is_private: bool,
     is_archived: bool,
+    is_restricted: bool,
+    members: Vec<i64>,
     client: String,
     category: String,
     deadline: Option<Date>,
@@ -34,7 +38,11 @@ pub async fn load(
     let mut fields = fields(conn, workspace, projects).await?;
     let query = "
         SELECT id, name, prefix, keeper_id IS NOT NULL AS is_private, is_archived, client,
-            category, deadline, health
+            category, deadline, health, is_restricted, ARRAY(
+                SELECT m.member_id FROM project_members m
+                WHERE m.workspace_id = projects.workspace_id AND m.project_id = projects.id
+                ORDER BY m.place
+            ) AS members
         FROM projects
         WHERE workspace_id = $1 AND id = ANY($2)
     ";
@@ -49,6 +57,12 @@ pub async fn load(
             prefix: row.prefix,
             is_private: row.is_private,
             is_archived: row.is_archived,
+            is_restricted: row.is_restricted,
+            members: row
+                .members
+                .into_iter()
+                .map(MemberId::try_from)
+                .collect::<Result<_, _>>()?,
             stages: stages.remove(&id).unwrap_or_default(),
             fields: fields.remove(&id).unwrap_or_default(),
             facts: facts::read((row.client, row.category, row.deadline, row.health))?,

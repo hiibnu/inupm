@@ -245,6 +245,9 @@ pub async fn set_access(
         projects::tell_facts_again(change).await?;
         approvals::tell_away_again(change).await?;
     }
+    if is_manager(person.access) != is_manager(to) {
+        projects::tell_restricted_again(change).await?;
+    }
     if is_manager(person.access) && !is_manager(to) {
         end_link(change.conn, change.workspace).await?;
     }

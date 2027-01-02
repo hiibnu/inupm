@@ -294,6 +294,12 @@ impl DocView {
             .is_some_and(|doc| data.can_write_docs(doc.home))
     }
 
+    pub(crate) fn can_comment(&self, cx: &App) -> bool {
+        let data = self.workspace.read(cx);
+        data.doc(self.id)
+            .is_some_and(|doc| data.can_comment_docs(doc.home))
+    }
+
     /// A document that only this person sees cannot be shown on a server.
     pub(crate) fn can_share(&self, cx: &App) -> bool {
         let data = self.workspace.read(cx);

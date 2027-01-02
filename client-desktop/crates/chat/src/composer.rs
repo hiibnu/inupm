@@ -20,8 +20,8 @@ use gpui_kit::{
     rems,
 };
 use inupm_domain::{
-    Attachment, ConversationId, Draft, DraftPlace, FileId, FilePlace, Moment, TalkPlace, Workspace,
-    markup,
+    Attachment, ConversationId, Draft, DraftPlace, FileId, FilePlace, Moment, ProjectId, TalkPlace,
+    Workspace, markup,
 };
 use inupm_ui::{COMMAND_KEY, Elevation, Preferences, TypeScale, text, text_with};
 
@@ -96,6 +96,8 @@ pub struct Composer {
     workspace: Entity<Workspace>,
     /// Whether nobody else sees what is written here.
     is_private: bool,
+    /// The project whose people read it.
+    project: Option<ProjectId>,
     /// The conversation it writes in, whose groups can be called.
     chat: Option<ConversationId>,
     suggestions: Option<Suggestions>,
@@ -176,6 +178,7 @@ impl Composer {
             original: SharedString::default(),
             workspace,
             is_private: false,
+            project: None,
             chat: None,
             suggestions: None,
             dismissed: None,
@@ -412,6 +415,15 @@ impl Composer {
 
     pub fn is_private(&self) -> bool {
         self.is_private
+    }
+
+    /// Only whoever sees the project is offered to be mentioned.
+    pub fn set_project(&mut self, project: Option<ProjectId>) {
+        self.project = project;
+    }
+
+    pub fn project(&self) -> Option<ProjectId> {
+        self.project
     }
 
     fn format(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {

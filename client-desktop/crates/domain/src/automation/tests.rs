@@ -586,3 +586,25 @@ fn a_mended_rule_can_be_as_long_again_as_it_was() {
     assert!(data.undo_setup(change.expect("a change")));
     assert_eq!(data.rule(id).expect("it stays").plan, long);
 }
+
+#[test]
+fn a_text_goes_only_to_who_sees_what_it_names() {
+    const DEWI: MemberId = MemberId(3);
+    let mut data = workspace();
+    let tell = |text: &str| Deed::Tell {
+        who: DEWI,
+        text: text.into(),
+    };
+    let deeds = vec![tell("Ada kabar"), tell("{tugas}"), tell("{tempat}")];
+    let blocked = stage(&data, TaskStatus::Blocked);
+    let rule = plan(RuleHome::Project(PORTAL), Trigger::Status(blocked), deeds);
+    let heard = |data: &Workspace| {
+        let shown = data.rehearse(&rule, None).expect("a task");
+        let heard = shown.deeds.iter().map(Result::is_ok);
+        heard.collect::<Vec<_>>()
+    };
+    assert_eq!(heard(&data), [true, true, true]);
+    assert!(data.set_project_members(PORTAL, true, &[RANI]));
+    assert!(!data.sees_project(DEWI, PORTAL));
+    assert_eq!(heard(&data), [true, false, false]);
+}

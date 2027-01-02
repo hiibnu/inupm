@@ -163,6 +163,7 @@ impl Server {
             Capability::TaskDetails,
             Capability::ProjectFacts,
             Capability::ProjectCategories,
+            Capability::ProjectMembers,
         ]);
         server.data.begin_work();
         server
@@ -437,6 +438,8 @@ impl Data {
             prefix: prefix.into(),
             is_private: keeper.is_some(),
             is_archived: false,
+            is_restricted: false,
+            members: Vec::new(),
             stages: stages.collect(),
             fields: Vec::new(),
             facts: ProjectFacts::default(),
@@ -461,7 +464,10 @@ impl Data {
             Scope::Project { id } => {
                 let mut linked = self.chats.values().filter(|it| it.project == Some(id));
                 let is_open = !self.is_guest(me) || linked.any(|it| it.members.contains(&me));
-                let keeper = self.projects[&id].1;
+                let (project, keeper) = &self.projects[&id];
+                let is_open = matches!(self.members[&me].access, Access::Owner | Access::Admin)
+                    || project.members.contains(&me)
+                    || !project.is_restricted && is_open;
                 keeper.map_or(is_open, |keeper| keeper == me)
             }
             Scope::Own => self.own.is_on,
@@ -487,6 +493,13 @@ impl Data {
     }
 
     fn can_work(&self, me: MemberId, id: ProjectId) -> Outcomes<&Project> {
+        let project = self.can_talk(me, id)?;
+        let can = !self.is_guest(me) || project.is_private;
+        can.then_some(project).ok_or(Unavailable)
+    }
+
+    /// Guests may say something about what they see.
+    fn can_talk(&self, me: MemberId, id: ProjectId) -> Outcomes<&Project> {
         let (project, _) = self.projects.get(&id).ok_or(Unavailable)?;
         let can = self.sees(me, Scope::Project { id }) && !project.is_archived;
         can.then_some(project).ok_or(Unavailable)

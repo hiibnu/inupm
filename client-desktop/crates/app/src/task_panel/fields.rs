@@ -22,7 +22,7 @@ use inupm_tasks::{
     Calendar, DateField, Spot, decimal_mark, field_icon, field_mark, field_value_label, menus,
     note_bounds,
 };
-use inupm_ui::{Choices, TypeScale, choose, people, soft_input, text};
+use inupm_ui::{Choices, TypeScale, choose, people_in, soft_input, text};
 
 use super::{CancelField, TaskPanel, properties::named_property};
 
@@ -353,7 +353,7 @@ impl TaskPanel {
                 options.collect()
             }
             FieldKind::Person => {
-                let people = people(data).into_iter();
+                let people = people_in(data, task.project).into_iter();
                 let people = people.map(|(id, name)| (Some(FieldValue::Person(id)), name));
                 people.collect()
             }

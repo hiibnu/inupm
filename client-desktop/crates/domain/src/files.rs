@@ -260,7 +260,7 @@ impl Workspace {
                 let comment = self.task(task).and_then(|task| task.comment(comment));
                 comment.is_some_and(|it| {
                     it.author == self.me
-                        && self.can_change_task(task)
+                        && self.can_comment_on(task)
                         && (!it.body.is_empty() || it.files.len() > 1)
                         && it.files.iter().any(|file| file.id == id)
                 })

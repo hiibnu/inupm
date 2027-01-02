@@ -146,7 +146,10 @@ impl Composer {
         if !self.can_mention(cx) {
             return Vec::new();
         }
-        let everyone = mentionable(data);
+        let mut everyone = mentionable(data);
+        if let Some(project) = self.project {
+            everyone.retain(|member| data.sees_project(member.id, project));
+        }
         let people = suggest::matching(&everyone, letters).into_iter();
         let people = people.map(|ix| Offer::Member(everyone[ix].id));
         let groups = self.chat.map(|chat| data.mention_groups(chat));

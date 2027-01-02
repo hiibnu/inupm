@@ -29,8 +29,8 @@ pub struct CommentRow {
 }
 
 impl CommentRow {
-    /// Also a deleted one, but on a task that is there, in a project where
-    /// whoever changes something may work.
+    /// Also a deleted one, but on a task that is there and that whoever changes
+    /// something sees.
     async fn find(change: &mut Change<'_>, id: CommentId) -> Step<(Self, TaskRow)> {
         let find = "
             SELECT id, task_id, author_id, body, file_names, deleted_at FROM comments
@@ -40,7 +40,7 @@ impl CommentRow {
         let query = query.bind(i64::from(id));
         let found = query.fetch_optional(&mut *change.conn).await?;
         let comment = found.ok_or(Stop::UNAVAILABLE)?;
-        let (task, _) = TaskRow::living(change, comment.task_id.try_into()?).await?;
+        let (task, _) = TaskRow::seen(change, comment.task_id.try_into()?).await?;
         Ok((comment, task))
     }
 
@@ -71,7 +71,7 @@ pub async fn add(change: &mut Change<'_>, new: &NewComment) -> Step {
     {
         return Err(Stop::INVALID);
     }
-    let (task, _) = TaskRow::living(change, new.task).await?;
+    let (task, _) = TaskRow::seen(change, new.task).await?;
     let is_possible = "
         SELECT NOT EXISTS (SELECT 1 FROM comments WHERE workspace_id = $1 AND id = $2)
             AND ($4::bigint IS NULL OR EXISTS (

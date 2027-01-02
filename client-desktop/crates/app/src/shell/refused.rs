@@ -291,6 +291,7 @@ fn what_of_work(command: &Command) -> SharedString {
             ..
         } => return text_with("server.refused_project_name", "name", value),
         Command::ChangeProject { .. } => "server.refused_project_change",
+        Command::SetProjectMember { .. } => "server.refused_project_members",
         Command::AddStage(new) => {
             return text_with("server.refused_stage", "name", &new.name);
         }

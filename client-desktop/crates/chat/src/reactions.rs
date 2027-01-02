@@ -32,7 +32,7 @@ impl Reactable {
     fn can_react(self, data: &Workspace) -> bool {
         match self {
             Self::Message(path) => data.can_write(path.chat),
-            Self::Comment(task, _) => data.task(task).is_some() && data.can_change_task(task),
+            Self::Comment(task, _) => data.task(task).is_some() && data.can_comment_on(task),
         }
     }
 

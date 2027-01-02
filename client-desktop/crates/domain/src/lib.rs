@@ -56,6 +56,7 @@ mod place;
 mod private;
 mod profile;
 mod project_facts;
+mod project_members;
 mod projects;
 mod quiet;
 mod reactions;
@@ -107,7 +108,7 @@ pub use audit::{AuditEntry, AuditKind};
 pub use automation::{
     Condition, Deed, Effect, Failure, MOST_CONDITIONS, MOST_DEEDS, Outcome, Rehearsal, Rule,
     RuleHome, RulePlan, RuleProblem, RuleRest, RuleSubject, RuleWord, Run, RunsHere, Trigger,
-    fill_in,
+    fill_in, has_rule_word,
 };
 pub use calls::{Call, CallEnd, CallState, Caller, CallerFacts};
 pub use channels::{ChannelDraft, NameProblem, channel_name};

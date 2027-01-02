@@ -204,7 +204,7 @@ impl Workspace {
                 let chat = self.conversation(id)?;
                 (chat.is_archived, !chat.members.contains(&who))
             }
-            RuleHome::Project(id) => (self.is_put_away(id), false),
+            RuleHome::Project(id) => (self.is_put_away(id), !self.sees_project(who, id)),
         };
         if is_archived {
             Some(RuleRest::Archived)

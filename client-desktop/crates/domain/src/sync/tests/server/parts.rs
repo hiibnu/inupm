@@ -84,10 +84,17 @@ impl Data {
         (!kept.is_deleted).then_some(&kept.it).ok_or(Unavailable)
     }
 
+    /// One that they see.
+    pub(super) fn seen_task(&self, by: MemberId, id: TaskId) -> Outcomes<&Task> {
+        let kept = self.tasks.get(&id).filter(|it| !it.is_deleted);
+        let kept = kept.ok_or(Unavailable)?;
+        self.can_talk(by, kept.it.project)?;
+        Ok(&kept.it)
+    }
+
     fn fits_in(&self, project: ProjectId, member: MemberId) -> Outcomes {
         let is_active = self.members.get(&member).is_some_and(|it| it.is_active);
-        let keeper = self.projects[&project].1;
-        let is_fitting = is_active && keeper.is_none_or(|keeper| keeper == member);
+        let is_fitting = is_active && self.sees(member, Scope::Project { id: project });
         is_fitting.then_some(()).ok_or(Unavailable)
     }
 

@@ -295,11 +295,12 @@ async fn may_link(change: &mut Change<'_>, id: ProjectId) -> Result<bool> {
     let query = sqlx::query_scalar::<_, bool>(is_open).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(id));
     let is_open = query.fetch_one(&mut *change.conn).await?;
-    Ok(is_open && change.sees(Scope::Project { id }).await?)
+    // Whoever is in the channel sees the project then.
+    Ok(is_open && !change.is_guest() && change.sees(Scope::Project { id }).await?)
 }
 
 /// Who sees these can change for anyone.
-async fn note_everyone(change: &mut Change<'_>, scopes: &[Scope]) -> Result<()> {
+pub async fn note_everyone(change: &mut Change<'_>, scopes: &[Scope]) -> Result<()> {
     let members = "SELECT id FROM members WHERE workspace_id = $1 AND is_active";
     let query = sqlx::query_scalar::<_, i64>(members).bind(i64::from(change.workspace));
     let members = query.fetch_all(&mut *change.conn).await?;

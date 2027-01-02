@@ -1,11 +1,12 @@
 //! The deeds of a rule: what each of them would do, and doing it.
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 use super::{Deed, Effect, Failure, Rule, RulePlan, RuleSubject, RuleWord};
 use crate::{
-    ApprovalDraft, ApprovalKind, ChatLine, InboxReason, InboxSource, ProjectId, Robot, RuleHome,
-    RunId, SharedTask, TaskDraft, TaskId, Workspace, approvals::LONGEST_TITLE, markup::one_line,
+    ApprovalDraft, ApprovalKind, ChatLine, InboxReason, InboxSource, MemberId, ProjectId, Robot,
+    RuleHome, RunId, SharedTask, TaskDraft, TaskId, Workspace, approvals::LONGEST_TITLE,
+    markup::one_line,
 };
 
 /// The task that a deed changes.
@@ -84,7 +85,7 @@ impl Workspace {
                 let known = self.project(*project).filter(|it| !it.is_archived);
                 let known = known.ok_or(Failure::NoProject)?;
                 let owner = known.keeper.unwrap_or(*owner);
-                if !self.is_active(owner) {
+                if !self.is_active(owner) || !self.sees_project(owner, *project) {
                     return Err(Failure::NoPerson);
                 }
                 Ok(Effect::Made {
@@ -99,7 +100,9 @@ impl Workspace {
                 let can_work = match target {
                     Target::Nothing => return Err(Failure::NoTask),
                     Target::Known(id) => self.can_work_on(id, *to),
-                    Target::New(project) => !self.is_private(project) && self.is_active(*to),
+                    Target::New(project) => {
+                        !self.is_private(project) && self.sees_project(*to, project)
+                    }
                 };
                 if !can_work || !self.is_active(*to) {
                     return Err(Failure::NoPerson);
@@ -125,7 +128,7 @@ impl Workspace {
                 Ok(Effect::Tagged { task, tag })
             }
             Deed::Ask { who, title } => {
-                if !self.is_active(*who) {
+                if !self.may_hear(*who, title, plan.home, target) {
                     return Err(Failure::NoPerson);
                 }
                 Ok(Effect::Asked {
@@ -135,7 +138,7 @@ impl Workspace {
                 })
             }
             Deed::Tell { who, text } => {
-                if !self.is_active(*who) {
+                if !self.may_hear(*who, text, plan.home, target) {
                     return Err(Failure::NoPerson);
                 }
                 Ok(Effect::Told {
@@ -144,6 +147,23 @@ impl Workspace {
                 })
             }
         }
+    }
+
+    /// Whether someone sees what a text for them names. The server has the same
+    /// rule.
+    fn may_hear(&self, who: MemberId, text: &str, home: RuleHome, target: Target) -> bool {
+        let about = match target {
+            Target::Nothing => None,
+            Target::Known(id) => self.task(id).map(|task| task.project),
+            Target::New(project) => Some(project),
+        };
+        let about = about.filter(|_| has_rule_word(text, &[RuleWord::Task, RuleWord::Owner]));
+        let place = match home {
+            RuleHome::Project(id) => has_rule_word(text, &[RuleWord::Place]).then_some(id),
+            RuleHome::Channel(_) => None,
+        };
+        let mut named = about.into_iter().chain(place);
+        self.is_active(who) && named.all(|project| self.sees_project(who, project))
     }
 
     fn foresee_status(&self, stage: crate::StageId, target: Target) -> Step {
@@ -360,6 +380,16 @@ pub fn fill_in(text: &str, value: impl Fn(RuleWord) -> Option<String>) -> String
     }
     words.push_str(rest);
     words
+}
+
+/// Whether one of these would be written down by [`fill_in`].
+pub fn has_rule_word(text: &str, words: &[RuleWord]) -> bool {
+    let is_there = Cell::new(false);
+    fill_in(text, |word| {
+        is_there.set(is_there.get() || words.contains(&word));
+        None
+    });
+    is_there.get()
 }
 
 /// Cuts a text that is too long for its place.

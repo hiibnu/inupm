@@ -9,7 +9,7 @@ use inupm_protocol::{
 use sqlx::FromRow;
 use time::OffsetDateTime;
 
-use super::{color, free_name, is_room, label, note_project, set_up};
+use super::{color, free_name, is_room, label, note_project};
 use crate::{
     Result,
     tasks::{List, RESTORE_DAYS, Spot, Workplace, rank_in},
@@ -37,7 +37,7 @@ impl FieldRow {
         let query = query.bind(i64::from(id));
         let found = query.fetch_optional(&mut *change.conn).await?;
         let field = found.ok_or(Stop::UNAVAILABLE)?;
-        let project = set_up(change, field.project_id.try_into()?).await?;
+        let project = Workplace::find(change, field.project_id.try_into()?).await?;
         Ok((field, project))
     }
 
@@ -144,7 +144,7 @@ pub async fn add(change: &mut Change<'_>, new: &NewField) -> Step {
     let options = new.options.iter();
     let options = options.map(|it| Ok((i64::from(it.id), label(&it.name)?, color(it.color)?)));
     let options = options.collect::<Step<Vec<_>>>()?;
-    let project = set_up(change, new.project).await?;
+    let project = Workplace::find(change, new.project).await?;
     let id = i64::from(new.id);
     let is_free = "SELECT NOT EXISTS (SELECT 1 FROM fields WHERE workspace_id = $1 AND id = $2)";
     let query = sqlx::query_scalar(is_free).bind(change.workspace_id());

@@ -39,7 +39,7 @@ impl Workspace {
         if task.project == to {
             return None;
         }
-        if !self.is_project_open(to) || !self.can_change_task(id) {
+        if !self.can_work_in(to) || !self.can_change_task(id) {
             return None;
         }
         if self.is_private(to) && !self.can_be_private(id) {
@@ -78,7 +78,7 @@ impl Workspace {
         let is_too_late = origins.any(|ticket| {
             let origin = self.spot_log.origin(*ticket);
             origin.is_some_and(|(id, spot)| {
-                !self.is_project_open(spot.project)
+                !self.can_work_in(spot.project)
                     || self.is_private(spot.project)
                         && self.task(id).is_some()
                         && !self.can_be_private(id)

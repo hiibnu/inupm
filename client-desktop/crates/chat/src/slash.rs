@@ -96,7 +96,10 @@ impl SlashCommand {
     /// Whether it can do anything in a conversation.
     pub fn is_offered(self, chat: ConversationId, data: &Workspace) -> bool {
         let is_possible = match self {
-            Self::Task | Self::Remind => !data.projects().is_empty(),
+            Self::Task | Self::Remind => {
+                let mut projects = data.projects().into_iter();
+                projects.any(|project| data.can_work_in(project.id))
+            }
             Self::Meeting => data.can_plan(chat),
             // The name of someone may follow, wherever this is.
             Self::Call => data.connection() == Connection::Online,

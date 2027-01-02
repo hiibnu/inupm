@@ -30,7 +30,7 @@ use time::{Date, Duration, OffsetDateTime};
 
 use crate::{
     Error, Result, projects,
-    workspaces::{Change, Step, Stop, timestamp, word},
+    workspaces::{Change, Step, Stop, timestamp, visible, word},
 };
 
 pub use changes::{latest, page as history_page};
@@ -38,6 +38,7 @@ pub use comments::{load as load_comments, page as comment_page};
 pub use details::note_only;
 pub use forget::forget;
 pub use lists::{List, Spot, rank_in};
+pub use moving::note_living;
 pub use records::{Named, living_projects, load, may_be_linked, name_to_share};
 pub use stage::set_stage;
 
@@ -100,7 +101,7 @@ pub async fn run(change: &mut Change<'_>, command: &Command) -> Step {
     }
 }
 
-/// A project that whoever changes something may work in.
+/// A project that whoever changes something may work in, or at least sees.
 pub struct Workplace {
     pub id: ProjectId,
     /// The only person who sees it.
@@ -108,7 +109,17 @@ pub struct Workplace {
 }
 
 impl Workplace {
+    /// Guests work only in their own.
     pub async fn find(change: &mut Change<'_>, id: ProjectId) -> Step<Self> {
+        let project = Self::seen(change, id).await?;
+        if change.is_guest() && project.keeper.is_none() {
+            return Err(Stop::UNAVAILABLE);
+        }
+        Ok(project)
+    }
+
+    /// Where they may say something, as guests may too.
+    pub async fn seen(change: &mut Change<'_>, id: ProjectId) -> Step<Self> {
         let project = "
             SELECT keeper_id FROM projects
             WHERE workspace_id = $1 AND id = $2 AND NOT is_archived
@@ -129,16 +140,14 @@ impl Workplace {
 }
 
 /// Whether someone can own a task there, help with it, or do a step of it.
-async fn may_work(change: &mut Change<'_>, project: &Workplace, member: MemberId) -> Step<bool> {
-    let member = i64::from(member);
-    if project.keeper.is_some_and(|keeper| keeper != member) {
-        return Ok(false);
-    }
-    let active = "
-        SELECT EXISTS (SELECT 1 FROM members WHERE workspace_id = $1 AND id = $2 AND is_active)
-    ";
-    let query = sqlx::query_scalar(active).bind(change.workspace_id());
-    Ok(query.bind(member).fetch_one(&mut *change.conn).await?)
+pub async fn may_work(
+    change: &mut Change<'_>,
+    project: &Workplace,
+    member: MemberId,
+) -> Result<bool> {
+    let scopes = [project.scope()].into();
+    let visible = visible(change.conn, change.workspace, &[member], Some(&scopes)).await?;
+    Ok(visible.sees(member, project.scope()))
 }
 
 /// A title, or the text of a step or of a field.
@@ -179,13 +188,25 @@ pub struct TaskRow {
 impl TaskRow {
     /// Also a deleted one.
     async fn find(change: &mut Change<'_>, id: TaskId) -> Step<(Self, Workplace)> {
+        let task = Self::read(change, id).await?;
+        let project = Workplace::find(change, task.project_id.try_into()?).await?;
+        Ok((task, project))
+    }
+
+    async fn read(change: &mut Change<'_>, id: TaskId) -> Step<Self> {
         let task = "SELECT * FROM tasks WHERE workspace_id = $1 AND id = $2";
         let query = sqlx::query_as::<_, Self>(task).bind(i64::from(change.workspace));
         let query = query.bind(i64::from(id));
         let task = query.fetch_optional(&mut *change.conn).await?;
-        let task = task.ok_or(Stop::UNAVAILABLE)?;
-        let project = Workplace::find(change, task.project_id.try_into()?).await?;
-        Ok((task, project))
+        task.ok_or(Stop::UNAVAILABLE)
+    }
+
+    /// One that they may say something about.
+    async fn seen(change: &mut Change<'_>, id: TaskId) -> Step<(Self, Workplace)> {
+        let task = Self::read(change, id).await?;
+        let project = Workplace::seen(change, task.project_id.try_into()?).await?;
+        let is_there = task.deleted_at.is_none();
+        is_there.then_some((task, project)).ok_or(Stop::UNAVAILABLE)
     }
 
     async fn living(change: &mut Change<'_>, id: TaskId) -> Step<(Self, Workplace)> {

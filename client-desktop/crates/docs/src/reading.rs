@@ -166,7 +166,7 @@ impl DocView {
     }
 
     pub(crate) fn comment_on(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.viewing.is_none() && self.can_write(cx) {
+        if self.viewing.is_none() && self.can_comment(cx) {
             self.selected = Some(ix);
             self.set_about(About::Part(ix), window, cx);
             self.show_side(Some(Side::Comments), window, cx);
@@ -363,7 +363,7 @@ impl DocView {
         let data = self.workspace.read(cx);
         let line = Line::new(part, data);
         let is_selected = self.selected == Some(ix);
-        let can_act = self.viewing.is_none() && self.can_write(cx);
+        let can_act = self.viewing.is_none() && self.can_comment(cx);
         let said = self.doc(cx).map_or(0, |doc| {
             let open = doc.open_comments();
             open.filter(|it| it.passage.as_ref().is_some_and(|it| it.part == Some(ix)))
@@ -380,7 +380,7 @@ impl DocView {
             Tools::new(
                 ("doc-part-tools", ix),
                 group.clone(),
-                Self::part_tools(ix, part, cx),
+                self.part_tools(ix, part, cx),
             )
         });
         let row = h_flex()
@@ -439,7 +439,7 @@ impl DocView {
         column().relative().pt(rems(gap(part, follows))).child(row)
     }
 
-    fn part_tools(ix: usize, part: &Part, cx: &Context<Self>) -> Div {
+    fn part_tools(&self, ix: usize, part: &Part, cx: &Context<Self>) -> Div {
         let button = |id: &'static str, icon: AppIcon, label: &str| {
             Button::new((id, ix))
                 .ghost()
@@ -461,7 +461,7 @@ impl DocView {
                     this.comment_on(ix, window, cx);
                 })),
             )
-            .when(part.kind != PartKind::Code, |tools| {
+            .when(self.can_write(cx) && part.kind != PartKind::Code, |tools| {
                 tools.child(
                     button("task-of-part", AppIcon::ListTodo, "doc.make_task").on_click(
                         cx.listener(move |this, _, _, cx| {
@@ -486,8 +486,8 @@ impl DocView {
             .iter()
             .map(|(_, link)| (*link, link_name(*link, data)))
             .collect();
-        let can_act = self.viewing.is_none() && self.can_write(cx);
-        let can_task = can_act && part.kind != PartKind::Code;
+        let can_act = self.viewing.is_none() && self.can_comment(cx);
+        let can_task = can_act && self.can_write(cx) && part.kind != PartKind::Code;
         let words = part.text.clone();
         let view = cx.weak_entity();
         let item = move |view: &WeakEntity<Self>, label: SharedString, run: PartAction| {
