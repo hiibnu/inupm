@@ -1,4 +1,4 @@
-//! Getting in and out.
+//! Getting in and out, here and on a device that is somewhere else.
 
 use std::sync::Arc;
 
@@ -14,7 +14,8 @@ use axum::{
     routing::{get, post},
 };
 use inupm_protocol::{
-    CodeOutcome, CodeSent, Done, GoogleOutcome, GoogleStarted, Ways,
+    CodeOutcome, CodeSent, Devices, Done, EndDevice, GoogleOutcome, GoogleStarted, Ways,
+    http::{DEVICE_END, DEVICES, THIS_DEVICE},
     sign_in::{CODE, CODE_CHECK, GOOGLE, GOOGLE_FINISH, SIGN_OUT, WAYS},
 };
 
@@ -33,6 +34,9 @@ pub fn routes() -> Router<Arc<App>> {
         .route(auth::CALLBACK, get(come_back))
         .route(GOOGLE_FINISH, post(finish_google))
         .route(SIGN_OUT, post(sign_out))
+        .route(DEVICES, get(devices))
+        .route(THIS_DEVICE, post(name_device))
+        .route(DEVICE_END, post(end_device))
 }
 
 type Body = Result<Bytes, BytesRejection>;
@@ -107,15 +111,46 @@ async fn finish_google(
 }
 
 async fn sign_out(State(app): State<Arc<App>>, session: Session) -> Result<Json<Done>, Refused> {
+    let ended = end(&app, session.account, session.id).await?;
+    ended.then_some(Json(Done {})).ok_or(Refused::SignedOut)
+}
+
+async fn devices(State(app): State<Arc<App>>, session: Session) -> Result<Json<Devices>, Refused> {
+    Ok(Json(auth::devices(&app.pool, session).await?))
+}
+
+async fn name_device(
+    State(app): State<Arc<App>>,
+    session: Session,
+    body: Body,
+) -> Result<Json<Done>, Refused> {
+    auth::name_device(&app.pool, session, &read(body)?).await?;
+    Ok(Json(Done {}))
+}
+
+async fn end_device(
+    State(app): State<Arc<App>>,
+    session: Session,
+    body: Body,
+) -> Result<Json<Done>, Refused> {
+    let EndDevice { id } = read(body)?;
+    let id = i64::try_from(id).map_err(|_| Refused::Unavailable)?;
+    let ended = end(&app, session.account, id).await?;
+    ended.then_some(Json(Done {})).ok_or(Refused::Unavailable)
+}
+
+/// Ends a session of this account with everything that it opened. False if
+/// there was none.
+async fn end(app: &Arc<App>, account: i64, session: i64) -> Result<bool, Refused> {
     let work = app.clone();
     let ended = app.finish(async move {
-        let ended = auth::end(&work.pool, session.id).await;
-        if let Err(error) = calls::signed_out(&work, session.id).await {
+        let ended = auth::end(&work.pool, account, session).await;
+        if let Err(error) = calls::signed_out(&work, session).await {
             tracing::warn!(%error, "the sweep ends the call of a session");
         }
         // Also after an error, which may hide a commit that went through. After
         // the commit, so that a workspace they joined just now is among them.
-        match auth::workspaces_of(&work.pool, session.account).await {
+        match auth::workspaces_of(&work.pool, account).await {
             Ok(workspaces) => workspaces.into_iter().for_each(|it| work.hub.wake(it)),
             Err(error) => {
                 tracing::warn!(%error, "every sender has to look");
@@ -124,6 +159,5 @@ async fn sign_out(State(app): State<Arc<App>>, session: Session) -> Result<Json<
         }
         Ok(ended?)
     });
-    let ended = ended.await?;
-    ended.then_some(Json(Done {})).ok_or(Refused::SignedOut)
+    ended.await
 }

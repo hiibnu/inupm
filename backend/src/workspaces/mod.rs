@@ -23,9 +23,9 @@ use crate::Result;
 pub use by_itself::{Deed, Moment, by_itself};
 pub use change::{Acting, Alone, Change, Step, Stop, Tools, accept, access_of, lock, moment};
 pub use emoji::load as load_emoji;
-pub use founding::found;
 #[cfg(debug_assertions)]
 pub use founding::{Company, add_private_project};
+pub use founding::{found, may_found};
 pub use held::Held;
 pub use invitations::{
     Inviter, change_link, check_manager, invite, is_open_to, list, open, resend, withdraw,

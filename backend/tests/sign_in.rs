@@ -6,12 +6,15 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    device::{MALFORMED, SIGNED_OUT, TOO_MANY},
+    device::{MALFORMED, NOT_THERE, SIGNED_OUT, TOO_MANY, known, new_workspace},
     mailbox::{self, address, mails},
     *,
 };
 use inupm_protocol::{
-    CodeOutcome, CodeRequest, Done, ErrorBody, GoodbyeReason, Language, Secret, Ways, sign_in,
+    CodeOutcome, CodeRequest, Devices, Done, EndDevice, ErrorBody, GoodbyeReason, Language,
+    Membership, Secret, System, Ways,
+    http::{DEVICE_END, DEVICES, THIS_DEVICE},
+    limits, sign_in, workspaces,
 };
 use inupm_server::MIGRATOR;
 use reqwest::Method;
@@ -395,6 +398,74 @@ async fn signing_out_closes_what_the_session_opened(pool: PgPool) {
         let delivery = live.delivery().await;
         assert_eq!((delivery.from, delivery.to), (copy.cursor, seq));
     }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_lost_device_is_signed_out_from_another(pool: PgPool) {
+    let world = World::new(pool).await;
+    let phone = world.rani.device();
+    let (laptop, _) = world.device().sign_in(&world.rani.email).await;
+    let called = |name: &str| inupm_protocol::Device {
+        system: System::Macos,
+        name: name.to_owned(),
+    };
+    let long = "a".repeat(limits::DEVICE_NAME + 1);
+    for bad in [" Mac", "Mac\nRani", "\u{7}", &long] {
+        let told = laptop.post::<Done>(THIS_DEVICE, &called(bad)).await;
+        assert_eq!(told, Err(MALFORMED), "{bad:?}");
+    }
+    let mac = called("Mac Rani");
+    laptop.post::<Done>(THIS_DEVICE, &mac).await.unwrap();
+
+    let all = phone.get::<Devices>(DEVICES).await.unwrap().devices;
+    assert_eq!(all.iter().filter(|it| it.is_this).count(), 1);
+    // The latest comes first.
+    assert_eq!((all[0].is_this, &all[0].device), (false, &mac));
+    let lost = EndDevice { id: all[0].id };
+
+    // Nobody else ends it, or learns that it is there.
+    let dewi = world.dewi.device();
+    let others = dewi.get::<Devices>(DEVICES).await.unwrap().devices;
+    assert!(others.iter().all(|it| it.id != lost.id));
+    for id in [lost.id, u64::MAX] {
+        let ended = dewi.post::<Done>(DEVICE_END, &EndDevice { id }).await;
+        assert_eq!(ended, Err(NOT_THERE));
+    }
+    let mut there = world.rani.clone();
+    there.token = laptop.token.clone().unwrap();
+    let mut closing = there.follow(&world.rani.copy().await).await;
+
+    phone.post::<Done>(DEVICE_END, &lost).await.unwrap();
+    assert_eq!(closing.goodbye().await, GoodbyeReason::SignedOut);
+    assert_eq!(laptop.session().await, Err(SIGNED_OUT));
+    assert!(phone.session().await.is_ok());
+    let again = phone.post::<Done>(DEVICE_END, &lost).await;
+    assert_eq!(again, Err(NOT_THERE));
+    let left = phone.get::<Devices>(DEVICES).await.unwrap().devices;
+    assert_eq!(left, all[1..]);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_closed_server_lets_only_owners_make_workspaces(pool: PgPool) {
+    let world = World::with(pool, &[("INUPM_NEW_WORKSPACES", "owners")]).await;
+    let count = "SELECT count(*) FROM workspaces";
+    let before = world.number(count).await;
+    let stranger = known(&world, &address("baru")).await;
+    let wanted = new_workspace("Baru");
+    let make = || stranger.post::<Membership>(workspaces::WORKSPACES, &wanted);
+    assert!(stranger.session().await.unwrap().is_closed);
+    assert_eq!(make().await, Err(NOT_THERE));
+    // A link still lets them in, and being a member is not enough.
+    let link = world.rani.link_token().await;
+    stranger.join(link, "Baru").await.unwrap();
+    assert!(stranger.session().await.unwrap().is_closed);
+    assert_eq!(make().await, Err(NOT_THERE));
+    assert_eq!(world.number(count).await, before);
+
+    let owner = world.rani.device();
+    assert!(!owner.session().await.unwrap().is_closed);
+    owner.found("Cabang").await;
+    assert_eq!(world.number(count).await, before + 1);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

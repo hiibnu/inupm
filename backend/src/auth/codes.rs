@@ -147,7 +147,7 @@ pub async fn check(app: &App, check: &CodeCheck) -> Result<CodeOutcome, Refused>
     let query = sqlx::query(used).bind(&secret_hash[..]);
     query.execute(&mut *tx).await?;
     let account = account_of(&mut tx, &email).await?;
-    let signed_in = sign_in(&mut tx, account).await?;
+    let signed_in = sign_in(app, &mut tx, account).await?;
     tx.commit().await?;
     Ok(CodeOutcome::SignedIn(signed_in))
 }

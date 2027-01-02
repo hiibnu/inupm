@@ -14,6 +14,7 @@ mod attendance;
 mod audit;
 mod cache;
 mod calls;
+mod devices;
 mod find;
 mod hooks;
 mod invites;
@@ -52,7 +53,7 @@ pub use account::{Inside, Loss};
 pub use address::Address;
 pub use calls::{CallNews, CallPlace, REACTION, Stay};
 pub use network::Failure;
-pub use places::{LinkProblem, new_key, workspaces};
+pub use places::{LinkProblem, can_create, new_key, workspaces};
 pub use project_updates::new_update;
 pub use sales::new_deal;
 
@@ -188,11 +189,15 @@ pub struct Remote {
     /// What is in there, once it was read.
     kept: Option<Keys>,
     session: Option<Secret>,
+    /// The session whose device the server was told in this run.
+    named: Option<Secret>,
     /// `None` while nobody is signed in, and with a session from outside.
     account: Option<Account>,
     /// What the session may open, as the server said last.
     memberships: Vec<Membership>,
     invitations: Vec<Invitation>,
+    /// The server lets this account join workspaces, and make none.
+    is_closed: bool,
     ways: Option<Ways>,
     /// Invitations that whoever comes in turned down on the way.
     turned_down: Vec<InviteId>,
@@ -363,9 +368,11 @@ impl Remote {
             keys: KeyRing::new(&address, folder),
             kept: None,
             session: lent,
+            named: None,
             account: None,
             memberships: Vec::new(),
             invitations: Vec::new(),
+            is_closed: false,
             ways: None,
             turned_down: Vec::new(),
             made: None,

@@ -46,12 +46,13 @@ pub enum Section {
     Holidays,
     Tags,
     Emoji,
+    Devices,
     System,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Profile,
         Self::Status,
         Self::Appearance,
@@ -61,6 +62,7 @@ impl Section {
         Self::Holidays,
         Self::Tags,
         Self::Emoji,
+        Self::Devices,
         Self::System,
         Self::Shortcuts,
     ];
@@ -75,6 +77,7 @@ impl Section {
         let has_presence = data.offers(Capability::Presence);
         let has_profile = data.offers(Capability::Profile);
         let has_contact = data.offers(Capability::Contact);
+        let has_account = data.is_on_server();
         let all = Self::ALL.into_iter();
         all.filter(move |section| match section {
             Self::Tags => has_tags,
@@ -82,6 +85,7 @@ impl Section {
             Self::Rooms => has_rooms,
             Self::Holidays => has_holidays,
             Self::Emoji => has_emoji,
+            Self::Devices => has_account,
             Self::Profile => has_profile || has_contact,
             Self::Status => has_presence,
             _ => true,
@@ -100,6 +104,7 @@ impl Section {
             Self::Holidays => "holidays",
             Self::Tags => "tags",
             Self::Emoji => "emoji",
+            Self::Devices => "devices",
             Self::System => "system",
             Self::Shortcuts => "shortcuts",
         }
@@ -124,6 +129,7 @@ impl Section {
             Self::Holidays => AppIcon::CalendarX,
             Self::Tags => AppIcon::Tag,
             Self::Emoji => AppIcon::FaceSlightlySmiling,
+            Self::Devices => AppIcon::Monitor,
             Self::System => AppIcon::SlidersHorizontal,
             Self::Shortcuts => AppIcon::Keyboard,
         }
@@ -145,6 +151,7 @@ pub struct Managers {
     pub rooms: AnyView,
     pub holidays: AnyView,
     pub emoji: AnyView,
+    pub devices: AnyView,
     pub data: AnyView,
 }
 
@@ -586,6 +593,7 @@ impl Render for SettingsView {
             Section::Holidays => manager(&self.managers.holidays),
             Section::Tags => manager(&self.managers.tags),
             Section::Emoji => manager(&self.managers.emoji),
+            Section::Devices => manager(&self.managers.devices),
             Section::System => {
                 let data = self.managers.data.clone();
                 system::render(self.about, data, &self.workspace, cx).into_any_element()

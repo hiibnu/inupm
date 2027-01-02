@@ -289,6 +289,16 @@ The program is then `target/release/inupm`, or `inupm.exe`. It needs no variable
 
 **First call.** Let two people call each other, one of them on another network, such as a phone's: only that shows that the firewall lets calls in. The app must be open to ring. A network that lets out nothing but web pages (TCP 443) cannot take part in calls; everything else works there.
 
+### Keep the server to yourself
+
+Anyone who knows the domain can sign in and make a workspace on your VPS. Once your own workspace is there, write this line into `.env`, and then `./inupm start`:
+
+```bash
+INUPM_NEW_WORKSPACES=owners
+```
+
+From then on only who owns a workspace makes another one. Everybody else needs an invitation or a link. Strangers can still sign in, but find nothing there.
+
 ## 7. Try a restore, before you need one
 
 A backup that was never restored is a hope. Do this once now, and once or twice a year:

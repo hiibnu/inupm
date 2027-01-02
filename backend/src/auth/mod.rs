@@ -1,6 +1,7 @@
 //! Who someone is: sessions, and the two ways to begin one.
 
 mod codes;
+mod devices;
 mod google;
 mod keys;
 mod limits;
@@ -13,10 +14,12 @@ use time::OffsetDateTime;
 
 use crate::{
     Result,
-    workspaces::{invitations_for, word},
+    api::App,
+    workspaces::{invitations_for, may_found, word},
 };
 
 pub use codes::{check as check_code, send as send_code};
+pub use devices::{list as devices, name as name_device};
 pub use google::{
     CALLBACK, Google, Returned, answered as google_answered, base64url, finish as finish_google,
     from_base64url, start as start_google,
@@ -67,17 +70,21 @@ pub async fn begin(conn: &mut PgConnection, account: i64) -> Result<Secret> {
     Ok(token)
 }
 
-async fn sign_in(conn: &mut PgConnection, account: i64) -> Result<SignedIn> {
+async fn sign_in(app: &App, conn: &mut PgConnection, account: i64) -> Result<SignedIn> {
     let token = begin(conn, account).await?;
-    let session = session_info(conn, account).await?;
+    let session = session_info(app, conn, account).await?;
     Ok(SignedIn { token, session })
 }
 
-/// Ends a session. Whoever calls this must close its connections afterwards,
-/// also after an error, which may hide a commit that went through.
-pub async fn end(pool: &PgPool, session: i64) -> Result<bool> {
-    let revoke = "UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL";
-    let done = sqlx::query(revoke).bind(session).execute(pool).await?;
+/// Ends a session of this account. Whoever calls this must close its connections
+/// afterwards, also after an error, which may hide a commit that went through.
+pub async fn end(pool: &PgPool, account: i64, session: i64) -> Result<bool> {
+    let revoke = "
+        UPDATE sessions SET revoked_at = now()
+        WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL AND expires_at > now()
+    ";
+    let query = sqlx::query(revoke).bind(session).bind(account);
+    let done = query.execute(pool).await?;
     Ok(done.rows_affected() > 0)
 }
 
@@ -91,16 +98,18 @@ pub async fn workspaces_of(pool: &PgPool, account: i64) -> Result<Vec<WorkspaceI
     ids.into_iter().map(|id| Ok(id.try_into()?)).collect()
 }
 
-pub async fn session_info(conn: &mut PgConnection, account: i64) -> Result<SessionInfo> {
+pub async fn session_info(app: &App, conn: &mut PgConnection, account: i64) -> Result<SessionInfo> {
     let find = "SELECT email::text, name FROM accounts WHERE id = $1";
     let query = sqlx::query_as::<_, (Option<String>, Option<String>)>(find).bind(account);
     let (email, name) = query.fetch_one(&mut *conn).await?;
     let memberships = memberships(conn, account, None).await?;
     let invitations: Vec<Invitation> = invitations_for(conn, account).await?;
+    let is_closed = !may_found(app, conn, account).await?;
     Ok(SessionInfo {
         memberships,
         account: email.map(|email| AccountInfo { email, name }),
         invitations,
+        is_closed,
     })
 }
 

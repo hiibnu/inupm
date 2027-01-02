@@ -341,6 +341,8 @@ pub const GITHUB_NAME: usize = 100;
 pub const INVITED_AT_ONCE: usize = 20;
 /// Of a person, in characters.
 pub const PERSON_NAME: usize = 60;
+/// What a computer is called, in characters.
+pub const DEVICE_NAME: usize = 80;
 /// In characters.
 pub const JOB: usize = 80;
 /// In characters.

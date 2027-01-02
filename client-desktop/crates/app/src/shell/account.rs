@@ -24,7 +24,7 @@ use super::{Shell, workspaces::Cover};
 use crate::{
     remote::{self, Failure, Remote, Reply},
     shell::Form,
-    welcome::{PasteLink, PasteLinkEvent, enter_words, loss_words},
+    welcome::{PasteLink, PasteLinkEvent, create_words, enter_words, loss_words},
 };
 
 /// Identifies the notification about a workspace that opens.
@@ -215,7 +215,7 @@ impl Shell {
             None => Reply::Now(Err(Failure::Failing)),
         };
         self.follow_entering(reply, window, cx, move |_, failure, _, cx| {
-            view.update(cx, |view, cx| view.fail(Some(enter_words(failure)), cx));
+            view.update(cx, |view, cx| view.fail(Some(create_words(failure)), cx));
         });
     }
 

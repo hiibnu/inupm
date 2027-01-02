@@ -69,7 +69,10 @@ pub use files::{File, FileKind, FilePurpose, FileState, NewFile, PictureSize};
 pub use frames::{Capability, ClientFrame, Delivery, GoodbyeReason, Hello, Resume, ServerFrame};
 pub use github::{GithubConnected, GithubHook, GithubHooks, HookSetup, NewGithubHook, Push};
 pub use goals::{CheckIn, Goal, GoalChange, GoalStatus, KeyResult, Measure, Quarter, ResultValue};
-pub use http::{AccountInfo, ErrorBody, ErrorCode, Membership, SessionInfo, Snapshot};
+pub use http::{
+    AccountInfo, Device, Devices, EndDevice, ErrorBody, ErrorCode, Membership, SessionInfo,
+    SignedInDevice, Snapshot, System,
+};
 pub use ids::{
     ApprovalId, AuditId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DealId,
     DocCommentId, DocId, EmojiId, Epoch, FieldId, FileId, GoalId, HookId, IdMint, InboxItemId,

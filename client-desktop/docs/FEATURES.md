@@ -152,7 +152,7 @@ Of 78 features, inupm has 68 and has 10 in part. What is wanted but not started 
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
-| Accounts, roles, guests and several workspaces | Yes | Yes | Partial | Needed | Four roles that the interface follows, invitations, member management with undo, two sample workspaces, making a new one, and one way to sign up and sign in with a code or with Google, for several accounts on one computer. Missing: real accounts, email, and connection to Google, and sync. |
+| Accounts, roles, guests and several workspaces | Yes | Yes | Partial | Needed | Four roles that the interface follows, invitations, member management with undo, two sample workspaces, making a new one, and one way to sign up and sign in with a code or with Google, for several accounts on one computer. On a server also a list of devices with a way to sign them out, and a server can let only owners make workspaces. Missing: real accounts, email, and connection to Google, and sync. |
 
 ## Wanted next
 

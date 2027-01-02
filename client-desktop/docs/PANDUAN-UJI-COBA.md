@@ -421,6 +421,15 @@ Perintah lain: `/ingatkan`, `/persetujuan`, `/rapat`, `/panggil`, `/bisukan`, `/
 5. Klik **Keluar dari akun**.
    Layar **Masuk ke inupm** muncul dengan email yang sudah terisi.
 
+### Perangkat dan server tertutup
+
+Bagian ini hanya ada di ruang kerja server.
+
+1. Masuk dengan akun yang sama di dua komputer.
+2. Di komputer pertama, buka **Pengaturan** > **Perangkat**. Keduanya ada di daftar, dan komputer yang sedang dipakai bertanda **Perangkat ini**.
+3. Klik **Keluarkan** pada komputer kedua, lalu setujui. Dalam beberapa saat komputer kedua diminta masuk lagi. Pesan yang sudah tersimpan di sana masih bisa dibaca.
+4. Kalau pengelola server memasang `INUPM_NEW_WORKSPACES=owners`, masuk dengan alamat baru yang tidak diundang. Pilihan **Buat ruang kerja baru** tidak ada, tetapi tautan undangan tetap bisa dipakai.
+
 ### Mendaftar dan masuk
 
 Mendaftar dan masuk memakai alur yang sama, tanpa kata sandi: email dan kode enam angka, atau akun Google, lalu langkah yang sesuai dengan alamatnya. Di bawah kartu ada satu alamat contoh untuk setiap cara. Mulailah setiap percobaan dari layar masuk, lewat **Keluar dari akun**.

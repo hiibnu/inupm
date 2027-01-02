@@ -210,7 +210,9 @@ impl Shell {
             .into_iter()
             .filter(|it| !it.is_open);
         commands.extend(others.map(|it| Command::SwitchWorkspace(it.id)));
-        commands.push(Command::NewWorkspace);
+        if remote::can_create(data, cx) {
+            commands.push(Command::NewWorkspace);
+        }
         if data.can_rename() {
             commands.push(Command::RenameWorkspace);
         }

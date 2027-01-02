@@ -206,6 +206,14 @@ pub fn wait_words(seconds: u32) -> SharedString {
     text_count("welcome.too_many_one", "welcome.too_many", minutes)
 }
 
+/// Why a workspace is not made.
+pub fn create_words(failure: Failure) -> SharedString {
+    match failure {
+        Failure::Unavailable => text("welcome.closed"),
+        other => enter_words(other),
+    }
+}
+
 /// Why someone does not get into a workspace.
 pub fn enter_words(failure: Failure) -> SharedString {
     match failure {

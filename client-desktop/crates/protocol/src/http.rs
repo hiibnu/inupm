@@ -5,13 +5,24 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Access, Capability, Epoch, Invitation, MemberId, ScopeContent, Seq, WorkspaceId};
+use crate::{
+    Access, Capability, Epoch, Invitation, MemberId, ScopeContent, Seq, Timestamp, WorkspaceId,
+};
 
 /// Holds [`PROTOCOL`](crate::PROTOCOL) as a decimal number.
 pub const PROTOCOL_HEADER: &str = "inupm-protocol";
 
 /// `GET`, answered with [`SessionInfo`].
 pub const SESSION: &str = "/v1/session";
+
+/// `GET`, answered with [`Devices`].
+pub const DEVICES: &str = "/v1/devices";
+/// `POST` with [`Device`], answered with [`Done`](crate::Done). Says what the
+/// session that asks is on.
+pub const THIS_DEVICE: &str = "/v1/devices/this";
+/// `POST` with [`EndDevice`], answered with [`Done`](crate::Done). 404 means
+/// that the session had ended already, or belongs to somebody else.
+pub const DEVICE_END: &str = "/v1/devices/end";
 
 /// `GET`, answered with [`Snapshot`].
 pub fn snapshot(workspace: WorkspaceId) -> String {
@@ -40,6 +51,57 @@ pub struct SessionInfo {
     /// Those that wait for the address of the account, the newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invitations: Vec<Invitation>,
+    /// This person can only join workspaces, and make none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_closed: bool,
+}
+
+/// Where an account is signed in, the latest first. Nobody else sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Devices {
+    pub devices: Vec<SignedInDevice>,
+}
+
+/// It does not say when the device was last used, because nobody writes that
+/// down.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedInDevice {
+    /// Names the session, and opens nothing.
+    pub id: u64,
+    /// When somebody signed in there.
+    pub since: Timestamp,
+    /// Whether it is the one that asks.
+    #[serde(default)]
+    pub is_this: bool,
+    #[serde(default)]
+    pub device: Device,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    #[serde(default)]
+    pub system: System,
+    /// What the computer is called, as
+    /// [`limits::clean_title`](crate::limits::clean_title) returns it. Empty if
+    /// nobody knows.
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum System {
+    Macos,
+    Windows,
+    Linux,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndDevice {
+    pub id: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

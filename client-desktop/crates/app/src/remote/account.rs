@@ -93,7 +93,7 @@ impl Account {
     }
 }
 
-fn found(memberships: &[Membership], invitations: &[wire::Invitation]) -> Found {
+fn found(memberships: &[Membership], invitations: &[wire::Invitation], is_closed: bool) -> Found {
     let workspaces = memberships.iter().map(info);
     let invitations = invitations.iter().filter_map(|it| it.id.map(|id| (id, it)));
     Found {
@@ -101,6 +101,7 @@ fn found(memberships: &[Membership], invitations: &[wire::Invitation]) -> Found 
         invitations: invitations
             .map(|(id, it)| read_invitation(id.into(), it))
             .collect(),
+        is_closed,
     }
 }
 
@@ -319,6 +320,8 @@ impl Remote {
 
     fn take_session(&mut self, session: &SessionInfo, cx: &mut Context<Self>) {
         self.memberships.clone_from(&session.memberships);
+        self.is_closed = session.is_closed;
+        self.name_device(cx);
         self.change_account(cx, |account| {
             account.memberships.clone_from(&session.memberships);
             if let Some(info) = &session.account {
@@ -485,7 +488,11 @@ impl Remote {
                 email: String::new(),
                 name: None,
             }),
-            found: found(&session.memberships, &session.invitations),
+            found: found(
+                &session.memberships,
+                &session.invitations,
+                session.is_closed,
+            ),
         };
         self.proved = Some(signed);
         inside
@@ -587,7 +594,7 @@ impl Remote {
                 email: account.email.clone(),
                 name: account.name.clone(),
             },
-            found: found(&self.memberships, &self.invitations),
+            found: found(&self.memberships, &self.invitations, self.is_closed),
         })
     }
 

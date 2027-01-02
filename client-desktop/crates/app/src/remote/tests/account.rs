@@ -5,6 +5,7 @@ mod attacks;
 mod attendance;
 mod audit;
 mod calls;
+mod devices;
 mod files;
 mod late;
 mod leave;

@@ -4,11 +4,12 @@ use std::fmt::Debug;
 
 use inupm_protocol::{
     Access, AccountInfo, Capability, CodeCheck, CodeOutcome, CodeRequest, CodeSent, Command,
-    CommandId, Decline, Done, ErrorBody, ErrorCode, GoogleFinish, GoogleOutcome,
+    CommandId, Decline, Device, Devices, Done, ErrorBody, ErrorCode, GoogleFinish, GoogleOutcome,
     GoogleReturnProblem, GoogleStart, GoogleStarted, Invitation, InvitationKey, Invitations,
     Invite, InviteId, InviteLink, Invited, Join, Language, LinkChange, LinkRequest, LookAt,
     MemberId, Membership, NewWorkspace, ProfileField, ReturnTag, Secret, SessionInfo, SignedIn,
-    Timestamp, WaitingInvitation, Ways, WorkspaceId, limits, sign_in, workspaces,
+    SignedInDevice, System, Timestamp, WaitingInvitation, Ways, WorkspaceId, limits, sign_in,
+    workspaces,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_string, to_value};
@@ -46,6 +47,7 @@ fn signed_in() -> SignedIn {
             name: Some("Rani".into()),
         }),
         invitations: vec![invitation(Some(id(7)))],
+        is_closed: true,
     };
     SignedIn {
         token: SECRET,
@@ -272,6 +274,7 @@ fn an_older_counterpart_can_go_on() {
         }],
         account: None,
         invitations: Vec::new(),
+        is_closed: false,
     };
     reads(old, &expected);
     reads(
@@ -282,6 +285,27 @@ fn an_older_counterpart_can_go_on() {
         to_value(ErrorBody::from(ErrorCode::Failed)).unwrap(),
         json!({ "error": "failed" })
     );
+}
+
+#[test]
+fn a_device_is_told_in_plain_words() {
+    let device = Device {
+        system: System::Macos,
+        name: "Mac Rani".into(),
+    };
+    assert_eq!(
+        to_value(&device).unwrap(),
+        json!({ "system": "macos", "name": "Mac Rani" })
+    );
+    returns(&Devices {
+        devices: vec![SignedInDevice {
+            id: 4,
+            since: AT,
+            is_this: true,
+            device,
+        }],
+    });
+    reads(json!({ "system": "brand_new" }), &Device::default());
 }
 
 #[test]

@@ -817,6 +817,7 @@ Limits a day: 60 from one IP, 600 from one network of IPv6, 5,000 in all. `GOOGL
 | Request | Who | Does | Answer |
 | --- | --- | --- | --- |
 | `GET /v1/session` | the session | | `SessionInfo`. An invitation is in it if it waits, is not past its time, the account is no member of that workspace, active or not, and the channel of a guest is not archived |
+| `GET /v1/devices`, `POST /v1/devices/this`, `POST /v1/devices/end` | the session | section 121 | |
 | `POST /v1/sign-out` | the session | `revoked_at = now()`, commit, then read the workspaces of the account and wake their senders. If they cannot be read, wake all | `Done`. 401 if it had ended: for the application that is the same |
 
 | Race | Why it is right |
@@ -832,7 +833,7 @@ An hourly job, next to `forget.rs`, deletes attempts a day after their end, coun
 
 | Request | Checks in order | Does | Answer |
 | --- | --- | --- | --- |
-| `POST /v1/workspaces` | 426, 401, 400 for a text that is blank, too long, or not clean; the key is known: answer with that membership; 10 a day for each account, 429 | all in one transaction, see below | `Membership` |
+| `POST /v1/workspaces` | 426, 401, 400 for a text that is blank, too long, or not clean; the key is known: answer with that membership; the server is closed to this account (section 122), 404; 10 a day for each account, 429 | all in one transaction, see below | `Membership` |
 
 **A new workspace**: the workspace with `founder_id` and `founding_key`, its counter, the founder as owner, the project with the prefix of `inupm_domain::prefix_of` and the five stages (section 11), the channel open to all with the founder as its member and manager and not linked to the project, `accounts.name`. `channel` must equal `inupm_domain::channel_name(channel)`. No events: nobody has a cursor below 1. The same key twice at once: the unique rule lets the second one wait, then `ON CONFLICT DO NOTHING` adds no row, and it answers with the workspace of the first.
 
@@ -1030,6 +1031,7 @@ The token is stored as soon as it is there, before a workspace is chosen, so som
 | `INUPM_MAIL_FROM` | Needed. One address, with or without a name |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Both or neither. One alone: the server does not start |
 | `INUPM_BEHIND_PROXY` | `true`: the caller is the **last** address in `X-Forwarded-For`, which the proxy itself added, or the proxy if there is no plain address. `false` or nothing: that header is ignored and the caller is whoever opened the connection. Anything else: the server does not start |
+| `INUPM_NEW_WORKSPACES` | Who may make workspaces: `everyone`, also without a value, or `owners`. Anything else: the server does not start. See section 122 |
 
 `dev-seed` needs only `DATABASE_URL`. What the server announces is in `CAPABILITIES` in `src/sync/mod.rs`. Section 30 says when it announces more.
 
@@ -3758,3 +3760,27 @@ Table: `migrations/0024_approval_files.sql`. Code: `approvals/files.rs`.
 - **In the application** the request waits in the queue until its files are there, and nothing else waits for it but its answers and its card. Undone before that, the server never hears of it.
 
 **Offered** as the capability `approval_files`, always. `RECORDS` stays 19, which no released application has yet. An older application shows a request without its files.
+
+## 121. Devices
+
+Columns: `migrations/0026_devices.sql`. Code: `auth/devices.rs`. Each session is one device (section 15).
+
+| Request | Does | Answer |
+| --- | --- | --- |
+| `GET /v1/devices` | | `Devices`: the sessions of the account that still open something, the latest first |
+| `POST /v1/devices/this` with `Device` | notes the system and the name of the computer on the session that asks. 400 for a name that is too long or not clean. An empty one is no name | `Done` |
+| `POST /v1/devices/end` with `EndDevice` | ends that session as signing out does, with its connections and its calls | `Done`. 404 if it ended before, does not exist, or belongs to somebody else |
+
+- **The application names itself** once in each run, after the server knows who it is. It can say anything, and only the account itself reads it.
+- **Only when somebody signed in is told.** Nobody writes down when a session was last used or from which address, for the reason in section 15.
+- **Ending a session deletes nothing on that device.** It can no longer ask for anything, but it keeps the copy that it has, which may hold something that was never sent.
+
+**Offered** always, without a capability, because it is about an account and not about a workspace. An older server answers 404, and the application says so. An older application has no name in the list.
+
+## 122. A server that is closed to new workspaces
+
+With `INUPM_NEW_WORKSPACES=owners` only an active owner of a workspace makes another one. Code: `may_found` in `workspaces/founding.rs`.
+
+- **Signing in stays open.** Refusing unknown addresses would tell which ones are known, and a link (section 17) is pasted only after signing in. Whoever comes without an invitation gets an account, and nothing that they can do with it.
+- **`SessionInfo.is_closed`** tells the application, which then offers no new workspace. The server checks it again when somebody asks for one.
+- **The first workspace** has to be made before the server is closed, because nobody owns one yet.

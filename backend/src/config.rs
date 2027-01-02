@@ -26,6 +26,8 @@ const SMTP_URL: &str = "INUPM_SMTP_URL";
 const MAIL_FROM: &str = "INUPM_MAIL_FROM";
 const ADMIN_MAIL: &str = "INUPM_ADMIN_MAIL";
 const BEHIND_PROXY: &str = "INUPM_BEHIND_PROXY";
+/// Who may make workspaces: `everyone`, or only `owners` of one.
+const NEW_WORKSPACES: &str = "INUPM_NEW_WORKSPACES";
 /// Holds the bytes of all files.
 pub const FOLDER: &str = "INUPM_FILES";
 const QUOTA: &str = "INUPM_FILES_QUOTA_GB";
@@ -143,6 +145,7 @@ pub struct Accounts {
     pub(crate) livekit: Option<LiveKit>,
     /// Whether a proxy in front says who the caller is.
     pub(crate) is_behind_proxy: bool,
+    pub(crate) only_owners_found: bool,
 }
 
 impl Accounts {
@@ -186,6 +189,11 @@ impl Accounts {
             Some("true") => true,
             Some(_) => return Err(ConfigError::Unclear(BEHIND_PROXY)),
         };
+        let only_owners_found = match value(NEW_WORKSPACES).as_deref() {
+            None | Some("everyone") => false,
+            Some("owners") => true,
+            Some(_) => return Err(ConfigError::Unclear(NEW_WORKSPACES)),
+        };
         Ok(Self {
             keys,
             public_url,
@@ -193,6 +201,7 @@ impl Accounts {
             google,
             livekit,
             is_behind_proxy,
+            only_owners_found,
         })
     }
 }
@@ -274,6 +283,7 @@ impl Debug for Accounts {
             .field("offers_google", &self.google.is_some())
             .field("livekit", &self.livekit)
             .field("is_behind_proxy", &self.is_behind_proxy)
+            .field("only_owners_found", &self.only_owners_found)
             .finish_non_exhaustive()
     }
 }
@@ -417,6 +427,13 @@ mod tests {
         assert_eq!(error(GOOGLE_SECRET, "a"), ConfigError::Missing(GOOGLE_ID));
         assert_eq!(error(BEHIND_PROXY, "1"), ConfigError::Unclear(BEHIND_PROXY));
         assert_eq!(error(MAIL_FROM, "x"), ConfigError::Unclear(MAIL_FROM));
+        assert!(!accounts.only_owners_found);
+        let closed = with(&[(NEW_WORKSPACES, "owners")]).unwrap();
+        assert!(closed.only_owners_found);
+        assert_eq!(
+            error(NEW_WORKSPACES, "owner"),
+            ConfigError::Unclear(NEW_WORKSPACES)
+        );
     }
 
     #[test]

@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, Render, SharedString, Styled, WeakEntity, Window,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, PathPromptOptions, Render, SharedString, Styled, WeakEntity, Window,
     component::{ActiveTheme, Disableable, WindowExt, button::Button},
     div,
 };
@@ -168,11 +168,8 @@ impl DataManager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let question = cx.new(|cx| Question {
-            words,
-            focus: cx.focus_handle(),
-        });
-        let focus = question.read(cx).focus.clone();
+        let question = cx.new(|cx| Question::new(words, cx));
+        let focus = question.focus_handle(cx);
         let shell = self.shell.clone();
         // The dialog may ask twice before it closes.
         let next = std::cell::Cell::new(Some(next));
@@ -293,10 +290,25 @@ impl Render for DataManager {
     }
 }
 
-/// What a dialog asks before everything is replaced.
-struct Question {
+/// What a dialog asks before something that cannot be undone.
+pub(crate) struct Question {
     words: SharedString,
     focus: FocusHandle,
+}
+
+impl Question {
+    pub(crate) fn new(words: SharedString, cx: &mut Context<Self>) -> Self {
+        Self {
+            words,
+            focus: cx.focus_handle(),
+        }
+    }
+}
+
+impl Focusable for Question {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl Render for Question {

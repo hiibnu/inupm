@@ -91,6 +91,8 @@ pub struct App {
     pub calls: Watch,
     pub public_url: String,
     is_behind_proxy: bool,
+    /// Everybody else only joins the workspaces that are there.
+    pub only_owners_found: bool,
     /// How many batches of one workspace may use the database, so that those who
     /// wait for its lock leave connections for everyone else.
     turns: Shares<WorkspaceId>,
@@ -130,6 +132,7 @@ impl App {
             calls: Watch::default(),
             public_url: accounts.public_url,
             is_behind_proxy: accounts.is_behind_proxy,
+            only_owners_found: accounts.only_owners_found,
             turns: Shares::new(places(connections / 3)),
             seats: Shares::new(CONNECTIONS),
             limits: Limits::default(),
@@ -437,7 +440,7 @@ async fn session(
     session: Session,
 ) -> Result<Json<SessionInfo>, Refused> {
     let mut conn = app.pool.acquire().await?;
-    let info = auth::session_info(&mut conn, session.account).await?;
+    let info = auth::session_info(&app, &mut conn, session.account).await?;
     Ok(Json(info))
 }
 

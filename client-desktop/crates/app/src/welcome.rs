@@ -19,7 +19,7 @@ use inupm_ui::{Elevation, TypeScale, text_with_all};
 use crate::remote::Loss;
 
 pub use create::{NewWorkspace, NewWorkspaceEvent};
-pub use door::enter_words;
+pub use door::{create_words, enter_words};
 pub use link::{PasteLink, PasteLinkEvent};
 pub use sign_in::{Arrival, SignIn, SignInEvent};
 

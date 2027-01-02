@@ -308,7 +308,8 @@ fn choices(found: &Found, has_links: bool) -> Vec<Choice> {
     let own = found.workspaces.iter().map(|it| Choice::Open(it.id));
     let invitations = found.invitations.iter().map(|it| Choice::Join(it.id));
     let link = has_links.then_some(Choice::Link);
-    let all = own.chain(invitations).chain([Choice::Create]).chain(link);
+    let create = (!found.is_closed).then_some(Choice::Create);
+    let all = own.chain(invitations).chain(create).chain(link);
     all.collect()
 }
 
@@ -364,7 +365,7 @@ impl Render for Choose {
             .track_scroll(&self.scroll)
             .children(own)
             .children(invitations)
-            .child(self.render_other(Choice::Create, cx))
+            .children((!self.found.is_closed).then(|| self.render_other(Choice::Create, cx)))
             .children(self.has_links.then(|| self.render_other(Choice::Link, cx)));
         // The kit scrolls to what Tab reaches only next to its scrollbar.
         let list = v_flex()
@@ -393,6 +394,17 @@ impl Render for Choose {
                 text_with("welcome.choose_hint", "email", &self.email),
                 cx,
             ))
+            .children((is_new && self.found.is_closed).then(|| {
+                let words = text("welcome.closed");
+                div()
+                    .id("welcome-closed")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(words.clone())
+                    .type_meta()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(words)
+            }))
             .child(list)
             .children(self.problem.clone().map(|words| complaint(words, cx)))
             .child(ways(Some(back.into_any_element()), None))

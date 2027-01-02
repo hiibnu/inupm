@@ -422,6 +422,7 @@ impl Remote {
     /// there may be of someone else.
     fn learn_who(&mut self, session: &SessionInfo, cx: &mut Context<Self>) {
         self.memberships.clone_from(&session.memberships);
+        self.is_closed = session.is_closed;
         let is_ours = |replica: &Replica| {
             let mut all = session.memberships.iter();
             all.any(|it| replica.is_of(it.workspace, it.member))

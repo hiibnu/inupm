@@ -302,7 +302,7 @@ pub async fn finish(app: &App, request: &GoogleFinish) -> Result<GoogleOutcome, 
     let Some(account) = query.fetch_optional(&mut *tx).await? else {
         return Ok(GoogleOutcome::Failed);
     };
-    let signed_in = sign_in(&mut tx, account).await?;
+    let signed_in = sign_in(app, &mut tx, account).await?;
     tx.commit().await?;
     Ok(GoogleOutcome::SignedIn(signed_in))
 }

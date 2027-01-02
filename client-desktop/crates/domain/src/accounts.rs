@@ -118,6 +118,8 @@ pub struct Found {
     pub workspaces: Vec<WorkspaceInfo>,
     /// The newest first.
     pub invitations: Vec<Invitation>,
+    /// Whoever comes in can only join, and make no workspace.
+    pub is_closed: bool,
 }
 
 /// An invitation as the person who got it sees it.
@@ -265,6 +267,7 @@ impl Workspace {
                 .into_iter()
                 .map(|(home, invite)| home.describe(invite))
                 .collect(),
+            is_closed: false,
         }
     }
 

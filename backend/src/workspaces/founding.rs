@@ -17,6 +17,20 @@ use crate::{
 
 const FOR_ACCOUNT: i32 = 10;
 
+/// On a server that is closed only whoever owns a workspace makes another one.
+pub async fn may_found(app: &App, conn: &mut PgConnection, account: i64) -> Result<bool> {
+    if !app.only_owners_found {
+        return Ok(true);
+    }
+    let owns = "
+        SELECT EXISTS (
+            SELECT FROM members WHERE account_id = $1 AND is_active AND access = 'owner'
+        )
+    ";
+    let query = sqlx::query_scalar(owns).bind(account);
+    Ok(query.fetch_one(conn).await?)
+}
+
 /// The same key again answers with the same workspace.
 pub async fn found(app: &App, account: i64, wanted: &NewWorkspace) -> Result<Membership, Refused> {
     let is_title = |text: &str, most| {
@@ -44,6 +58,9 @@ pub async fn found(app: &App, account: i64, wanted: &NewWorkspace) -> Result<Mem
         .fetch_optional(&mut *tx)
         .await?;
     let id = if let Some(id) = made {
+        if !may_found(app, &mut tx, account).await? {
+            return Err(Refused::Unavailable);
+        }
         let account_key = account.to_be_bytes();
         let limit = Limit {
             kind: "workspace_account",

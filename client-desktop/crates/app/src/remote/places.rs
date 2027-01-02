@@ -27,6 +27,16 @@ pub fn workspaces(data: &Workspace, cx: &App) -> Vec<WorkspaceInfo> {
     }
 }
 
+/// Whether whoever is here may make another workspace. What the server said when
+/// the run began can be older than what is known of the workspaces.
+pub fn can_create(data: &Workspace, cx: &App) -> bool {
+    current(cx).is_none_or(|remote| {
+        let remote = remote.read(cx);
+        let mut all = remote.workspaces(data).into_iter();
+        !remote.is_closed || all.any(|it| it.access == Access::Owner)
+    })
+}
+
 /// What the server says about a workspace of the session.
 pub(super) fn info(of: &Membership) -> WorkspaceInfo {
     WorkspaceInfo {

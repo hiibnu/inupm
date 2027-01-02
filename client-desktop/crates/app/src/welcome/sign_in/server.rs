@@ -19,7 +19,7 @@ use crate::{
     welcome::{
         card,
         choose::Choice,
-        door::enter_words,
+        door::{create_words, enter_words},
         heading,
         link::{PasteLink, PasteLinkEvent},
         loss_words, ways,
@@ -330,7 +330,7 @@ impl SignIn {
             }
             Step::Create => {
                 if let Some(it) = &self.create {
-                    it.update(cx, |it, cx| it.fail(words, cx));
+                    it.update(cx, |it, cx| it.fail(Some(create_words(failure)), cx));
                 }
             }
             Step::Link => {

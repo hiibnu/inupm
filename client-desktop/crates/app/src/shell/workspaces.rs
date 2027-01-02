@@ -582,7 +582,9 @@ impl Shell {
             },
         );
         let menu = menu
-            .item(run(text("workspace.new"), Self::open_new_workspace))
+            .when(remote::can_create(data, cx), |menu| {
+                menu.item(run(text("workspace.new"), Self::open_new_workspace))
+            })
             .when(remote::current(cx).is_some(), |menu| {
                 menu.item(run(text("workspace.paste_link"), Self::open_paste_link))
             })

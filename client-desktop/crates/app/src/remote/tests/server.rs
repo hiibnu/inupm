@@ -4,6 +4,7 @@
 
 mod attendance;
 mod calls;
+mod devices;
 mod hooks;
 mod leave;
 mod meetings;
@@ -88,6 +89,10 @@ pub struct World {
     attempts: HashMap<String, (String, u8)>,
     pub sessions: HashMap<String, String>,
     pub ended: HashSet<String>,
+    /// The session of each device, and what it says about itself.
+    devices: Vec<(String, Value)>,
+    /// Whether people can only join workspaces.
+    pub is_closed: bool,
     made: HashMap<String, u64>,
     google: Option<(Value, String)>,
     pub batches: Vec<(u64, Value)>,
@@ -408,12 +413,13 @@ impl World {
             .filter(|it| it.is_open && it.email == email);
         let offers = offers.map(|it| self.invitation(it.workspace, Some(it.id), it.access));
         json!({ "account": { "email": email }, "memberships": own.collect::<Vec<_>>(),
-            "invitations": offers.collect::<Vec<_>>() })
+            "invitations": offers.collect::<Vec<_>>(), "is_closed": self.is_closed })
     }
 
     fn let_in(&mut self, email: &str) -> Value {
         let token = self.secret();
         self.sessions.insert(token.clone(), email.into());
+        self.devices.push((token.clone(), json!({})));
         json!({ "result": "signed_in", "token": token, "session": self.session(email) })
     }
 
@@ -508,6 +514,7 @@ impl World {
         let parts: Vec<_> = path.split(['/', ' ']).skip(3).collect();
         match parts[..] {
             ["session"] => (200, self.session(&email)),
+            ["devices", ref rest @ ..] => self.answer_device(session, &email, rest, body),
             ["sign-out"] => {
                 self.end(session);
                 (200, json!({}))

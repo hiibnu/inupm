@@ -328,6 +328,7 @@ fn everything_returns_as_it_was() {
         }],
         account: None,
         invitations: Vec::new(),
+        is_closed: false,
     });
     returns(&ErrorBody::from(ErrorCode::Unavailable));
 }
