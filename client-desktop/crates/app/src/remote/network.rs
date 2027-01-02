@@ -402,18 +402,24 @@ fn listen(
 /// Nothing came for a moment. What came of a message so far is kept.
 fn is_pause(error: &io::Error) -> bool {
     use io::ErrorKind::{TimedOut, WouldBlock};
+    /// What Windows can say instead of a timeout, and the standard library has no
+    /// kind for it.
+    const IO_PENDING: i32 = 997;
     matches!(error.kind(), TimedOut | WouldBlock)
+        || cfg!(windows) && error.raw_os_error() == Some(IO_PENDING)
 }
 
 /// Remembers when something came last, also a part of a long message.
 struct Wire {
-    stream: TcpStream,
+    /// One handle for everyone, because on Windows a clone of a socket does not
+    /// hear of a timeout that is set on the other one.
+    stream: Rc<TcpStream>,
     heard: Rc<Cell<Instant>>,
 }
 
 impl Read for Wire {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        let count = self.stream.read(into)?;
+        let count = (&*self.stream).read(into)?;
         self.heard.set(Instant::now());
         Ok(count)
     }
@@ -421,11 +427,11 @@ impl Read for Wire {
 
 impl Write for Wire {
     fn write(&mut self, from: &[u8]) -> io::Result<usize> {
-        self.stream.write(from)
+        (&*self.stream).write(from)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
+        (&*self.stream).flush()
     }
 }
 
@@ -463,9 +469,9 @@ fn open(
         .max_message_size(Some(LARGEST))
         // One frame is much less without this, and the server sends one frame.
         .max_frame_size(Some(LARGEST));
-    let listener = stream.try_clone().map_err(|_| Failure::Unreachable)?;
+    let stream = Rc::new(stream);
     let wire = Wire {
-        stream,
+        stream: Rc::clone(&stream),
         heard: Rc::clone(heard),
     };
     // Two providers are linked, one of them by LiveKit, and rustls panics if nobody
@@ -473,8 +479,7 @@ fn open(
     _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     match client_tls_with_config(request, wire, Some(limits), None) {
         Ok((socket, _)) => {
-            // Both are the same socket.
-            let is_set = listener.set_read_timeout(Some(LISTEN));
+            let is_set = stream.set_read_timeout(Some(LISTEN));
             is_set.map_err(|_| Failure::Unreachable)?;
             Ok(socket)
         }
