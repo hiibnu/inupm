@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use inupm::Shell;
 use inupm_domain::{Concern, Layout, ProjectId, Scope, TaskStatus, Workspace, mock};
-use inupm_tasks::TasksView;
+use inupm_tasks::{TasksView, project_report};
 use inupm_ui::cmd;
 
 struct TestApp<'a> {
@@ -153,7 +153,8 @@ async fn a_named_task_opens_next_to_the_overview(cx: &mut TestAppContext) {
 async fn the_overview_works_from_the_keyboard(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.open_overview(PROJECT);
-    // The line about the project comes first, then the first concern.
+    // The line about the project comes first, then the report and the first concern.
+    app.press("down");
     app.press("down");
     app.press("down");
     app.press("enter");
@@ -161,6 +162,18 @@ async fn the_overview_works_from_the_keyboard(cx: &mut TestAppContext) {
     app.open_overview(PROJECT);
     app.press(cmd!("f"));
     assert_eq!(app.tasks(TasksView::layout), Layout::List);
+}
+
+#[gpui_kit::test]
+async fn a_report_is_copied(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.open_overview(PROJECT);
+    app.click("overview-report");
+    assert!(app.is_shown("notice"));
+    let copied = app.step(|_, cx| cx.read_from_clipboard().and_then(|it| it.text()));
+    let wanted = app.data(|data| project_report(data, PROJECT, None));
+    assert!(wanted.is_some());
+    assert_eq!(copied, wanted);
 }
 
 #[gpui_kit::test]

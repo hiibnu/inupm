@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// How many tasks of a concern are named before the rest is one click away.
-const NAMED: usize = 4;
+pub(crate) const NAMED: usize = 4;
 /// The height of the tallest bar of the weeks, in rem.
 const TALLEST: f32 = 4.5;
 
@@ -122,7 +122,7 @@ impl TasksView {
             .pt_2()
             .pb_8()
             .children(self.render_facts(cx))
-            .children(self.render_updates_way(cx));
+            .children(self.render_ways(cx));
         let page = if is_split {
             let column = || v_flex().min_w_0().gap_8();
             page.child(

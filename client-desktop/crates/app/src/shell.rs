@@ -22,6 +22,7 @@ mod navigation;
 mod news;
 mod office;
 mod people;
+mod project_report;
 mod projects;
 mod refused;
 mod returning;

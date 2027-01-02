@@ -1700,6 +1700,17 @@ project:
   add: "Add"
   renamed: "Renamed to “%{name}”"
   deleted: "“%{name}” deleted"
+project_report:
+  copy: "Copy report"
+  copied: "The project report was copied"
+  copied_without: "The report was copied without the status update, because that could not be loaded."
+  title: "Report on %{name}, %{date}"
+  passed: "%{date} (passed)"
+  finished: "Finished this week"
+  this_week: "Due this week"
+  others: "and %{count} more"
+  due: "due %{date}"
+  last_update: "Latest status update by %{name}, %{date}:"
 project_update:
   title: "Status updates"
   new: "Write an update…"

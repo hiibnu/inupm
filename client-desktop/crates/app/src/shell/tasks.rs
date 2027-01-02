@@ -98,6 +98,7 @@ impl Shell {
                 TasksEvent::ReadUpdates(project) => {
                     this.open_project_updates(project, window, cx);
                 }
+                TasksEvent::CopyReport(project) => this.copy_project_report(project, window, cx),
                 TasksEvent::Reopen(project) => {
                     this.set_project_archived(project, false, window, cx);
                 }

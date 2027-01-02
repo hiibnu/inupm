@@ -172,3 +172,34 @@ async fn guests_are_told_none_of_it(cx: &mut TestAppContext) {
     });
     assert!(!run.is_shown(row) && !run.is_shown("overview-updates"));
 }
+
+#[gpui_kit::test]
+async fn a_report_has_the_last_one(cx: &mut TestAppContext) {
+    let (folder, server) = (Folder::new("updates-report"), FakeServer::start());
+    let mut log = Log::default();
+    log.say(1, 2, "Kabar lama");
+    log.say(2, 2, NOTE);
+    server.world().updates = Some(log);
+    let mut run = sit_down(cx, &folder, &server, RANI).await;
+    let copied = |run: &mut Run<'_>| {
+        let item = run.cx.read_from_clipboard();
+        item.and_then(|it| it.text()).unwrap_or_default()
+    };
+    run.click("overview-report");
+    run.until("the report", |run| copied(run).ends_with(NOTE));
+    let report = copied(&mut run);
+    assert!(
+        report.contains("Gudang") && report.contains("Dewantari"),
+        "{report}"
+    );
+    assert!(!report.contains("Kabar lama"), "{report}");
+    assert_eq!(run.label("notice"), *text("project_report.copied"));
+
+    // Without an answer there is still a report, which says what it lacks.
+    let failed = json!({ "error": "failed" });
+    server.world().plan(&format!("GET {UPDATES}"), 500, failed);
+    run.click("overview-report");
+    run.until("the other report", |run| !copied(run).contains(NOTE));
+    assert!(copied(&mut run).contains("Gudang"));
+    assert_eq!(run.label("notice"), *text("project_report.copied_without"));
+}

@@ -69,6 +69,8 @@ pub enum TasksEvent {
     Describe(ProjectId),
     /// Show what people said about how the project goes.
     ReadUpdates(ProjectId),
+    /// Copy how the project is doing.
+    CopyReport(ProjectId),
     /// Open an archived project again.
     Reopen(ProjectId),
     Create {

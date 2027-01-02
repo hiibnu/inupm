@@ -212,6 +212,13 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
    Kategori yang sudah dipakai proyek lain muncul di bawah isiannya dan bisa langsung diklik.
    Baris itu langsung berubah, dan keterangan yang sama muncul di atas **Ringkasan** proyek.
 
+### Menyalin laporan proyek
+
+1. Buka sebuah proyek, pilih **Ringkasan**, lalu klik **Salin laporan**.
+   Muncul kabar bahwa laporan disalin.
+2. Tempel di email atau obrolan.
+   Isinya detail proyek, kemajuan, dan tugas yang terblokir, terlambat, atau jatuh tempo minggu ini. Di ruang kerja pada server, catatan status terakhir ikut di bagian bawah.
+
 ### Catatan status proyek
 
 Hanya ada di ruang kerja pada server.

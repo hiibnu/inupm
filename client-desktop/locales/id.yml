@@ -1700,6 +1700,17 @@ project:
   add: "Tambah"
   renamed: "Nama menjadi “%{name}”"
   deleted: "“%{name}” dihapus"
+project_report:
+  copy: "Salin laporan"
+  copied: "Laporan proyek disalin"
+  copied_without: "Laporan disalin tanpa catatan status, karena catatan itu tidak bisa dimuat."
+  title: "Laporan %{name}, %{date}"
+  passed: "%{date} (sudah lewat)"
+  finished: "Selesai minggu ini"
+  this_week: "Jatuh tempo minggu ini"
+  others: "dan %{count} tugas lain"
+  due: "tenggat %{date}"
+  last_update: "Catatan status terakhir dari %{name}, %{date}:"
 project_update:
   title: "Catatan status"
   new: "Tulis catatan…"

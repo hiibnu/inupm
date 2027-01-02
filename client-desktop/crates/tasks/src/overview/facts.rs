@@ -7,7 +7,7 @@ use gpui_kit::{
     component::{ActiveTheme, Icon, Sizable, button::Button, h_flex},
     div, rems,
 };
-use inupm_domain::{Moment, ProjectFacts, Scope};
+use inupm_domain::{Moment, ProjectFacts, ProjectId, Scope};
 use inupm_ui::{
     StartRing, TypeScale, date_label, goal_status_label, goal_status_mark, text, text_with,
 };
@@ -95,21 +95,36 @@ impl TasksView {
         Some(div().pb_6().child(row).into_any_element())
     }
 
-    /// Leads to what people said about how the project goes.
-    pub(super) fn render_updates_way(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Leads to what people said about how the project goes, and copies a report.
+    pub(super) fn render_ways(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let Scope::Project(id) = self.scope else {
             return None;
         };
-        if !self.workspace.read(cx).sees_project_updates(id) {
-            return None;
-        }
-        let way = Button::new("overview-updates")
-            .outline()
-            .border_color(cx.theme().border)
-            .icon(AppIcon::NotebookText)
-            .label(text("project_update.title"))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(TasksEvent::ReadUpdates(id))));
-        Some(h_flex().pb_6().child(way).into_any_element())
+        let way = |name, icon, label, event: fn(ProjectId) -> TasksEvent| {
+            Button::new(name)
+                .outline()
+                .border_color(cx.theme().border)
+                .icon(icon)
+                .label(text(label))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event(id))))
+        };
+        let has_updates = self.workspace.read(cx).sees_project_updates(id);
+        let updates = has_updates.then(|| {
+            way(
+                "overview-updates",
+                AppIcon::NotebookText,
+                "project_update.title",
+                TasksEvent::ReadUpdates,
+            )
+        });
+        let report = way(
+            "overview-report",
+            AppIcon::Copy,
+            "project_report.copy",
+            TasksEvent::CopyReport,
+        );
+        let ways = h_flex().flex_wrap().gap_2().pb_6();
+        Some(ways.children(updates).child(report).into_any_element())
     }
 }
 
