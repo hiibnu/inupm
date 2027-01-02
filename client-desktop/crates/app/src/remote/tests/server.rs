@@ -768,7 +768,14 @@ impl World {
         }
         if self.has_attendance {
             let all = inupm_protocol::Capability::STEP_3.to_vec();
-            return json!([all, inupm_protocol::Capability::STEP_15.to_vec()].concat());
+            return json!(
+                [
+                    all,
+                    inupm_protocol::Capability::STEP_15.to_vec(),
+                    inupm_protocol::Capability::STEP_20.to_vec()
+                ]
+                .concat()
+            );
         }
         if self.has_apps {
             let all = inupm_protocol::Capability::STEP_3.to_vec();

@@ -127,11 +127,12 @@ const AUDIT: &str = "
     )
 ";
 
-/// A day longer than people see it, because their days are not those of UTC.
+/// People read this month and the twelve before it, which are at most 397 days.
+/// The rest is there because their days are not those of UTC.
 const ATTENDANCE: &str = "
     DELETE FROM attendance_marks WHERE workspace_id = $1 AND id IN (
         SELECT id FROM attendance_marks
-        WHERE workspace_id = $1 AND day < (now() AT TIME ZONE 'UTC')::date - 31 LIMIT $2
+        WHERE workspace_id = $1 AND day < (now() AT TIME ZONE 'UTC')::date - 400 LIMIT $2
     )
 ";
 
@@ -218,7 +219,7 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
             WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM audit_entries WHERE at < now() - interval '365 days'
         UNION SELECT workspace_id FROM attendance_marks
-            WHERE day < (now() AT TIME ZONE 'UTC')::date - 31
+            WHERE day < (now() AT TIME ZONE 'UTC')::date - 400
         UNION SELECT workspace_id FROM github_pushes WHERE at < now() - interval '30 days'
         UNION SELECT workspace_id FROM chat_choices
         UNION SELECT workspace_id FROM saved_views

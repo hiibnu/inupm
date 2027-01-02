@@ -10,8 +10,8 @@ use common::{
     *,
 };
 use inupm_protocol::{
-    Access, Attend, Attendance, AttendanceToday, Command, ErrorCode, MemberId, WorkState,
-    attendance::{attendance, attendance_today, state_after},
+    Access, Attend, Attendance, AttendanceToday, Command, Day, ErrorCode, MemberId, WorkState,
+    attendance::{attendance, attendance_between, attendance_today, state_after},
     limits,
 };
 use inupm_server::MIGRATOR;
@@ -22,6 +22,12 @@ const MARKS: &str = "SELECT count(*) FROM attendance_marks";
 
 async fn own(person: &Person) -> Result<Attendance, Refusal> {
     person.device().get(&attendance(person.workspace)).await
+}
+
+async fn between(person: &Person, first: i32, last: i32) -> Result<Attendance, Refusal> {
+    let [first, last] = [first, last].map(|it| Day::new(it).unwrap());
+    let path = attendance_between(person.workspace, first, last);
+    person.device().get(&path).await
 }
 
 async fn attend(person: &Person, to: WorkState) -> Result<Attendance, Refusal> {
@@ -156,13 +162,13 @@ async fn a_day_holds_so_many_changes(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn a_history_ends_after_a_month(pool: PgPool) {
+async fn a_history_ends_after_a_year(pool: PgPool) {
     let mut world = World::new(pool).await;
     world
         .run(
             "INSERT INTO attendance_marks (workspace_id, member_id, day, at, state)
             SELECT m.workspace_id, m.id, day::date, day, 'working'
-            FROM members m, generate_series(now() - interval '40 days', now(), '1 day') AS day
+            FROM members m, generate_series(now() - interval '410 days', now(), '1 day') AS day
             WHERE m.name IN ('Rani', 'Sari')",
         )
         .await;
@@ -173,12 +179,30 @@ async fn a_history_ends_after_a_month(pool: PgPool) {
         limits::ATTENDANCE_DAYS - 1,
         "with today"
     );
+    // An earlier month is hers alone as well, and only so many days at once.
+    let today = told.today.get();
+    let month = between(&world.rani, today - 380, today - 350)
+        .await
+        .unwrap();
+    assert_eq!(month.today, told.today);
+    assert_eq!(month.days.len(), 31);
+    assert_eq!(month.days[0].day.get(), today - 350);
+    assert_eq!(month.days[30].day.get(), today - 380);
+    let other = between(&world.dewi, today - 380, today - 350).await;
+    assert_eq!(other.unwrap().days, []);
+    for (first, last) in [(today - 31, today), (today, today - 1)] {
+        assert_eq!(between(&world.rani, first, last).await, Err(MALFORMED));
+    }
+    let path = attendance_between(world.rani.workspace, told.today, told.today);
+    assert_eq!(world.sari.get(&path).await.0, 404);
+    let (status, _) = world.rani.get(&format!("{path}x")).await;
+    assert_eq!(status, 400);
     // What nobody can see any more goes, and nothing else.
     world.restart().await;
     let old = "
-        SELECT count(*) FROM attendance_marks WHERE day < (now() AT TIME ZONE 'UTC')::date - 31
+        SELECT count(*) FROM attendance_marks WHERE day < (now() AT TIME ZONE 'UTC')::date - 400
     ";
     world.until(old, 0).await;
-    assert_eq!(world.number(MARKS).await, 64);
+    assert_eq!(world.number(MARKS).await, 802);
     assert_eq!(own(&world.rani).await.unwrap().days, told.days);
 }

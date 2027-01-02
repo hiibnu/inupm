@@ -3599,6 +3599,7 @@ People say themselves when they come, take a break, work outside the office, and
 | --- | --- | --- |
 | `GET …/attendance` | everybody but guests | `Attendance`: their own marks of the last `ATTENDANCE_DAYS`, with today |
 | `POST …/attendance` with `Attend { to }` | the same | the same, as it is afterwards |
+| `GET …/attendance/{first}/{last}` | the same | the same for these days, both included. More than `ATTENDANCE_DAYS`, or the last before the first, is `malformed` |
 | `GET …/attendance/today` | owners and admins | `AttendanceToday`: the marks of today of everybody who has any |
 
 Everybody else gets `unavailable`.
@@ -3615,9 +3616,9 @@ Everybody else gets `unavailable`.
 
 **A day** is one in the time zone that the workspace had when the mark was made. It ends at midnight, also for whoever did not leave: then only the time up to the last mark counts, and the page says that the check-out is missing. So a shift over midnight is two days.
 
-**What managers see is today, and no more.** The history is only for whom it is about, and the page says both to everybody. An application forgets an answer at the midnight that follows it, also without a connection. The cleaning deletes a mark when nobody can see it any more.
+**What managers see is today, and no more.** The history is only for whom it is about, and the page says both to everybody. An application forgets an answer at the midnight that follows it, also without a connection. The cleaning deletes a mark when nobody can see it any more, which is after 400 days: an application offers this month and the `ATTENDANCE_MONTHS` before it, at most 397 days, and the days of a workspace are not those of UTC.
 
-**Offered** as the capability `attendance`, always. `RECORDS` stays 14. A workspace on one computer has no attendance.
+**Offered** as the capability `attendance`, always, and earlier months as `attendance_months`. Without the second one the page lists the last `ATTENDANCE_DAYS`. `RECORDS` stays 14. A workspace on one computer has no attendance.
 
 ## 115. Sales
 

@@ -12,6 +12,14 @@ pub fn attendance(workspace: WorkspaceId) -> String {
     format!("/v1/workspaces/{workspace}/attendance")
 }
 
+/// `GET`, answered with the [`Attendance`] of whoever asks from one day to
+/// another, both included. At most
+/// [`limits::ATTENDANCE_DAYS`](crate::limits::ATTENDANCE_DAYS).
+pub fn attendance_between(workspace: WorkspaceId, first: Day, last: Day) -> String {
+    let (first, last) = (first.get(), last.get());
+    format!("/v1/workspaces/{workspace}/attendance/{first}/{last}")
+}
+
 /// `GET`, answered with [`AttendanceToday`]. Only for managers.
 pub fn attendance_today(workspace: WorkspaceId) -> String {
     format!("/v1/workspaces/{workspace}/attendance/today")
@@ -86,8 +94,8 @@ pub struct WorkDay {
 pub struct Attendance {
     pub now: Timestamp,
     pub today: Day,
-    /// Those of the last [`limits::ATTENDANCE_DAYS`](crate::limits::ATTENDANCE_DAYS)
-    /// with a mark, the newest first.
+    /// Those with a mark, the newest first. Without other days in the question
+    /// those of the last [`limits::ATTENDANCE_DAYS`](crate::limits::ATTENDANCE_DAYS).
     pub days: Vec<WorkDay>,
 }
 

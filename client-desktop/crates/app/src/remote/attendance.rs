@@ -5,10 +5,10 @@
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::{Context, Task};
-use inupm_domain::{Permission, WorkspaceId};
+use inupm_domain::{Capability, Month, Permission, WorkspaceId};
 use inupm_protocol::{
-    self as wire, Attend, Attendance, AttendanceToday, Timestamp, WorkState,
-    attendance::{attendance, attendance_today},
+    self as wire, Attend, Attendance, AttendanceToday, Day, Timestamp, WorkState,
+    attendance::{attendance, attendance_between, attendance_today},
 };
 
 use super::{Failure, Remote};
@@ -64,6 +64,15 @@ impl<T> Latest<T> {
 pub struct Attended {
     own: Latest<Attendance>,
     today: Latest<AttendanceToday>,
+    /// The earlier month that was looked at last.
+    month: Latest<(Month, Attendance)>,
+}
+
+/// The first and the last day of a month, as the server counts them.
+fn days_of(month: Month) -> Option<(Day, Day)> {
+    let first = i32::try_from(month.first_day()).ok()? + Day::FIRST_IN_APP.get();
+    let last = first + i32::try_from(month.days()).ok()? - 1;
+    Day::new(first).zip(Day::new(last))
 }
 
 impl Remote {
@@ -77,11 +86,21 @@ impl Remote {
         self.attended.today.of(of)
     }
 
+    /// What the signed-in person did in an earlier month.
+    pub fn attendance_in(&self, of: WorkspaceId, month: Month) -> Option<&Attendance> {
+        let known = self.attended.month.of(of).filter(|it| it.0 == month);
+        known.map(|it| &it.1)
+    }
+
     /// Call after every change of the workspace.
     pub(super) fn drop_attendance_out_of_reach(&mut self, cx: &Context<Self>) {
         let whose = self.attended.own.told.as_ref().map(|it| it.whose);
         if whose.is_some_and(|of| !self.may_hold(of, Permission::SeeOpenPlaces, cx)) {
             self.attended.own.told = None;
+        }
+        let whose = self.attended.month.told.as_ref().map(|it| it.whose);
+        if whose.is_some_and(|of| !self.may_hold(of, Permission::SeeOpenPlaces, cx)) {
+            self.attended.month.told = None;
         }
         let whose = self.attended.today.told.as_ref().map(|it| it.whose);
         if whose.is_some_and(|of| !self.may_hold(of, Permission::ManageMembers, cx)) {
@@ -120,6 +139,33 @@ impl Remote {
             let told = asked.await?;
             // An error means that the application ends.
             _ = this.update(cx, |this, cx| this.hear_attendance(open, number, told, cx));
+            Ok(())
+        })
+    }
+
+    pub fn ask_attendance_in(
+        &mut self,
+        month: Month,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Failure>> {
+        let open = self.open_on_server();
+        let can_ask = self.workspace.read(cx).offers(Capability::AttendanceMonths);
+        let (Some(open), Some((first, last)), true) = (open, days_of(month), can_ask) else {
+            return Task::ready(Err(Failure::Unavailable));
+        };
+        let number = self.attended.month.number();
+        let asked = self.get::<Attendance>(&attendance_between(open, first, last), cx);
+        cx.spawn(async move |this, cx| {
+            let told = asked.await?;
+            // An error means that the application ends.
+            _ = this.update(cx, |this, cx| {
+                if this.may_hold(open.into(), Permission::SeeOpenPlaces, cx) {
+                    let left = this.left_of_day(told.now, cx);
+                    let told = (month, told);
+                    this.attended.month.hear(open.into(), number, told, left);
+                    cx.notify();
+                }
+            });
             Ok(())
         })
     }

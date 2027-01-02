@@ -1,8 +1,9 @@
 //! How attendance goes over the wire, and the rules that both sides share.
 
 use inupm_protocol::{
-    Attend, Attendance, AttendanceToday, Capability, Timestamp, WorkMark, WorkState, WorkspaceId,
-    attendance::{attendance, attendance_today, minutes, state_after},
+    Attend, Attendance, AttendanceToday, Capability, Day, Timestamp, WorkMark, WorkState,
+    WorkspaceId,
+    attendance::{attendance, attendance_between, attendance_today, minutes, state_after},
 };
 use serde_json::{from_value, json, to_value};
 
@@ -42,6 +43,8 @@ fn it_keeps_its_form() {
     assert_eq!(later.to, WorkState::Unknown);
     let names = to_value(Capability::STEP_15).expect("JSON");
     assert_eq!(names, json!(["attendance"]));
+    let names = to_value(Capability::STEP_20).expect("JSON");
+    assert_eq!(names, json!(["attendance_months"]));
 }
 
 #[test]
@@ -51,6 +54,11 @@ fn it_has_addresses_of_its_own() {
     assert_eq!(
         attendance_today(workspace),
         "/v1/workspaces/7/attendance/today"
+    );
+    let day = |day| Day::new(day).expect("a day");
+    assert_eq!(
+        attendance_between(workspace, day(20_819), day(20_849)),
+        "/v1/workspaces/7/attendance/20819/20849"
     );
 }
 

@@ -284,6 +284,8 @@ Hanya ada di ruang kerja pada server.
    Lama bekerja dan lama istirahat dihitung terpisah.
 3. Buka halaman yang sama sebagai pemilik atau admin.
    **Hari ini** menampilkan semua orang kecuali tamu. Riwayat orang lain tidak tampil.
+4. Di bagian bulan, klik **Salin rekap**, lalu tempel di spreadsheet.
+   Setiap hari menjadi satu baris, dengan total di bawahnya. Tombol panah membuka bulan sebelumnya.
 
 ### Sales
 

@@ -382,7 +382,7 @@ A page of its own, reached from the gear, Cmd+, or Cmd+K. Every change applies a
 - Appearance, notification dots, and system settings belong to this Mac. Profile, status, muting, stars, sections, pins, and saved messages belong to the workspace. Both stay after quitting (6.22).
 - While nobody works in the main window, the system tells of the same news, calls, and reminders: who, and one line of the words. Choosing it leads there. The same settings hold for it. macOS shows it only for a packaged app; `scripts/mac_app.sh` makes one, with `--release` for other people.
 - **Closing the main window does not end the application** while someone is signed in: news, reminders, calls, and sending go on. macOS hides everything, and the icon in the Dock brings it back. On Windows and Linux the window is minimized to the taskbar; on Windows, closing it from there ends the application. **Keluar dari inupm** in the menu of one's own portrait, or Cmd+Q, always ends it. After that nothing arrives until the next start.
-- How much waits stands on the icon in the Dock, as in the title of the window. It follows the same settings and is empty during do not disturb. On Windows and Linux the title has it, and the taskbar marks the window.
+- How much waits stands on the icon in the Dock, as in the title of the window: the rows of the inbox, and each direct message or group with something new. With only mentions wanted, those conversations do not count. It follows the same settings and is empty during do not disturb. On Windows and Linux the title has it, and the taskbar marks the window.
 
 ### 6.11 Presence
 
@@ -394,7 +394,8 @@ Attendance, "Absensi", is the one exception, and only what people say themselves
 
 - People check in, take a break, work outside the office, and check out with a click each. Nothing follows what they do, and it does not change their state above.
 - The time is that of the server, so all of it needs a connection.
-- Everyone sees their own last 31 days: from when to when, how much work, and how much break. A missing check-out is said, and time after the last click does not count.
+- Everyone sees their own days month by month, this month and up to twelve before it: from when to when, how much work, and how much break. A missing check-out is said, and time after the last click does not count.
+- Each month has its sum, and **Salin rekap** copies it as a table for a spreadsheet. Nobody can copy that of someone else.
 - Owners and admins see everybody, but only today. The page says this to everyone.
 - Guests do not have the page.
 

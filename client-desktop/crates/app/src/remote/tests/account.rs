@@ -26,7 +26,7 @@ use gpui_kit::{
     component::WindowExt, test::TestWindowExt,
 };
 use inupm_domain::{Access, Connection, ConversationId, MemberId, Workspace, WorkspaceId, mock};
-use inupm_ui::{cmd, text};
+use inupm_ui::{cmd, text, text_with};
 use serde_json::json;
 
 use super::server::{CODE, FakeServer, World};

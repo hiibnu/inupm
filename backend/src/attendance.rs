@@ -3,16 +3,16 @@
 //! is about, and managers ask for today.
 
 use inupm_protocol::{
-    Access, Attendance, AttendanceToday, Attending, MemberId, WorkDay, WorkMark, WorkState,
+    Access, Attendance, AttendanceToday, Attending, Day, MemberId, WorkDay, WorkMark, WorkState,
     WorkspaceId, attendance::state_after, limits,
 };
 use sqlx::PgConnection;
-use time::{Date, OffsetDateTime};
+use time::{Date, Duration, OffsetDateTime};
 
 use crate::{
     Result,
     api::{App, Reader, Refused},
-    tasks::day,
+    tasks::{date, day},
     workspaces::{access_of, check_manager, lock, moment, timestamp, word},
 };
 
@@ -45,20 +45,37 @@ fn mark(at: OffsetDateTime, state: &str) -> Result<WorkMark> {
     })
 }
 
-pub async fn own(app: &App, reader: Reader) -> Result<Attendance, Refused> {
+/// Of some days from the first to the last, or of the latest ones.
+pub async fn own(
+    app: &App,
+    reader: Reader,
+    days: Option<(Day, Day)>,
+) -> Result<Attendance, Refused> {
+    if let Some((first, last)) = days
+        && !(0..limits::ATTENDANCE_DAYS).contains(&(last.get() - first.get()))
+    {
+        return Err(Refused::MALFORMED);
+    }
     let mut tx = app.pool.begin_with(READ_ONLY).await?;
     check(&mut tx, reader).await?;
     let now = moment(&mut tx).await?;
     let today = day_of(&mut tx, reader.workspace, now).await?;
+    let (first, last) = match days {
+        Some((first, last)) => (date(first)?, date(last)?),
+        None => (
+            today - Duration::days((limits::ATTENDANCE_DAYS - 1).into()),
+            today,
+        ),
+    };
     let find = "
         SELECT day, at, state FROM attendance_marks
-        WHERE workspace_id = $1 AND member_id = $2 AND day > $3::date - $4::integer
+        WHERE workspace_id = $1 AND member_id = $2 AND day BETWEEN $3 AND $4
         ORDER BY day DESC, id
     ";
     let query = sqlx::query_as::<_, (Date, OffsetDateTime, String)>(find);
     let query = query.bind(i64::from(reader.workspace));
     let query = query.bind(i64::from(reader.member));
-    let query = query.bind(today).bind(limits::ATTENDANCE_DAYS);
+    let query = query.bind(first).bind(last);
     let rows = query.fetch_all(&mut *tx).await?;
     tx.commit().await?;
     let mut days: Vec<WorkDay> = Vec::new();
@@ -125,7 +142,7 @@ pub async fn attend(app: &App, reader: Reader, to: WorkState) -> Result<Attendan
     }
     tx.commit().await?;
     drop(turn);
-    own(app, reader).await
+    own(app, reader, None).await
 }
 
 /// Everybody who checked in today. Nothing else of anybody is ever told.

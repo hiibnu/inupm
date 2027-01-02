@@ -47,6 +47,14 @@ impl World {
                     .collect();
                 (200, json!({ "now": now, "today": TODAY, "days": days }))
             }
+            [first, last] if access != "guest" => {
+                let [first, last] = [first, last].map(|it| it.parse::<i32>().expect("a day"));
+                let days = self.attended.get(&(workspace, me)).into_iter().flatten();
+                let days = days.filter(|(day, _)| (first..=last).contains(*day)).rev();
+                let days = days.map(|(day, marks)| json!({ "day": day, "marks": marks }));
+                let days: Vec<_> = days.collect();
+                (200, json!({ "now": now, "today": TODAY, "days": days }))
+            }
             _ => refused(404, "unavailable"),
         }
     }

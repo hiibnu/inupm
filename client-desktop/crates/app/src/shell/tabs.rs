@@ -198,8 +198,10 @@ impl Shell {
             return;
         }
         if self.shows_messages(id, cx) {
-            self.workspace
-                .update(cx, |workspace, _| workspace.enter(id));
+            self.workspace.update(cx, |workspace, cx| {
+                workspace.enter(id);
+                cx.notify();
+            });
         }
     }
 

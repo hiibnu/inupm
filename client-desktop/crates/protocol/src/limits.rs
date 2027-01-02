@@ -297,6 +297,8 @@ pub const AUDIT_DAYS: i64 = 365;
 
 /// Days of attendance that people see of themselves, with today.
 pub const ATTENDANCE_DAYS: i32 = 31;
+/// So many months before this one they can still read.
+pub const ATTENDANCE_MONTHS: u32 = 12;
 /// So often somebody can come, pause, and go on one day.
 pub const ATTENDANCE_MARKS: usize = 50;
 

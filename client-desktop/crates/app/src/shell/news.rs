@@ -17,8 +17,8 @@ use gpui_kit::{
     div, rems,
 };
 use inupm_domain::{
-    Arrival, Connection, DraftPlace, InboxList, InboxReason, InboxSource, Manner, MeetingId,
-    TalkPlace, Workspace,
+    Arrival, Connection, Conversation, ConversationId, ConversationKind, DraftPlace, InboxList,
+    InboxReason, InboxSource, Manner, MeetingId, MessageId, TalkPlace, Workspace,
 };
 use inupm_inbox::{RowWords, face};
 use inupm_ui::{
@@ -109,6 +109,8 @@ pub(super) struct Live {
     pub(super) latest: Option<(InboxSource, SharedString)>,
     /// What the system was asked to show, by the tag it has there.
     told: HashMap<SharedString, LeadsTo>,
+    /// The last message that was on screen in each conversation while someone worked here.
+    seen: HashMap<ConversationId, Option<MessageId>>,
     pub(super) calls: Calling,
     /// What the server did not take, while it is on screen.
     pub(super) untaken: Option<Entity<Untaken>>,
@@ -185,7 +187,19 @@ impl Shell {
     }
 
     /// What someone says right in front of the current member is read at once.
-    pub(super) fn see_fresh(&self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn see_fresh(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if window.is_window_active() {
+            let shown: Vec<_> = self
+                .on_screen()
+                .filter(|it| self.is_reading(*it, cx))
+                .collect();
+            let data = self.workspace.read(cx);
+            for id in shown {
+                let chat = data.conversation(id);
+                let last = chat.and_then(|it| it.messages.last()).map(|it| it.id);
+                self.live.seen.insert(id, last);
+            }
+        }
         let place = self.workspace.read(cx).fresh_place();
         if place.is_some_and(|place| window.is_window_active() && self.sees(place, cx)) {
             self.mark(cx, Workspace::see_fresh);
@@ -246,7 +260,7 @@ impl Shell {
 
     /// So much happened meanwhile that only its number is worth a notice.
     fn tell_missed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.waiting_count(cx);
+        let count = self.inbox_count(cx);
         let is_shown =
             window.is_window_active() && self.mode == Mode::Work && self.place == Place::Inbox;
         if count == 0 || is_shown {
@@ -445,13 +459,39 @@ impl Shell {
         }
     }
 
-    /// How much waits, for the name of the window and the icon. It says nothing while the
-    /// current member wants to be left alone, or while nobody is in.
+    /// How much waits, for the name of the window and the icon: rows of the inbox, and
+    /// private conversations with something new, which never are in there.
     pub(super) fn waiting_count(&self, cx: &App) -> usize {
         let data = self.workspace.read(cx);
+        let inbox = self.inbox_count(cx);
+        if Preferences::get(cx).news != News::All || is_left_alone(data) {
+            return inbox;
+        }
+        // What is on screen stays unread until they leave it, and only counts for what came
+        // while they looked elsewhere.
+        let is_read = |chat: &Conversation| {
+            let last = chat.messages.last().map(|it| it.id);
+            let is_seen =
+                self.is_reading(chat.id, cx) && self.live.seen.get(&chat.id) == Some(&last);
+            (is_seen || is_apart(chat.id, cx)) && !chat.mine.is_kept_unread
+        };
+        // A request that waits for them is a row of the inbox as well.
+        let is_request = |chat: &Conversation| {
+            let asked = chat.messages.last().and_then(|it| it.asked.as_ref());
+            let approval = asked.and_then(|it| data.approval(it.id));
+            approval.is_some_and(|it| it.is_turn_of(data.me()))
+        };
+        let chats = data.joined_conversations();
+        let chats = chats.filter(|it| it.kind != ConversationKind::Channel && it.has_news());
+        // A mention in one is a row of the inbox already.
+        let chats = chats.filter(|it| data.unread_mentions(it.id) == 0);
+        inbox + chats.filter(|it| !is_read(it) && !is_request(it)).count()
+    }
+
+    fn inbox_count(&self, cx: &App) -> usize {
+        let data = self.workspace.read(cx);
         let wanted = Preferences::get(cx).news;
-        let is_quiet = data.quiet_until(data.me()).is_some() || wanted == News::Nothing;
-        if is_quiet || !data.is_signed_in() {
+        if wanted == News::Nothing || is_left_alone(data) {
             return 0;
         }
         if data.is_on_server() {
@@ -469,6 +509,11 @@ impl Shell {
         });
         rows.len()
     }
+}
+
+/// Whether the current member wants to be, or nobody is in.
+fn is_left_alone(data: &Workspace) -> bool {
+    !data.is_signed_in() || data.quiet_until(data.me()).is_some()
 }
 
 pub(super) fn ring(cx: &App) {

@@ -221,6 +221,7 @@ impl Shell {
             Self::keep_keyboard(window, cx),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.see_fresh(window, cx);
+                this.name_window(window, cx);
                 this.watch_call(window, cx);
             }),
             cx.observe_window_visibility(window, |this, _, window, cx| {

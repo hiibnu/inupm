@@ -153,7 +153,24 @@ async fn news_arrives_after_the_window_was_closed(cx: &mut TestAppContext) {
     let told = app.cx.shown_system_notifications().len();
     app.change(|data| data.say_by(rani, None, RANI, "Denahnya sudah saya kirim."));
     assert_eq!(app.cx.shown_system_notifications().len(), told + 1);
-    assert!(waiting.get() > 0);
+    // One conversation counts once, whatever is said in it, until it is read.
+    let count = waiting.get();
+    assert!(count > 0);
+    app.change(|data| data.say_by(rani, None, RANI, "Yang kedua juga."));
+    assert_eq!(waiting.get(), count);
+    app.step(|window, _| window.activate_window());
+    app.visit(rani);
+    assert_eq!(waiting.get(), count - 1);
+    // It stays open, and the window is behind others when more comes.
+    window.deactivate_window();
+    app.change(|data| data.say_by(rani, None, RANI, "Sudah dilihat?"));
+    assert_eq!(waiting.get(), count);
+    // Something said elsewhere does not take it out of the count.
+    app.change(|data| data.say_by(LAUNCH, None, RANI, "Halo semua"));
+    assert_eq!(waiting.get(), count);
+    app.step(|window, _| window.activate_window());
+    app.settle();
+    assert_eq!(waiting.get(), count - 1);
     // Someone who wants to be left alone sees no count either.
     app.cx
         .update(|cx| Preferences::change(cx, |it| it.news = News::Nothing));

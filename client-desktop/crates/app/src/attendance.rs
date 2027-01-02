@@ -1,6 +1,8 @@
 //! Checking in and out. Only in a workspace on a server, whose clock counts.
 //! Nothing here follows what people do: every mark is a click of their own.
 
+mod report;
+
 use std::time::Duration;
 
 use gpui_kit::{
@@ -9,7 +11,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     assets::IconName as AppIcon,
     component::{
-        ActiveTheme, Disableable, Icon, Sizable,
+        ActiveTheme, Disableable, Icon, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
         scroll::ScrollableElement,
@@ -20,16 +22,18 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Access, Member, MemberId, Moment, Permission, Workspace};
+use inupm_domain::{Access, Capability, Member, MemberId, Moment, Month, Permission, Workspace};
 use inupm_protocol::{
     Attendance, AttendanceToday, Day, Timestamp, WorkDay, WorkMark, WorkState,
     attendance::{minutes, state_after},
     limits,
 };
 use inupm_ui::{
-    IconTile, PersonToken, Returns, Sight, TokenSize, TypeScale, app_tokens, date_label,
-    length_label, moment_label, text, text_with, text_with_all,
+    IconTile, PersonToken, Returns, Sight, TokenSize, TypeScale, app_tokens, copy_words,
+    date_label, length_label, moment_label, month_label, notice, text, text_with, text_with_all,
 };
+
+use report::{MonthReport, hours_of, months_to};
 
 use crate::{
     members::request_words,
@@ -40,9 +44,14 @@ use crate::{
 /// Time goes on, people use several devices, and nothing tells of a change.
 const LOOK_AGAIN: Duration = Duration::from_secs(30);
 
+/// Identifies the notification about it.
+struct MonthCopied;
+
 pub struct AttendanceView {
     workspace: Entity<Workspace>,
     remote: Entity<Remote>,
+    /// The earlier month that is shown instead of this one.
+    month: Option<Month>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     /// Why what is shown may be old or missing.
@@ -88,6 +97,7 @@ impl AttendanceView {
         Self {
             workspace,
             remote,
+            month: None,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             failure: None,
@@ -102,6 +112,7 @@ impl AttendanceView {
         match (is_shown, self.looking.is_some()) {
             (true, false) => {
                 self.problem = None;
+                self.month = None;
                 self.look(cx);
             }
             (false, true) => self.looking = None,
@@ -113,20 +124,26 @@ impl AttendanceView {
         self.looking = Some(cx.spawn(async move |this, cx| {
             loop {
                 let asked = this.update(cx, |this, cx| {
-                    let sees_all = is_manager(this.workspace.read(cx));
+                    let data = this.workspace.read(cx);
+                    let (id, sees_all) = (data.id(), is_manager(data));
+                    let month = this.month;
                     this.remote.update(cx, |remote, cx| {
+                        // What is over does not change any more.
+                        let month = month.filter(|it| remote.attendance_in(id, *it).is_none());
                         let own = remote.ask_attendance(cx);
-                        (own, sees_all.then(|| remote.ask_attendance_today(cx)))
+                        let month = month.map(|it| remote.ask_attendance_in(it, cx));
+                        let today = sees_all.then(|| remote.ask_attendance_today(cx));
+                        (own, [month, today])
                     })
                 });
                 // An error means that the page closed.
-                let Ok((own, today)) = asked else {
+                let Ok((own, others)) = asked else {
                     return;
                 };
                 let mut failure = own.await.err();
                 let is_known = failure.is_none();
-                if let Some(today) = today {
-                    failure = failure.or(today.await.err());
+                for other in others.into_iter().flatten() {
+                    failure = failure.or(other.await.err());
                 }
                 let told = this.update(cx, |this, cx| {
                     this.failure = failure;
@@ -142,6 +159,13 @@ impl AttendanceView {
                 cx.background_executor().timer(LOOK_AGAIN).await;
             }
         }));
+    }
+
+    fn show_month(&mut self, month: Option<Month>, cx: &mut Context<Self>) {
+        self.month = month;
+        self.failure = None;
+        self.look(cx);
+        cx.notify();
     }
 
     /// Only the answer got lost if the server has what was asked for.
@@ -330,7 +354,9 @@ impl AttendanceView {
         let data = self.workspace.read(cx);
         let now = data.moment_of(own.now);
         let past = own.days.iter().filter(|it| it.day != own.today);
-        let rows: Vec<_> = past.map(|day| render_day(day, now, data, cx)).collect();
+        let rows: Vec<_> = past
+            .map(|day| render_day(day, None, now, data, cx))
+            .collect();
         let title = text_with(
             "attendance.history",
             "count",
@@ -350,6 +376,113 @@ impl AttendanceView {
                 list.child(none.child(text("attendance.no_history")))
             })
             .into_any_element()
+    }
+
+    /// One month with its sum, where the server keeps more than the last days.
+    fn render_month(&self, own: &Attendance, cx: &Context<Self>) -> AnyElement {
+        let data = self.workspace.read(cx);
+        let muted = cx.theme().muted_foreground;
+        let this_month = beginning(own.today).date().0;
+        let month = self.month.unwrap_or(this_month);
+        let title = month_label(month);
+        let known = if month == this_month {
+            Some(own)
+        } else {
+            self.remote.read(cx).attendance_in(data.id(), month)
+        };
+        let report = known.map(|it| MonthReport::new(month, it));
+        let is_empty = report.as_ref().is_some_and(|it| it.days.is_empty());
+        let report = report.filter(|it| !it.days.is_empty());
+        let step = |id: &'static str, icon, label, to: Option<Month>| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(icon)
+                .accessibility_label(text(label))
+                .tooltip(text(label))
+                .disabled(to.is_none())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.show_month(to.filter(|it| *it != this_month), cx);
+                }))
+        };
+        let earlier = month.previous();
+        let earlier = earlier.filter(|it| months_to(*it, this_month) <= limits::ATTENDANCE_MONTHS);
+        let later = (month != this_month).then(|| month.next());
+        let copy = report.as_ref().map(|_| {
+            Button::new("copy-attendance")
+                .outline()
+                .small()
+                .border_color(cx.theme().border)
+                .label(text("attendance.copy"))
+                .on_click(cx.listener(move |this, _, window, cx| this.copy(month, window, cx)))
+        });
+        let head = h_flex()
+            .px_3()
+            .pb_1()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .type_row()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.clone()),
+            )
+            .children(copy)
+            .child(step(
+                "earlier-month",
+                AppIcon::ChevronLeft,
+                "attendance.earlier",
+                earlier,
+            ))
+            .child(step(
+                "later-month",
+                AppIcon::ChevronRight,
+                "attendance.later",
+                later,
+            ));
+        let now = data.moment_of(own.now);
+        let sum = report.as_ref().map(|report| {
+            let words = report.sum();
+            let line = div().id("attendance-sum").test_support().role(Role::Note);
+            let line = line.aria_label(words.clone()).px_3().pb_1().type_meta();
+            line.tabular().text_color(muted).child(words)
+        });
+        let rows = report.iter().flat_map(|it| {
+            let rows = it.days.iter();
+            rows.map(|day| render_day(day, it.until(day), now, data, cx))
+        });
+        let list = v_flex()
+            .id("attendance-history")
+            .test_support()
+            .role(Role::List)
+            .aria_label(title)
+            .children(rows);
+        v_flex()
+            .child(head)
+            .children(sum)
+            .child(list)
+            .when(is_empty, |it| {
+                let none = div().px_3().type_row().text_color(muted);
+                it.child(none.child(text("attendance.empty_month")))
+            })
+            .when(known.is_none() && self.failure.is_none(), |it| {
+                it.child(div().px_3().child(Spinner::new().color(muted)))
+            })
+            .into_any_element()
+    }
+
+    fn copy(&self, month: Month, window: &mut Window, cx: &mut Context<Self>) {
+        let data = self.workspace.read(cx);
+        let remote = self.remote.read(cx);
+        let own = remote.attendance(data.id());
+        let own = own.filter(|it| beginning(it.today).date().0 == month);
+        let Some(known) = own.or_else(|| remote.attendance_in(data.id(), month)) else {
+            return;
+        };
+        let table = MonthReport::new(month, known).table(data);
+        copy_words(table, cx);
+        let done = notice(|| text("attendance.copied")).id::<MonthCopied>();
+        window.push_notification(done.autohide(true), cx);
     }
 
     fn render_problems(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -530,19 +663,23 @@ fn render_person(
         .into_any_element()
 }
 
-/// A day that is over.
-fn render_day(day: &WorkDay, now: Moment, data: &Workspace, cx: &App) -> AnyElement {
+/// A day that is over, or the one that goes on `until` now.
+fn render_day(
+    day: &WorkDay,
+    until: Option<Timestamp>,
+    now: Moment,
+    data: &Workspace,
+    cx: &App,
+) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let title = date_label(beginning(day.day), now);
-    let time = |mark: &WorkMark| moment_label(data.moment_of(mark.at));
-    let is_closed = state_after(&day.marks) == WorkState::Off;
-    let from = day.marks.first().map_or_default(time);
-    let to = match day.marks.last().filter(|_| is_closed) {
-        Some(last) => time(last),
+    let (from, to) = hours_of(day, data);
+    let to = to.unwrap_or_else(|| match until {
+        Some(_) => text("attendance.still_in"),
         None => text("attendance.no_out"),
-    };
+    });
     let hours = format!("{from} – {to}");
-    let (work, rest) = minutes(&day.marks, None);
+    let (work, rest) = minutes(&day.marks, until);
     let length = lengths(work, rest);
     h_flex()
         .id(("attended", u64::try_from(day.day.get()).unwrap_or(0)))
@@ -588,7 +725,13 @@ impl Render for AttendanceView {
                     .child(text("attendance.told")),
             )
             .children(today.map(|today| self.render_today(today, cx)))
-            .children(own.map(|own| self.render_history(own, cx)))
+            .children(own.map(|own| {
+                if data.offers(Capability::AttendanceMonths) {
+                    self.render_month(own, cx)
+                } else {
+                    self.render_history(own, cx)
+                }
+            }))
             .when(is_loading, |body| {
                 body.child(div().px_3().child(Spinner::new().color(muted)))
             });

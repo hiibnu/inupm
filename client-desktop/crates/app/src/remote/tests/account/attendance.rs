@@ -101,6 +101,69 @@ async fn a_day_goes_from_coming_to_leaving(cx: &mut TestAppContext) {
     assert!(run.remote(|remote, _| remote.attendance(company(RAKIT)).is_none()));
 }
 
+/// `TODAY` is 26 December 2026, and the mark of November is one of its 20th.
+#[gpui_kit::test]
+async fn an_earlier_month_has_a_sum_and_can_be_copied(cx: &mut TestAppContext) {
+    const NOVEMBER: i32 = TODAY - 36;
+    let (folder, server) = (Folder::new("attendance-months"), FakeServer::start());
+    let me = (RAKIT, 2);
+    let at = YESTERDAY - 35 * 86_400_000;
+    for (minute, state) in [
+        (0, "working"),
+        (240, "break"),
+        (300, "working"),
+        (510, "off"),
+    ] {
+        let at = at + minute * 60_000;
+        server.world().note_work(me, NOVEMBER, at, state);
+    }
+    server.world().note_work(me, NOVEMBER + 1, at, "working");
+    let mut run = sit_down(cx, &folder, &server, DEWI).await;
+    run.open_attendance();
+    run.becomes("attendance.not_yet");
+    assert!(!run.is_shown("attendance-sum") && !run.is_shown("copy-attendance"));
+
+    run.click("earlier-month");
+    run.until("the sum", |run| run.is_shown("attendance-sum"));
+    let sum = run.label("attendance-sum");
+    for part in [
+        text_with("attendance.days", "count", "2"),
+        inupm_ui::length_label(450),
+        text("attendance.one_open"),
+    ] {
+        assert!(sum.contains(&*part), "{sum}");
+    }
+    // What is over is asked for once.
+    let path = format!("{OWN}/20758/20787");
+    assert_eq!(asked(&server, &path), 1);
+    run.pass(Duration::from_mins(2));
+    run.linger();
+    assert_eq!(asked(&server, &path), 1);
+
+    run.click("copy-attendance");
+    let copied = run.cx.read_from_clipboard().and_then(|it| it.text());
+    let copied = copied.expect("a table");
+    let lines: Vec<_> = copied.lines().collect();
+    assert_eq!(lines.len(), 6, "{copied}");
+    assert!(lines[3].ends_with("\t7:30\t1:00"), "{copied}");
+    assert!(lines[4].ends_with("\t-\t0:00\t0:00"), "{copied}");
+    assert!(lines[5].ends_with("\t7:30\t1:00"), "{copied}");
+
+    // Nothing is earlier than what the calendar here begins with.
+    run.click("earlier-month");
+    run.until("nothing in October", |run| !run.is_shown("attendance-sum"));
+    run.click("earlier-month");
+    run.click("later-month");
+    run.until("November", |run| run.is_shown("attendance-sum"));
+    run.click("later-month");
+    run.until("this month", |run| !run.is_shown("attendance-sum"));
+    run.click("attend-working");
+    run.becomes("attendance.working");
+    let today = text("attendance.still_in");
+    let day = u64::try_from(TODAY).expect("a day");
+    assert!(run.label(("attended", day)).contains(&*today));
+}
+
 #[gpui_kit::test]
 async fn managers_see_who_is_there_today(cx: &mut TestAppContext) {
     let (folder, server) = (Folder::new("attendance-today"), FakeServer::start());
