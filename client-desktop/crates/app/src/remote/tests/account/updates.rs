@@ -98,7 +98,7 @@ async fn somebody_says_how_it_goes_and_takes_it_back(cx: &mut TestAppContext) {
 
     run.click(("delete-update", *id));
     run.until("it is gone", |run| !run.is_shown(row));
-    assert!(said(&server).is_empty());
+    assert_eq!(said(&server).len(), 0);
     run.click("undo-update");
     run.until("it is back", |run| run.is_shown(row));
     assert_eq!(said(&server).len(), 1);

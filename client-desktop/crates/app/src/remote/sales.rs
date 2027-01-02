@@ -16,7 +16,7 @@ use super::{Failure, Phase, Remote, Stop, line::dice};
 #[derive(Default)]
 pub struct Heard {
     told: Option<(WorkspaceId, Sales)>,
-    heard: u64,
+    latest: u64,
     next: u64,
 }
 
@@ -63,10 +63,10 @@ impl Remote {
         told: Sales,
         cx: &mut Context<Self>,
     ) {
-        if number <= self.sales.heard || !self.may_hold_sales(of.into(), cx) {
+        if number <= self.sales.latest || !self.may_hold_sales(of.into(), cx) {
             return;
         }
-        self.sales.heard = number;
+        self.sales.latest = number;
         let told = Some((of.into(), told));
         if self.sales.told != told {
             self.sales.told = told;

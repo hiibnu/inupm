@@ -320,7 +320,7 @@ async fn the_page_finds_a_project_by_its_client(cx: &mut TestAppContext) {
         let tasks = shell.tasks().expect("the page of the project");
         tasks.read(cx).shown()
     });
-    assert!(!shown.is_empty());
+    assert_ne!(shown.len(), 0);
     for id in shown {
         let home = app.data(|data| data.task(id).expect("it exists").project);
         assert_eq!(home, SITE);
@@ -343,7 +343,7 @@ async fn the_page_shows_one_kind_of_work(cx: &mut TestAppContext) {
     app.pick(3);
     assert_eq!(rows(&mut app), [PORTAL, SITE]);
     app.click("projects-overdue");
-    assert!(rows(&mut app).is_empty());
+    assert_eq!(rows(&mut app).len(), 0);
     app.click("projects-open");
 
     // Once no project has it any more, nothing is left out.

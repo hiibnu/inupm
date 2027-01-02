@@ -65,8 +65,8 @@ impl World {
 
     /// Nothing else is kept of a room, so only its first connection hears of it.
     pub(super) fn obey_about_room(&mut self, workspace: u64, command: &Value) {
-        let id = [&command["id"], &command["room"]].into_iter();
-        let id = id.cloned().find(Value::is_u64).expect("an ID");
+        let mut id = [&command["id"], &command["room"]].into_iter();
+        let id = id.find(|it| it.is_u64()).expect("an ID").clone();
         if command["command"] == "delete_room" {
             let gone = json!([{ "record": "meeting_room", "id": id }]);
             self.tell_all(workspace, &json!([]), &gone);

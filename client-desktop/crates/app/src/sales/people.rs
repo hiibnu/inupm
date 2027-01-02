@@ -43,11 +43,11 @@ impl PeopleForm {
         let without: Vec<_> = without.map(|it| it.id).collect();
         let chosen = sales.people.iter().map(|it| MemberId::from(*it));
         let known: Vec<_> = chosen.filter(|id| !without.contains(id)).collect();
-        let (of, picked) = (data.id(), known.clone());
+        let (of, before) = (data.id(), known.clone());
         let workspace = workspace.clone();
         let picker = cx.new(|cx| {
             PeoplePicker::new(workspace, without, "channel.find_people", window, cx)
-                .starting_with(picked, cx)
+                .starting_with(before, cx)
         });
         Self {
             of,

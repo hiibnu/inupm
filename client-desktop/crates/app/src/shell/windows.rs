@@ -94,7 +94,9 @@ impl Global for Windows {}
 
 /// Puts the main window away. Tests and scripts leave it out, and there closing it
 /// ends the application.
-struct Hider(Rc<dyn Fn(&mut Window, &mut App)>);
+struct Hider(Hide);
+
+type Hide = Rc<dyn Fn(&mut Window, &mut App)>;
 
 impl Global for Hider {}
 
@@ -498,7 +500,7 @@ impl Shell {
     /// How the window goes out of sight instead of closing. Nothing arrives for
     /// someone who is not signed in, and Windows closes one that is minimized only if
     /// someone asks for that in the taskbar. Some desktops cannot minimize at all.
-    fn way_to_hide(&self, window: &Window, cx: &App) -> Option<Rc<dyn Fn(&mut Window, &mut App)>> {
+    fn way_to_hide(&self, window: &Window, cx: &App) -> Option<Hide> {
         let is_meant = cfg!(windows) && !window.is_visible();
         let can_hide = cfg!(target_os = "macos") || window.window_controls().minimize;
         let goes_on = !self.is_apart() && self.workspace.read(cx).is_signed_in();

@@ -101,7 +101,7 @@ impl Records {
         let [mut comments, mut templates, mut teams, mut docs] = [const { Vec::new() }; 4];
         let [mut doc_comments, mut single_goals, mut check_ins] = [const { Vec::new() }; 3];
         let [mut single_rules, mut calls, mut meetings, mut rooms] = [const { Vec::new() }; 4];
-        let mut with_workspace = false;
+        let mut with_workspace = scopes.contains(&Scope::Workspace);
         for key in keys {
             match *key {
                 RecordKey::Workspace => with_workspace = true,
@@ -140,7 +140,6 @@ impl Records {
                 | RecordKey::Unknown => {}
             }
         }
-        with_workspace |= scopes.contains(&Scope::Workspace);
         let [whole_conversations, whole_projects] = places_in(scopes);
         conversations.extend(&whole_conversations);
         project_ids.extend(&whole_projects);
@@ -174,12 +173,11 @@ impl Records {
         let conversations = chat::load(conn, workspace, &conversations).await?;
 
         let mut records = Self::default();
-        let single = single.into_iter().map(Record::Message);
-        records.single.extend(single.map(|it| (it.key(), it)));
         // Never part of a whole project: a reader asks for those of a task.
         let comments = tasks::load_comments(conn, workspace, &comments).await?;
         let comments = comments.into_iter().map(Record::Comment);
-        records.single.extend(comments.map(|it| (it.key(), it)));
+        let single = single.into_iter().map(Record::Message).chain(comments);
+        records.single.extend(single.map(|it| (it.key(), it)));
         records
             .load_timelines(conn, workspace, readers, scopes, &conversations)
             .await?;

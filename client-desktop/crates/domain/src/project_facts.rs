@@ -189,7 +189,7 @@ mod tests {
         for id in &all {
             set(&mut data, *id, "");
         }
-        assert!(categories(&data).is_empty());
+        assert_eq!(categories(&data).len(), 0);
 
         assert!(set(&mut data, all[0], " Situs  web "));
         assert!(set(&mut data, all[1], "situs WEB"));

@@ -536,7 +536,7 @@ fn render_day(day: &WorkDay, now: Moment, data: &Workspace, cx: &App) -> AnyElem
     let title = date_label(beginning(day.day), now);
     let time = |mark: &WorkMark| moment_label(data.moment_of(mark.at));
     let is_closed = state_after(&day.marks) == WorkState::Off;
-    let from = day.marks.first().map(time).unwrap_or_default();
+    let from = day.marks.first().map_or_default(time);
     let to = match day.marks.last().filter(|_| is_closed) {
         Some(last) => time(last),
         None => text("attendance.no_out"),

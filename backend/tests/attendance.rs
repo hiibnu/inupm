@@ -45,12 +45,12 @@ async fn a_day_has_its_order(pool: PgPool) {
     let world = World::new(pool).await;
     let dewi = &world.dewi;
     let seq = dewi.snapshot().await.seq;
-    assert!(own(dewi).await.unwrap().days.is_empty());
+    assert_eq!(own(dewi).await.unwrap().days.len(), 0);
     for to in [Break, Outside] {
         assert_eq!(attend(dewi, to).await, Err(CHANGED));
     }
     // Who is not there cannot go either, and it is no mistake to ask.
-    assert!(attend(dewi, Off).await.unwrap().days.is_empty());
+    assert_eq!(attend(dewi, Off).await.unwrap().days.len(), 0);
     assert_eq!(attend(dewi, Unknown).await, Err(MALFORMED));
 
     let all = [Working, Break, Working, Outside, Off, Working, Off];

@@ -246,8 +246,16 @@ async fn without_calls_a_meeting_is_planned_and_told_but_has_no_way_in(cx: &mut 
 #[gpui_kit::test]
 async fn a_room_is_set_up_and_taken_for_a_meeting(cx: &mut TestAppContext) {
     let (folder, server) = (Folder::new("meet-room"), FakeServer::start());
-    server.world().has_meetings = true;
-    let (mut run, _) = sit_down(cx, &folder, &server).await;
+    {
+        // With calls, the way to plan is in the menu of the button that calls.
+        let mut world = server.world();
+        world.is_talking = true;
+        world.has_meetings = true;
+        offices(&mut world);
+    }
+    let mut run = Run::open(cx, &folder, &server).await;
+    run.choose(RANI, RAKIT);
+    run.live();
     run.click("chat-meeting");
     assert!(!run.is_shown("meeting-room"), "there is none yet");
     run.press("escape");

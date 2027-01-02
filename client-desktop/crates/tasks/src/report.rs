@@ -138,8 +138,8 @@ mod tests {
         let project = data.project(PORTAL).expect("it");
         let first = report.lines().next().expect("a title");
         assert!(first.contains(&*project.name) && first.contains(&*full_date_label(data.now())));
-        let date = full_date_label(Moment::new(yesterday, 12, 0));
-        let passed = text_with("project_report.passed", "date", &date);
+        let day = full_date_label(Moment::new(yesterday, 12, 0));
+        let passed = text_with("project_report.passed", "date", &day);
         for words in [
             line("project.client", "PT Maju"),
             line("project.deadline", &passed),

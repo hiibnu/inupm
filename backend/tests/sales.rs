@@ -89,7 +89,7 @@ async fn only_managers_and_whom_they_chose_see_them(pool: PgPool) {
         assert_eq!(delete(person, id, &mine).await, Err(NOT_THERE));
         assert_eq!(choose(person, person.id, true).await, Err(NOT_THERE));
     }
-    assert!(list(sari).await.unwrap().deals.is_empty());
+    assert_eq!(list(sari).await.unwrap().deals.len(), 0);
     let (status, _) = sari.get(&sales(rani.workspace)).await;
     assert_eq!(status, 404);
     let path = sales(rani.workspace);
@@ -104,7 +104,7 @@ async fn only_managers_and_whom_they_chose_see_them(pool: PgPool) {
         assert_eq!(told.people, [dewi.id]);
     }
     let seq = rani.snapshot().await.seq;
-    assert_eq!(seq.get(), hers.cursor.get() + 1, "asking twice is nothing");
+    assert_eq!(seq.0, hers.cursor.0 + 1, "asking twice is nothing");
     hers.follow_to(&mut live, seq).await;
     his.follow_to(&mut quiet, seq).await;
     assert_eq!(flagged(&hers), [dewi.id]);
@@ -116,13 +116,7 @@ async fn only_managers_and_whom_they_chose_see_them(pool: PgPool) {
     assert_eq!(choose(dewi, budi.id, true).await, Err(NOT_THERE));
 
     // And when it is over.
-    assert!(
-        choose(rani, dewi.id, false)
-            .await
-            .unwrap()
-            .people
-            .is_empty()
-    );
+    assert_eq!(choose(rani, dewi.id, false).await.unwrap().people.len(), 0);
     let seq = rani.snapshot().await.seq;
     hers.follow_to(&mut live, seq).await;
     assert_eq!(flagged(&hers), []);
@@ -150,7 +144,7 @@ async fn guests_never_see_them(pool: PgPool) {
         rani.act(gives(person.id, Access::Guest)).await;
     }
     assert_eq!(list(dewi).await, Err(NOT_THERE));
-    assert!(choose(rani, budi.id, true).await.unwrap().people.is_empty());
+    assert_eq!(choose(rani, budi.id, true).await.unwrap().people.len(), 0);
     assert_eq!(list(budi).await, Err(NOT_THERE));
     let hers = facts(dewi.id);
     assert_eq!(
@@ -164,7 +158,7 @@ async fn guests_never_see_them(pool: PgPool) {
     rani.act(Command::DeactivateMember { member: dewi.id })
         .await;
     rani.act(Command::RestoreMember { member: dewi.id }).await;
-    assert!(list(rani).await.unwrap().people.is_empty());
+    assert_eq!(list(rani).await.unwrap().people.len(), 0);
 
     rani.act(gives(budi.id, Access::Admin)).await;
     assert!(list(budi).await.is_ok());
@@ -221,7 +215,7 @@ async fn a_deal_is_written_changed_and_brought_back(pool: PgPool) {
     assert_eq!(delete(rani, id, &lead).await, Err(CHANGED));
     for _ in 0..2 {
         let told = delete(rani, id, &won).await.unwrap();
-        assert!(told.deals.is_empty());
+        assert_eq!(told.deals.len(), 0);
     }
     assert_eq!(save(dewi, id, &lost, Some(&won)).await, Err(CHANGED));
     assert_eq!(save(rani, id, &won, None).await.unwrap().deals.len(), 1);
