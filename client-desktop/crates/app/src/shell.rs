@@ -78,7 +78,7 @@ pub use news::{follow_system_notices, let_colleagues_answer, let_count_show, let
 pub use session::{SMALLEST, Session};
 pub use windows::{
     Subject, finish_others, finish_windows, init as follow_windows, let_main_window_hide,
-    session_now, tell_main,
+    session_now, show_main, tell_main,
 };
 
 use self::{

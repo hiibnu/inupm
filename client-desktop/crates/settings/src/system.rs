@@ -15,6 +15,7 @@ pub(crate) struct Restored;
 
 pub fn render(
     about: About,
+    startup: Option<AnyView>,
     data: AnyView,
     workspace: &Entity<Workspace>,
     cx: &App,
@@ -85,6 +86,7 @@ pub fn render(
     v_flex()
         .gap_10()
         .child(general)
+        .children(startup)
         .children((!is_default).then(|| {
             block("settings.defaults", Some("settings.defaults_hint"), cx)
                 .child(h_flex().child(restore))

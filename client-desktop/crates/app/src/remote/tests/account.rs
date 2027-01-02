@@ -111,7 +111,7 @@ impl<'a> Run<'a> {
         cx.executor().allow_parking();
         cx.update(crate::init);
         let address: Address = server.address.clone();
-        let opening = cx.update(|cx| launch_at(Some(&folder.0), Some(address), cx));
+        let opening = cx.update(|cx| launch_at(Some(&folder.0), Some(address), false, cx));
         let (window, shell) = opening.await.expect("a window");
         let workspace = shell.read_with(cx, |shell, _| shell.workspace().clone());
         let mut run = Self {
@@ -944,7 +944,7 @@ async fn forms_wait_for_the_server_and_say_why_not(cx: &mut TestAppContext) {
 async fn without_a_server_nothing_asks_for_one(cx: &mut TestAppContext) {
     let folder = Folder::new("alone");
     cx.update(crate::init);
-    let opening = cx.update(|cx| launch_at(Some(&folder.0), None, cx));
+    let opening = cx.update(|cx| launch_at(Some(&folder.0), None, false, cx));
     let (window, shell) = opening.await.expect("a window");
     let workspace = shell.read_with(cx, |shell, _| shell.workspace().clone());
     let mut run = Run {

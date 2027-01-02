@@ -253,8 +253,15 @@ impl Shell {
         });
         let left = std::mem::take(&mut self.manage.left);
         let told = std::mem::take(&mut self.manage.told_behind);
+        let returning = &mut self.returning;
+        let (is_behind, turns) = (returning.is_behind, returning.turns.take());
+        let was = returning.window.take();
         // Takes every view, panel, and step of the history with it.
         *self = Self::build(workspace, None, window, cx);
+        // The server may have brought the workspace before anyone came.
+        self.returning.is_behind = is_behind;
+        self.returning.turns = turns;
+        self.returning.window = was;
         self.manage.left = left;
         self.follow_session(window, cx);
         self.focus_main(window, cx);

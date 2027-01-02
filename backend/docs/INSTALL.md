@@ -201,6 +201,8 @@ The app has the address of its server built in, so it is built for your domain.
 | `inupm-windows-x64` | unpack it and open `inupm.exe`. If Windows warns: "More info", "Run anyway" |
 | `inupm-linux-x64` | unpack it, then `mkdir -p ~/.local && tar -xzf inupm.tar.gz -C ~/.local`. inupm then stands among the applications. It needs Ubuntu 24.04, Debian 13, or something as new, and [a few libraries](#what-linux-needs) |
 
+Put it where it stays before switching on "Buka saat komputer menyala" in the settings: the computer starts the file from where it was.
+
 ### What Linux needs
 
 Most desktops have all of it. On Ubuntu 24.04 or newer and Debian 13, this installs what may be missing:

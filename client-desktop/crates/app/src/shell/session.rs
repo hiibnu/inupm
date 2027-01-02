@@ -63,9 +63,9 @@ const PAGES: [(&str, Place); 15] = [
 /// The last state of the windows. What a file does not say stays empty.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
-    window: Option<WindowBounds>,
+    pub(super) window: Option<WindowBounds>,
     /// The screen that the window was on, by the name the system gives it.
-    display: String,
+    pub(super) display: String,
     /// The rest belongs to this workspace.
     workspace: Option<WorkspaceId>,
     place: Option<Place>,
@@ -438,18 +438,21 @@ pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
 impl Shell {
     /// What is on screen, also in the windows that were opened from here.
     pub(super) fn session(&self, window: &Window, cx: &mut Context<Self>) -> Session {
+        let was = self.returning.window.clone();
+        let (bounds, display) =
+            was.unwrap_or_else(|| (window.window_bounds(), display_of(window, cx)));
         // While nobody is in, whoever left is the one who comes back.
         if let Some(left) = self.left_session(cx) {
             return Session {
-                window: Some(window.window_bounds()),
-                display: display_of(window, cx),
+                window: Some(bounds),
+                display,
                 ..left.clone()
             };
         }
         let apart = windows::all_apart(cx);
         Session {
-            window: Some(window.window_bounds()),
-            display: display_of(window, cx),
+            window: Some(bounds),
+            display,
             workspace: Some(self.workspace.read(cx).id()),
             place: Some(self.place),
             beside: self.waits_beside(),

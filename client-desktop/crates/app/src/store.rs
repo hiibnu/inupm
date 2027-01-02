@@ -22,7 +22,7 @@ use inupm_ui::Preferences;
 
 use crate::{APP_NAME, remote::Remote, shell};
 use disk::{ACCOUNT, Disk, Loaded, PREFERENCES, SESSION, Work};
-pub use disk::{ENDING, KEYS, Trouble, export, read_private, write_private};
+pub use disk::{ENDING, KEYS, Lock, RUNNING, Trouble, export, read_private, write_private};
 
 /// Names the folder to use instead of the usual one.
 const FOLDER: &str = "INUPM_DATA";
@@ -45,6 +45,17 @@ struct Store {
 }
 
 impl Global for Store {}
+
+/// The lock of the folder that is opened next, if it was taken before the interface
+/// started.
+struct Held(Lock);
+
+impl Global for Held {}
+
+/// Opens the next folder with this lock. Taking another one would find it taken.
+pub fn hold(lock: Lock, cx: &mut App) {
+    cx.set_global(Held(lock));
+}
 
 /// What the last session left behind.
 #[derive(Default)]
@@ -81,7 +92,12 @@ pub fn folder() -> Option<PathBuf> {
 /// Reads what was left in a folder, applies the preferences, and saves every
 /// change of them from now on.
 pub fn open(folder: &Path, cx: &mut App) -> Left {
-    let mut disk = Disk::open(folder);
+    let lock = if cx.has_global::<Held>() {
+        cx.remove_global::<Held>().0
+    } else {
+        Lock::take(folder)
+    };
+    let mut disk = Disk::with(folder, lock);
     if let Some(saved) = disk.text(PREFERENCES) {
         Preferences::change(cx, |preferences| *preferences = Preferences::decode(&saved));
     }

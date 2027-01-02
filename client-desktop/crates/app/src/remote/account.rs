@@ -153,7 +153,7 @@ fn google_outcome(answer: Result<GoogleOutcome, Failure>) -> Result<SignedIn, Go
     }
 }
 
-fn random_secret() -> Option<Secret> {
+pub fn random_secret() -> Option<Secret> {
     let mut random = [0; 32];
     getrandom::fill(&mut random).ok()?;
     Some(Secret::from_bytes(random))

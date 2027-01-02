@@ -505,7 +505,11 @@ Untuk mencoba tanpa koneksi, pilih **Terputus** di **Pengaturan** > **Sistem** >
 10. Mulai sebuah panggilan, lalu pilih **Terputus** lagi.
     Panggilan berakhir dengan pemberitahuan. Pilih **Terhubung** setelah itu, karena panggilan butuh koneksi.
 11. **Jawaban rekan** di **Sistem** mengatur apakah rekan contoh membalas Anda.
-12. **Pintasan** memuat semua pintasan.
+12. Nyalakan **Buka saat komputer menyala** di **Sistem**, lalu keluar dari komputer dan masuk lagi.
+    inupm terbuka tanpa muncul di depan. Klik ikonnya untuk membuka jendela. Di macOS, pindahkan dulu inupm ke folder Aplikasi.
+13. Jalankan inupm sekali lagi saat masih terbuka.
+    Jendela yang sudah ada maju ke depan, dan tidak ada jendela kedua. Di Linux dengan Wayland, desktop kadang hanya menandai ikonnya.
+14. **Pintasan** memuat semua pintasan.
 
 ## Penyimpanan dan membuka ulang
 
@@ -521,7 +525,7 @@ Tidak ada tombol simpan. Perubahan disimpan sekitar satu detik setelah terjadi, 
    Jendela itu tidak muncul lagi, karena Anda menutupnya sendiri.
 6. Di **Pengaturan** > **Sistem** > **Data**, klik **Ekspor…** untuk membuat satu berkas cadangan. **Impor…** mengganti semua isi dengan berkas itu.
 
-Pakai satu aplikasi saja untuk satu folder data. Kalau dibuka dua kali, hanya yang pertama yang menyimpan, dan yang kedua memberi tahu Anda.
+Pakai satu aplikasi saja untuk satu folder data. Kalau dijalankan lagi, jendela yang sudah terbuka maju ke depan.
 
 Panel kanan yang masih terbuka kembali dengan isi dan posisi gulir yang sama. Jendela panggilan, panel ruangan di kantor, dan riwayat Cmd+Z tidak kembali setelah aplikasi dibuka ulang.
 

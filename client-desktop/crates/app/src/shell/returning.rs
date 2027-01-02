@@ -6,7 +6,7 @@ mod choices;
 
 use std::collections::HashMap;
 
-use gpui_kit::{App, Context, Entity, EntityId, SharedString, Subscription, Window};
+use gpui_kit::{App, Context, Entity, EntityId, SharedString, Subscription, Window, WindowBounds};
 use inupm_domain::{ConversationId, DocHome, FileScope, MessageFilter, ViewId, ViewSetup};
 use inupm_inbox::Filter;
 use inupm_search::SearchKind;
@@ -43,9 +43,14 @@ pub(super) struct Returning {
     pub pages: Vec<(Place, Chosen)>,
     pub inbox: Filter,
     pub search: Option<Search>,
-    /// A window that came back behind the main one. Nobody has looked at it yet,
-    /// so nothing in it counts as read.
+    /// A window that came back behind the main one, or a main one that the computer
+    /// opened. Nobody has looked at it yet, so nothing in it counts as read.
     pub is_behind: bool,
+    /// How such a main window was, and the name of its screen. One that is out of
+    /// sight does not say that it fills the screen.
+    pub window: Option<(WindowBounds, String)>,
+    /// Waits for someone to turn to it.
+    pub turns: Option<Subscription>,
     /// The panel of such a window.
     pub panel: Option<KeptPanel>,
     /// Follows the panel on screen.
@@ -271,6 +276,10 @@ impl Shell {
     pub(super) fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.returning.is_behind && window.is_window_active() {
             self.returning.is_behind = false;
+            let was = self.returning.window.take();
+            if matches!(was, Some((WindowBounds::Fullscreen(_), _))) && !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
             for id in self.on_screen().collect::<Vec<_>>() {
                 self.enter_conversation(id, cx);
             }
@@ -280,6 +289,8 @@ impl Shell {
             self.read_panel(cx);
             if let Some(subject) = self.subject {
                 windows::note_seen(subject, cx);
+            } else {
+                self.open_waiting(window, cx);
             }
             // The sidebar of the main window no longer announces it.
             self.workspace.update(cx, |_, cx| cx.notify());

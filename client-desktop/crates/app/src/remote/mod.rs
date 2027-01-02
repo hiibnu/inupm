@@ -51,9 +51,10 @@ use keys::{KeyRing, Keys};
 use network::Network;
 use pause::Pauses;
 
-pub use account::{Inside, Loss};
+pub use account::{Inside, Loss, random_secret};
 pub use address::Address;
 pub use calls::{CallNews, CallPlace, REACTION, Stay};
+pub use mailbox::{Sender, mailbox};
 pub use network::Failure;
 pub use places::{LinkProblem, can_create, new_key, workspaces};
 pub use project_updates::new_update;

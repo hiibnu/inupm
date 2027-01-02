@@ -6,7 +6,8 @@
 //! with pictures from there,
 //! `account.json` with who is signed in there, `preferences`, `session`, and
 //! `lock`. In debug builds `keys.json` holds the session of the server, which
-//! is in the Keychain otherwise. A workspace that
+//! is in the Keychain otherwise. `running` says where the copy of the application that
+//! works here listens to others (`one.rs`). A workspace that
 //! could not be read, or that someone replaced, stays under a name of its own.
 
 mod copies;
@@ -30,6 +31,8 @@ const MAIN: &str = "workspace.inupm";
 const PREVIOUS: &str = "workspace-previous.inupm";
 const FILES: &str = "files";
 const LOCK: &str = "lock";
+/// Says where the copy that works here listens, see `one.rs`.
+pub const RUNNING: &str = "running";
 pub const PREFERENCES: &str = "preferences";
 pub const SESSION: &str = "session";
 pub const ACCOUNT: &str = "account.json";
@@ -106,22 +109,50 @@ enum Found {
     Unreadable,
 }
 
-impl Disk {
-    pub fn open(folder: &Path) -> Self {
+/// Who works in a folder.
+pub enum Lock {
+    /// This copy of the application, as long as the file is open.
+    Mine(File),
+    /// Another one.
+    Taken,
+    /// Not every disk has locks. Without one this copy still saves.
+    Missing,
+}
+
+impl Lock {
+    pub fn take(folder: &Path) -> Self {
         // An error comes back with the first save, which can tell someone.
         _ = fs::create_dir_all(folder);
         // Never emptied: Windows may refuse that while another copy holds it, and then
         // this one would not know that it is the second.
         let mut how = File::options();
         let how = how.write(true).create(true).truncate(false);
-        let lock = how.open(folder.join(LOCK)).ok();
-        let held = lock.as_ref().map(File::try_lock);
-        let is_busy = matches!(held, Some(Err(fs::TryLockError::WouldBlock)));
-        // Not every disk has locks. Without one this copy still saves.
-        let has_lock = matches!(held, Some(Ok(())));
+        let Ok(file) = how.open(folder.join(LOCK)) else {
+            return Self::Missing;
+        };
+        match file.try_lock() {
+            Ok(()) => Self::Mine(file),
+            Err(fs::TryLockError::WouldBlock) => Self::Taken,
+            Err(fs::TryLockError::Error(_)) => Self::Missing,
+        }
+    }
+}
+
+impl Disk {
+    #[cfg(test)]
+    pub fn open(folder: &Path) -> Self {
+        Self::with(folder, Lock::take(folder))
+    }
+
+    pub fn with(folder: &Path, lock: Lock) -> Self {
+        let is_busy = matches!(lock, Lock::Taken);
+        let lock = match lock {
+            Lock::Mine(file) => Some(file),
+            Lock::Taken | Lock::Missing => None,
+        };
         Self {
             folder: folder.to_owned(),
-            lock: lock.filter(|_| has_lock),
+            lock,
             is_busy,
             is_blocked: false,
             written: None,

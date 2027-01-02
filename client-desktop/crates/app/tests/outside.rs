@@ -1,11 +1,19 @@
-//! What reaches someone who is not looking at the window: the sound of a notice, and
-//! the notices of the system.
+//! What reaches someone who is not looking at the window: the sound of a notice, the
+//! notices of the system, and the application that opens with the computer.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
 #[path = "common/mod.rs"]
 mod common;
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    io,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
 use common::TestApp;
 use gpui_kit::{
@@ -13,6 +21,8 @@ use gpui_kit::{
     component::WindowExt,
 };
 use inupm_domain::{Attention, ConversationId, MemberId, Workspace, WorkspaceId, mock};
+use inupm_media::AutostartError;
+use inupm_settings::Section;
 use inupm_ui::{Chime, News, Preferences, cmd};
 
 const LAUNCH: ConversationId = ConversationId(1);
@@ -236,4 +246,78 @@ async fn a_notice_rings_unless_the_settings_say_no(cx: &mut TestAppContext) {
         .update(|cx| Preferences::change(cx, |it| it.chime = Chime::Off));
     app.change(|data| data.say_by(rani, None, RANI, "Dua"));
     assert_eq!((rings.get(), app.notices()), (1, 1));
+}
+
+// With the computer
+
+/// Plays the system, which notes what starts by itself.
+#[derive(Default)]
+struct Computer {
+    starts: AtomicBool,
+    refuses: AtomicBool,
+    asked: AtomicUsize,
+}
+
+impl inupm::Starter for Computer {
+    fn is_on(&self) -> io::Result<bool> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        Ok(self.starts.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, is_on: bool) -> Result<(), AutostartError> {
+        if self.refuses.load(Ordering::Relaxed) {
+            return Err(AutostartError::NotInstalled);
+        }
+        self.starts.store(is_on, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+#[gpui_kit::test]
+async fn the_settings_say_whether_it_opens_with_the_computer(cx: &mut TestAppContext) {
+    let computer = Arc::new(Computer::default());
+    let starts = || computer.starts.load(Ordering::Relaxed);
+    cx.update(|cx| inupm::let_it_start_itself(cx, computer.clone()));
+    let mut app = TestApp::open(cx).await;
+    // Nobody asks the computer before someone opens the settings.
+    assert_eq!(computer.asked.load(Ordering::Relaxed), 0);
+    let shell = app.shell.clone();
+    app.step(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_settings(Some(Section::System), window, cx);
+        });
+    });
+    app.settle();
+    app.click("autostart");
+    assert!(starts());
+    app.click("autostart");
+    assert!(!starts());
+
+    // It was switched on in the settings of the computer meanwhile.
+    app.work_elsewhere();
+    computer.starts.store(true, Ordering::Relaxed);
+    app.work_here();
+    app.settle();
+    app.click("autostart");
+    assert!(!starts());
+
+    // What the computer refuses does not look as if it was done.
+    computer.refuses.store(true, Ordering::Relaxed);
+    app.click("autostart");
+    computer.refuses.store(false, Ordering::Relaxed);
+    app.click("autostart");
+    assert!(starts());
+}
+
+#[gpui_kit::test]
+async fn without_a_way_to_start_there_is_no_switch(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    let shell = app.shell.clone();
+    app.step(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_settings(Some(Section::System), window, cx);
+        });
+    });
+    app.settle();
+    assert!(app.is_shown("enter-sends") && !app.is_shown("autostart"));
 }

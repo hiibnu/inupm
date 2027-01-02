@@ -100,6 +100,23 @@ impl<'a> TestApp<'a> {
         app
     }
 
+    /// As the computer opens it, with nobody there.
+    async fn start_behind(cx: &'a mut TestAppContext, folder: &Folder) -> Self {
+        cx.update(inupm::init);
+        let opening = cx.update(|cx| inupm::launch(Some(&folder.0), true, cx));
+        let (window, shell) = opening.await.expect("open the test window");
+        let workspace = shell.read_with(cx, |shell, _| shell.workspace().clone());
+        VisualTestContext::from_window(window, cx).deactivate_window();
+        let mut app = Self {
+            window,
+            shell,
+            workspace,
+            cx,
+        };
+        app.act(Shell::wait_for_someone);
+        app
+    }
+
     fn act<R>(
         &mut self,
         then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,
@@ -248,6 +265,67 @@ async fn windows_return_behind_the_main_one(
     let shell = app.shell.clone();
     let here = shell.read_with(app.cx, |shell, cx| shell.chat().read(cx).conversation());
     assert_eq!(here, OPERATIONS);
+}
+
+#[gpui_kit::test]
+async fn opened_by_the_computer_it_waits_for_someone(
+    cx: &mut TestAppContext,
+    later: &mut TestAppContext,
+    last: &mut TestAppContext,
+) {
+    let folder = Folder::new();
+    let mut app = TestApp::start(cx, &folder).await;
+    app.act(|shell, window, cx| {
+        shell.open_apart(Subject::Conversation(DESIGN), window, cx);
+    });
+    app.cx.quit();
+
+    fill_the_screen(&folder);
+
+    // Nothing is forgotten if nobody comes.
+    let mut app = TestApp::start_behind(later, &folder).await;
+    assert_eq!(app.others().len(), 0);
+    app.cx.quit();
+    let session = folder.session();
+    assert!(session.contains("apart=conversation 3\n"), "{session}");
+    assert!(session.contains("window=fullscreen "), "{session}");
+
+    let mut app = TestApp::start_behind(last, &folder).await;
+    assert_eq!(app.others().len(), 0);
+    assert!(!app.step(|window, _| window.is_fullscreen()));
+    app.cx.update(inupm::show_main);
+    app.settle();
+    assert_eq!(app.others().len(), 1);
+    assert!(app.step(|window, _| window.is_window_active() && window.is_fullscreen()));
+}
+
+/// The main window did so when the application ended.
+fn fill_the_screen(folder: &Folder) {
+    let session = folder.session();
+    let lines = session
+        .lines()
+        .map(|line| match line.strip_prefix("window=") {
+            Some(_) => "window=fullscreen 0 0 1440 900",
+            None => line,
+        });
+    folder.write(&lines.collect::<Vec<_>>().join("\n"));
+}
+
+/// As when the workspace comes from the server a moment after the start.
+#[gpui_kit::test]
+async fn another_workspace_waits_for_someone_too(
+    cx: &mut TestAppContext,
+    later: &mut TestAppContext,
+) {
+    let folder = Folder::new();
+    TestApp::start(cx, &folder).await.cx.quit();
+    fill_the_screen(&folder);
+    let mut app = TestApp::start_behind(later, &folder).await;
+    app.act(|shell, window, cx| shell.switch_workspace(WorkspaceId(1), window, cx));
+    assert!(!app.step(|window, _| window.is_fullscreen()));
+    app.cx.update(inupm::show_main);
+    app.settle();
+    assert!(app.step(|window, _| window.is_fullscreen()));
 }
 
 #[gpui_kit::test]

@@ -228,7 +228,7 @@ fn anything_unknown_in_the_folder_keeps_all() {
 
     // These are known and need nothing.
     fs::remove_dir(folder.0.join("cadangan")).expect("there");
-    for name in [PREFERENCES, SESSION, FINDER] {
+    for name in [PREFERENCES, SESSION, FINDER, RUNNING, RUNNING_SOON] {
         fs::write(folder.0.join(name), b"apa saja").expect("write");
     }
     assert_eq!(tidy(&folder), 1);

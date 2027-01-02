@@ -18,6 +18,7 @@ mod icons;
 mod meetings;
 mod members;
 mod nav;
+mod one;
 mod pages;
 mod panel;
 #[cfg(feature = "perf")]
@@ -36,6 +37,7 @@ mod sales;
 mod section_form;
 mod shell;
 mod shortcuts;
+mod startup;
 mod store;
 mod switcher;
 mod task_panel;
@@ -43,15 +45,15 @@ mod teams;
 mod threads;
 mod welcome;
 
-use std::path::Path;
 #[cfg(not(any(feature = "driver", feature = "perf")))]
-use std::time::Duration;
+use std::sync::Arc;
+use std::{path::Path, time::Duration};
 
 #[cfg(not(any(feature = "driver", feature = "perf")))]
 use gpui_kit::Window;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Entity, KeyBinding, Menu, MenuItem, Result, Task, TaskExt,
-    TitlebarOptions, WindowOptions, actions, component::TitleBar, point, px,
+    TitlebarOptions, WindowBounds, WindowOptions, actions, component::TitleBar, point, px,
 };
 use inupm_chat::FindInChat;
 use inupm_domain::mock;
@@ -66,9 +68,10 @@ pub use members::{MembersView, Side};
 pub use projects::ProjectsView;
 pub use shell::{
     Mode, Session, Shell, Subject, let_colleagues_answer, let_count_show, let_main_window_hide,
-    let_notices_ring,
+    let_notices_ring, show_main,
 };
 pub use shortcuts::SHORTCUTS;
+pub use startup::{Starter, let_it_start_itself};
 pub use switcher::{Choice, Command, Switcher};
 pub use threads::ThreadsView;
 
@@ -78,6 +81,12 @@ pub const APP_NAME: &str = "inupm";
 
 /// What Windows groups notices by. A working name as well.
 const APP_ID: &str = "inupm.desktop";
+
+/// Scripts and measurements run beside the application of the person.
+const IS_ALONE: bool = cfg!(not(any(feature = "driver", feature = "perf")));
+
+/// The computer opened the application, and nobody asked for its window.
+const BACKGROUND: &str = "--background";
 
 actions!(
     inupm,
@@ -116,32 +125,92 @@ actions!(
 pub fn run() {
     #[cfg(feature = "perf")]
     perf::begin();
-    gpui_kit::application()
-        .with_assets(icons::AppAssets)
-        .run(|cx| {
-            init(cx);
-            #[cfg(not(feature = "perf"))]
-            let_colleagues_answer(cx);
-            #[cfg(not(any(feature = "driver", feature = "perf")))]
-            {
-                let bell = inupm_media::Bell::new();
-                let_notices_ring(cx, move || bell.ring());
-                let_main_window_hide(cx, put_away);
-                #[cfg(target_os = "macos")]
-                {
-                    let (badge, awake) = (
-                        inupm_media::Badge::default(),
-                        inupm_media::Awake::for_news(),
-                    );
-                    let_count_show(cx, move |count| badge.show(count));
-                    // It lasts as long as the application.
-                    std::mem::forget(awake);
-                }
-            }
-            cx.on_action(|_: &Quit, cx| cx.quit());
-            launch(store::folder().as_deref(), cx).detach_and_log_err(cx);
+    let folder = store::folder();
+    let is_behind = IS_ALONE && std::env::args_os().any(|it| it == BACKGROUND);
+    let mut lock = None;
+    if let Some(folder) = folder.as_ref().filter(|_| IS_ALONE) {
+        lock = one::take(folder, is_behind);
+        if lock.is_none() {
+            return;
+        }
+    }
+    let application = gpui_kit::application().with_assets(icons::AppAssets);
+    // Someone chose the icon in the Dock while no window was in sight.
+    application.on_reopen(show_main);
+    application.run(move |cx| {
+        init(cx);
+        #[cfg(not(feature = "perf"))]
+        let_colleagues_answer(cx);
+        #[cfg(not(any(feature = "driver", feature = "perf")))]
+        meet_system(cx);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        if let Some(lock) = lock {
+            store::hold(lock, cx);
+        }
+        let opening = launch(folder.as_deref(), is_behind, cx);
+        if IS_ALONE {
+            one::listen(cx);
+        }
+        if is_behind {
+            stay_behind(opening, cx).detach_and_log_err(cx);
+        } else {
+            opening.detach_and_log_err(cx);
             cx.activate(true);
-        });
+        }
+    });
+}
+
+/// Everything that reaches people outside the window.
+#[cfg(not(any(feature = "driver", feature = "perf")))]
+fn meet_system(cx: &mut App) {
+    let bell = inupm_media::Bell::new();
+    let_notices_ring(cx, move || bell.ring());
+    let_main_window_hide(cx, put_away);
+    #[cfg(target_os = "macos")]
+    {
+        let (badge, awake) = (
+            inupm_media::Badge::default(),
+            inupm_media::Awake::for_news(),
+        );
+        let_count_show(cx, move |count| badge.show(count));
+        // It lasts as long as the application.
+        std::mem::forget(awake);
+    }
+    if let Some(autostart) = inupm_media::Autostart::new(BACKGROUND) {
+        let autostart = Arc::new(autostart);
+        let_it_start_itself(cx, autostart.clone());
+        // A copy that someone is working on does not take the place of the real one.
+        if cfg!(not(debug_assertions)) {
+            cx.background_spawn(async move {
+                if let Err(error) = autostart.mend() {
+                    eprintln!("{APP_NAME}: it may not open with the computer: {error}");
+                }
+            })
+            .detach();
+        }
+    }
+}
+
+/// Keeps the main window out of sight until someone asks for it. On macOS it was never
+/// shown. Elsewhere it waits in the taskbar, where the system shows it for a moment.
+fn stay_behind(
+    opening: Task<Result<(AnyWindowHandle, Entity<Shell>)>>,
+    cx: &mut App,
+) -> Task<Result<()>> {
+    /// How long a system may take to put a new window away. Until then it may say that
+    /// someone turned to it.
+    const GOES: Duration = Duration::from_secs(1);
+
+    cx.spawn(async move |cx| {
+        let (window, shell) = opening.await?;
+        if !cfg!(target_os = "macos") {
+            window.update(cx, |_, window, _| window.minimize_window())?;
+        }
+        cx.background_executor().timer(GOES).await;
+        window.update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.wait_for_someone(window, cx));
+        })
+    })
 }
 
 /// Takes the main window out of sight while the application goes on. macOS hides the
@@ -168,24 +237,26 @@ fn put_away(window: &mut Window, cx: &mut App) {
 
 /// Opens the main window as the application does: a folder without anything in
 /// it means that nobody signed in yet, and one that cannot be read does not say
-/// who did.
+/// who did. With `is_behind` nobody asked for the window, see [`Shell::start_behind`].
 pub fn launch(
     folder: Option<&Path>,
+    is_behind: bool,
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
-    launch_at(folder, remote::address(), cx)
+    launch_at(folder, remote::address(), is_behind, cx)
 }
 
 fn launch_at(
     folder: Option<&Path>,
     server: Option<remote::Address>,
+    is_behind: bool,
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let mut left = folder.map(|folder| store::open(folder, cx));
     if let Some(left) = &mut left {
         left.workspace.get_or_insert_with(mock::first_start);
     }
-    show(left.unwrap_or_default(), server, cx)
+    show(left.unwrap_or_default(), server, is_behind, cx)
 }
 
 /// Opens the main window with everything as it was left in a folder. Without
@@ -196,12 +267,13 @@ pub fn start(
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let left = folder.map(|folder| store::open(folder, cx));
-    show(left.unwrap_or_default(), remote::address(), cx)
+    show(left.unwrap_or_default(), remote::address(), false, cx)
 }
 
 fn show(
     left: store::Left,
     server: Option<remote::Address>,
+    is_behind: bool,
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let mut data = left.workspace.unwrap_or_else(mock::workspace);
@@ -210,7 +282,19 @@ fn show(
         data = mock::first_start();
     }
     let session = Session::decode(&left.session);
-    let options = window_options(&session, cx);
+    let usual = window_options(&session, cx);
+    let bounds = usual.window_bounds.map(|bounds| match bounds {
+        // macOS would show one that fills a screen. It does so again once someone comes.
+        WindowBounds::Fullscreen(bounds) if is_behind => WindowBounds::Windowed(bounds),
+        other => other,
+    });
+    let options = WindowOptions {
+        window_bounds: bounds,
+        // Elsewhere a window that was never shown is in no taskbar.
+        show: !(is_behind && cfg!(target_os = "macos")),
+        focus: !is_behind,
+        ..usual
+    };
     gpui_kit::open_window(options, cx, move |window, cx| {
         let workspace = cx.new(|_| data);
         store::watch(&workspace, cx);
@@ -219,6 +303,9 @@ fn show(
         }
         let shell = cx.new(|cx| {
             let mut shell = Shell::new(workspace, window, cx);
+            if is_behind {
+                shell.start_behind(&session);
+            }
             shell.take_up(&session, window, cx);
             shell.tell_start(left.trouble, left.sent, window, cx);
             shell.meet_server(window, cx);

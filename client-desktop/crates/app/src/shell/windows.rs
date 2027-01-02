@@ -23,7 +23,7 @@ use super::{
     kept_panel::KeptPanel,
     news::show_count,
     returning::Returning,
-    session::{Kept, display_of, is_there, on_screen, size_on_screen},
+    session::{Kept, Session, display_of, is_there, on_screen, size_on_screen},
 };
 use crate::{APP_NAME, panel::Panel, store, task_panel::TaskPanel};
 
@@ -86,6 +86,8 @@ struct Windows {
     shells: Vec<(AnyWindowHandle, WeakEntity<Shell>)>,
     /// Those that came back, as they were, until someone turns to them.
     behind: Vec<Apart>,
+    /// Those that open once someone turns to the main window, see [`Shell::start_behind`].
+    waiting: Vec<Apart>,
     /// Conversations whose window shows something else than their messages.
     away: Vec<ConversationId>,
 }
@@ -164,6 +166,14 @@ fn activate(handle: AnyWindowHandle, cx: &mut App) -> bool {
         .is_ok()
 }
 
+/// Brings the main window forward, wherever it is.
+pub fn show_main(cx: &mut App) {
+    cx.activate(true);
+    if let Some(main) = cx.try_global::<Windows>().and_then(|it| it.main) {
+        activate(main, cx);
+    }
+}
+
 /// The same for every window but this one, which is being changed.
 pub fn finish_others(window: &Window, cx: &mut App) {
     let this = window.window_handle();
@@ -208,8 +218,8 @@ pub fn session_now(cx: &mut App) -> Option<String> {
 pub(super) fn all_apart(cx: &mut App) -> Vec<Apart> {
     let windows = cx.global::<Windows>();
     let (apart, shells) = (windows.apart.clone(), windows.shells.clone());
-    let behind = windows.behind.clone();
-    let apart = apart.into_iter().take(MOST).map(|(subject, handle)| {
+    let (behind, waiting) = (windows.behind.clone(), windows.waiting.clone());
+    let apart = apart.into_iter().map(|(subject, handle)| {
         let shell = shells.iter().find(|(other, _)| Some(*other) == handle);
         let known = shell.and_then(|(handle, shell)| {
             // An error means it closes right now.
@@ -232,7 +242,7 @@ pub(super) fn all_apart(cx: &mut App) -> Vec<Apart> {
         let before = || behind.iter().find(|it| it.subject == subject).cloned();
         known.or_else(before).unwrap_or_else(|| Apart::new(subject))
     });
-    apart.collect()
+    apart.chain(waiting).take(MOST).collect()
 }
 
 /// Says one sentence in the main window.
@@ -286,6 +296,7 @@ pub(super) fn note_seen(subject: Subject, cx: &mut App) {
 pub(super) fn close_apart(cx: &mut App) {
     let windows = cx.global_mut::<Windows>();
     windows.behind.clear();
+    windows.waiting.clear();
     let apart = std::mem::take(&mut windows.apart);
     for (_, handle) in apart {
         // The current window is busy until the update ends.
@@ -299,6 +310,28 @@ pub(super) fn close_apart(cx: &mut App) {
 }
 
 impl Shell {
+    /// Nobody asked for this window yet, because the computer opened the application.
+    /// Nothing in it counts as read, and the other windows wait, until
+    /// [`Self::wait_for_someone`] sees someone. Comes before [`Self::take_up`].
+    pub fn start_behind(&mut self, session: &Session) {
+        self.returning.is_behind = true;
+        let window = session.window;
+        self.returning.window = window.map(|it| (it, session.display.clone()));
+    }
+
+    /// The window is out of sight now, so whoever turns to it wants to see it.
+    pub fn wait_for_someone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.returning.turns = Some(cx.observe_window_activation(window, Self::look));
+        // It may not have gone.
+        self.look(window, cx);
+    }
+
+    /// Opens the windows that waited for the main one.
+    pub(super) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = std::mem::take(&mut cx.global_mut::<Windows>().waiting);
+        self.open_again(&waiting, window, cx);
+    }
+
     /// Opens something in a window of its own, or goes to the one it has.
     pub fn open_apart(&mut self, subject: Subject, window: &mut Window, cx: &mut Context<Self>) {
         let apart = &cx.global::<Windows>().apart;
@@ -333,6 +366,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.returning.is_behind {
+            cx.global_mut::<Windows>().waiting = apart.to_vec();
+            return;
+        }
         let data = self.workspace.read(cx);
         let is_known = |subject: Subject| match subject {
             Subject::Task(id) => data.task(id).is_some(),

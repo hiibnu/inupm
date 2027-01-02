@@ -2,7 +2,7 @@
 
 Researched on 24 December 2026 from the public help pages of both products. "No" means that those pages do not mention the feature, which is not proof that it does not exist. Plans and regions can differ.
 
-Of 78 features, inupm has 68 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
+Of 79 features, inupm has 69 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
 
 "Backend" marks features that need a server before they can really work. The rest can be built in the UI phase.
 
@@ -82,13 +82,14 @@ Of 78 features, inupm has 68 and has 10 in part. What is wanted but not started 
 | Light, dark, or system | Yes | Yes | Done |  | Remembered. |
 | Colour schemes, and one of your own | Yes | No | Done |  | Eight schemes, or two colours of your own with contrast kept. |
 | Text size and reduced motion | Yes | No | Done |  | Four sizes. Motion follows the system or your choice. |
+| Open with the computer | Yes | Not found | Done |  | A switch in the settings, on macOS, Windows, and Linux. The app opens out of sight, and starting it again brings it forward. |
 
 ## Notifications
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
 | Choose what may ask for attention, and mute conversations | Yes | Yes | Done |  | All, mentions, or nothing per conversation, muting for an hour or until tomorrow, and keywords that count as a mention. |
-| System notifications, sounds, and app badge | Yes | Yes | Partial |  | Notices inside the window with open and reply, notifications of the system while nobody works in it, a sound of its own, a count in the window title, and a badge in the Dock. They go on while the window is closed or minimized. Missing: anything after quitting, and a badge on the icon on Windows and Linux. |
+| System notifications, sounds, and app badge | Yes | Yes | Partial |  | Notices inside the window with open and reply, notifications of the system while nobody works in it, a sound of its own, a count in the window title, and a badge in the Dock. They go on while the window is closed or minimized, and from sign-in on if the app opens with the computer. Missing: anything after quitting, and a badge on the icon on Windows and Linux. |
 | Do not disturb, by timer or schedule | Yes | Yes | Done |  | For 30 minutes, an hour, until tomorrow, or on chosen days of the week. Colleagues see it, and what came in is told at the end. The hours are the same on every chosen day. |
 
 ## Tasks

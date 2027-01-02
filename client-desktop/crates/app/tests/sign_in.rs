@@ -48,7 +48,7 @@ impl<'a> TestApp<'a> {
     /// The application as someone opens it.
     async fn launch(cx: &'a mut TestAppContext, folder: &Path) -> Self {
         cx.update(inupm::init);
-        let opening = cx.update(|cx| inupm::launch(Some(folder), cx));
+        let opening = cx.update(|cx| inupm::launch(Some(folder), false, cx));
         let (window, shell) = opening.await.expect("open the test window");
         let workspace = shell.read_with(cx, |shell, _| shell.workspace().clone());
         Self {

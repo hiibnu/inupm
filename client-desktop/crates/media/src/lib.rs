@@ -1,5 +1,5 @@
-//! Sound and picture of a call, the [`Bell`] of a notice, and what macOS has to know
-//! of an application in the background. Nobody else knows LiveKit, tokio, or a device.
+//! Sound and picture of a call, the [`Bell`] of a notice, what macOS has to know of an
+//! application in the background, and its [`Autostart`] with the computer. Nobody else knows LiveKit, tokio, or a device.
 //!
 //! - [`Media`] is one for the whole application. It has threads of its own, so
 //!   nothing here ever waits: every call returns at once, and what comes of it is
@@ -15,6 +15,7 @@
 //!
 //! Section 77 of `backend/docs/ARCHITECTURE.md`.
 
+mod autostart;
 #[cfg(target_os = "macos")]
 mod awake;
 #[cfg(target_os = "macos")]
@@ -41,6 +42,7 @@ use std::sync::Arc;
 use inupm_protocol::CallPass;
 use tokio::runtime::{Builder, Runtime};
 
+pub use autostart::{Autostart, AutostartError};
 #[cfg(target_os = "macos")]
 pub use awake::Awake;
 #[cfg(target_os = "macos")]

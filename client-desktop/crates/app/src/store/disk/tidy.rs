@@ -11,7 +11,7 @@ use std::{
 use inupm_domain::{NeededFiles, Workspace, is_pasted_name};
 
 use super::{
-    ACCOUNT, Disk, ENDING, FILES, KEYS, LOCK, MAIN, PREFERENCES, PREVIOUS, SESSION,
+    ACCOUNT, Disk, ENDING, FILES, KEYS, LOCK, MAIN, PREFERENCES, PREVIOUS, RUNNING, SESSION,
     copies::{CACHE, FOLDER},
 };
 
@@ -19,6 +19,8 @@ use super::{
 const YOUNGEST: Duration = Duration::from_hours(30 * 24);
 /// Leaves its notes about a folder there.
 const FINDER: &str = ".DS_Store";
+/// What [`RUNNING`] is called until all of it is written, which may be right now.
+const RUNNING_SOON: &str = "running.new";
 
 /// Something could not be read or is not ours, so nobody can tell what is
 /// still needed.
@@ -99,7 +101,8 @@ impl Disk {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_str().ok_or(Unclear)?;
-            if [FILES, LOCK, FINDER, CACHE, ACCOUNT, KEYS].contains(&name) {
+            let plain = [FILES, LOCK, FINDER, CACHE, ACCOUNT, KEYS];
+            if plain.contains(&name) || [RUNNING, RUNNING_SOON].contains(&name) {
                 continue;
             }
             if name == FOLDER && entry.file_type()?.is_dir() {

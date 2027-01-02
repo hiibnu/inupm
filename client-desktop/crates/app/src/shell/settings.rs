@@ -10,7 +10,7 @@ use super::{Place, Shell, later::Waiting};
 use crate::{
     custom_emoji::EmojiManager, data::DataManager, devices::DeviceManager,
     holidays::HolidayManager, panel::Panel, rooms::RoomManager, shortcuts::SHORTCUTS,
-    teams::TeamManager,
+    startup::StartupManager, teams::TeamManager,
 };
 
 impl Shell {
@@ -65,6 +65,7 @@ impl Shell {
                 devices: cx
                     .new(|cx| DeviceManager::new(workspace.clone(), cx))
                     .into(),
+                startup: StartupManager::view(window, cx),
                 data: cx
                     .new(|_| DataManager::new(workspace.clone(), shell))
                     .into(),

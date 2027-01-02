@@ -152,6 +152,8 @@ pub struct Managers {
     pub holidays: AnyView,
     pub emoji: AnyView,
     pub devices: AnyView,
+    /// Only where the application can start by itself.
+    pub startup: Option<AnyView>,
     pub data: AnyView,
 }
 
@@ -595,8 +597,9 @@ impl Render for SettingsView {
             Section::Emoji => manager(&self.managers.emoji),
             Section::Devices => manager(&self.managers.devices),
             Section::System => {
-                let data = self.managers.data.clone();
-                system::render(self.about, data, &self.workspace, cx).into_any_element()
+                let (startup, data) = (&self.managers.startup, &self.managers.data);
+                let (startup, data) = (startup.clone(), data.clone());
+                system::render(self.about, startup, data, &self.workspace, cx).into_any_element()
             }
             Section::Shortcuts => {
                 let data = self.workspace.read(cx);
