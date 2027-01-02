@@ -2,7 +2,7 @@
 
 Researched on 24 December 2026 from the public help pages of both products. "No" means that those pages do not mention the feature, which is not proof that it does not exist. Plans and regions can differ.
 
-Of 79 features, inupm has 69 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
+Of 80 features, inupm has 70 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
 
 "Backend" marks features that need a server before they can really work. The rest can be built in the UI phase.
 
@@ -83,6 +83,7 @@ Of 79 features, inupm has 69 and has 10 in part. What is wanted but not started 
 | Colour schemes, and one of your own | Yes | No | Done |  | Eight schemes, or two colours of your own with contrast kept. |
 | Text size and reduced motion | Yes | No | Done |  | Four sizes. Motion follows the system or your choice. |
 | Open with the computer | Yes | Not found | Done |  | A switch in the settings, on macOS, Windows, and Linux. The app opens out of sight, and starting it again brings it forward. |
+| Update itself | Yes | Not found | Done |  | From the releases at GitHub, signed, when the app closes. Only where the app may write in its own folder. |
 
 ## Notifications
 

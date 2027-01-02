@@ -19,6 +19,7 @@ use super::{Shell, workspaces::Cover};
 use crate::{
     APP_NAME,
     remote::{self, Remote, RemoteEvent, Stop},
+    update::look_for_update,
     welcome::SignIn,
 };
 
@@ -164,6 +165,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if stop == Stop::Outdated {
+            look_for_update(cx);
+        }
         let known = remote.read(cx);
         let can_sign_in = stop == Stop::SignedOut && known.can_sign_out(cx);
         match (can_sign_in, known.has_content()) {

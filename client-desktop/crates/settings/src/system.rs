@@ -1,12 +1,12 @@
 use gpui_kit::{
-    AnyView, App, Entity, IntoElement, ParentElement, Styled, Window,
+    App, Entity, IntoElement, ParentElement, Styled, Window,
     component::{ActiveTheme, WindowExt, button::Button, h_flex, switch::Switch, v_flex},
 };
 use inupm_domain::{Connection, Workspace};
 use inupm_ui::{COMMAND_KEY, Preferences, notice, text, text_with};
 
 use crate::{
-    About,
+    About, Managers,
     controls::{block, choices, note, option, row, rows, segments},
 };
 
@@ -14,9 +14,8 @@ use crate::{
 pub(crate) struct Restored;
 
 pub fn render(
-    about: About,
-    startup: Option<AnyView>,
-    data: AnyView,
+    about: &About,
+    managers: &Managers,
     workspace: &Entity<Workspace>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -86,20 +85,24 @@ pub fn render(
     v_flex()
         .gap_10()
         .child(general)
-        .children(startup)
+        .children(managers.startup.clone())
         .children((!is_default).then(|| {
             block("settings.defaults", Some("settings.defaults_hint"), cx)
                 .child(h_flex().child(restore))
         }))
-        .child(data)
+        .child(managers.data.clone())
         .children((!workspace.read(cx).is_on_server()).then(|| {
             block("settings.connection", Some("settings.connection_hint"), cx)
                 .child(h_flex().child(connection(workspace, cx)))
         }))
-        .child(block("settings.about", None, cx).child(note(
-            text_with("settings.version", "version", about.version),
-            cx,
-        )))
+        .child(
+            block("settings.about", None, cx)
+                .child(note(
+                    text_with("settings.version", "version", &about.version),
+                    cx,
+                ))
+                .children(managers.updates.clone()),
+        )
 }
 
 /// A stand-in for the network, where there is no server.

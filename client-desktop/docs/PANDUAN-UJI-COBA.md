@@ -509,7 +509,9 @@ Untuk mencoba tanpa koneksi, pilih **Terputus** di **Pengaturan** > **Sistem** >
     inupm terbuka tanpa muncul di depan. Klik ikonnya untuk membuka jendela. Di macOS, pindahkan dulu inupm ke folder Aplikasi.
 13. Jalankan inupm sekali lagi saat masih terbuka.
     Jendela yang sudah ada maju ke depan, dan tidak ada jendela kedua. Di Linux dengan Wayland, desktop kadang hanya menandai ikonnya.
-14. **Pintasan** memuat semua pintasan.
+14. Di versi yang dirilis lewat GitHub, buka **Sistem** > **Tentang**, lalu klik **Periksa sekarang**.
+    Kalau ada versi baru, inupm mengunduhnya dan menawarkan **Mulai ulang**. Tanpa itu, versi baru dipasang saat aplikasi ditutup.
+15. **Pintasan** memuat semua pintasan.
 
 ## Penyimpanan dan membuka ulang
 

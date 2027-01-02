@@ -8,9 +8,16 @@ use inupm_ui::Preferences;
 
 use super::{Place, Shell, later::Waiting};
 use crate::{
-    custom_emoji::EmojiManager, data::DataManager, devices::DeviceManager,
-    holidays::HolidayManager, panel::Panel, rooms::RoomManager, shortcuts::SHORTCUTS,
-    startup::StartupManager, teams::TeamManager,
+    custom_emoji::EmojiManager,
+    data::DataManager,
+    devices::DeviceManager,
+    holidays::HolidayManager,
+    panel::Panel,
+    rooms::RoomManager,
+    shortcuts::SHORTCUTS,
+    startup::StartupManager,
+    teams::TeamManager,
+    update::{self, UpdateManager},
 };
 
 impl Shell {
@@ -47,7 +54,7 @@ impl Shell {
         } else {
             let workspace = self.workspace.clone();
             let about = About {
-                version: env!("CARGO_PKG_VERSION"),
+                version: update::version(),
                 shortcuts: SHORTCUTS,
             };
             let shell = cx.weak_entity();
@@ -66,6 +73,7 @@ impl Shell {
                     .new(|cx| DeviceManager::new(workspace.clone(), cx))
                     .into(),
                 startup: StartupManager::view(window, cx),
+                updates: UpdateManager::view(cx),
                 data: cx
                     .new(|_| DataManager::new(workspace.clone(), shell))
                     .into(),

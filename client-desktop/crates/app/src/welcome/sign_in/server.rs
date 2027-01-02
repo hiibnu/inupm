@@ -16,6 +16,7 @@ use super::{Inside, Question, SignIn, SignInEvent, Step, Way};
 use crate::{
     remote::{Failure, Remote, Reply},
     shell,
+    update::look_for_update,
     welcome::{
         card,
         choose::Choice,
@@ -131,6 +132,9 @@ impl SignIn {
                 self.let_in(inside, window, cx);
             }
             Err(problem) => {
+                if problem == GoogleProblem::Outdated {
+                    look_for_update(cx);
+                }
                 self.go(Step::Email, window, cx);
                 self.google_problem = Some(problem);
             }

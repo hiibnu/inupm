@@ -32,6 +32,7 @@ use crate::{
     projects::ProjectsView,
     remote,
     sales::{SalesEvent, SalesView},
+    update::tell_again,
     welcome::{Arrival, NewWorkspace, NewWorkspaceEvent, PasteLink, SignIn, SignInEvent, initial},
 };
 
@@ -270,6 +271,7 @@ impl Shell {
             // The window shows notices only once it is complete.
             cx.defer_in(window, move |_, window, cx| tell_to_stay(words, window, cx));
         }
+        tell_again(cx);
         cx.notify();
     }
 

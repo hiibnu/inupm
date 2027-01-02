@@ -47,6 +47,7 @@ use crate::{
     APP_NAME,
     pages::{CODE_CONTEXT, CloseEntry, LeaveCode, OpenEntry, PasteCode},
     remote::Loss,
+    update::look_for_update,
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -293,6 +294,9 @@ impl SignIn {
                 self.go(Step::Code, window, cx);
             }
             Err(problem) => {
+                if problem == SignInProblem::Outdated {
+                    look_for_update(cx);
+                }
                 self.problem = Some(send_words(problem));
                 self.google_problem = None;
                 self.focus_handle(cx).focus(window, cx);
@@ -391,6 +395,9 @@ impl SignIn {
             }
             Err(problem) => problem,
         };
+        if problem == SignInProblem::Outdated {
+            look_for_update(cx);
+        }
         // Whatever says nothing about the digits leaves them there.
         let is_used = matches!(
             problem,

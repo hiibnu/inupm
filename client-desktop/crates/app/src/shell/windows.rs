@@ -247,11 +247,16 @@ pub(super) fn all_apart(cx: &mut App) -> Vec<Apart> {
 
 /// Says one sentence in the main window.
 pub fn tell_main(words: &'static str, cx: &mut App) {
-    if let Some(main) = cx.global::<Windows>().main {
+    with_main(cx, |window, cx| {
+        window.push_notification(notice(move || text(words)), cx);
+    });
+}
+
+/// Does something in the main window, and leaves it where it is.
+pub fn with_main(cx: &mut App, then: impl FnOnce(&mut Window, &mut App)) {
+    if let Some(main) = cx.try_global::<Windows>().and_then(|it| it.main) {
         // An error means it is gone already.
-        _ = main.update(cx, |_, window, cx| {
-            window.push_notification(notice(move || text(words)), cx);
-        });
+        _ = main.update(cx, |_, window, cx| then(window, cx));
     }
 }
 

@@ -43,11 +43,10 @@ mod switcher;
 mod task_panel;
 mod teams;
 mod threads;
+mod update;
 mod welcome;
 
-#[cfg(not(any(feature = "driver", feature = "perf")))]
-use std::sync::Arc;
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 #[cfg(not(any(feature = "driver", feature = "perf")))]
 use gpui_kit::Window;
@@ -58,6 +57,7 @@ use gpui_kit::{
 use inupm_chat::FindInChat;
 use inupm_domain::mock;
 use inupm_ui::{Preferences, cmd, text};
+use update::Releases;
 
 pub use approvals::ApprovalsView;
 pub use apps::AppsView;
@@ -74,6 +74,7 @@ pub use shortcuts::SHORTCUTS;
 pub use startup::{Starter, let_it_start_itself};
 pub use switcher::{Choice, Command, Switcher};
 pub use threads::ThreadsView;
+pub use update::{UpdateProblem, Updater, let_it_update};
 
 /// Working name. Everything that shows the product name reads this. Linux finds
 /// the icon of a window by it, in the file `inupm.desktop`.
@@ -150,6 +151,10 @@ pub fn run() {
         let opening = launch(folder.as_deref(), is_behind, cx);
         if IS_ALONE {
             one::listen(cx);
+            // One that saves nothing is not the one that people go on with.
+            if let Some(releases) = Releases::of_this_build().filter(|_| !store::is_busy(cx)) {
+                let_it_update(cx, Arc::new(releases));
+            }
         }
         if is_behind {
             stay_behind(opening, cx).detach_and_log_err(cx);

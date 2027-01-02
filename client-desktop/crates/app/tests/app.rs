@@ -53,3 +53,4 @@ mod task_relations;
 mod task_views;
 mod timeline;
 mod ui;
+mod updates;

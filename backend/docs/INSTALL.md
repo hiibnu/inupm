@@ -193,7 +193,7 @@ Copy `inupm.tar` to the VPS. The first time: `docker load -i inupm.tar`, then `.
 
 The app has the address of its server built in, so it is built for your domain.
 
-**By GitHub**, for macOS (Apple silicon), Windows, and Linux at once. In the repository: Actions, "client-release", "Run workflow", then your address, such as `https://chat.example.com`. The files are at the end of the page of the finished run, for people who may see the repository. In a private repository this takes from the free minutes of the account, and a minute of macOS counts as several.
+**By GitHub**, for macOS (Apple silicon), Windows, and Linux at once. In the repository: Actions, "client-release", "Run workflow", then your address, such as `https://chat.example.com`. The files are at the end of the page of the finished run, for people who may see the repository. With [a key for updates](#updates-of-the-app) they also are under "Releases", with longer names and without the outer packing, and there everyone finds them if the repository is public, with the address of your server inside. In a private repository this takes from the free minutes of the account, and a minute of macOS counts as several.
 
 | File | To start it |
 | --- | --- |
@@ -202,6 +202,32 @@ The app has the address of its server built in, so it is built for your domain.
 | `inupm-linux-x64` | unpack it, then `mkdir -p ~/.local && tar -xzf inupm.tar.gz -C ~/.local`. inupm then stands among the applications. It needs Ubuntu 24.04, Debian 13, or something as new, and [a few libraries](#what-linux-needs) |
 
 Put it where it stays before switching on "Buka saat komputer menyala" in the settings: the computer starts the file from where it was.
+
+### Updates of the app
+
+With a key, every run of "client-release" on the default branch becomes a release, and every app that was built for the same server and with the same key installs it by itself: it looks a minute after the start and every six hours, and the new version takes its place when the app closes. This needs a public repository, because the app has no account at GitHub.
+
+Make the key once, on your own computer:
+
+```bash
+openssl genpkey -algorithm ed25519 -out inupm-update.pem
+```
+
+If that says that it does not know `ed25519`, which the `openssl` of a Mac may do, `brew install openssl` brings one that does.
+
+1. In the repository, Settings, "Secrets and variables", Actions, add the secret `INUPM_UPDATE_KEY` with everything that is in the file.
+2. Keep the file where you keep passwords, and nowhere else. Whoever has it, and may publish releases, decides what runs on the computers of your people. Without it the installed apps take no update any more, and everyone has to install the next one by hand.
+3. Run "client-release", and give everyone this first version by hand. An app from before has no key and does not look for updates.
+
+The releases of one repository are for one server, and a run for another one fails at its last step. Its files are still on the page of the run. If your server moves to another domain, delete the old releases first, and have everyone install the app by hand once.
+
+**Update the server first**, then the app, so that no app knows more than its server.
+
+| What can stand in the way | Then |
+| --- | --- |
+| the app is where its user may not write, such as `Program Files` or `/usr`, or another account of the Mac put it there | it says so and offers the page of the releases |
+| macOS, and the app was never moved out of its download | the same |
+| macOS without an [Apple certificate](#without-a-warning-on-macos) | macOS takes each version for another app. It may ask for the password of the Keychain, and for microphone, camera, and screen again |
 
 ### What Linux needs
 

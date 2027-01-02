@@ -24,6 +24,7 @@ use super::{Shell, workspaces::Cover};
 use crate::{
     remote::{self, Failure, Remote, Reply},
     shell::Form,
+    update::tell_again,
     welcome::{PasteLink, PasteLinkEvent, create_words, enter_words, loss_words},
 };
 
@@ -303,6 +304,7 @@ impl Shell {
         window.clear_notifications(cx);
         self.untell_all(cx);
         self.show_sign_in(window, cx);
+        tell_again(cx);
     }
 
     /// Everything about the account is gone, or is about to be.

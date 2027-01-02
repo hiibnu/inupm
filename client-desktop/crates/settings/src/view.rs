@@ -137,9 +137,8 @@ impl Section {
 }
 
 /// What the page tells about the application itself.
-#[derive(Clone, Copy)]
 pub struct About {
-    pub version: &'static str,
+    pub version: SharedString,
     pub shortcuts: &'static [ShortcutGroup],
 }
 
@@ -154,6 +153,8 @@ pub struct Managers {
     pub devices: AnyView,
     /// Only where the application can start by itself.
     pub startup: Option<AnyView>,
+    /// Only in a copy that somebody released.
+    pub updates: Option<AnyView>,
     pub data: AnyView,
 }
 
@@ -597,9 +598,7 @@ impl Render for SettingsView {
             Section::Emoji => manager(&self.managers.emoji),
             Section::Devices => manager(&self.managers.devices),
             Section::System => {
-                let (startup, data) = (&self.managers.startup, &self.managers.data);
-                let (startup, data) = (startup.clone(), data.clone());
-                system::render(self.about, startup, data, &self.workspace, cx).into_any_element()
+                system::render(&self.about, &self.managers, &self.workspace, cx).into_any_element()
             }
             Section::Shortcuts => {
                 let data = self.workspace.read(cx);

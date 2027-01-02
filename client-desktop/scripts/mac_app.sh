@@ -34,6 +34,7 @@ plutil -insert CFBundleExecutable -string inupm "$contents/Info.plist"
 plutil -insert CFBundleIconFile -string icon "$contents/Info.plist"
 plutil -insert CFBundlePackageType -string APPL "$contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string "${version##*[#@]}" "$contents/Info.plist"
+plutil -insert CFBundleVersion -string "${INUPM_BUILD:-0}" "$contents/Info.plist"
 plutil -insert NSHighResolutionCapable -bool true "$contents/Info.plist"
 
 certificate='Developer ID Application'
