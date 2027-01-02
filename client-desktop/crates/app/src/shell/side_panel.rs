@@ -42,8 +42,9 @@ impl Shell {
                 .shown_meeting()
                 .is_some_and(|id| data.meeting(id).is_none())
             || self.shown_goal().is_some_and(|id| data.goal(id).is_none())
-            || self.shown_rule().is_some_and(|id| data.rule(id).is_none());
-        if is_gone {
+            || self.shown_rule().is_some_and(|id| data.rule(id).is_none())
+            || matches!(&self.panel, Some(Panel::Updates(panel)) if !panel.read(cx).is_theirs(cx));
+        if is_gone && self.is_panel_open {
             self.close_panel(false, window, cx);
         }
         self.forget_unseen(window, cx);
@@ -219,6 +220,9 @@ impl Shell {
         }
         self.is_animated = is_animated;
         self.is_panel_open = false;
+        if let Some(Panel::Updates(panel)) = &self.panel {
+            panel.update(cx, |panel, _| panel.rest());
+        }
         let opener = self.opener.take();
         let is_elsewhere = window.focused(cx).is_some_and(|focused| {
             focused.is_rendered(window) && !self.panel_focus.contains(&focused, window)

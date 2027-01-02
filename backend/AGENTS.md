@@ -38,7 +38,7 @@ The server that several people share a workspace through. One Rust process with 
 | `src/sales.rs` | Deals, and who sees them: managers, and members whom they chose |
 | `src/audit.rs` | What people did to run the workspace: writing an entry, and a page for managers |
 | `src/teams.rs` | Teams, and who is called in a text |
-| `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |
+| `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates, and the log of how it goes (`updates.rs`). Tags, which belong to the workspace (`tags.rs`) |
 | `src/tasks/` | Tasks and all that hangs on them. `mod.rs` finds a task and the project it is in, and who may work there. `stage.rs` is the only place that changes a status, `history.rs` the only one that writes a history. `lists.rs`: the order of steps, fields, and tags. `repeating.rs` makes the next task of a series, `changes.rs` reads a history for one reader, `forget.rs` removes tasks and comments for good |
 | `src/files/` | The bytes: `uploads.rs` part by part, `downloads.rs` and who may read, `attach.rs` what a message brings, `picture.rs` what is shown as a picture, `depot.rs` the only place that touches the folder |
 | `src/search/` | Looking for messages, comments, and their files |

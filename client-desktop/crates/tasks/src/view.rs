@@ -67,6 +67,8 @@ pub enum TasksEvent {
     SetUp(ProjectId),
     /// Say who the project is for and how it goes.
     Describe(ProjectId),
+    /// Show what people said about how the project goes.
+    ReadUpdates(ProjectId),
     /// Open an archived project again.
     Reopen(ProjectId),
     Create {

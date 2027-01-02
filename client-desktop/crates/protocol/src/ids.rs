@@ -8,7 +8,7 @@
 //! | conversation, file, emoji | the application, with [`IdMint`] | 2^55 |
 //! | tag, field, option, step, comment, template | the application, with [`IdMint`] | 2^55 |
 //! | team, section, view, approval, document, comment on one | the application, with [`IdMint`] | 2^55 |
-//! | goal, result, check-in, rule, deal | the application, with [`IdMint`] | 2^55 |
+//! | goal, result, check-in, rule, deal, update of a project | the application, with [`IdMint`] | 2^55 |
 //! | item in an inbox, run of a rule, entry of the audit | the server | 2^55 |
 //! | member, invitation | the server | 2^40 |
 //! | workspace | the server, from 2^31 on | 2^32 |
@@ -132,6 +132,8 @@ id!(
     AuditId below 55,
     /// Of something that a company wants to sell.
     DealId below 55,
+    /// Of what somebody said about how a project goes.
+    ProjectUpdateId below 55,
     InboxItemId below 55,
     /// What [`IdMint`] makes. It becomes the ID of anything that the
     /// application makes, but not of a project, which has its own.
@@ -172,6 +174,7 @@ minted!(
     CheckInId,
     RuleId,
     DealId,
+    ProjectUpdateId,
     StageId,
 );
 

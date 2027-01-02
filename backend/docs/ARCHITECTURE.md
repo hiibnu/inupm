@@ -3539,7 +3539,7 @@ Everyone else gets `unavailable`, as for a room that is not there.
 
 Columns: `migrations/0014_project_facts.sql` and `0018_project_categories.sql`. Types: `ProjectFacts` and four kinds of `ProjectField` in `protocol`. Code: `projects/facts.rs`.
 
-A shared project can say whom it is for, what kind of work it is, the day on which it should be done, and how people say it goes, with the three words of goals. All four can be empty, and nothing computes them.
+A shared project can say whom it is for, what kind of work it is, the day on which it should be done, and how people say it goes, with the three words of goals. All four can be empty, and nothing computes them. Section 116 has the log of what people said about it.
 
 | `ChangeProject` | Value | `invalid` |
 | --- | --- | --- |
@@ -3651,3 +3651,33 @@ A deal is work that a company wants to win: a client, what it is, a value in who
 **The win rate** is won deals as a share of all that were won or lost, `win_rate` in the protocol. Before the first one there is none.
 
 **Offered** as the capability `sales`, always. An older application skips the field. `RECORDS` is 15. A workspace on one computer has no deals.
+
+## 116. Status updates of a project
+
+Columns: `migrations/0019_project_updates.sql`. Form and addresses: `protocol/src/updates.rs`. Code: `projects/updates.rs`.
+
+From time to time somebody says how a shared project goes: one of the three words of section 112, and a note. Together they are the log of the project.
+
+| Request | Answer |
+| --- | --- |
+| `GET …/projects/{project}/updates` | `ProjectUpdates`: the newest `UPDATES_PAGE`, newest first, and whether there are older ones |
+| the same with `?before={id}` | those right before that one, also if it was deleted meanwhile |
+| `POST …/updates/{id}` with `SayUpdate { health, note }` | the newest, as they are afterwards |
+| `POST …/updates/{id}/delete` and `/restore` | the same |
+
+**Who:** everybody but guests, who may be the client. The private project has no log, and that of an archived one is only read. Only the author deletes an update and brings it back. Otherwise `unavailable`.
+
+**Saying something also sets `health` of the project,** in the same transaction. Deleting or restoring does not touch it: what the project says now may have been said elsewhere since.
+
+**Requests, not commands.** A log grows without an end, and is read now and then, so it is in no snapshot, makes no event, and stays off the disk of an application, which asks again every 30 seconds while somebody looks at it. What everybody hears of is the changed project.
+
+| Asked for | Answer |
+| --- | --- |
+| the ID of a living update of the same person in the same project | its word and its note are replaced, and its time stays. An application does that when an answer got lost |
+| the ID of anything else | `unavailable` |
+| no note, or one above `UPDATE_NOTE` characters | `malformed` |
+| more than `PROJECT_UPDATES` living ones in a project | `over_quota` |
+
+A deleted update goes for good after 30 days.
+
+**Offered** as the capability `project_updates`, always. `RECORDS` stays 16. A workspace on one computer has no log.

@@ -37,6 +37,7 @@ pub mod search;
 pub mod sign_in;
 pub mod tasks;
 pub mod teams;
+pub mod updates;
 pub mod values;
 pub mod windows;
 pub mod work;
@@ -72,9 +73,9 @@ pub use http::{AccountInfo, ErrorBody, ErrorCode, Membership, SessionInfo, Snaps
 pub use ids::{
     ApprovalId, AuditId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DealId,
     DocCommentId, DocId, EmojiId, Epoch, FieldId, FileId, GoalId, HookId, IdMint, InboxItemId,
-    InviteId, MemberId, MessageId, NotAnId, OptionId, ProjectId, ResultId, ReturnTag, RoomId,
-    RuleId, RunId, Secret, SectionId, StageId, StepId, TagId, TaskId, TeamId, TemplateId, ViewId,
-    WorkspaceId,
+    InviteId, MemberId, MessageId, NotAnId, OptionId, ProjectId, ProjectUpdateId, ResultId,
+    ReturnTag, RoomId, RuleId, RunId, Secret, SectionId, StageId, StepId, TagId, TaskId, TeamId,
+    TemplateId, ViewId, WorkspaceId,
 };
 pub use inbox::{
     InboxCount, InboxCounts, InboxFilter, InboxItem, InboxPlace, InboxReason, InboxSource,
@@ -114,6 +115,7 @@ pub use tasks::{
     SaidIn, StageMark, Step, Task, TaskChange, TaskDetails, TaskFile,
 };
 pub use teams::{NewTeam, Team};
+pub use updates::{ProjectUpdate, ProjectUpdates, SayUpdate};
 pub use values::{Dates, Day, Due, MinuteOfDay, NotAValue, Position, Rank, Seq, Timestamp};
 pub use windows::{Lane, Load, Page, Stretch, ThreadPlace};
 pub use work::{

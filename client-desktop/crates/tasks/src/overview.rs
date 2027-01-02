@@ -121,7 +121,8 @@ impl TasksView {
             .px_6()
             .pt_2()
             .pb_8()
-            .children(self.render_facts(cx));
+            .children(self.render_facts(cx))
+            .children(self.render_updates_way(cx));
         let page = if is_split {
             let column = || v_flex().min_w_0().gap_8();
             page.child(

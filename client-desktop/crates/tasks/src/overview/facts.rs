@@ -4,7 +4,7 @@
 use gpui_kit::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement, SharedString, Styled,
     assets::IconName as AppIcon,
-    component::{ActiveTheme, Icon, Sizable, h_flex},
+    component::{ActiveTheme, Icon, Sizable, button::Button, h_flex},
     div, rems,
 };
 use inupm_domain::{Moment, ProjectFacts, Scope};
@@ -93,6 +93,23 @@ impl TasksView {
             .child(StartRing::new(&self.focus, rems(0.75)));
         let row = div().relative().child(row.child(line)).child(start);
         Some(div().pb_6().child(row).into_any_element())
+    }
+
+    /// Leads to what people said about how the project goes.
+    pub(super) fn render_updates_way(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let Scope::Project(id) = self.scope else {
+            return None;
+        };
+        if !self.workspace.read(cx).sees_project_updates(id) {
+            return None;
+        }
+        let way = Button::new("overview-updates")
+            .outline()
+            .border_color(cx.theme().border)
+            .icon(AppIcon::NotebookText)
+            .label(text("project_update.title"))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(TasksEvent::ReadUpdates(id))));
+        Some(h_flex().pb_6().child(way).into_any_element())
     }
 }
 

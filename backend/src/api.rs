@@ -4,6 +4,7 @@ mod attendance;
 mod calls;
 mod files;
 mod github;
+mod projects;
 mod sales;
 mod search;
 mod sign_in;
@@ -157,6 +158,7 @@ impl App {
         let known = known.chain(Capability::STEP_15);
         let known = known.chain(Capability::STEP_16);
         let known = known.chain(Capability::STEP_17);
+        let known = known.chain(Capability::STEP_18);
         known.chain(calls).collect()
     }
 
@@ -195,6 +197,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(calls::routes())
         .merge(files::routes())
         .merge(github::routes())
+        .merge(projects::routes())
         .merge(search::routes())
         .merge(sign_in::routes())
         .merge(workspaces::routes())

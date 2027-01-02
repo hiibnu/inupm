@@ -310,6 +310,13 @@ pub const DEAL_TITLE: usize = 120;
 /// In rupiah. All deals together still fit into the amounts of the application.
 pub const DEAL_VALUE: i64 = 1_000_000_000_000;
 
+/// Living updates of one project.
+pub const PROJECT_UPDATES: usize = 1_000;
+/// Of one of them, in characters.
+pub const UPDATE_NOTE: usize = 2_000;
+/// In one page, so that the longest ones fit into one answer.
+pub const UPDATES_PAGE: usize = 50;
+
 /// Repositories at GitHub that a workspace is connected to.
 pub const HOOKS: usize = 20;
 /// `owner/name` at GitHub, in characters.

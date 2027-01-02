@@ -67,7 +67,11 @@ fn change_words(failure: Failure) -> SharedString {
     }
 }
 
-fn problem_line(id: &'static str, words: SharedString, cx: &App) -> impl IntoElement + use<> {
+pub(crate) fn problem_line(
+    id: &'static str,
+    words: SharedString,
+    cx: &App,
+) -> impl IntoElement + use<> {
     div()
         .id(id)
         .test_support()

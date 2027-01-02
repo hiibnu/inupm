@@ -40,6 +40,18 @@ pub(super) fn wire_goal_status(of: GoalStatus) -> wire::GoalStatus {
     }
 }
 
+impl From<wire::GoalStatus> for GoalStatus {
+    fn from(of: wire::GoalStatus) -> Self {
+        goal_status(of)
+    }
+}
+
+impl From<GoalStatus> for wire::GoalStatus {
+    fn from(of: GoalStatus) -> Self {
+        wire_goal_status(of)
+    }
+}
+
 /// What this person said about a project that the server does not know yet.
 pub(super) fn changed_facts(
     shown: &ProjectFacts,

@@ -9,7 +9,8 @@ use inupm_ui::Depth;
 use super::{Place, Shell, side_panel::thread_key};
 use crate::{panel::Panel, store};
 
-/// What a panel is about. A room is missing, because it belongs to the office.
+/// What a panel is about. A room is missing, because it belongs to the office,
+/// and so is what people said about a project, which only the server keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum About {
     Thread(ConversationId, MessageId),
@@ -37,7 +38,7 @@ impl About {
             Panel::Meeting(id) => Self::Meeting(*id),
             Panel::Rule(id) => Self::Rule(*id),
             Panel::Conversation(id) => Self::Conversation(*id),
-            Panel::Room(_) => return None,
+            Panel::Room(_) | Panel::Updates(_) => return None,
         })
     }
 

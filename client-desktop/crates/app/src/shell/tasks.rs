@@ -95,6 +95,9 @@ impl Shell {
                     this.open_project_setup(project, SetupSection::default(), window, cx);
                 }
                 TasksEvent::Describe(project) => this.open_project_facts(project, window, cx),
+                TasksEvent::ReadUpdates(project) => {
+                    this.open_project_updates(project, window, cx);
+                }
                 TasksEvent::Reopen(project) => {
                     this.set_project_archived(project, false, window, cx);
                 }

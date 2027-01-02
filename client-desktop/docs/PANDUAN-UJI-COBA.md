@@ -212,6 +212,17 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
    Kategori yang sudah dipakai proyek lain muncul di bawah isiannya dan bisa langsung diklik.
    Baris itu langsung berubah, dan keterangan yang sama muncul di atas **Ringkasan** proyek.
 
+### Catatan status proyek
+
+Hanya ada di ruang kerja pada server.
+
+1. Buka sebuah proyek, pilih **Ringkasan**, lalu klik **Catatan status**.
+   Riwayatnya terbuka di panel kanan, yang terbaru di atas.
+2. Klik **Tulis catatan…**, pilih **Berisiko**, tulis catatannya, lalu klik **Simpan catatan**.
+   Catatan itu muncul, dan kesehatan proyek ikut menjadi **Berisiko**.
+3. Arahkan kursor ke catatan Anda, lalu klik ikon tempat sampah.
+   Catatan hilang, dan **Urungkan** mengembalikannya. Catatan orang lain tidak bisa dihapus.
+
 ## Target dan persetujuan
 
 ### Target

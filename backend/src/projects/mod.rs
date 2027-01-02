@@ -6,6 +6,7 @@ mod records;
 mod stages;
 mod tags;
 mod templates;
+pub mod updates;
 
 use inupm_domain::numbered_name;
 use inupm_protocol::{

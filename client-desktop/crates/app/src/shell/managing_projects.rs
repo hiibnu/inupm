@@ -27,7 +27,10 @@ use super::{
 };
 use crate::{
     nav::RowMenu,
+    panel::Panel,
+    project_updates::UpdatesPanel,
     projects::{ProjectForm, ProjectsEvent, ProjectsView},
+    remote,
 };
 
 /// Identifies the notification about a project that was put away.
@@ -85,6 +88,26 @@ impl Shell {
             submit: Rc::new(move |_, cx| form.update(cx, |form, cx| form.save(cx))),
         }
         .open(window, cx);
+    }
+
+    /// Shows what people said about how a project goes.
+    pub(crate) fn open_project_updates(
+        &mut self,
+        id: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_shown = matches!(&self.panel, Some(Panel::Updates(panel))
+            if self.is_panel_open && panel.read(cx).follows(id));
+        if is_shown || !self.workspace.read(cx).sees_project_updates(id) {
+            return;
+        }
+        let Some(remote) = remote::current(cx) else {
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let panel = cx.new(|cx| UpdatesPanel::new(id, workspace, remote, cx));
+        self.open_panel(Panel::Updates(panel), window, cx);
     }
 
     pub fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {

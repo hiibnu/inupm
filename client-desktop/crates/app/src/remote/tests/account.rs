@@ -10,6 +10,7 @@ mod late;
 mod live;
 mod sales;
 mod search;
+mod updates;
 
 use std::{
     env, fs,

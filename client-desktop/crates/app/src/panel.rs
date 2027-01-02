@@ -6,7 +6,7 @@ use inupm_ui::text;
 
 use crate::{
     Shell, approvals::ApprovalPanel, automation, conversation_panel, goals, meetings, person_panel,
-    room_panel, task_panel::TaskPanel,
+    project_updates::UpdatesPanel, room_panel, task_panel::TaskPanel,
 };
 
 /// What the right panel shows. Only one thing at a time.
@@ -19,6 +19,8 @@ pub enum Panel {
     Goal(GoalId),
     Meeting(MeetingId),
     Rule(RuleId),
+    /// What people said about how a project goes.
+    Updates(Entity<UpdatesPanel>),
     /// Only next to the conversation itself.
     Conversation(ConversationId),
     /// Only while the office is on screen.
@@ -37,6 +39,7 @@ impl Panel {
             Self::Meeting(_) => text("meeting.one"),
             Self::Goal(_) => text("goal.one_title"),
             Self::Rule(_) => text("rule.page"),
+            Self::Updates(_) => text("project_update.title"),
             Self::Conversation(_) => text("channel.details"),
             Self::Room(_) => text("office.room"),
         }
@@ -60,6 +63,7 @@ impl Panel {
                 person_panel::render(*id, workspace, (office, here), shell, scroll, cx)
             }
             Self::Approval(panel) => panel.clone().into_any_element(),
+            Self::Updates(panel) => panel.clone().into_any_element(),
             Self::Meeting(id) => meetings::render(*id, workspace, shell, scroll, cx),
             Self::Goal(id) => goals::panel::render(*id, workspace, shell, scroll, cx),
             Self::Rule(id) => automation::panel::render(*id, workspace, shell, scroll, cx),

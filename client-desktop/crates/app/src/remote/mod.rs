@@ -24,6 +24,7 @@ mod mailbox;
 mod network;
 mod pause;
 mod places;
+mod project_updates;
 mod sales;
 mod sha256;
 mod talk;
@@ -52,6 +53,7 @@ pub use address::Address;
 pub use calls::{CallNews, CallPlace, REACTION, Stay};
 pub use network::Failure;
 pub use places::{LinkProblem, new_key, workspaces};
+pub use project_updates::new_update;
 pub use sales::new_deal;
 
 /// Why this copy does not go on by itself. Everything stays as it is.

@@ -45,6 +45,14 @@ impl Workspace {
             && self.is_project_open(id)
     }
 
+    /// Whether the current member may read what people said about a project from
+    /// time to time. Only a server keeps that.
+    pub fn sees_project_updates(&self, id: ProjectId) -> bool {
+        self.is_on_server()
+            && self.offers(Capability::ProjectUpdates)
+            && self.can_manage_project(id)
+    }
+
     /// False if nothing changed. A category that another project has already is
     /// written as it is there.
     pub fn set_project_facts(&mut self, id: ProjectId, mut facts: ProjectFacts) -> bool {

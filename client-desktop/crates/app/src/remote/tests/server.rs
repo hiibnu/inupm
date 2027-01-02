@@ -8,6 +8,7 @@ mod hooks;
 mod meetings;
 mod sales;
 mod storage;
+pub mod updates;
 mod wire;
 
 use std::{
@@ -113,6 +114,8 @@ pub struct World {
     attended: BTreeMap<(u64, u64), BTreeMap<i32, Vec<Value>>>,
     /// Deals, if it has any.
     pub sales: Option<sales::Book>,
+    /// What people said about the only project, if it has one.
+    pub updates: Option<updates::Log>,
     talks: Vec<Talk>,
     /// The latest stay of anyone in a call.
     stays: u64,
@@ -579,7 +582,13 @@ impl World {
         match rest {
             ["calls", what] => self.answer_call(id, me, what, body),
             ["search", what] => self.search(id, what, body),
-            ["snapshot"] => (200, snapshot(id, me, company, is_talking, &offers)),
+            ["snapshot"] => {
+                let mut told = snapshot(id, me, company, is_talking, &offers);
+                if let (Some(_), Some(all)) = (&self.updates, told["scopes"].as_array_mut()) {
+                    all.push(updates::project());
+                }
+                (200, told)
+            }
             ["commands"] => {
                 self.batches.push((id, body.clone()));
                 let mut outcome = json!({ "result": "accepted" });
@@ -596,6 +605,7 @@ impl World {
             ["attendance", rest @ ..] => self.answer_attendance(id, me, rest, body),
             ["hooks", rest @ ..] => self.answer_hook(id, me, rest, body),
             ["sales", rest @ ..] => self.answer_sales(id, me, rest, body),
+            ["projects", _, rest @ ..] => self.answer_updates(me, rest, body),
             ["invitations", rest @ ..] => {
                 let access = &company.members[usize::try_from(me - 1).expect("small")]["access"];
                 if !matches!(access.as_str(), Some("owner" | "admin")) {
@@ -749,6 +759,9 @@ fn epoch(workspace: u64) -> String {
 
 impl World {
     fn capabilities(&self) -> Value {
+        if self.updates.is_some() {
+            return updates::capabilities();
+        }
         if self.sales.is_some() {
             let all = inupm_protocol::Capability::STEP_3.to_vec();
             return json!([all, inupm_protocol::Capability::STEP_16.to_vec()].concat());

@@ -23,6 +23,7 @@ mod perf;
 mod person_panel;
 mod person_row;
 mod pins;
+mod project_updates;
 mod projects;
 mod relate_form;
 mod remote;
