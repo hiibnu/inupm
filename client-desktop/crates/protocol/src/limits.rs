@@ -295,6 +295,11 @@ pub const AUDIT_PAGE: usize = 100;
 /// Days until an entry goes for good.
 pub const AUDIT_DAYS: i64 = 365;
 
+/// Days of attendance that people see of themselves, with today.
+pub const ATTENDANCE_DAYS: i32 = 31;
+/// So often somebody can come, pause, and go on one day.
+pub const ATTENDANCE_MARKS: usize = 50;
+
 /// Repositories at GitHub that a workspace is connected to.
 pub const HOOKS: usize = 20;
 /// `owner/name` at GitHub, in characters.

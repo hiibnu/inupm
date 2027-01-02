@@ -252,6 +252,8 @@ pub enum Capability {
     ProjectFacts,
     /// Types of leave, their rules, and who is away.
     LeaveTypes,
+    /// Checking in and out.
+    Attendance,
     #[serde(other)]
     Unknown,
 }
@@ -374,4 +376,5 @@ impl Capability {
     pub const STEP_12: [Self; 1] = [Self::MeetingRooms];
     pub const STEP_13: [Self; 1] = [Self::ProjectFacts];
     pub const STEP_14: [Self; 1] = [Self::LeaveTypes];
+    pub const STEP_15: [Self; 1] = [Self::Attendance];
 }

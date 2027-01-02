@@ -34,22 +34,22 @@ impl Remote {
             .map(|(_, list)| &list[..])
     }
 
-    fn open_on_server(&self) -> Option<wire::WorkspaceId> {
+    pub(super) fn open_on_server(&self) -> Option<wire::WorkspaceId> {
         self.replica.as_ref().map(Replica::id_on_server)
     }
 
-    /// Whether the secrets of a workspace may be here now.
-    fn may_hold_hooks(&self, of: WorkspaceId, cx: &Context<Self>) -> bool {
+    /// Whether what only some may read of a workspace may be here now.
+    pub(super) fn may_hold(&self, of: WorkspaceId, needed: Permission, cx: &Context<Self>) -> bool {
         let data = self.workspace.read(cx);
         data.id() == of
-            && data.may(Permission::ConnectApps)
+            && data.may(needed)
             && !matches!(self.phase, Phase::Stopped(Stop::Unavailable))
     }
 
     /// Call after every change of the workspace.
     pub(super) fn drop_hooks_out_of_reach(&mut self, cx: &Context<Self>) {
         let whose = self.hooks.list.as_ref().map(|it| it.0);
-        if whose.is_some_and(|of| !self.may_hold_hooks(of, cx)) {
+        if whose.is_some_and(|of| !self.may_hold(of, Permission::ConnectApps, cx)) {
             self.hooks.list = None;
         }
     }
@@ -61,7 +61,7 @@ impl Remote {
         hooks: Vec<GithubHook>,
         cx: &mut Context<Self>,
     ) {
-        if number <= self.hooks.heard || !self.may_hold_hooks(of.into(), cx) {
+        if number <= self.hooks.heard || !self.may_hold(of.into(), Permission::ConnectApps, cx) {
             return;
         }
         self.hooks.heard = number;

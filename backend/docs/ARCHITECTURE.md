@@ -3582,3 +3582,33 @@ The changes of a workspace wait for each other, so two requests at once cannot b
 **In the application** the page of approvals lists who is away today or in the next 30 days. An approver sees the projects that are due from the first day of a leave to three days after the last, if whoever asks holds or helps with an unfinished task there, among those the approver sees. Nothing is refused for it.
 
 **Offered** as the capability `leave_types`, always. Without it the form asks for a leave without a type, and says nothing of colleagues. An older application skips the type and the field. `RECORDS` is 14.
+
+## 114. Attendance
+
+Columns: `migrations/0016_attendance.sql`. Rules: `protocol/src/attendance.rs`, one implementation for the server and the application. Code: `attendance.rs`.
+
+People say themselves when they come, take a break, work outside the office, and leave. Nothing computes it, and it has nothing to do with who is connected or with `Presence`.
+
+| Request | Who | Answer |
+| --- | --- | --- |
+| `GET …/attendance` | everybody but guests | `Attendance`: their own marks of the last `ATTENDANCE_DAYS`, with today |
+| `POST …/attendance` with `Attend { to }` | the same | the same, as it is afterwards |
+| `GET …/attendance/today` | owners and admins | `AttendanceToday`: the marks of today of everybody who has any |
+
+Everybody else gets `unavailable`.
+
+**Requests, not commands.** The time is that of the server, so a click that waits for a connection would say the wrong one. No event, no record, no entry in the audit, and nothing on the disk of an application.
+
+**A mark** is a moment and what somebody is from then on: `working`, `break`, `outside`, or `off`. A day begins as `off`, from which only `working` follows. Otherwise everything follows everything, and coming back after leaving is fine.
+
+| Asked for | Answer |
+| --- | --- |
+| what they are already | nothing happens, so a repeated request does no harm |
+| what cannot follow | `changed`: another device was faster, or a new day began |
+| more than `ATTENDANCE_MARKS` on one day | `too_many`, except for `off` |
+
+**A day** is one in the time zone that the workspace had when the mark was made. It ends at midnight, also for whoever did not leave: then only the time up to the last mark counts, and the page says that the check-out is missing. So a shift over midnight is two days.
+
+**What managers see is today, and no more.** The history is only for whom it is about, and the page says both to everybody. An application forgets an answer at the midnight that follows it, also without a connection. The cleaning deletes a mark when nobody can see it any more.
+
+**Offered** as the capability `attendance`, always. `RECORDS` stays 14. A workspace on one computer has no attendance.

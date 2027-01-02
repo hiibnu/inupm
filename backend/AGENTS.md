@@ -34,6 +34,7 @@ The server that several people share a workspace through. One Rust process with 
 | `src/goals/` | Goals of a quarter with their results, links, and check-ins, and the only place that writes them. `mod.rs` keeps guests out before anything else, `writing.rs` the goals, `check_ins.rs`, `records.rs`, `forget.rs` what happens to one when a task that it counts goes for good |
 | `src/rules/` | Rules that people make without code. `mod.rs` finds one and says who may save it, `writing.rs` the commands, `plans.rs` what a plan may say, `hearing.rs` which rules have something to answer, `clock.rs` times and late tasks, `running.rs` and `deeds.rs` how one answers, `words.rs` what it is about, `records.rs` |
 | `src/github/` | Repositories at GitHub that write into a channel. `hooks.rs` who connects one, `receiving.rs` the one request that comes without a session, `push.rs` what of it counts |
+| `src/attendance.rs` | Checking in and out: a history for whom it is about, and today for managers |
 | `src/audit.rs` | What people did to run the workspace: writing an entry, and a page for managers |
 | `src/teams.rs` | Teams, and who is called in a text |
 | `src/projects/` | Projects, and what belongs to one: statuses (`stages.rs`), fields and options, templates. Tags, which belong to the workspace (`tags.rs`) |

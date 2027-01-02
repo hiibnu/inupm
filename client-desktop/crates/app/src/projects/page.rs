@@ -599,8 +599,8 @@ fn row_label(project: &Project, summary: &ProjectSummary, data: &Workspace) -> S
     parts.extend((!facts.client.is_empty()).then(|| (&facts.client).into()));
     parts.extend(facts.health.map(|it| goal_status_label(Some(it))));
     parts.extend(facts.deadline.map(|day| {
-        let date = deadline_label(day, summary.is_overdue, data.now());
-        format!("{} {date}", text("project.deadline")).into()
+        let due = deadline_label(day, summary.is_overdue, data.now());
+        format!("{} {due}", text("project.deadline")).into()
     }));
     parts.push(done_label(summary));
     parts.extend(late_label(summary));

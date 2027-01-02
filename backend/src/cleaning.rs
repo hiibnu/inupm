@@ -127,6 +127,14 @@ const AUDIT: &str = "
     )
 ";
 
+/// A day longer than people see it, because their days are not those of UTC.
+const ATTENDANCE: &str = "
+    DELETE FROM attendance_marks WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM attendance_marks
+        WHERE workspace_id = $1 AND day < (now() AT TIME ZONE 'UTC')::date - 31 LIMIT $2
+    )
+";
+
 /// What GitHub sent so long ago it does not send again.
 const PUSHES: &str = "
     DELETE FROM github_pushes WHERE workspace_id = $1 AND (hook_id, body_hash) IN (
@@ -194,6 +202,8 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM scheduled_messages
             WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM audit_entries WHERE at < now() - interval '365 days'
+        UNION SELECT workspace_id FROM attendance_marks
+            WHERE day < (now() AT TIME ZONE 'UTC')::date - 31
         UNION SELECT workspace_id FROM github_pushes WHERE at < now() - interval '30 days'
         UNION SELECT workspace_id FROM chat_choices
         UNION SELECT workspace_id FROM saved_views
@@ -222,7 +232,7 @@ async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     while forget_docs(pool, workspace.try_into()?).await? {}
     for statement in [
         STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, RULES, EMOJI, SECTIONS, VIEWS, TEAMS, ROOMS,
-        WAITING, AUDIT, PUSHES,
+        WAITING, AUDIT, ATTENDANCE, PUSHES,
     ] {
         while step(pool, workspace, statement).await? {}
     }

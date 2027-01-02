@@ -74,6 +74,7 @@ impl Shell {
                 Place::Apps => Choice::Run(Command::Apps),
                 Place::Members => Choice::Run(Command::Members),
                 Place::Projects => Choice::Run(Command::Projects),
+                Place::Attendance => Choice::Run(Command::Attendance),
                 Place::Threads => Choice::Run(Command::Threads),
                 Place::Search => Choice::Run(Command::SearchMessages),
                 Place::Channels => Choice::Run(Command::BrowseChannels),
@@ -129,6 +130,7 @@ impl Shell {
             (Command::Drafts, Place::Drafts),
             (Command::Approvals, Place::Approvals),
             (Command::AskApproval, Place::Approvals),
+            (Command::Attendance, Place::Attendance),
             (Command::MyTasks, Place::Tasks(Scope::Mine)),
             (Command::SearchMessages, Place::Search),
         ];
@@ -315,6 +317,7 @@ impl Shell {
             Command::NewProject => self.open_new_project(window, cx),
             Command::BrowseChannels => self.open_channels(window, cx),
             Command::Projects => self.open_projects(window, cx),
+            Command::Attendance => self.open_attendance(window, cx),
             Command::Inbox => self.go(Place::Inbox, window, cx),
             Command::Threads => self.open_threads(window, cx),
             Command::Saved => self.open_saved(window, cx),

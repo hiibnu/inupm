@@ -32,6 +32,7 @@ impl Remote {
         _ = self.step(cx, |replica, data| Ok(replica.notice(data)));
         self.follow_call(cx);
         self.drop_hooks_out_of_reach(cx);
+        self.drop_attendance_out_of_reach(cx);
     }
 
     /// Import and sample data can bring an older workspace of this server. It

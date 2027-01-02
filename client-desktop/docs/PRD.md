@@ -386,6 +386,14 @@ States: open to talk, focusing, in conversation, away, offline.
 
 People set their own state. The product has no idle timer, activity history, or "last active" time. This is a product rule, because presence in a company tool can easily become surveillance.
 
+Attendance, "Absensi", is the one exception, and only what people say themselves. It exists in a workspace on a server.
+
+- People check in, take a break, work outside the office, and check out with a click each. Nothing follows what they do, and it does not change their state above.
+- The time is that of the server, so all of it needs a connection.
+- Everyone sees their own last 31 days: from when to when, how much work, and how much break. A missing check-out is said, and time after the last click does not count.
+- Owners and admins see everybody, but only today. The page says this to everyone.
+- Guests do not have the page.
+
 ### 6.12 Goals
 
 "Target", reached from the sidebar, Cmd+K, and the overview of a project. One page per quarter.

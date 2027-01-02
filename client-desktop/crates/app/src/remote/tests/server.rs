@@ -2,6 +2,7 @@
 //! sections 13 to 18, 20, and 23 to 26, describes one. It is strict about sessions, addresses,
 //! and invitations, and does everything else in the simplest way.
 
+mod attendance;
 mod calls;
 mod hooks;
 mod meetings;
@@ -23,6 +24,7 @@ use inupm_protocol::Secret;
 use serde_json::{Value, json};
 
 use super::super::Address;
+pub use attendance::TODAY;
 pub use calls::CALL;
 use calls::Talk;
 pub use hooks::ADDRESS;
@@ -104,6 +106,10 @@ pub struct World {
     /// Whether repositories at GitHub can be connected.
     pub has_apps: bool,
     hooks: Vec<Hook>,
+    /// Whether people can check in.
+    pub has_attendance: bool,
+    /// The marks of a member, by their day.
+    attended: BTreeMap<(u64, u64), BTreeMap<i32, Vec<Value>>>,
     talks: Vec<Talk>,
     /// The latest stay of anyone in a call.
     stays: u64,
@@ -584,6 +590,7 @@ impl World {
                     "outcome": outcome }),
                 )
             }
+            ["attendance", rest @ ..] => self.answer_attendance(id, me, rest, body),
             ["hooks", rest @ ..] => self.answer_hook(id, me, rest, body),
             ["invitations", rest @ ..] => {
                 let access = &company.members[usize::try_from(me - 1).expect("small")]["access"];
@@ -738,6 +745,10 @@ fn epoch(workspace: u64) -> String {
 
 impl World {
     fn capabilities(&self) -> Value {
+        if self.has_attendance {
+            let all = inupm_protocol::Capability::STEP_3.to_vec();
+            return json!([all, inupm_protocol::Capability::STEP_15.to_vec()].concat());
+        }
         if self.has_apps {
             let all = inupm_protocol::Capability::STEP_3.to_vec();
             return json!([all, inupm_protocol::Capability::STEP_11.to_vec()].concat());

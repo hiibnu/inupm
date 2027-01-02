@@ -335,12 +335,16 @@ impl Shell {
         {
             self.turn_from(id, window, cx);
         }
-        // Whoever is a guest from now on sees no goals, no rules, no apps, and no
-        // list of projects.
+        // Whoever is a guest from now on sees no goals, no rules, no apps, no list
+        // of projects, and no attendance.
         if self.mode == Mode::Work
             && matches!(
                 self.place,
-                Place::Goals | Place::Automation | Place::Apps | Place::Projects
+                Place::Goals
+                    | Place::Automation
+                    | Place::Apps
+                    | Place::Projects
+                    | Place::Attendance
             )
             && !self.is_open_to_me(self.place, cx)
         {

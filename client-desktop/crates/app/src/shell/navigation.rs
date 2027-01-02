@@ -56,6 +56,8 @@ pub(super) enum Place {
     Members,
     /// Every project that people share.
     Projects,
+    /// Checking in and out.
+    Attendance,
     /// The call that the current member is in.
     Call,
 }
@@ -134,6 +136,7 @@ impl Shell {
                 | Place::Apps
                 | Place::Members
                 | Place::Projects
+                | Place::Attendance
                 | Place::Call
         ) && self.is_panel_open
         {
@@ -342,7 +345,7 @@ impl Shell {
             Place::Doc(id) => data.doc(id).is_some(),
             Place::Goals => data.can_set_goals(),
             Place::Automation => data.may(Permission::MakeRules),
-            Place::Apps | Place::Projects => is_there(*place, data),
+            Place::Apps | Place::Projects | Place::Attendance => is_there(*place, data),
             _ => true,
         };
         self.visited.retain(is_there);

@@ -10,6 +10,7 @@
 mod account;
 mod address;
 mod ask;
+mod attendance;
 mod audit;
 mod cache;
 mod calls;
@@ -195,6 +196,7 @@ pub struct Remote {
     made: Option<CommandId>,
     asked: invites::Asked,
     hooks: hooks::Hooks,
+    attended: attendance::Attended,
     /// Someone proved who they are, and the view that asked has not said yet
     /// whether that counts.
     proved: Option<SignedIn>,
@@ -364,6 +366,7 @@ impl Remote {
             made: None,
             asked: invites::Asked::default(),
             hooks: hooks::Hooks::default(),
+            attended: attendance::Attended::default(),
             proved: None,
             errands: HashMap::new(),
             next_errand: 0,

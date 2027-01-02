@@ -148,6 +148,13 @@ impl Shell {
                     self.approvals_row(cx),
                 )
             }))
+            .children(is_there(Place::Attendance).then(|| {
+                Reveal::new(
+                    "attendance-place",
+                    &self.sidebar_scroll,
+                    self.attendance_row(cx),
+                )
+            }))
             .children(
                 is_there(Place::Goals)
                     .then(|| Reveal::new("goals-place", &self.sidebar_scroll, self.goals_row(cx))),
@@ -370,6 +377,16 @@ impl Shell {
             cx,
         )
         .aside((count > 0).then_some(Aside::Waiting(count)))
+    }
+
+    fn attendance_row(&self, cx: &Context<Self>) -> NavRow {
+        self.nav_row(
+            "attendance",
+            text("attendance.title"),
+            IconTile::new(Icon::new(AppIcon::Clock), app_tokens(cx).pastel(1), 1.75),
+            Place::Attendance,
+            cx,
+        )
     }
 
     fn goals_row(&self, cx: &Context<Self>) -> NavRow {

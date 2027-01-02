@@ -3,6 +3,7 @@
 
 mod api;
 mod approvals;
+mod attendance;
 mod audit;
 mod auth;
 mod calls;

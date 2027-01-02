@@ -1,5 +1,6 @@
 //! The requests: who may ask, what is read, and what an error looks like.
 
+mod attendance;
 mod calls;
 mod files;
 mod github;
@@ -152,6 +153,7 @@ impl App {
         let known = known.chain(Capability::STEP_12);
         let known = known.chain(Capability::STEP_13);
         let known = known.chain(Capability::STEP_14);
+        let known = known.chain(Capability::STEP_15);
         known.chain(calls).collect()
     }
 
@@ -185,6 +187,7 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/v1/workspaces/{workspace}/live", get(live))
         .route(HEALTH_PATH, get(health))
+        .merge(attendance::routes())
         .merge(calls::routes())
         .merge(files::routes())
         .merge(github::routes())

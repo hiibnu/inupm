@@ -43,12 +43,12 @@ impl TasksView {
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let client = (!facts.client.is_empty()).then(|| SharedString::from(&facts.client));
         let deadline = facts.deadline.map(|day| {
-            let date = date_label(Moment::new(day, 12, 0), now);
+            let when = date_label(Moment::new(day, 12, 0), now);
             let is_overdue = day < now.day() && !is_finished && !project.is_archived;
             if is_overdue {
-                (text_with("project.overdue_since", "date", &date), danger)
+                (text_with("project.overdue_since", "date", &when), danger)
             } else {
-                (text_with("project.until", "date", &date), muted)
+                (text_with("project.until", "date", &when), muted)
             }
         });
         let label = [

@@ -2,6 +2,7 @@
 
 mod approvals;
 mod apps;
+mod attendance;
 mod automation;
 mod calls;
 mod conversation_panel;

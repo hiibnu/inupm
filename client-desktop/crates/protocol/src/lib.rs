@@ -9,6 +9,7 @@
 //! server never sends `Unknown`, and refuses a command that holds one.
 
 pub mod approvals;
+pub mod attendance;
 pub mod audit;
 pub mod automation;
 pub mod calls;
@@ -41,6 +42,9 @@ pub mod work;
 pub mod workspaces;
 
 pub use approvals::{Approval, ApprovalAnswer, ApprovalCard, ApprovalKind, Approver, NewApproval};
+pub use attendance::{
+    Attend, Attendance, AttendanceToday, Attending, WorkDay, WorkMark, WorkState,
+};
 pub use audit::{AuditEntry, AuditPage, Audited};
 pub use automation::{
     ByRule, Rule, RuleCondition, RuleDeed, RuleHome, RulePlan, RuleRun, RuleTrigger, RunFailure,

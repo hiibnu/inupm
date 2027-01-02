@@ -242,6 +242,17 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
 4. Gulir halaman **Persetujuan** ke bawah.
    **Yang cuti 30 hari ke depan** hanya berisi cuti yang sudah disetujui.
 
+### Absensi
+
+Hanya ada di ruang kerja pada server.
+
+1. Klik **Absensi** di sidebar, lalu **Masuk**.
+   Waktunya dicatat oleh server.
+2. Coba **Istirahat**, **Lanjut bekerja**, **Kerja di luar**, dan **Pulang**.
+   Lama bekerja dan lama istirahat dihitung terpisah.
+3. Buka halaman yang sama sebagai pemilik atau admin.
+   **Hari ini** menampilkan semua orang kecuali tamu. Riwayat orang lain tidak tampil.
+
 ## Inbox dan notifikasi
 
 1. Klik **Inbox** di sisi kiri.

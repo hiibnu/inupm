@@ -2,7 +2,7 @@
 
 Researched on 24 December 2026 from the public help pages of both products. "No" means that those pages do not mention the feature, which is not proof that it does not exist. Plans and regions can differ.
 
-Of 75 features, inupm has 65 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
+Of 76 features, inupm has 66 and has 10 in part. What is wanted but not started is under "Wanted next" and not counted. Everything starts from mock data in this phase and is kept on this computer only, with export and import as one file.
 
 "Backend" marks features that need a server before they can really work. The rest can be built in the UI phase.
 
@@ -118,6 +118,7 @@ Of 75 features, inupm has 65 and has 10 in part. What is wanted but not started 
 | All projects on one page, with client, deadline and health | No | No | Done |  | Each row also counts finished and late tasks. Search by name, client or prefix, with choices for projects at risk, overdue or archived. People set the health themselves. Guests see none of it. Missing: categories, a log of status updates, and a report to copy. |
 | Goals (OKR) and approval requests | No | Yes | Done |  | Goals per quarter with results, check-ins, and links to work. Requests with one or several approvers, in chat, tasks, and the inbox. Both also work in a workspace on a server: everybody but guests shares the goals, and only whoever asked and the approvers read a request. Mock only: the sample colleagues who answer in a local workspace. Both are plug-ins in Swit. |
 | Leave | No | No | Done |  | Annual, sick, permit, and unpaid, as approval requests. 12 days of annual leave a year, only work days count, and two leaves of one person cannot meet. Approvers see what is due meanwhile, and everybody but guests sees who is away in the next 30 days, without the type or the reason. Also in a workspace on a server. National holidays count as work days. |
+| Attendance | No | No | Done | Needed | People check in and out themselves, with breaks and work outside the office, by the clock of the server. Everyone sees their own 31 days; owners and admins see everybody for today only. Only in a workspace on a server. A shift over midnight counts as two days. |
 
 ## Files
 
@@ -157,7 +158,6 @@ Not started. Each needs the server as well as the application.
 
 | Feature | What it does | What is there already |
 |---|---|---|
-| Attendance ("Absensi") | People check in and out themselves, with breaks and work outside the office, and a history of 31 days. | Nothing. PRD 6.11 rules out a history of presence, so it has to be decided first who may see this one. |
 | Sales | Deals with a client, a value in rupiah, and someone in charge, in five stages: lead, proposal, negotiation, won, and lost. Shows the value per stage, the open pipeline, and the win rate: won deals as a share of all that were won or lost. | Projects have a client as plain text. |
 | Project categories | Groups projects by kind of work. | Nothing. |
 | Status updates of a project | A log of how the project went, with notes. | The health of a project, without a log. |
