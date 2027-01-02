@@ -203,10 +203,13 @@ Tur ini menunjukkan alur utama: pesan menjadi tugas, tugas berjalan di papan, da
 ### Melihat semua proyek sekaligus
 
 1. Klik ikon daftar **Semua proyek** di samping **Proyek** di sidebar.
-   Setiap baris menampilkan klien, kesehatan, tenggat, dan jumlah tugas yang selesai dan terlambat.
+   Setiap baris menampilkan klien, kategori, kesehatan, tenggat, dan jumlah tugas yang selesai dan terlambat.
 2. Klik **Lewat tenggat**.
    Hanya proyek yang melewati tenggatnya dan belum selesai yang tersisa.
-3. Klik ikon pensil di salah satu baris. Isi **Klien**, pilih **Tenggat** dan **Kesehatan proyek**, lalu klik **Simpan**.
+3. Klik **Aktif**, lalu **Semua kategori**, dan pilih **Produk digital**.
+   Dua proyek tersisa, dan angka di setiap pilihan ikut menyesuaikan.
+4. Klik ikon pensil di salah satu baris. Isi **Klien** dan **Kategori**, pilih **Tenggat** dan **Kesehatan proyek**, lalu klik **Simpan**.
+   Kategori yang sudah dipakai proyek lain muncul di bawah isiannya dan bisa langsung diklik.
    Baris itu langsung berubah, dan keterangan yang sama muncul di atas **Ringkasan** proyek.
 
 ## Target dan persetujuan

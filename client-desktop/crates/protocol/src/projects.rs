@@ -28,11 +28,16 @@ pub struct Project {
     pub facts: ProjectFacts,
 }
 
-/// Who a project is for, when it should be done, and how people say it goes.
+/// Who a project is for, what kind of work it is, when it should be done, and how
+/// people say it goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFacts {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub client: String,
+    /// In the words of whoever wrote it. Two that differ only in their capitals
+    /// mean the same.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline: Option<Day>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50,6 +55,9 @@ impl ProjectFacts {
             ProjectField::Client { .. } => ProjectField::Client {
                 value: self.client.clone(),
             },
+            ProjectField::Category { .. } => ProjectField::Category {
+                value: self.category.clone(),
+            },
             ProjectField::Deadline { .. } => ProjectField::Deadline { day: self.deadline },
             ProjectField::Health { .. } => ProjectField::Health {
                 status: self.health,
@@ -64,6 +72,7 @@ impl ProjectFacts {
     pub fn take(&mut self, to: &ProjectField) {
         match to {
             ProjectField::Client { value } => self.client.clone_from(value),
+            ProjectField::Category { value } => self.category.clone_from(value),
             ProjectField::Deadline { day } => self.deadline = *day,
             ProjectField::Health { status } => self.health = *status,
             ProjectField::Name { .. } | ProjectField::Archived { .. } | ProjectField::Unknown => {}

@@ -335,6 +335,8 @@ pub const CHANNEL_NAME: usize = 60;
 pub const PROJECT_NAME: usize = 40;
 /// Whom a project is for, in characters.
 pub const PROJECT_CLIENT: usize = 80;
+/// The kind of work that a project is, in characters.
+pub const PROJECT_CATEGORY: usize = 40;
 /// Of an address, in characters, as mail servers have it.
 const EMAIL: usize = 254;
 /// The same for what stands before the `@`.

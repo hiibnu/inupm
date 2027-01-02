@@ -17,6 +17,7 @@ use crate::{
 pub(super) fn project_facts(of: &wire::ProjectFacts) -> ProjectFacts {
     ProjectFacts {
         client: of.client.as_str().into(),
+        category: of.category.as_str().into(),
         deadline: of.deadline.map(day),
         health: of.health.map(goal_status),
     }
@@ -49,6 +50,11 @@ pub(super) fn changed_facts(
     if shown.client != before.client {
         changes.push(wire::ProjectField::Client {
             value: shown.client.to_string(),
+        });
+    }
+    if shown.category != before.category {
+        changes.push(wire::ProjectField::Category {
+            value: shown.category.to_string(),
         });
     }
     if shown.deadline != before.deadline {

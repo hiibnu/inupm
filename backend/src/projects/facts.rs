@@ -1,5 +1,5 @@
-//! Who a project is for, when it should be done, and how people say it goes.
-//! Section 112 of `docs/ARCHITECTURE.md`. Guests are told none of it.
+//! Who a project is for, what kind of work it is, when it should be done, and how
+//! people say it goes. Section 112 of `docs/ARCHITECTURE.md`. Guests are told none of it.
 
 use inupm_protocol::{ProjectFacts, ProjectField, ProjectId, RecordKey, Scope};
 use time::Date;
@@ -11,12 +11,13 @@ use crate::{
     workspaces::{Change, Step, Stop, word},
 };
 
-/// As the columns `client`, `deadline`, and `health` have them.
-pub type Row = (String, Option<Date>, Option<String>);
+/// As the columns `client`, `category`, `deadline`, and `health` have them.
+pub type Row = (String, String, Option<Date>, Option<String>);
 
-pub fn read((client, deadline, health): Row) -> Result<ProjectFacts> {
+pub fn read((client, category, deadline, health): Row) -> Result<ProjectFacts> {
     Ok(ProjectFacts {
         client,
+        category,
         deadline: deadline.map(day).transpose()?,
         health: health.as_deref().map(word).transpose()?,
     })
@@ -30,7 +31,7 @@ pub async fn set(
     only_if: Option<&ProjectField>,
 ) -> Step {
     let find = "
-        SELECT client, deadline, health FROM projects
+        SELECT client, category, deadline, health FROM projects
         WHERE workspace_id = $1 AND id = $2 AND keeper_id IS NULL AND NOT is_archived
     ";
     let query = sqlx::query_as::<_, Row>(find).bind(change.workspace_id());
@@ -44,11 +45,12 @@ pub async fn set(
     }
     facts.take(to);
     let update = "
-        UPDATE projects SET client = $3, deadline = $4, health = $5
+        UPDATE projects SET client = $3, category = $4, deadline = $5, health = $6
         WHERE workspace_id = $1 AND id = $2
     ";
     let query = sqlx::query(update).bind(change.workspace_id());
     let query = query.bind(i64::from(id)).bind(facts.client);
+    let query = query.bind(facts.category);
     let query = query.bind(facts.deadline.map(date).transpose()?);
     let query = query.bind(facts.health.map(status_name).transpose()?);
     query.execute(&mut *change.conn).await?;
@@ -63,7 +65,7 @@ pub async fn tell_again(change: &mut Change<'_>) -> Step {
     let find = "
         SELECT id FROM projects
         WHERE workspace_id = $1 AND keeper_id IS NULL
-            AND (client <> '' OR deadline IS NOT NULL OR health IS NOT NULL)
+            AND (client <> '' OR category <> '' OR deadline IS NOT NULL OR health IS NOT NULL)
     ";
     let query = sqlx::query_scalar::<_, i64>(find).bind(change.workspace_id());
     for id in query.fetch_all(&mut *change.conn).await? {

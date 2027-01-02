@@ -32,6 +32,10 @@ pub enum ProjectField {
     Client {
         value: String,
     },
+    /// The kind of work that it is. Empty takes it away.
+    Category {
+        value: String,
+    },
     /// The day on which it should be done.
     Deadline {
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -100,8 +100,17 @@ fn label(typed: &str) -> Step<String> {
 }
 
 pub fn title(typed: &str, most: usize) -> Step<String> {
+    let title = title_or_none(typed, most)?;
+    if title.is_empty() {
+        return Err(Stop::INVALID);
+    }
+    Ok(title)
+}
+
+/// Nothing typed is fine too.
+fn title_or_none(typed: &str, most: usize) -> Step<String> {
     let title = limits::clean_title(typed);
-    if title.is_empty() || !limits::fits(&title, most) {
+    if !limits::fits(&title, most) {
         return Err(Stop::INVALID);
     }
     Ok(title)
@@ -222,13 +231,12 @@ fn clean(field: &ProjectField) -> Step<ProjectField> {
         ProjectField::Name { value } => ProjectField::Name {
             value: title(value, limits::PROJECT_NAME)?,
         },
-        ProjectField::Client { value } => {
-            let value = limits::clean_title(value);
-            if !limits::fits(&value, limits::PROJECT_CLIENT) {
-                return Err(Stop::INVALID);
-            }
-            ProjectField::Client { value }
-        }
+        ProjectField::Client { value } => ProjectField::Client {
+            value: title_or_none(value, limits::PROJECT_CLIENT)?,
+        },
+        ProjectField::Category { value } => ProjectField::Category {
+            value: title_or_none(value, limits::PROJECT_CATEGORY)?,
+        },
         ProjectField::Health {
             status: Some(GoalStatus::Unknown),
         } => return Err(Stop::INVALID),

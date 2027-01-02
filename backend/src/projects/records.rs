@@ -15,6 +15,7 @@ struct ProjectRow {
     is_private: bool,
     is_archived: bool,
     client: String,
+    category: String,
     deadline: Option<Date>,
     health: Option<String>,
 }
@@ -33,7 +34,7 @@ pub async fn load(
     let mut fields = fields(conn, workspace, projects).await?;
     let query = "
         SELECT id, name, prefix, keeper_id IS NOT NULL AS is_private, is_archived, client,
-            deadline, health
+            category, deadline, health
         FROM projects
         WHERE workspace_id = $1 AND id = ANY($2)
     ";
@@ -50,7 +51,7 @@ pub async fn load(
             is_archived: row.is_archived,
             stages: stages.remove(&id).unwrap_or_default(),
             fields: fields.remove(&id).unwrap_or_default(),
-            facts: facts::read((row.client, row.deadline, row.health))?,
+            facts: facts::read((row.client, row.category, row.deadline, row.health))?,
         }));
     }
     Ok(records)

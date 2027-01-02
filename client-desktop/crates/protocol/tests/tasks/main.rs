@@ -213,6 +213,7 @@ fn records_return() {
             .collect(),
         facts: ProjectFacts {
             client: "PT Sumber Rejeki".into(),
+            category: "Produk digital".into(),
             deadline: Day::new(20_800),
             health: Some(GoalStatus::AtRisk),
         },
@@ -576,11 +577,15 @@ fn a_project_says_who_it_is_for_only_if_it_is_known() {
         panic!("no project");
     };
     assert_eq!(project.facts.health, Some(GoalStatus::Unknown));
-    wire["facts"] = json!({ "client": "PT Sumber", "deadline": 20_800, "health": "on_track" });
+    wire["facts"] = json!({
+        "client": "PT Sumber", "category": "Audit", "deadline": 20_800, "health": "on_track",
+    });
     let read: Record = from_value(wire.clone()).expect("it can be read");
     is_written(&read, &wire);
     let names = to_value(Capability::STEP_13).expect("JSON");
     assert_eq!(names, json!(["project_facts"]));
+    let names = to_value(Capability::STEP_17).expect("JSON");
+    assert_eq!(names, json!(["project_categories"]));
 }
 
 /// A copy, a queue, or a server of step 3.
@@ -608,7 +613,7 @@ fn what_step_3_wrote_is_still_read() {
     // Its copy stays readable until everything is loaded again, and nobody is told
     // to be outdated.
     assert!((SHOWN_FROM..RECORDS).contains(&3));
-    assert_eq!((PROTOCOL, RECORDS), (2, 15));
+    assert_eq!((PROTOCOL, RECORDS), (2, 16));
 }
 
 /// Newer servers say things that this application does not know.

@@ -1,7 +1,10 @@
 //! Three people do anything there is to do with projects and tasks, in any
 //! order that a die comes up with, and take it back in any order too.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use inupm_protocol as wire;
 use wire::{Command, Epoch, RecordKey};
@@ -122,9 +125,10 @@ impl Walk {
             3 => _ = data.set_project_archived(id, true),
             4 => {
                 let health = self.dice.pick(&GoalStatus::ALL);
-                let client = self.name().into();
+                let client: Arc<str> = self.name().into();
                 let deadline = self.dice.pick(&[90, 99, 120]);
                 let facts = ProjectFacts {
+                    category: Arc::clone(&client),
                     client,
                     deadline,
                     health,

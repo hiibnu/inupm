@@ -1,11 +1,14 @@
-//! Who a project is for, when it should be done, how people say it goes, and how
-//! much of its work is finished.
+//! Who a project is for, what kind of work it is, when it should be done, how
+//! people say it goes, and how much of its work is finished.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use inupm_protocol::limits;
 
-use crate::{Capability, GoalStatus, ProjectId, TaskStatus, Workspace, codec::stored};
+use crate::{Capability, GoalStatus, Project, ProjectId, TaskStatus, Workspace, codec::stored};
 
 /// No calendar here goes further.
 const LAST_DAY: u32 = 100_000;
@@ -14,6 +17,8 @@ const LAST_DAY: u32 = 100_000;
 pub struct ProjectFacts {
     /// Empty if it is for nobody in particular.
     pub client: Arc<str>,
+    /// The kind of work that it is. Empty without one.
+    pub category: Arc<str>,
     /// The day on which it should be done.
     pub deadline: Option<u32>,
     /// What people say. Nothing computes it.
@@ -40,28 +45,53 @@ impl Workspace {
             && self.is_project_open(id)
     }
 
-    /// False if nothing changed.
-    pub fn set_project_facts(&mut self, id: ProjectId, facts: ProjectFacts) -> bool {
-        let client = limits::clean_title(&facts.client);
-        let is_fine = limits::fits(&client, limits::PROJECT_CLIENT)
+    /// False if nothing changed. A category that another project has already is
+    /// written as it is there.
+    pub fn set_project_facts(&mut self, id: ProjectId, mut facts: ProjectFacts) -> bool {
+        facts.client = limits::clean_title(&facts.client).into();
+        facts.category = limits::clean_title(&facts.category).into();
+        let is_fine = limits::fits(&facts.client, limits::PROJECT_CLIENT)
+            && limits::fits(&facts.category, limits::PROJECT_CATEGORY)
             && facts.deadline.is_none_or(|day| day < LAST_DAY);
         if !is_fine || !self.can_set_project_facts(id) {
             return false;
         }
-        let facts = ProjectFacts {
-            client: client.into(),
-            ..facts
-        };
+        let known = self.project(id).map(|it| &it.facts.category);
+        if known != Some(&facts.category) {
+            if !self.offers(Capability::ProjectCategories) {
+                return false;
+            }
+            let key = facts.category.to_lowercase();
+            let mut others = self.shared_projects().filter(|it| it.id != id);
+            let same = others.find(|it| it.facts.category.to_lowercase() == key);
+            if let Some(same) = same.map(|it| Arc::clone(&it.facts.category)) {
+                facts.category = same;
+            }
+        }
         let mut projects = self.projects.iter_mut();
         let project = projects.find(|it| it.id == id && it.facts != facts);
         project.map(|project| project.facts = facts).is_some()
     }
 
+    /// Those that people share and the current member sees, also archived ones.
+    fn shared_projects(&self) -> impl Iterator<Item = &Project> {
+        let projects = self.projects.iter().filter(|it| !it.is_private());
+        projects.filter(move |it| self.project(it.id).is_some())
+    }
+
+    /// The kinds of work that projects are, each once whatever its capitals, in
+    /// the order of the alphabet.
+    pub fn project_categories(&self) -> Vec<Arc<str>> {
+        let all = self.shared_projects().map(|it| &it.facts.category);
+        let all = all.filter(|it| !it.is_empty());
+        let named: BTreeMap<_, _> = all.map(|it| (it.to_lowercase(), it)).collect();
+        named.into_values().cloned().collect()
+    }
+
     /// Every project that people share and the current member sees, also the
     /// archived ones. Numbers count what the page of the project lists.
     pub fn project_summaries(&self) -> Vec<ProjectSummary> {
-        let projects = self.projects.iter().filter(|it| !it.is_private());
-        let projects = projects.filter(|it| self.project(it.id).is_some());
+        let projects = self.shared_projects();
         let mut all: Vec<_> = projects
             .map(|project| ProjectSummary {
                 id: project.id,
@@ -93,7 +123,7 @@ impl Workspace {
 }
 
 stored! {
-    struct ProjectFacts { client, deadline, health } if (|it| {
+    struct ProjectFacts { client, category, deadline, health } if (|it| {
         it.deadline.is_none_or(|day| day < LAST_DAY)
     })
 }
@@ -109,6 +139,7 @@ mod tests {
     fn facts(client: &str) -> ProjectFacts {
         ProjectFacts {
             client: client.into(),
+            category: "Audit".into(),
             deadline: Some(90),
             health: Some(GoalStatus::OnTrack),
         }
@@ -129,6 +160,37 @@ mod tests {
         assert!(!data.set_project_facts(PORTAL, facts("PT Sumber Rejeki")));
         assert!(!data.set_project_facts(PORTAL, facts(&"x".repeat(81))));
         assert!(data.set_project_facts(PORTAL, ProjectFacts::default()));
+    }
+
+    #[test]
+    fn a_category_is_written_as_it_is_elsewhere() {
+        let mut data = mock::workspace();
+        let set = |data: &mut Workspace, id, category: &str| {
+            let category = category.into();
+            let facts = ProjectFacts {
+                category,
+                ..ProjectFacts::default()
+            };
+            data.set_project_facts(id, facts)
+        };
+        let categories = |data: &Workspace| -> Vec<String> {
+            let all = data.project_categories().into_iter();
+            all.map(|it| it.to_string()).collect()
+        };
+        let all: Vec<_> = data.project_summaries().iter().map(|it| it.id).collect();
+        for id in &all {
+            set(&mut data, *id, "");
+        }
+        assert!(categories(&data).is_empty());
+
+        assert!(set(&mut data, all[0], " Situs  web "));
+        assert!(set(&mut data, all[1], "situs WEB"));
+        assert!(set(&mut data, all[2], "audit"));
+        assert_eq!(categories(&data), ["audit", "Situs web"]);
+        // The only one that has it may write it anew.
+        assert!(set(&mut data, all[2], "Audit"));
+        assert_eq!(categories(&data), ["Audit", "Situs web"]);
+        assert!(!set(&mut data, all[2], &"x".repeat(41)));
     }
 
     #[test]

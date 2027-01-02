@@ -1,9 +1,10 @@
-//! The form that says who a project is for, when it should be done, and how it
-//! goes.
+//! The form that says who a project is for, what kind of work it is, when it
+//! should be done, and how it goes.
 
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
+    Window,
     assets::IconName as AppIcon,
     component::{
         ActiveTheme, Icon, IconName, Sizable,
@@ -16,7 +17,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Dates, Due, GoalStatus, Moment, Project, ProjectFacts, ProjectId, Workspace};
+use inupm_domain::{
+    Capability, Dates, Due, GoalStatus, Moment, Project, ProjectFacts, ProjectId, Workspace,
+};
 use inupm_protocol::limits;
 use inupm_tasks::{Calendar, DateField, Spot, menus::Floating, note_bounds};
 use inupm_ui::{
@@ -32,18 +35,22 @@ const CHOICES: [(&str, Option<GoalStatus>); 4] = [
     ("health-behind", Some(GoalStatus::Behind)),
 ];
 
+/// Categories to choose from at once. Typing leaves those that fit.
+const SUGGESTIONS: usize = 8;
+
 pub struct ProjectForm {
     workspace: Entity<Workspace>,
     project: ProjectId,
     /// What was known when the form opened.
     before: ProjectFacts,
     client: Entity<InputState>,
+    category: Entity<InputState>,
     deadline: Option<u32>,
     health: Option<GoalStatus>,
     spot: Spot,
     day_focus: FocusHandle,
     calendar: Option<Floating>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl ProjectForm {
@@ -59,15 +66,22 @@ impl ProjectForm {
                 .placeholder(text("project.client_hint"))
                 .default_value(before.client.to_string())
         });
+        let category = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(text("project.category_hint"))
+                .default_value(before.category.to_string())
+        });
         let subscriptions = [
             // Whether it can still be saved.
             cx.observe(&workspace, |_, _, cx| cx.notify()),
             end_at(&client, limits::PROJECT_CLIENT, window, cx),
+            end_at(&category, limits::PROJECT_CATEGORY, window, cx),
         ];
         Self {
             workspace,
             project: project.id,
             client,
+            category,
             deadline: before.deadline,
             health: before.health,
             before,
@@ -87,6 +101,8 @@ impl ProjectForm {
     pub fn save(&self, cx: &mut Context<Self>) -> bool {
         let typed = self.client.read(cx).value();
         let client = limits::clean_title(&typed);
+        let typed = self.category.read(cx).value();
+        let category = limits::clean_title(&typed);
         let data = self.workspace.read(cx);
         let Some(project) = data
             .project(self.project)
@@ -98,6 +114,9 @@ impl ProjectForm {
         let mut facts = project.facts.clone();
         if *client != *self.before.client {
             facts.client = client.into();
+        }
+        if *category != *self.before.category {
+            facts.category = category.into();
         }
         if self.deadline != self.before.deadline {
             facts.deadline = self.deadline;
@@ -139,6 +158,55 @@ impl ProjectForm {
             },
         ));
         cx.notify();
+    }
+
+    /// The field, and below it what other projects say already.
+    fn render_category(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let typed = self.category.read(cx).value();
+        let key = limits::clean_title(&typed).to_lowercase();
+        let known = self.workspace.read(cx).project_categories();
+        let known: Vec<_> = known.iter().map(|it| (it.to_lowercase(), it)).collect();
+        // Whoever chose one sees the others, to choose again.
+        let is_chosen = known.iter().any(|(it, _)| *it == key);
+        let others = known.iter().filter(|(it, _)| *it != key);
+        let others = others.filter(|(it, _)| is_chosen || it.contains(&key));
+        let others = others.take(SUGGESTIONS).map(|(_, name)| {
+            let name = SharedString::from(*name);
+            Button::new(SharedString::from(format!("category-{name}")))
+                .outline()
+                .small()
+                .label(name.clone())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.category.update(cx, |field, cx| {
+                        field.set_value(name.clone(), window, cx);
+                        field.focus(window, cx);
+                    });
+                    cx.notify();
+                }))
+        });
+        let others: Vec<_> = others.collect();
+        v_flex()
+            // Tells its note about the length from that of the client.
+            .id("project-category")
+            .gap_2()
+            .child(caption("project.category", cx))
+            .child(
+                Input::new(&self.category)
+                    .large()
+                    .aria_label(text("project.category")),
+            )
+            .children(full_note(&typed, limits::PROJECT_CATEGORY, cx))
+            .when(!others.is_empty(), |field| {
+                field.child(
+                    h_flex()
+                        .id("project-categories")
+                        .role(Role::Group)
+                        .aria_label(text("project.categories_used"))
+                        .flex_wrap()
+                        .gap_2()
+                        .children(others),
+                )
+            })
     }
 
     fn render_deadline(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -215,7 +283,9 @@ fn caption(words: &str, cx: &App) -> impl IntoElement + use<> {
 
 impl Render for ProjectForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_closed = !self.workspace.read(cx).can_set_project_facts(self.project);
+        let data = self.workspace.read(cx);
+        let is_closed = !data.can_set_project_facts(self.project);
+        let has_categories = data.offers(Capability::ProjectCategories);
         let client = self.client.read(cx).value();
         v_flex()
             .id("project-form")
@@ -245,6 +315,7 @@ impl Render for ProjectForm {
                     .children(full_note(&client, limits::PROJECT_CLIENT, cx))
                     .child(caption("project.guests_note", cx)),
             )
+            .when(has_categories, |form| form.child(self.render_category(cx)))
             .child(self.render_deadline(cx))
             .child(self.render_health(cx))
             .children(self.calendar.as_ref().map(Floating::render))

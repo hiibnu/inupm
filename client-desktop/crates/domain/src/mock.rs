@@ -784,19 +784,19 @@ fn projects() -> Vec<Project> {
     vec![
         for_client(
             Project::new(ProjectId(1), "Portal gudang", "PG"),
-            "PT Lintas Niaga",
+            ("PT Lintas Niaga", "Produk digital"),
             TODAY + 24,
             GoalStatus::AtRisk,
         ),
         for_client(
             Project::new(ProjectId(2), "Situs perusahaan", "SP"),
-            "",
+            ("", "Produk digital"),
             TODAY + 52,
             GoalStatus::OnTrack,
         ),
         for_client(
             Project::new(ProjectId(3), "Audit tahunan 2026", "AT"),
-            "Kantor Akuntan Wibowo",
+            ("Kantor Akuntan Wibowo", "Keuangan"),
             TODAY - 2,
             GoalStatus::Behind,
         ),
@@ -807,10 +807,16 @@ fn projects() -> Vec<Project> {
     ]
 }
 
-fn for_client(project: Project, client: &str, deadline: u32, health: GoalStatus) -> Project {
+fn for_client(
+    project: Project,
+    (client, category): (&str, &str),
+    deadline: u32,
+    health: GoalStatus,
+) -> Project {
     Project {
         facts: ProjectFacts {
             client: client.into(),
+            category: category.into(),
             deadline: Some(deadline),
             health: Some(health),
         },

@@ -68,10 +68,12 @@ fn what_two_people_say_about_a_project_is_kept_from_both() {
     change(&mut rani, &|it| it.client = "PT Sumber".into());
     change(&mut rani, &|it| it.deadline = Some(120));
     change(&mut dewi, &|it| it.health = Some(GoalStatus::AtRisk));
+    change(&mut dewi, &|it| it.category = "Situs web".into());
     meet(&mut server, [&mut rani, &mut dewi]);
     for client in [&rani, &dewi] {
         let facts = &client.root.project(SHOP).expect("it").facts;
         assert_eq!(&*facts.client, "PT Sumber");
+        assert_eq!(&*facts.category, "Situs web");
         assert_eq!(
             (facts.deadline, facts.health),
             (Some(120), Some(GoalStatus::AtRisk))

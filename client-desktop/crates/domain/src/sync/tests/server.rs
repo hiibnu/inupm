@@ -162,6 +162,7 @@ impl Server {
             Capability::Projects,
             Capability::TaskDetails,
             Capability::ProjectFacts,
+            Capability::ProjectCategories,
         ]);
         server.data.begin_work();
         server

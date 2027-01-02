@@ -1,7 +1,7 @@
-//! The page with every project that people share: who each is for, how it goes,
-//! and how much of it is finished.
+//! The page with every project that people share: who each is for, what kind of
+//! work it is, how it goes, and how much of it is finished.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -16,6 +16,7 @@ use gpui_kit::{
         h_flex,
         input::InputState,
         live_region::LiveRegion,
+        menu::DropdownMenu,
         scroll::ScrollableElement,
         v_flex,
     },
@@ -27,9 +28,10 @@ use inupm_domain::{
     Capability, GoalStatus, Permission, Project, ProjectId, ProjectSummary, Query, Workspace,
 };
 use inupm_ui::{
-    Chosen, IconTile, ProgressLine, Returns, Sight, TypeScale, app_tokens, code_of, exact_list,
-    goal_status_label, goal_status_mark, list_sight, recount_list, return_list, soft_input,
-    switch_option, text, text_count, text_with, text_with_all, value_of,
+    Choices, Chosen, FILTER_VALUE, IconTile, ProgressLine, Returns, Sight, TypeScale, app_tokens,
+    choose, code_of, exact_list, filter_button, goal_status_label, goal_status_mark, list_sight,
+    recount_list, return_list, soft_input, switch_option, text, text_count, text_with,
+    text_with_all, value_of,
 };
 
 use super::deadline_label;
@@ -104,7 +106,11 @@ pub struct ProjectsView {
     workspace: Entity<Workspace>,
     field: Entity<InputState>,
     shown: Shown,
-    /// How many projects each part has, whatever the words are.
+    /// The kind of work that someone asked for. Nothing has it any more if it is
+    /// not among `categories`, and then it leaves nothing out.
+    asked: Option<Arc<str>>,
+    categories: Vec<Arc<str>>,
+    /// How many projects of that kind each part has, whatever the words are.
     counts: [usize; PARTS.len()],
     /// In the order of the sidebar.
     rows: Vec<ProjectSummary>,
@@ -141,6 +147,9 @@ impl Returns for ProjectsView {
         if let Some(part) = part.filter(|_| self.shown != Shown::default()) {
             chosen.add("part", part);
         }
+        if let Some(category) = &self.asked {
+            chosen.add("category", &**category);
+        }
         chosen.add_words(&self.field.read(cx).value());
         chosen
     }
@@ -148,6 +157,7 @@ impl Returns for ProjectsView {
     fn choose_again(&mut self, chosen: &Chosen, window: &mut Window, cx: &mut Context<Self>) {
         let part = chosen.get("part").and_then(|part| value_of(&PARTS, part));
         self.shown = part.unwrap_or_default();
+        self.asked = chosen.get("category").map(Arc::from);
         let words = chosen.words().to_owned();
         self.field
             .update(cx, |field, cx| field.set_value(words, window, cx));
@@ -170,6 +180,8 @@ impl ProjectsView {
             workspace,
             field,
             shown: Shown::default(),
+            asked: None,
+            categories: Vec::new(),
             counts: [0; PARTS.len()],
             rows: Vec::new(),
             selected: None,
@@ -198,6 +210,12 @@ impl ProjectsView {
         cx.notify();
     }
 
+    /// What was asked for, as projects write it now.
+    fn category(&self) -> Option<&Arc<str>> {
+        let key = self.asked.as_ref()?.to_lowercase();
+        self.categories.iter().find(|it| it.to_lowercase() == key)
+    }
+
     fn start_over(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
         self.has_stepped = false;
@@ -211,6 +229,8 @@ impl ProjectsView {
         let place = self.position().unwrap_or(0);
         let query = Query::new(&self.field.read(cx).value());
         let data = self.workspace.read(cx);
+        self.categories = data.project_categories();
+        let category = self.category().map(|it| it.to_lowercase());
         let count = self.rows.len();
         self.counts = [0; PARTS.len()];
         self.rows.clear();
@@ -218,6 +238,10 @@ impl ProjectsView {
             let Some(project) = data.project(summary.id) else {
                 continue;
             };
+            let is_other = |it: &String| *it != project.facts.category.to_lowercase();
+            if category.as_ref().is_some_and(is_other) {
+                continue;
+            }
             for (count, (_, part)) in self.counts.iter_mut().zip(PARTS) {
                 *count += usize::from(part.accepts(project, &summary));
             }
@@ -252,6 +276,12 @@ impl ProjectsView {
 
     fn show(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = shown;
+        self.start_over(cx);
+        self.field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    fn ask_for(&mut self, category: Option<Arc<str>>, window: &mut Window, cx: &mut Context<Self>) {
+        self.asked = category;
         self.start_over(cx);
         self.field.update(cx, |field, cx| field.focus(window, cx));
     }
@@ -339,6 +369,7 @@ impl ProjectsView {
                         ),
                 ),
             )
+            .children(self.render_category(cx))
             .child(
                 h_flex()
                     .id("projects-shown")
@@ -350,6 +381,41 @@ impl ProjectsView {
                     .bg(cx.theme().tab_bar_segmented)
                     .children(options),
             )
+    }
+
+    /// Nothing while no project says what kind of work it is.
+    fn render_category(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let all = text("project.all_categories");
+        let current = self.category();
+        let value = current.map_or_else(|| all.clone(), SharedString::from);
+        let current = self.categories.iter().position(|it| Some(it) == current);
+        let named = self.categories.iter().enumerate();
+        let named = named.map(|(ix, it)| (Some(ix), SharedString::from(it)));
+        let choices: Choices<Option<usize>> = [(None, all)].into_iter().chain(named).collect();
+        let categories: Rc<[Arc<str>]> = self.categories.as_slice().into();
+        let view = cx.weak_entity();
+        (!categories.is_empty()).then(|| {
+            filter_button(
+                "projects-category",
+                AppIcon::Tag,
+                "project.category",
+                value,
+                Some(FILTER_VALUE),
+                cx,
+            )
+            .dropdown_menu(move |menu, _, _| {
+                let (view, categories) = (view.clone(), Rc::clone(&categories));
+                choose(menu, &choices, current, move |ix, window, cx| {
+                    let category = ix.and_then(|ix| categories.get(ix)).cloned();
+                    let view = view.clone();
+                    // The menu first gives the keyboard back.
+                    window.defer(cx, move |window, cx| {
+                        // An error means that the page closed.
+                        _ = view.update(cx, |this, cx| this.ask_for(category, window, cx));
+                    });
+                })
+            })
+        })
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -462,7 +528,9 @@ impl ProjectsView {
     fn render_empty(&self, cx: &App) -> impl IntoElement + use<> {
         let is_searching = !self.field.read(cx).value().trim().is_empty();
         let (title, hint) = match self.shown {
-            _ if is_searching => ("project.nothing", "project.nothing_hint"),
+            _ if is_searching || self.category().is_some() => {
+                ("project.nothing", "project.nothing_hint")
+            }
             Shown::Open => ("project.none", "project.none_hint"),
             Shown::Troubled => ("project.none_troubled", "project.none_troubled_hint"),
             Shown::Overdue => ("project.none_overdue", "project.none_overdue_hint"),
@@ -495,9 +563,10 @@ impl ProjectsView {
     }
 }
 
-/// The name, and below it who the project is for.
+/// The name, and below it who the project is for and what kind of work it is.
 fn render_name(project: &Project, cx: &App) -> impl IntoElement + use<> {
-    let client = &project.facts.client;
+    let facts = [&*project.facts.client, &*project.facts.category].into_iter();
+    let facts: Vec<_> = facts.filter(|it| !it.is_empty()).collect();
     v_flex()
         .flex_1()
         .min_w_0()
@@ -509,13 +578,13 @@ fn render_name(project: &Project, cx: &App) -> impl IntoElement + use<> {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(&project.name)),
         )
-        .when(!client.is_empty(), |words| {
+        .when(!facts.is_empty(), |words| {
             words.child(
                 div()
                     .type_meta()
                     .truncate()
                     .text_color(cx.theme().muted_foreground)
-                    .child(SharedString::from(client)),
+                    .child(facts.join(" · ")),
             )
         })
 }
@@ -587,8 +656,9 @@ fn late_label(summary: &ProjectSummary) -> Option<SharedString> {
 
 fn fits(project: &Project, query: &Query) -> bool {
     let words = || {
-        let client = &project.facts.client;
-        format!("{} {} {client}", project.name, project.prefix)
+        let facts = &project.facts;
+        let (client, category) = (&facts.client, &facts.category);
+        format!("{} {} {client} {category}", project.name, project.prefix)
     };
     query.is_empty() || query.score(&words()).is_some()
 }
@@ -596,7 +666,8 @@ fn fits(project: &Project, query: &Query) -> bool {
 fn row_label(project: &Project, summary: &ProjectSummary, data: &Workspace) -> SharedString {
     let facts = &project.facts;
     let mut parts = vec![SharedString::from(&project.name)];
-    parts.extend((!facts.client.is_empty()).then(|| (&facts.client).into()));
+    let words = [&facts.client, &facts.category].into_iter();
+    parts.extend(words.filter(|it| !it.is_empty()).map(SharedString::from));
     parts.extend(facts.health.map(|it| goal_status_label(Some(it))));
     parts.extend(facts.deadline.map(|day| {
         let due = deadline_label(day, summary.is_overdue, data.now());

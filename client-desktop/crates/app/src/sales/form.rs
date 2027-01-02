@@ -279,6 +279,8 @@ impl Render for DealForm {
             )
             .child(
                 v_flex()
+                    // Tells its note about the length from that of the client.
+                    .id("deal-form-work")
                     .gap_1p5()
                     .child(
                         Input::new(&self.title)

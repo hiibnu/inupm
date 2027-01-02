@@ -268,11 +268,14 @@ async fn a_project_says_who_it_is_for(cx: &mut TestAppContext) {
         assert!(data.set_project_facts(SITE, facts));
         cx.notify();
     });
+    // What another project says already is there to choose.
+    app.click("category-Keuangan");
     app.click("health-behind");
     app.click("confirm-form");
     assert!(!app.has_dialog());
     let facts = app.data(|data| data.project(SITE).expect("it exists").facts.clone());
     assert_eq!(&*facts.client, "PT Sumber Rejeki");
+    assert_eq!(&*facts.category, "Keuangan");
     assert_eq!(
         (facts.deadline, facts.health),
         (Some(200), Some(GoalStatus::Behind))
@@ -322,6 +325,38 @@ async fn the_page_finds_a_project_by_its_client(cx: &mut TestAppContext) {
         let home = app.data(|data| data.task(id).expect("it exists").project);
         assert_eq!(home, SITE);
     }
+}
+
+#[gpui_kit::test]
+async fn the_page_shows_one_kind_of_work(cx: &mut TestAppContext) {
+    let mut app = TestApp::open(cx).await;
+    app.click("all-projects");
+    let rows = |app: &mut TestApp<'_>| {
+        let shell = app.shell.clone();
+        shell.read_with(app.cx, |shell, cx| {
+            let page = shell.projects().expect("the page");
+            page.read(cx).rows()
+        })
+    };
+    // Every kind, then "Keuangan", then "Produk digital".
+    app.click("projects-category");
+    app.pick(3);
+    assert_eq!(rows(&mut app), [PORTAL, SITE]);
+    app.click("projects-overdue");
+    assert!(rows(&mut app).is_empty());
+    app.click("projects-open");
+
+    // Once no project has it any more, nothing is left out.
+    app.workspace.update(app.cx, |data, cx| {
+        for id in [PORTAL, SITE] {
+            let mut facts = data.project(id).expect("it exists").facts.clone();
+            facts.category = "".into();
+            assert!(data.set_project_facts(id, facts));
+        }
+        cx.notify();
+    });
+    app.settle();
+    assert_eq!(rows(&mut app), [PORTAL, SITE, AUDIT]);
 }
 
 #[gpui_kit::test]

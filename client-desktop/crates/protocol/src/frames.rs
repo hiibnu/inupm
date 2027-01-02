@@ -256,6 +256,8 @@ pub enum Capability {
     Attendance,
     /// Deals, and who sees them.
     Sales,
+    /// The kind of work that a project is.
+    ProjectCategories,
     #[serde(other)]
     Unknown,
 }
@@ -380,4 +382,5 @@ impl Capability {
     pub const STEP_14: [Self; 1] = [Self::LeaveTypes];
     pub const STEP_15: [Self; 1] = [Self::Attendance];
     pub const STEP_16: [Self; 1] = [Self::Sales];
+    pub const STEP_17: [Self; 1] = [Self::ProjectCategories];
 }

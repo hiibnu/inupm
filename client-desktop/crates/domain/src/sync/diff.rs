@@ -496,6 +496,10 @@ pub(super) fn work_needs(command: &Command) -> Option<Capability> {
                 | ProjectField::Health { .. },
             ..
         } => Some(Capability::ProjectFacts),
+        Command::ChangeProject {
+            to: ProjectField::Category { .. },
+            ..
+        } => Some(Capability::ProjectCategories),
         Command::CreateProject(_)
         | Command::ChangeProject { .. }
         | Command::AddStage(_)

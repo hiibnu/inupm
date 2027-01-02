@@ -12,6 +12,7 @@ use super::{due, id, is_written, plan, returns, values};
 
 pub(crate) fn commands() -> Vec<Command> {
     let mut commands = in_projects();
+    commands.extend(on_fields());
     commands.extend(of_tags_and_templates());
     commands.extend(on_tasks());
     commands.extend(on_steps_and_comments());
@@ -19,14 +20,6 @@ pub(crate) fn commands() -> Vec<Command> {
 }
 
 fn in_projects() -> Vec<Command> {
-    let label = || LabelField::Name {
-        value: "Timur".into(),
-    };
-    let option = || NewOption {
-        id: id(41),
-        name: "Timur".into(),
-        color: 2,
-    };
     vec![
         Command::CreateProject(NewProject {
             id: id(9),
@@ -44,6 +37,15 @@ fn in_projects() -> Vec<Command> {
                 value: "PT Sumber Rejeki".into(),
             },
             only_if: None,
+        },
+        Command::ChangeProject {
+            project: id(9),
+            to: ProjectField::Category {
+                value: "Produk digital".into(),
+            },
+            only_if: Some(ProjectField::Category {
+                value: String::new(),
+            }),
         },
         Command::ChangeProject {
             project: id(9),
@@ -81,6 +83,19 @@ fn in_projects() -> Vec<Command> {
             into: id(90),
         },
         Command::RestoreStage { stage: id(95) },
+    ]
+}
+
+fn on_fields() -> Vec<Command> {
+    let label = || LabelField::Name {
+        value: "Timur".into(),
+    };
+    let option = || NewOption {
+        id: id(41),
+        name: "Timur".into(),
+        color: 2,
+    };
+    vec![
         Command::AddField(NewField {
             id: id(40),
             project: id(9),
@@ -327,8 +342,8 @@ fn commands_have_these_names() {
         json["command"].as_str().expect("a name").to_owned()
     };
     let names: Vec<_> = commands().iter().map(name).collect();
-    let expected = "create_project change_project change_project change_project change_project add_stage \
-        change_stage place_stage delete_stage restore_stage add_field change_field place_field delete_field restore_field add_option \
+    let expected = "create_project change_project change_project change_project change_project \
+        change_project add_stage change_stage place_stage delete_stage restore_stage add_field change_field place_field delete_field restore_field add_option \
         change_option delete_option restore_option create_tag change_tag merge_tag delete_tag \
         restore_tag save_template rename_template delete_template restore_template create_tasks \
         change_task change_task change_task tag_task set_helper move_task relate add_task_files \

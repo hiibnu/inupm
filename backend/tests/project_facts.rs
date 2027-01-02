@@ -1,5 +1,5 @@
-//! Who a project is for, when it should be done, and how it goes: who may say
-//! so, and that no guest is ever told. Section 112 of the contract.
+//! Who a project is for, what kind of work it is, when it should be done, and how
+//! it goes: who may say so, and that no guest is ever told. Section 112 of the contract.
 #![cfg(debug_assertions)]
 
 mod common;
@@ -22,6 +22,12 @@ fn says(project: ProjectId, to: ProjectField) -> Command {
 
 fn client(value: &str) -> ProjectField {
     ProjectField::Client {
+        value: value.to_owned(),
+    }
+}
+
+fn category(value: &str) -> ProjectField {
+    ProjectField::Category {
         value: value.to_owned(),
     }
 }
@@ -58,11 +64,13 @@ async fn a_project_says_who_it_is_for(pool: PgPool) {
     let mut copy = dewi.copy().await;
     let mut live = dewi.follow(&copy).await;
     rani.act(says(gudang, client("  PT  Sumber "))).await;
+    rani.act(says(gudang, category(" Situs  web"))).await;
     rani.act(says(gudang, ProjectField::Deadline { day })).await;
     let seq = dewi.act(says(gudang, health(GoalStatus::AtRisk))).await;
     copy.follow_to(&mut live, seq).await;
     let known = ProjectFacts {
         client: "PT Sumber".to_owned(),
+        category: "Situs web".to_owned(),
         deadline: day,
         health: Some(GoalStatus::AtRisk),
     };
@@ -78,7 +86,8 @@ async fn a_project_says_who_it_is_for(pool: PgPool) {
     .await;
     assert_eq!(rani.sees_project(gudang).await.facts, known);
 
-    for to in [client(&"x".repeat(81)), health(GoalStatus::Unknown)] {
+    let too_long = [client(&"x".repeat(81)), category(&"x".repeat(41))];
+    for to in too_long.into_iter().chain([health(GoalStatus::Unknown)]) {
         rani.refused(says(gudang, to), INVALID).await;
     }
     let pribadi = rani.project("Pribadi").await;
@@ -86,6 +95,7 @@ async fn a_project_says_who_it_is_for(pool: PgPool) {
         .await;
 
     rani.act(says(gudang, client(""))).await;
+    rani.act(says(gudang, category(""))).await;
     rani.act(says(gudang, ProjectField::Deadline { day: None }))
         .await;
     rani.act(says(gudang, ProjectField::Health { status: None }))
@@ -123,6 +133,13 @@ async fn no_guest_is_told(pool: PgPool) {
     copy.follow_to(&mut live, seq).await;
     assert_eq!(facts_in(&copy), ProjectFacts::default());
     copy.must_match(budi).await;
+    // A project that only says what kind of work it is counts too.
+    rani.act(says(gudang, client(""))).await;
+    rani.act(says(gudang, ProjectField::Health { status: None }))
+        .await;
+    let seq = rani.act(says(gudang, category("Audit"))).await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(facts_in(&copy), ProjectFacts::default());
     budi.refused(says(gudang, client("Saya")), UNAVAILABLE)
         .await;
 

@@ -3537,23 +3537,26 @@ Everyone else gets `unavailable`, as for a room that is not there.
 
 ## 112. Who a project is for, and how it goes
 
-Columns: `migrations/0014_project_facts.sql`. Types: `ProjectFacts` and three kinds of `ProjectField` in `protocol`. Code: `projects/facts.rs`.
+Columns: `migrations/0014_project_facts.sql` and `0018_project_categories.sql`. Types: `ProjectFacts` and four kinds of `ProjectField` in `protocol`. Code: `projects/facts.rs`.
 
-A shared project can say whom it is for, the day on which it should be done, and how people say it goes, with the three words of goals. All three can be empty, and nothing computes them.
+A shared project can say whom it is for, what kind of work it is, the day on which it should be done, and how people say it goes, with the three words of goals. All four can be empty, and nothing computes them.
 
 | `ChangeProject` | Value | `invalid` |
 | --- | --- | --- |
 | `Client` | one clean line, empty for none | above `PROJECT_CLIENT` characters |
+| `Category` | one clean line, empty for none | above `PROJECT_CATEGORY` characters |
 | `Deadline` | a day, or none | |
 | `Health` | `on_track`, `at_risk`, `behind`, or none | another word |
 
 Each is a field of its own, so two people who change different ones at once both win. The private project has none of them, and an archived one keeps what it has. Otherwise `unavailable`.
 
+**Categories have no list of their own.** They are the words that projects say, so nobody looks after them, and one is gone with the last project that has it. Two that differ only in their capitals mean the same: the application writes a new one as another project has it, and compares without capitals, because two people can still write it at once. The server keeps what it is told.
+
 **No guest is told.** A guest may be the client. `for_reader` empties `Project.facts` for them, in every answer and delivery. When `SetAccess` makes somebody a guest or no guest any more, every project that has such facts is noted as changed, so the application forgets or learns them. Which ones that person still sees is decided at the end of the batch, as always. Everybody else gets the same record once more, which changes nothing.
 
 **In the application** the page of all projects counts tasks as the page of the project does. A project is overdue from the day after its deadline, unless it has tasks and all of them are finished. The private project is not on that page, and guests do not have the page.
 
-**Offered** as the capability `project_facts`, always. An older application skips the field and never sends these commands. `RECORDS` is 13.
+**Offered** as the capabilities `project_facts` and, for the category, `project_categories`, always. An older application skips the fields and never sends these commands. `RECORDS` is 13, and 16 with the category.
 
 ## 113. Leave
 
