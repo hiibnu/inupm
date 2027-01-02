@@ -123,8 +123,7 @@ async fn hidden_and_missing_look_the_same(pool: PgPool) {
         let mut answers = Vec::new();
         for command in probes(place, message, umum, mine, budi.id) {
             let sent = batch(vec![command.clone()]);
-            let (status, body) = budi.post(&sent).await;
-            assert_eq!(status, 200);
+            let body = budi.post_in_time(&sent).await;
             let answer: Answer = serde_json::from_str(&body).unwrap();
             assert_eq!(answer.outcome, refused(UNAVAILABLE), "{command:?}");
             answers.push(body.replace(&sent.id.to_string(), ""));

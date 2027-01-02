@@ -495,9 +495,19 @@ async fn what_nobody_needs_goes_after_a_day(pool: PgPool) {
     rani.act(inupm_protocol::Command::DeleteMessage { message: gone })
         .await;
 
+    // The cleaning marks files, deletes old ones, and then takes this away. A
+    // date that changes before that would count for the same round.
+    let last = "
+        INSERT INTO blobs (name, workspace_id, size, made_at)
+        SELECT repeat('0', 32), workspace_id, 1, now() - interval '2 hours' FROM file_storage
+        WHERE used_bytes > 0
+    ";
+    world.run(last).await;
     world.restart().await;
+    let last = "SELECT count(*) FROM blobs WHERE name = repeat('0', 32)";
+    until(async || world.number(last).await == 0).await;
     let marked = "SELECT count(*) FROM files WHERE unused_at IS NOT NULL";
-    until(async || world.number(marked).await == 3).await;
+    assert_eq!(world.number(marked).await, 3);
     let day = "UPDATE files SET unused_at = now() - interval '25 hours'
         WHERE unused_at IS NOT NULL";
     world.run(day).await;

@@ -395,8 +395,9 @@ impl Person {
         answer(self.request(reqwest::Method::POST, &path).body(body)).await
     }
 
-    /// Waits like the application if the server asks for it.
-    pub async fn send(&self, batch: &Batch) -> Answer {
+    /// The answer as it is written. Waits like the application if the server asks
+    /// for it, which a slow computer makes it do sooner.
+    pub async fn post_in_time(&self, batch: &Batch) -> String {
         let (mut status, mut body) = self.post(batch).await;
         while status == 429 {
             let error: ErrorBody = serde_json::from_str(&body).unwrap();
@@ -404,6 +405,11 @@ impl Person {
             (status, body) = self.post(batch).await;
         }
         assert_eq!(status, 200, "{body}");
+        body
+    }
+
+    pub async fn send(&self, batch: &Batch) -> Answer {
+        let body = self.post_in_time(batch).await;
         let answer: Answer = serde_json::from_str(&body).unwrap();
         assert_eq!(answer.id, batch.id);
         answer
