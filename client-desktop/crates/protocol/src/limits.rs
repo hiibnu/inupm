@@ -318,6 +318,16 @@ pub const DEAL_TITLE: usize = 120;
 pub const DEAL_CONTACT: usize = 80;
 /// In rupiah. All deals together still fit into the amounts of the application.
 pub const DEAL_VALUE: i64 = 1_000_000_000_000;
+/// Contacts of one workspace, for which the same holds as for [`DEALS`].
+pub const CONTACTS: usize = 1_000;
+/// The name of one, in characters, as long as [`DEAL_CONTACT`].
+pub const CONTACT_NAME: usize = DEAL_CONTACT;
+/// What they do there, in characters.
+pub const CONTACT_JOB: usize = 80;
+/// In characters.
+pub const CONTACT_PHONE: usize = 40;
+/// In characters.
+pub const CONTACT_EMAIL: usize = 200;
 
 /// Living updates of one project.
 pub const PROJECT_UPDATES: usize = 1_000;

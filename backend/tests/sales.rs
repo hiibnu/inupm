@@ -1,4 +1,4 @@
-//! Deals: who sees them, and how they change. Section 115 of
+//! Deals and contacts: who sees them, and how they change. Section 115 of
 //! `docs/ARCHITECTURE.md`.
 #![cfg(debug_assertions)]
 
@@ -11,14 +11,15 @@ use common::{
     *,
 };
 use inupm_protocol::{
-    Access, AuditPage, Audited, Command, DealFacts, DealId, DealStage, DeleteDeal, ErrorCode,
-    MemberId, ProjectField, ProjectId, Record, RecordKey, Sales, SaveDeal, SetSalesPerson,
+    Access, AuditPage, Audited, Command, ContactFacts, ContactId, Day, DealFacts, DealId,
+    DealStage, DeleteContact, DeleteDeal, ErrorCode, MemberId, ProjectField, ProjectId, Record,
+    RecordKey, Sales, SalesContacts, SaveContact, SaveDeal, SetSalesPerson,
     audit::audit,
     limits,
-    sales::{deal, deal_delete, sales, sales_people},
+    sales::{contact, contact_delete, contacts, deal, deal_delete, sales, sales_people},
 };
-use inupm_server::MIGRATOR;
-use sqlx::PgPool;
+use inupm_server::{MIGRATOR, dev_seed};
+use sqlx::{Executor, PgPool, migrate::Migrator};
 
 const CHANGED: Refusal = (409, ErrorCode::Changed);
 const FULL: Refusal = (507, ErrorCode::OverQuota);
@@ -33,7 +34,47 @@ fn facts(owner: MemberId) -> DealFacts {
         owner,
         contact: String::new(),
         project: None,
+        person: None,
+        due: None,
     }
+}
+
+fn rina() -> ContactFacts {
+    ContactFacts {
+        name: "Rina".to_owned(),
+        client: "PT Maju".to_owned(),
+        job: "Pembelian".to_owned(),
+        phone: "0812 000".to_owned(),
+        email: "rina@maju.test".to_owned(),
+    }
+}
+
+async fn known(person: &Person) -> Result<SalesContacts, Refusal> {
+    person.device().get(&contacts(person.workspace)).await
+}
+
+async fn note(
+    person: &Person,
+    id: ContactId,
+    to: &ContactFacts,
+    from: Option<&ContactFacts>,
+) -> Result<SalesContacts, Refusal> {
+    let wanted = SaveContact {
+        to: to.clone(),
+        from: from.cloned(),
+    };
+    let path = contact(person.workspace, id);
+    person.device().post(&path, &wanted).await
+}
+
+async fn forget(
+    person: &Person,
+    id: ContactId,
+    from: &ContactFacts,
+) -> Result<SalesContacts, Refusal> {
+    let path = contact_delete(person.workspace, id);
+    let wanted = DeleteContact { from: from.clone() };
+    person.device().post(&path, &wanted).await
 }
 
 async fn list(person: &Person) -> Result<Sales, Refusal> {
@@ -384,4 +425,143 @@ async fn a_deleted_deal_goes_after_a_month(pool: PgPool) {
     let told = list(&world.rani).await.unwrap();
     assert_eq!(told.deals.len(), 1);
     assert_eq!(told.deals[0].id, ids[2]);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_contact_is_written_changed_and_brought_back(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi, sari) = (&world.rani, &world.dewi, &world.sari);
+    let (id, first) = (content().into(), rina());
+    // Only whoever sees the deals, and another company has its own.
+    assert_eq!(known(dewi).await, Err(NOT_THERE));
+    assert_eq!(note(dewi, id, &first, None).await, Err(NOT_THERE));
+    assert_eq!(forget(dewi, id, &first).await, Err(NOT_THERE));
+    choose(rani, dewi.id, true).await.unwrap();
+    // An answer that got lost makes no second one.
+    for _ in 0..2 {
+        let told = note(dewi, id, &first, None).await.unwrap().contacts;
+        assert_eq!(told.len(), 1);
+        assert_eq!((told[0].id, &told[0].facts), (id, &first));
+    }
+    assert_eq!(known(sari).await.unwrap().contacts.len(), 0);
+
+    let moved = ContactFacts {
+        phone: String::new(),
+        ..first.clone()
+    };
+    note(rani, id, &moved, Some(&first)).await.unwrap();
+    assert_eq!(note(dewi, id, &first, None).await, Err(CHANGED));
+    let other = ContactFacts {
+        job: String::new(),
+        ..first.clone()
+    };
+    assert_eq!(note(dewi, id, &other, Some(&first)).await, Err(CHANGED));
+    assert_eq!(forget(dewi, id, &first).await, Err(CHANGED));
+    for _ in 0..2 {
+        let left = forget(dewi, id, &moved).await.unwrap();
+        assert_eq!(left.contacts.len(), 0);
+    }
+    assert_eq!(note(dewi, id, &first, Some(&moved)).await, Err(CHANGED));
+    let back = note(dewi, id, &moved, None).await.unwrap();
+    assert_eq!(back.contacts[0].facts, moved);
+
+    let long = |most: usize| "a".repeat(most + 1);
+    let mut bad = vec![ContactFacts::default(); 5];
+    bad[1].name = long(limits::CONTACT_NAME);
+    bad[2].name = "A\u{7}".to_owned();
+    (bad[3].name, bad[3].phone) = ("A".to_owned(), long(limits::CONTACT_PHONE));
+    (bad[4].name, bad[4].email) = ("A".to_owned(), long(limits::CONTACT_EMAIL));
+    for facts in &bad {
+        let told = note(rani, content().into(), facts, None).await;
+        assert_eq!(told, Err(MALFORMED), "{facts:?}");
+    }
+
+    world
+        .run(
+            "INSERT INTO sales_contacts (workspace_id, id, name)
+            SELECT m.workspace_id, i, 'aba' FROM members m, generate_series(1, 999) AS i
+            WHERE m.name = 'Rani'",
+        )
+        .await;
+    let all = known(rani).await.unwrap().contacts;
+    assert_eq!(all.len(), limits::CONTACTS);
+    assert_eq!(all.last().unwrap().id, id, "by name");
+    assert_eq!(note(rani, content().into(), &first, None).await, Err(FULL));
+    assert!(note(rani, id, &first, Some(&moved)).await.is_ok());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deal_points_to_a_contact_and_a_day(pool: PgPool) {
+    let mut world = World::new(pool).await;
+    let (deal, person) = (content().into(), content().into());
+    let plain = facts(world.rani.id);
+    let whole = DealFacts {
+        person: Some(person),
+        due: Day::new(20_900),
+        ..plain.clone()
+    };
+    assert_eq!(save(&world.rani, deal, &whole, None).await, Err(CHANGED));
+    note(&world.sari, person, &rina(), None).await.unwrap();
+    assert_eq!(save(&world.rani, deal, &whole, None).await, Err(CHANGED));
+    note(&world.rani, person, &rina(), None).await.unwrap();
+    let told = save(&world.rani, deal, &whole, None).await.unwrap();
+    assert_eq!(told.deals[0].facts, whole);
+    let later = DealFacts {
+        due: Day::new(20_930),
+        ..whole.clone()
+    };
+
+    // A deleted one stays where it is, and nothing new gets it.
+    forget(&world.rani, person, &rina()).await.unwrap();
+    let told = save(&world.rani, deal, &later, Some(&whole)).await.unwrap();
+    assert_eq!(told.deals[0].facts, later);
+    let other = save(&world.rani, content().into(), &whole, None).await;
+    assert_eq!(other, Err(CHANGED));
+
+    // After a month the deal goes on without it.
+    world
+        .run("UPDATE sales_contacts SET deleted_at = now() - interval '31 days' WHERE deleted_at IS NOT NULL")
+        .await;
+    world.restart().await;
+    world.until("SELECT count(*) FROM sales_contacts", 1).await;
+    let left = DealFacts {
+        person: None,
+        ..later
+    };
+    assert_eq!(list(&world.rani).await.unwrap().deals[0].facts, left);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_deals_said_about_a_contact_becomes_one(pool: PgPool) {
+    let older = MIGRATOR.iter().filter(|it| it.version < 27).cloned();
+    let older = Migrator::with_migrations(older.collect());
+    older.run(&pool).await.unwrap();
+    dev_seed(&pool).await.unwrap();
+    let old = "
+        INSERT INTO deals (workspace_id, id, client, title, value, stage, owner_id, since, contact,
+            deleted_at)
+        SELECT m.workspace_id, it.id, client, 'Kerja', 1, 'lead', m.id, now(), it.contact,
+            CASE WHEN is_gone THEN now() END
+        FROM members m, (VALUES (1, 'PT Maju', 'Rina', false), (2, 'PT Maju', 'Rina', false),
+            (3, 'PT Lain', 'Rina', false), (4, 'PT Maju', '', false),
+            (5, 'PT Maju', 'Budi', true), (6, 'PT MAJU', 'rina', false)) AS it (id, client, contact, is_gone)
+        WHERE m.name = 'Rani'
+    ";
+    pool.execute(old).await.unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+    let deals = "
+        SELECT concat_ws('|', d.id, d.contact, c.id, c.client, c.name) FROM deals d
+        LEFT JOIN sales_contacts c ON c.workspace_id = d.workspace_id AND c.id = d.contact_id
+        ORDER BY d.id
+    ";
+    let deals = sqlx::query_scalar::<_, String>(deals).fetch_all(&pool);
+    let wanted = [
+        "1||1|PT Maju|Rina",
+        "2||1|PT Maju|Rina",
+        "3||3|PT Lain|Rina",
+        "4|",
+        "5|Budi",
+        "6||1|PT Maju|Rina",
+    ];
+    assert_eq!(deals.await.unwrap(), wanted);
 }

@@ -423,7 +423,7 @@ pub(super) fn wire_approval_kind(of: ApprovalKind) -> Option<wire::ApprovalKind>
 }
 
 /// The first day here is not the first one of the server.
-pub(super) fn day(of: wire::Day) -> u32 {
+pub(crate) fn day(of: wire::Day) -> u32 {
     let passed = of.get() - wire::Day::FIRST_IN_APP.get();
     u32::try_from(passed).unwrap_or(0)
 }

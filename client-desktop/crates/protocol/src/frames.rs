@@ -272,6 +272,8 @@ pub enum Capability {
     ApprovalFiles,
     /// The contact and the project of a deal.
     DealDetails,
+    /// Contacts as records of their own, and the day by which a deal should be won.
+    SalesContacts,
     #[serde(other)]
     Unknown,
 }
@@ -404,4 +406,5 @@ impl Capability {
     pub const STEP_22: [Self; 1] = [Self::NewTaskRules];
     pub const STEP_23: [Self; 1] = [Self::ApprovalFiles];
     pub const STEP_24: [Self; 1] = [Self::DealDetails];
+    pub const STEP_25: [Self; 1] = [Self::SalesContacts];
 }

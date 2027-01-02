@@ -168,6 +168,13 @@ const DEALS: &str = "
         WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
     )
 ";
+/// Deals that had one go on without it.
+const CONTACTS: &str = "
+    DELETE FROM sales_contacts WHERE workspace_id = $1 AND id IN (
+        SELECT id FROM sales_contacts
+        WHERE workspace_id = $1 AND deleted_at < now() - interval '30 days' LIMIT $2
+    )
+";
 const UPDATES: &str = "
     DELETE FROM project_updates WHERE workspace_id = $1 AND id IN (
         SELECT id FROM project_updates
@@ -211,6 +218,8 @@ pub async fn clean(pool: &PgPool, tell: impl Fn(WorkspaceId)) -> Result<()> {
         UNION SELECT workspace_id FROM saved_views WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM teams WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM deals WHERE deleted_at < now() - interval '30 days'
+        UNION SELECT workspace_id FROM sales_contacts
+            WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM project_updates
             WHERE deleted_at < now() - interval '30 days'
         UNION SELECT workspace_id FROM meeting_rooms
@@ -248,7 +257,7 @@ async fn clean_one(pool: &PgPool, workspace: i64) -> Result<()> {
     while forget_docs(pool, workspace.try_into()?).await? {}
     for statement in [
         STEPS, FIELDS, TEMPLATES, GOALS, CHECK_INS, RULES, EMOJI, SECTIONS, VIEWS, TEAMS, ROOMS,
-        WAITING, DEALS, UPDATES, AUDIT, ATTENDANCE, PUSHES,
+        WAITING, DEALS, CONTACTS, UPDATES, AUDIT, ATTENDANCE, PUSHES,
     ] {
         while step(pool, workspace, statement).await? {}
     }

@@ -74,11 +74,11 @@ pub use http::{
     SignedInDevice, Snapshot, System,
 };
 pub use ids::{
-    ApprovalId, AuditId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DealId,
-    DocCommentId, DocId, EmojiId, Epoch, FieldId, FileId, GoalId, HookId, IdMint, InboxItemId,
-    InviteId, MemberId, MessageId, NotAnId, OptionId, ProjectId, ProjectUpdateId, ResultId,
-    ReturnTag, RoomId, RuleId, RunId, Secret, SectionId, StageId, StepId, TagId, TaskId, TeamId,
-    TemplateId, ViewId, WorkspaceId,
+    ApprovalId, AuditId, CheckInId, CommandId, CommentId, ContactId, ContentId, ConversationId,
+    DealId, DocCommentId, DocId, EmojiId, Epoch, FieldId, FileId, GoalId, HookId, IdMint,
+    InboxItemId, InviteId, MemberId, MessageId, NotAnId, OptionId, ProjectId, ProjectUpdateId,
+    ResultId, ReturnTag, RoomId, RuleId, RunId, Secret, SectionId, StageId, StepId, TagId, TaskId,
+    TeamId, TemplateId, ViewId, WorkspaceId,
 };
 pub use inbox::{
     InboxCount, InboxCounts, InboxFilter, InboxItem, InboxPlace, InboxReason, InboxSource,
@@ -103,7 +103,10 @@ pub use projects::{
 pub use records::{
     Conversation, ConversationKind, Posting, Record, RecordKey, Scope, ScopeContent, Workspace,
 };
-pub use sales::{Deal, DealFacts, DealStage, DeleteDeal, Sales, SaveDeal, SetSalesPerson};
+pub use sales::{
+    ContactFacts, Deal, DealFacts, DealStage, DeleteContact, DeleteDeal, Sales, SalesContact,
+    SalesContacts, SaveContact, SaveDeal, SetSalesPerson,
+};
 pub use search::{
     CommentFileSearch, CommentSearch, FileSearch, FoundCommentPlace, FoundComments, FoundFile,
     FoundFilePlace, FoundFiles, FoundMessages, FoundPlace, FoundTaskFile, FoundTaskFilePlace,

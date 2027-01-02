@@ -1,4 +1,4 @@
-//! Deals, in the order in which they were written down.
+//! Deals and contacts, in the order in which they were written down.
 
 use std::collections::BTreeMap;
 
@@ -11,10 +11,34 @@ use super::{Answer, NOW, World, refused};
 pub struct Book {
     /// What people said about each, by workspace and deal.
     pub deals: BTreeMap<(u64, u64), Value>,
+    /// In the same way.
+    pub contacts: BTreeMap<(u64, u64), Value>,
 }
 
-pub fn capabilities() -> [Capability; 2] {
-    [Capability::Sales, Capability::DealDetails]
+pub fn capabilities() -> [Capability; 3] {
+    [
+        Capability::Sales,
+        Capability::DealDetails,
+        Capability::SalesContacts,
+    ]
+}
+
+/// Writes one down or takes it away, if nobody was faster.
+fn change(
+    all: &mut BTreeMap<(u64, u64), Value>,
+    key: (u64, u64),
+    body: &Value,
+) -> Result<(), Answer> {
+    let known = all.get(&key).cloned().unwrap_or_default();
+    if known != body["to"] && known != body["from"] {
+        return Err(refused(409, "changed"));
+    }
+    if body["to"].is_null() {
+        all.remove(&key);
+    } else {
+        all.insert(key, body["to"].clone());
+    }
+    Ok(())
 }
 
 impl World {
@@ -41,6 +65,15 @@ impl World {
         only
     }
 
+    /// The only contact of a workspace.
+    pub fn contact(&self, workspace: u64) -> Option<(u64, Value)> {
+        let book = self.sales.as_ref().expect("it has them");
+        let mut all = book.contacts.iter().filter(|it| it.0.0 == workspace);
+        let only = all.next().map(|(key, facts)| (key.1, facts.clone()));
+        assert!(all.next().is_none(), "there is a second one");
+        only
+    }
+
     pub(super) fn answer_sales(
         &mut self,
         workspace: u64,
@@ -57,20 +90,27 @@ impl World {
         };
         match rest {
             [] => {}
-            ["deals", id] => {
+            ["deals", id] | ["deals", id, "delete"] => {
                 let key = (workspace, id.parse().expect("an ID"));
-                let known = book.deals.get(&key).cloned().unwrap_or_default();
-                if known != body["to"] && known != body["from"] {
-                    return refused(409, "changed");
+                if let Err(refused) = change(&mut book.deals, key, body) {
+                    return refused;
                 }
-                book.deals.insert(key, body["to"].clone());
             }
-            ["deals", id, "delete"] => {
-                let known = book.deals.get(&(workspace, id.parse().expect("an ID")));
-                if known.is_some_and(|it| *it != body["from"]) {
-                    return refused(409, "changed");
+            ["contacts", rest @ ..] => {
+                if let [id, ..] = rest {
+                    let key = (workspace, id.parse().expect("an ID"));
+                    if let Err(refused) = change(&mut book.contacts, key, body) {
+                        return refused;
+                    }
                 }
-                book.deals.remove(&(workspace, id.parse().expect("an ID")));
+                let contacts = book.contacts.iter().filter(|it| it.0.0 == workspace);
+                let contacts = contacts.map(|((_, id), facts)| {
+                    let mut contact = facts.clone();
+                    contact["id"] = json!(id);
+                    contact
+                });
+                let contacts: Vec<_> = contacts.collect();
+                return (200, json!({ "contacts": contacts }));
             }
             ["people"] if is_manager => {
                 let member = body["member"].as_u64().expect("a member");

@@ -40,7 +40,9 @@ use inupm_domain::{
     ConversationId, InviteId, MessagePath, Workspace, WorkspaceId,
     sync::{Refused, Replica, Unsent, UnsentPlace},
 };
-use inupm_protocol::{CommandId, Invitation, Membership, Secret, SignedIn, Ways};
+use inupm_protocol::{
+    CommandId, Invitation, Membership, Sales, SalesContacts, Secret, SignedIn, Ways,
+};
 
 use crate::{APP_NAME, store};
 use account::Account;
@@ -55,7 +57,7 @@ pub use calls::{CallNews, CallPlace, REACTION, Stay};
 pub use network::Failure;
 pub use places::{LinkProblem, can_create, new_key, workspaces};
 pub use project_updates::new_update;
-pub use sales::new_deal;
+pub use sales::new_in_sales;
 
 /// Why this copy does not go on by itself. Everything stays as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,7 +208,8 @@ pub struct Remote {
     asked: invites::Asked,
     hooks: hooks::Hooks,
     attended: attendance::Attended,
-    sales: sales::Heard,
+    sales: sales::Heard<Sales>,
+    contacts: sales::Heard<SalesContacts>,
     /// Someone proved who they are, and the view that asked has not said yet
     /// whether that counts.
     proved: Option<SignedIn>,
@@ -380,6 +383,7 @@ impl Remote {
             hooks: hooks::Hooks::default(),
             attended: attendance::Attended::default(),
             sales: sales::Heard::default(),
+            contacts: sales::Heard::default(),
             proved: None,
             errands: HashMap::new(),
             next_errand: 0,

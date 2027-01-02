@@ -3626,7 +3626,7 @@ Everybody else gets `unavailable`.
 
 ## 115. Sales
 
-Columns: `migrations/0017_sales.sql` and `0025_deal_details.sql`. Form and addresses: `protocol/src/sales.rs`. Code: `sales.rs`.
+Columns: `migrations/0017_sales.sql`, `0025_deal_details.sql`, and `0027_sales_contacts.sql`. Form and addresses: `protocol/src/sales.rs`. Code: `sales.rs` and `sales/contacts.rs`.
 
 A deal is work that a company wants to win: a client, what it is, a value in whole rupiah, a stage, and who takes care of it. The stages are `lead`, `proposal`, `negotiation`, `won`, and `lost`, and any of them can follow any other.
 
@@ -3636,6 +3636,9 @@ A deal is work that a company wants to win: a client, what it is, a value in who
 | `POST …/sales/deals/{id}` with `SaveDeal { to, from }` | the same | the same, as it is afterwards |
 | `POST …/sales/deals/{id}/delete` with `DeleteDeal { from }` | the same | the same |
 | `POST …/sales/people` with `SetSalesPerson { member, is_in }` | owners and admins | the same |
+| `GET …/sales/contacts` | whoever takes part | `SalesContacts`: all contacts, by name |
+| `POST …/sales/contacts/{id}` with `SaveContact { to, from }` | the same | the same, as it is afterwards |
+| `POST …/sales/contacts/{id}/delete` with `DeleteContact { from }` | the same | the same |
 
 **Who takes part:** owners and admins always, and members whom they chose (`members.sees_sales`). A guest never does. Being chosen ends when somebody becomes a guest or is deactivated, and does not come back by itself. Everybody else gets `unavailable`.
 
@@ -3650,13 +3653,20 @@ A deal is work that a company wants to win: a client, what it is, a value in who
 | no `from`, and the ID is new or that of a deleted deal | it is written down, or comes back |
 | a new owner who does not take part | `changed`. Whoever had it before may keep it |
 | a new project that whoever saves does not see | `changed`. The one it had may stay |
+| a new contact that is not there | `changed`. The one it had may stay, also once it is deleted |
 | more than `DEALS` in a workspace | `over_quota` |
 
-**Contact and project.** `contact` is one line about whom to speak to, or empty. `project` is where the work is done. Whoever takes part gets its ID even if the project is closed to them, and the application then only says so: no name, and nothing of the project. Both are offered as the capability `deal_details`. An older application does not know them, so what it saves for a deal that has one is `changed`, and it takes nothing away.
+**Contacts** are whom the company speaks to: a name, and if they are known the client they work for, a job, a phone number, and an email address, which nothing checks. Saving and deleting follow the table above, with `CONTACTS` as the limit. They have an answer of their own, because both lists together could be larger than what an application reads at once. A deal names its contact as `person`. That stays when the contact is deleted, so that it is there again if the contact comes back, and goes with the contact after 30 days.
 
-**Searching** happens in the application, which has all deals.
+**The target date** of a deal is `due`, a day in the time zone of the workspace. Nobody is reminded of it.
 
-`since` moves only with the stage. A deleted deal goes for good after 30 days.
+Both are offered as the capability `sales_contacts`. Before it, `contact` was the only word about whom to speak to. The migration made one contact for each client and text, whatever the capitals, and emptied the text. An older application still writes the text, and the next save by a newer one turns it into a contact.
+
+**Contact in one line, and project.** `contact` is one line about whom to speak to, or empty. `project` is where the work is done. Whoever takes part gets its ID even if the project is closed to them, and the application then only says so: no name, and nothing of the project. Both are offered as the capability `deal_details`. An older application knows neither these nor what came later, so what it saves for a deal that has one is `changed`, and it takes nothing away.
+
+**Searching** happens in the application, which has all deals and contacts.
+
+`since` moves only with the stage. A deleted deal or contact goes for good after 30 days.
 
 **Who was chosen** is the only part that is synchronized, so that the page appears and closes at once: `Profile::sees_sales`, which only the member themselves gets. Its event is one of kind `member` that names them, so nobody else hears of it. The change is in the audit as `sales_access`.
 

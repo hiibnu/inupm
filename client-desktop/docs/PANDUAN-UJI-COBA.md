@@ -298,14 +298,21 @@ Hanya ada di ruang kerja pada server.
 Hanya ada di ruang kerja pada server.
 
 1. Sebagai pemilik atau admin, klik **Sales** di sidebar, lalu **Deal baru**.
-   Isi klien, pekerjaan, dan nilainya. Kontak dan proyek boleh kosong. Lalu simpan.
+   Isi klien, pekerjaan, dan nilainya. Kontak, tanggal target, dan proyek boleh kosong. Lalu simpan.
+   Nama kontak yang belum dikenal otomatis masuk ke tab **Kontak**.
 2. Ubah tahapnya dari baris deal menjadi **Menang**.
    Nilai per tahap, pipeline terbuka, dan win rate ikut berubah.
 3. Buka menu di ujung baris, lalu pilih **Hapus**.
    Deal hilang, dan **Urungkan** mengembalikannya.
 4. Ketik nama klien, kontak, atau proyek di kolom pencarian.
    Hanya deal yang cocok yang tampil. **Buka proyek** di menu baris membuka proyeknya.
-5. Klik **Atur akses**, pilih satu anggota, lalu simpan.
+5. Ubah **Terbaru** di samping pencarian menjadi **Target terdekat**.
+   Deal terbuka dengan tanggal terdekat tampil di atas. Tanggal yang sudah lewat berwarna merah.
+6. Buka tab **Kontak**, lalu ubah satu kontak lewat menu di ujung baris.
+   Isi jabatan, telepon, atau email. Menu yang sama menyalin telepon dan email.
+7. Buat deal lagi untuk klien yang sama.
+   Kontak klien itu langsung ditawarkan di bawah kolom kontak.
+8. Klik **Atur akses**, pilih satu anggota, lalu simpan.
    Menu Sales langsung muncul di aplikasi anggota itu, dan hilang lagi saat aksesnya dicabut.
 
 ## Inbox dan notifikasi

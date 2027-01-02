@@ -1,12 +1,13 @@
-//! Deals that a company wants to win. Requests and no commands: they are only
+//! Deals that a company wants to win, and whom it speaks to about them. Requests and no commands: they are only
 //! for a few people, and no delivery ever tells of them.
 //! `backend/docs/ARCHITECTURE.md`, section 115.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DealId, MemberId, ProjectId, Timestamp, WorkspaceId};
+use crate::{ContactId, Day, DealId, MemberId, ProjectId, Timestamp, WorkspaceId};
 
-/// `GET`, answered with [`Sales`], as is every request here.
+/// `GET`, answered with [`Sales`], as is every request here that is not about
+/// contacts.
 pub fn sales(workspace: WorkspaceId) -> String {
     format!("/v1/workspaces/{workspace}/sales")
 }
@@ -24,6 +25,21 @@ pub fn deal_delete(workspace: WorkspaceId, id: DealId) -> String {
 /// `POST` with [`SetSalesPerson`]. Only for managers.
 pub fn sales_people(workspace: WorkspaceId) -> String {
     format!("{}/people", sales(workspace))
+}
+
+/// `GET`, answered with [`SalesContacts`], as is every request about them.
+pub fn contacts(workspace: WorkspaceId) -> String {
+    format!("{}/contacts", sales(workspace))
+}
+
+/// `POST` with [`SaveContact`].
+pub fn contact(workspace: WorkspaceId, id: ContactId) -> String {
+    format!("{}/{id}", contacts(workspace))
+}
+
+/// `POST` with [`DeleteContact`].
+pub fn contact_delete(workspace: WorkspaceId, id: ContactId) -> String {
+    format!("{}/delete", contact(workspace, id))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,12 +81,19 @@ pub struct DealFacts {
     pub stage: DealStage,
     /// Who takes care of it.
     pub owner: MemberId,
-    /// Whom to speak to there and how, in one line. May be empty.
+    /// Whom to speak to there and how, in one line, as applications write it that
+    /// do not know [`person`](Self::person). May be empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub contact: String,
     /// Where the work is done. Not everyone who sees the deal may see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    /// Whom to speak to there. May be deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<ContactId>,
+    /// By when it should be won.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<Day>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +127,50 @@ pub struct SaveDeal {
 pub struct DeleteDeal {
     /// What it was when somebody decided that.
     pub from: DealFacts,
+}
+
+/// What is known of somebody whom the company sells to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactFacts {
+    pub name: String,
+    /// Where they work, in the words of [`DealFacts::client`]. This and all that
+    /// follows may be empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client: String,
+    /// What they do there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub job: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phone: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub email: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SalesContact {
+    pub id: ContactId,
+    #[serde(flatten)]
+    pub facts: ContactFacts,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SalesContacts {
+    /// By name.
+    pub contacts: Vec<SalesContact>,
+}
+
+/// Writes a contact down, or changes it. `from` is as in [`SaveDeal`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveContact {
+    pub to: ContactFacts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<ContactFacts>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteContact {
+    /// What it was when somebody decided that.
+    pub from: ContactFacts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

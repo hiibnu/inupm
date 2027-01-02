@@ -1,17 +1,22 @@
-//! Deals that a company wants to win. Only in a workspace on a server, and only
-//! for managers and whom they chose.
+//! Deals that a company wants to win, and whom it speaks to about them. Only in a
+//! workspace on a server, and only for managers and whom they chose.
 
+mod contact_form;
+mod contacts;
 mod form;
+mod numbers;
 mod page;
 mod people;
 
 use gpui_kit::{
     App, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, component::ActiveTheme, div,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    component::{ActiveTheme, WindowExt},
+    div,
 };
 use inupm_domain::{Amount, MemberId, Permission, ProjectId, Workspace};
 use inupm_protocol::{DealStage, Sales, limits};
-use inupm_ui::{Choices, TypeScale, rupiah_label, text, text_with};
+use inupm_ui::{Choices, TypeScale, notice, rupiah_label, text, text_with_all};
 
 use crate::{members::request_words, remote::Failure};
 
@@ -76,11 +81,27 @@ fn project_label(data: &Workspace, project: Option<ProjectId>) -> SharedString {
     project.map_or_else(|| text("sales.other_project"), |it| (&it.name).into())
 }
 
+/// Whether the server may have done it all the same.
+fn is_doubtful(failure: Failure) -> bool {
+    matches!(failure, Failure::Unreachable | Failure::Failing)
+}
+
+/// Identifies the notification of a change that did not work.
+struct Refused;
+
+fn complain(failure: Failure, window: &mut Window, cx: &mut App) {
+    let words = notice(move || change_words(failure));
+    window.push_notification(words.id::<Refused>().autohide(true), cx);
+}
+
 /// Why a change did not work.
 fn change_words(failure: Failure) -> SharedString {
     match failure {
         Failure::Changed => text("sales.changed"),
-        Failure::NoRoom => text_with("sales.full", "count", &limits::DEALS.to_string()),
+        Failure::NoRoom => {
+            let (deals, contacts) = (limits::DEALS.to_string(), limits::CONTACTS.to_string());
+            text_with_all("sales.full", &[("deals", &deals), ("contacts", &contacts)])
+        }
         // The server may have taken it, and only its answer got lost.
         Failure::Unreachable | Failure::Failing | Failure::Malformed => text("sales.unsure"),
         other => request_words(other),

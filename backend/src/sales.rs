@@ -1,6 +1,8 @@
 //! Deals that a company wants to win. Section 115 of `docs/ARCHITECTURE.md`. Only
 //! managers and whom they chose ever hear of one, so none makes an event.
 
+pub mod contacts;
+
 use inupm_protocol::{
     Access, Audited, Deal, DealFacts, DealId, DealStage, DeleteDeal, MemberId, ProjectId,
     RecordKey, Sales, SaveDeal, Scope, SetSalesPerson, WorkspaceId, limits,
@@ -26,6 +28,8 @@ struct Row {
     owner_id: i64,
     contact: String,
     project_id: Option<i64>,
+    contact_id: Option<i64>,
+    due_on: Option<i32>,
     since: OffsetDateTime,
     is_deleted: bool,
 }
@@ -42,6 +46,8 @@ impl Row {
                 owner: self.owner_id.try_into()?,
                 contact: self.contact,
                 project: self.project_id.map(TryInto::try_into).transpose()?,
+                person: self.contact_id.map(TryInto::try_into).transpose()?,
+                due: self.due_on.map(TryInto::try_into).transpose()?,
             },
             since: timestamp(self.since),
         })
@@ -78,8 +84,8 @@ pub async fn list(app: &App, reader: Reader) -> Result<Sales, Refused> {
         .await?;
     check(&mut tx, reader).await?;
     let find = "
-        SELECT id, client, title, value, stage, owner_id, contact, project_id, since,
-            false AS is_deleted
+        SELECT id, client, title, value, stage, owner_id, contact, project_id, contact_id,
+            due_on, since, false AS is_deleted
         FROM deals
         WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY since DESC, id DESC
     ";
@@ -111,6 +117,13 @@ async fn open(app: &App, reader: Reader) -> Result<Transaction<'static, Postgres
     Ok(tx)
 }
 
+/// One line as it is stored.
+fn line(typed: &str, most: usize) -> Result<String, Refused> {
+    let line = limits::clean_title(typed);
+    let is_right = limits::fits(&line, most) && !line.chars().any(char::is_control);
+    is_right.then_some(line).ok_or(Refused::MALFORMED)
+}
+
 /// The facts as they are stored, with the word for the stage.
 fn clean(mut facts: DealFacts) -> Result<(DealFacts, &'static str), Refused> {
     let stage = match facts.stage {
@@ -120,12 +133,6 @@ fn clean(mut facts: DealFacts) -> Result<(DealFacts, &'static str), Refused> {
         DealStage::Won => "won",
         DealStage::Lost => "lost",
         DealStage::Unknown => return Err(Refused::MALFORMED),
-    };
-    let line = |typed: &str, most: usize| {
-        let line = limits::clean_title(typed);
-        let is_right = limits::fits(&line, most);
-        let is_right = is_right && !line.chars().any(char::is_control);
-        is_right.then_some(line).ok_or(Refused::MALFORMED)
     };
     if !(0..=limits::DEAL_VALUE).contains(&facts.value) {
         return Err(Refused::MALFORMED);
@@ -153,8 +160,8 @@ async fn known(
     id: DealId,
 ) -> Result<(Option<DealFacts>, bool)> {
     let find = "
-        SELECT id, client, title, value, stage, owner_id, contact, project_id, since,
-            deleted_at IS NOT NULL AS is_deleted
+        SELECT id, client, title, value, stage, owner_id, contact, project_id, contact_id,
+            due_on, since, deleted_at IS NOT NULL AS is_deleted
         FROM deals WHERE workspace_id = $1 AND id = $2
     ";
     let query = sqlx::query_as::<_, Row>(find).bind(i64::from(workspace));
@@ -162,6 +169,35 @@ async fn known(
     let is_live = known.as_ref().is_some_and(|it| !it.is_deleted);
     let facts = known.map(Row::deal).transpose()?.map(|it| it.facts);
     Ok((facts, is_live))
+}
+
+/// Whether all that a deal is about to point to can be chosen. What it had before
+/// may stay.
+async fn can_point(
+    conn: &mut PgConnection,
+    reader: Reader,
+    had: Option<&DealFacts>,
+    to: &DealFacts,
+) -> Result<bool> {
+    let workspace = reader.workspace;
+    if had.map(|it| it.owner) != Some(to.owner) && !takes_part(conn, workspace, to.owner).await? {
+        return Ok(false);
+    }
+    let project = to
+        .project
+        .filter(|_| had.and_then(|it| it.project) != to.project);
+    if let Some(project) = project
+        && !sees_project(conn, reader, project).await?
+    {
+        return Ok(false);
+    }
+    let person = to
+        .person
+        .filter(|_| had.and_then(|it| it.person) != to.person);
+    match person {
+        Some(person) => contacts::is_there(conn, workspace, person).await,
+        None => Ok(true),
+    }
 }
 
 /// Writes a deal down, changes it, or brings it back. Asking twice does no harm.
@@ -181,14 +217,7 @@ pub async fn save(
         if wanted.from.as_ref() != before.as_ref().filter(|_| is_live) {
             return Err(Refused::Changed);
         }
-        let had = before.as_ref().map(|it| it.owner);
-        if had != Some(to.owner) && !takes_part(&mut tx, reader.workspace, to.owner).await? {
-            return Err(Refused::Changed);
-        }
-        let had = before.as_ref().and_then(|it| it.project);
-        if let Some(project) = to.project.filter(|it| had != Some(*it))
-            && !sees_project(&mut tx, reader, project).await?
-        {
+        if !can_point(&mut tx, reader, before.as_ref(), &to).await? {
             return Err(Refused::Changed);
         }
         if !is_live {
@@ -201,18 +230,22 @@ pub async fn save(
         let now = moment(&mut tx).await?;
         let store = "
             INSERT INTO deals AS d (workspace_id, id, client, title, value, stage, owner_id, since,
-                contact, project_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                contact, project_id, contact_id, due_on)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             ON CONFLICT (workspace_id, id) DO UPDATE SET client = excluded.client,
                 title = excluded.title, value = excluded.value, stage = excluded.stage,
                 owner_id = excluded.owner_id, deleted_at = NULL,
                 contact = excluded.contact, project_id = excluded.project_id,
+                contact_id = excluded.contact_id, due_on = excluded.due_on,
                 since = CASE WHEN d.stage = excluded.stage THEN d.since ELSE excluded.since END
         ";
         let query = sqlx::query(store).bind(workspace).bind(i64::from(id));
         let query = query.bind(&to.client).bind(&to.title).bind(to.value);
         let query = query.bind(stage).bind(i64::from(to.owner)).bind(now);
         let query = query.bind(&to.contact).bind(to.project.map(i64::from));
+        let query = query
+            .bind(to.person.map(i64::from))
+            .bind(to.due.map(i32::from));
         query.execute(&mut *tx).await?;
     }
     tx.commit().await?;

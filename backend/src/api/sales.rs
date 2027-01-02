@@ -1,4 +1,4 @@
-//! Deals, and who sees them.
+//! Deals, whom to speak to about them, and who sees both.
 
 use std::sync::Arc;
 
@@ -8,11 +8,14 @@ use axum::{
     extract::{Path, State, rejection::BytesRejection},
     routing::{get, post},
 };
-use inupm_protocol::{DealId, Sales};
+use inupm_protocol::{ContactId, DealId, Sales, SalesContacts};
 use serde::Deserialize;
 
 use super::{App, Reader, Refused, read};
-use crate::{sales, workspaces::Inviter};
+use crate::{
+    sales::{self, contacts},
+    workspaces::Inviter,
+};
 
 pub fn routes() -> Router<Arc<App>> {
     let sales = "/v1/workspaces/{workspace}/sales";
@@ -21,6 +24,12 @@ pub fn routes() -> Router<Arc<App>> {
         .route(&format!("{sales}/people"), post(set_person))
         .route(&format!("{sales}/deals/{{id}}"), post(save))
         .route(&format!("{sales}/deals/{{id}}/delete"), post(delete))
+        .route(&format!("{sales}/contacts"), get(list_contacts))
+        .route(&format!("{sales}/contacts/{{id}}"), post(save_contact))
+        .route(
+            &format!("{sales}/contacts/{{id}}/delete"),
+            post(delete_contact),
+        )
 }
 
 type Body = Result<Bytes, BytesRejection>;
@@ -33,6 +42,11 @@ struct Which {
 impl Which {
     fn id(&self) -> Result<DealId, Refused> {
         let id = self.id.parse().ok().and_then(DealId::new);
+        id.ok_or(Refused::Unavailable)
+    }
+
+    fn contact(&self) -> Result<ContactId, Refused> {
+        let id = self.id.parse().ok().and_then(ContactId::new);
         id.ok_or(Refused::Unavailable)
     }
 }
@@ -61,6 +75,37 @@ async fn delete(
 ) -> Result<Json<Sales>, Refused> {
     let wanted = read(body)?;
     sales::delete(&app, reader, which.id()?, wanted)
+        .await
+        .map(Json)
+}
+
+async fn list_contacts(
+    State(app): State<Arc<App>>,
+    reader: Reader,
+) -> Result<Json<SalesContacts>, Refused> {
+    contacts::list(&app, reader).await.map(Json)
+}
+
+async fn save_contact(
+    State(app): State<Arc<App>>,
+    reader: Reader,
+    Path(which): Path<Which>,
+    body: Body,
+) -> Result<Json<SalesContacts>, Refused> {
+    let wanted = read(body)?;
+    contacts::save(&app, reader, which.contact()?, wanted)
+        .await
+        .map(Json)
+}
+
+async fn delete_contact(
+    State(app): State<Arc<App>>,
+    reader: Reader,
+    Path(which): Path<Which>,
+    body: Body,
+) -> Result<Json<SalesContacts>, Refused> {
+    let wanted = read(body)?;
+    contacts::delete(&app, reader, which.contact()?, wanted)
         .await
         .map(Json)
 }

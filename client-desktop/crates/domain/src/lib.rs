@@ -166,6 +166,7 @@ pub use relations::{Relation, RelationChange, RelationProblem};
 pub use repeat::{NextTask, Repeat, Weekdays};
 pub use robots::Robot;
 pub use rooms::MeetingRoom;
+pub use sales::{deal_due, deal_due_on_wire};
 pub use saving::{FileDamage, KeptFile, NeededFiles, SavedFile, Snapshot, is_pasted_name};
 pub use scheduled::{Scheduled, SendPlace, SendProblem};
 pub use search::{Hit, MessageFilter, Query, Score};

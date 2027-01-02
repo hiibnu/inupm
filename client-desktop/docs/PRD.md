@@ -603,11 +603,14 @@ All of it is an interface on mock data.
 - A deal has a client, the work, a value in rupiah, someone in charge, and one of five stages: lead, proposal, negotiation, won, and lost.
 - The top of the page says the value of the open pipeline, the value won, the win rate, and how many deals are open. The win rate is won deals as a share of all that were won or lost.
 - Below is the value of each stage. A click on one lists only its deals.
-- A deal can also have a contact, in one line, and a project, which opens from the menu of the row. Somebody who cannot open the project does not see its name.
+- A deal can also have a target date. The row says it, in the color of a mistake once it has passed and the deal is still open. The list shows the newest deals first, or the nearest target dates.
+- A deal can also have a contact and a project, which opens from the menu of the row. Somebody who cannot open the project does not see its name.
 - A search above the list finds the words of a deal, its client, its contact, its project, and who is in charge.
-- The stage changes from the row. Deleting asks nothing and offers undo.
-- Owners and admins see and change all deals, and choose which members do as well. Nobody else finds the page, and a guest cannot be chosen.
-- Deals need a connection, and nothing of them is kept on the computer.
+- "Contacts" beside "Deals" lists whom the company speaks to: a name, the client, a job, a phone number, and an email address, and how many deals they have. A search finds all of it. The menu of a row copies the phone number and the email address.
+- While somebody writes a deal down, the form offers contacts that fit what was typed, and those of the client before that. A name that nobody knows becomes a new contact, and the form says so.
+- The stage changes from the row. Deleting a deal or a contact asks nothing and offers undo.
+- Owners and admins see and change all deals and contacts, and choose which members do as well. Nobody else finds the page, and a guest cannot be chosen.
+- Sales needs a connection, and nothing of it is kept on the computer.
 
 ## 7. Keyboard
 

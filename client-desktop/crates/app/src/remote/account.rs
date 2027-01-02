@@ -773,6 +773,7 @@ impl Remote {
         self.hooks = Hooks::default();
         self.attended = Attended::default();
         self.sales = Heard::default();
+        self.contacts = Heard::default();
         let left = self.workspace.update(cx, |data: &mut Workspace, cx| {
             data.forget_servers();
             cx.notify();

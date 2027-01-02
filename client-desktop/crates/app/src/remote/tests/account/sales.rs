@@ -1,4 +1,4 @@
-//! Deals, which only managers and whom they chose see.
+//! Deals and contacts, which only managers and whom they chose see.
 
 use inupm_ui::decimal_mark;
 
@@ -165,7 +165,8 @@ async fn a_deal_is_found_by_its_contact_and_leads_to_its_project(cx: &mut TestAp
     run.click("new-deal");
     run.describe(CLIENT, "Rak", "1");
     run.press("tab");
-    run.write("Bu Rina 0812");
+    run.write("Bu Rina");
+    assert!(run.is_shown("deal-newcomer"));
     run.click("deal-form-project");
     // No project comes first.
     run.press("down");
@@ -174,7 +175,9 @@ async fn a_deal_is_found_by_its_contact_and_leads_to_its_project(cx: &mut TestAp
     run.click("confirm-form");
     run.until("the row", |run| !run.has_form());
     let (id, facts) = server.world().deal(RAKIT).expect("a deal");
-    assert_eq!(facts["contact"], "Bu Rina 0812");
+    let (person, contact) = server.world().contact(RAKIT).expect("a contact");
+    assert_eq!(facts["person"], json!(person));
+    assert_eq!(contact, json!({ "name": "Bu Rina", "client": CLIENT }));
     assert_eq!(facts["project"], json!(PROJECT));
     assert!(run.label(("deal", id)).contains("Gudang"));
 
@@ -188,6 +191,116 @@ async fn a_deal_is_found_by_its_contact_and_leads_to_its_project(cx: &mut TestAp
     run.press("backspace");
     run.pick("deal-menu", id, 2);
     assert!(!run.is_shown("sales-page"));
+}
+
+#[gpui_kit::test]
+async fn a_contact_is_chosen_changed_and_brought_back(cx: &mut TestAppContext) {
+    let (folder, server) = (Folder::new("sales-contacts"), FakeServer::start());
+    let mut run = sit_down(cx, &folder, &server, RANI).await;
+    run.open_sales();
+    run.until("an empty list", |run| run.is_shown("no-deals"));
+    run.click("sales-contacts");
+    run.until("no contacts", |run| run.is_shown("no-contacts"));
+    run.click("new-deal");
+    run.click("confirm-form");
+    assert_eq!(
+        run.label("contact-lack"),
+        *text("sales.contact_name_missing")
+    );
+    run.write("Bu Rina");
+    run.press("tab");
+    run.write(CLIENT);
+    run.click("confirm-form");
+    run.until("the row", |run| {
+        !run.has_form() && !run.is_shown("no-contacts")
+    });
+    let (id, first) = server.world().contact(RAKIT).expect("a contact");
+
+    // Whoever works for the client is offered before anything is typed.
+    run.click("sales-deals");
+    run.click("new-deal");
+    run.describe(CLIENT, "Rak", "1");
+    run.click(("pick-contact", id));
+    assert!(!run.is_shown("deal-newcomer"));
+    run.click("confirm-form");
+    run.until("the deal", |run| !run.has_form());
+    let (deal, facts) = server.world().deal(RAKIT).expect("a deal");
+    assert_eq!(facts["person"], json!(id));
+    assert!(run.label(("deal", deal)).contains("Bu Rina"));
+    run.click("sales-contacts");
+    assert!(
+        run.label(("contact", id))
+            .contains(&*text("sales.one_deal"))
+    );
+
+    run.pick("contact-menu", id, 1);
+    for _ in 0..3 {
+        run.press("tab");
+    }
+    run.write("0812");
+    run.click("confirm-form");
+    run.until("the number", |run| {
+        !run.has_form() && run.label(("contact", id)).contains("0812")
+    });
+    let (_, changed) = server.world().contact(RAKIT).expect("it");
+    assert_eq!(changed["phone"], "0812");
+    assert_eq!(changed["client"], first["client"]);
+
+    // Changing and copying the number come first.
+    run.pick("contact-menu", id, 3);
+    run.until("it is gone", |run| !run.is_shown(("contact", id)));
+    assert!(server.world().contact(RAKIT).is_none());
+    run.click("undo-contact");
+    run.until("it is back", |run| run.is_shown(("contact", id)));
+    assert_eq!(server.world().contact(RAKIT).expect("it").1, changed);
+
+    run.pass(Duration::from_secs(2));
+    assert_eq!(folder.holding(&["Bu Rina"]), [] as [PathBuf; 0]);
+}
+
+#[gpui_kit::test]
+async fn the_nearest_day_comes_first(cx: &mut TestAppContext) {
+    let (folder, server) = (Folder::new("sales-days"), FakeServer::start());
+    let mut run = sit_down(cx, &folder, &server, RANI).await;
+    let today = i32::try_from(run.data(|data| data.now().day())).expect("small");
+    let today = today + inupm_protocol::Day::FIRST_IN_APP.get();
+    for (id, stage, due) in [
+        (1, "lead", None),
+        (2, "won", Some(today - 9)),
+        (3, "lead", Some(today + 5)),
+        (4, "lead", Some(today - 1)),
+    ] {
+        let mut facts = json!({ "client": CLIENT, "title": "Rak", "value": 1, "stage": stage,
+            "owner": 1 });
+        if let Some(due) = due {
+            facts["due"] = json!(due);
+        }
+        let mut world = server.world();
+        let book = world.sales.as_mut().expect("it has them");
+        book.deals.insert((RAKIT, id), facts);
+    }
+    run.open_sales();
+    run.until("the list", |run| run.is_shown(("deal", 4_u64)));
+    let yesterday = text_with("sales.late", "date", &text("date.yesterday"));
+    assert!(run.label(("deal", 4_u64)).contains(&*yesterday));
+    let late = text_with("sales.late", "date", "");
+    assert!(!run.label(("deal", 2_u64)).contains(&*late), "it is won");
+
+    run.click("sales-order");
+    run.press("down");
+    run.press("down");
+    run.press("enter");
+    let tops =
+        [4_u64, 3, 1, 2].map(|id| run.act(|window, _| window.find(("deal", id)).bounds().top()));
+    assert!(tops.is_sorted(), "{tops:?}");
+
+    // What somebody does not touch stays as it is.
+    run.pick("deal-menu", 3, 1);
+    run.click("confirm-form");
+    run.until("the form goes", |run| !run.has_form());
+    let world = server.world();
+    let facts = &world.sales.as_ref().expect("it has them").deals[&(RAKIT, 3)];
+    assert_eq!(facts["due"], json!(today + 5));
 }
 
 #[gpui_kit::test]
