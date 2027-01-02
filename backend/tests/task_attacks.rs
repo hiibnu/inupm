@@ -218,13 +218,17 @@ async fn a_storm_breaks_nothing(pool: PgPool) {
     }
     let lane = async |person: &Person, seed: u64| {
         let mut dice = Dice(seed);
-        let mut accepted = 0;
+        let (mut accepted, mut closed) = (0, 0);
         for _ in 0..120 {
             let commands = (0..=dice.roll(4) / 3).map(|_| gust(&mut dice, &things, person.id));
-            let answer = person.send(&batch(commands.collect())).await;
-            accepted += usize::from(answer.outcome == Outcome::Accepted);
+            let sent = batch(commands.collect());
+            if person.send(&sent).await.outcome == Outcome::Accepted {
+                accepted += 1;
+                let mut all = sent.commands.iter();
+                closed += usize::from(all.any(|it| matches!(it, Command::DeleteStage { .. })));
+            }
         }
-        accepted
+        (accepted, closed)
     };
     let ages = async {
         for _ in 0..3 {
@@ -246,13 +250,15 @@ async fn a_storm_breaks_nothing(pool: PgPool) {
         lane(budi, 6),
         ages
     );
-    let accepted = done.0 + done.1 + done.2 + done.3 + done.4 + done.5;
+    let lanes = [done.0, done.1, done.2, done.3, done.4, done.5];
+    let accepted: usize = lanes.iter().map(|it| it.0).sum();
     assert!(accepted > 120, "{accepted} of 720");
+    // Counted here, because by the end each of them may be open again.
+    assert!(lanes.iter().any(|it| it.1 > 0), "no status was deleted");
     // Otherwise the rest would say nothing.
     let much = "SELECT jsonb_build_array((SELECT count(*) FROM task_relations),
         (SELECT count(*) FROM follow_ups), (SELECT count(*) FROM tasks WHERE whole_id > 0),
-        (SELECT count(*) FROM tags WHERE merged_into > 0),
-        (SELECT count(*) FROM stages WHERE deleted_at < now()))";
+        (SELECT count(*) FROM tags WHERE merged_into > 0))";
     let query = sqlx::query_scalar::<_, sqlx::types::Json<Vec<i64>>>(much);
     let much = query.fetch_one(&world.pool).await.unwrap();
     assert!(!much.contains(&0), "{much:?}");
