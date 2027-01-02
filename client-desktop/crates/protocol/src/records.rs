@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Approval, ApprovalId, Call, ChatChoice, CheckIn, CheckInId, Comment, CommentId, ConversationId,
     CustomEmoji, Doc, DocComment, DocCommentId, DocId, Draft, DraftPlace, EmojiId, Goal, GoalId,
-    InboxCounts, InboxItem, InboxItemId, Meeting, MeetingRoom, Member, MemberId, Message,
+    Holiday, InboxCounts, InboxItem, InboxItemId, Meeting, MeetingRoom, Member, MemberId, Message,
     MessageId, Pin, Position, Project, ProjectId, ReadMark, RoomId, Rule, RuleId, Saved, SavedView,
     Scheduled, Section, SectionId, Settings, Tag, TagId, Task, TaskId, Team, TeamId, Template,
     TemplateId, ThreadMark, ViewId, WorkspaceId,
@@ -296,6 +296,9 @@ pub struct Workspace {
     pub name: String,
     /// What the clock on the wall shows more than UTC. 420 is WIB.
     pub utc_offset_minutes: i16,
+    /// The earliest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holidays: Vec<Holiday>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

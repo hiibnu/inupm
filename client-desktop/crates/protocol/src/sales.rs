@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DealId, MemberId, Timestamp, WorkspaceId};
+use crate::{DealId, MemberId, ProjectId, Timestamp, WorkspaceId};
 
 /// `GET`, answered with [`Sales`], as is every request here.
 pub fn sales(workspace: WorkspaceId) -> String {
@@ -65,6 +65,12 @@ pub struct DealFacts {
     pub stage: DealStage,
     /// Who takes care of it.
     pub owner: MemberId,
+    /// Whom to speak to there and how, in one line. May be empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub contact: String,
+    /// Where the work is done. Not everyone who sees the deal may see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

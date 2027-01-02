@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     rems,
 };
-use inupm_domain::{Access, Permission, Workspace, WorkspaceDraft, WorkspaceId};
+use inupm_domain::{Access, Permission, Scope, Workspace, WorkspaceDraft, WorkspaceId};
 use inupm_ui::{TypeScale, text, text_count, text_with_all};
 
 use super::{
@@ -31,7 +31,7 @@ use crate::{
     members::{MembersView, Side, access_label, open_invite},
     projects::ProjectsView,
     remote,
-    sales::SalesView,
+    sales::{SalesEvent, SalesView},
     welcome::{Arrival, NewWorkspace, NewWorkspaceEvent, PasteLink, SignIn, SignInEvent, initial},
 };
 
@@ -125,8 +125,18 @@ impl Shell {
             }
             Place::Sales if self.manage.sales.is_none() => {
                 let workspace = self.workspace.clone();
-                self.manage.sales = remote::current(cx)
-                    .map(|remote| cx.new(|cx| SalesView::new(workspace, remote, cx)));
+                if let Some(remote) = remote::current(cx) {
+                    let page = cx.new(|cx| SalesView::new(workspace, remote, window, cx));
+                    self.subscriptions.push(cx.subscribe_in(
+                        &page,
+                        window,
+                        |this, _, event, window, cx| {
+                            let SalesEvent::OpenProject(id) = *event;
+                            this.open_tasks(Scope::Project(id), window, cx);
+                        },
+                    ));
+                    self.manage.sales = Some(page);
+                }
             }
             _ => {}
         }
@@ -192,6 +202,9 @@ impl Shell {
         }
         if let Some(members) = &self.manage.members {
             members.update(cx, |members, cx| members.refresh_text(window, cx));
+        }
+        if let Some(sales) = &self.manage.sales {
+            sales.update(cx, |sales, cx| sales.refresh_text(window, cx));
         }
     }
 

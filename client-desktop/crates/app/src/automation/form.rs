@@ -41,6 +41,7 @@ const MOST_LISTENS: usize = limits::RULE_WORDS * (limits::RULE_WORD + 2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
+    Created,
     Status,
     Late,
     Tagged,
@@ -52,6 +53,7 @@ enum Event {
 impl Event {
     fn of(trigger: &Trigger) -> Self {
         match trigger {
+            Trigger::Created => Self::Created,
             Trigger::Status(_) => Self::Status,
             Trigger::Late => Self::Late,
             Trigger::Tagged(_) => Self::Tagged,
@@ -63,6 +65,7 @@ impl Event {
 
     fn label(self) -> SharedString {
         text(match self {
+            Self::Created => "rule.event_created",
             Self::Status => "rule.event_status",
             Self::Late => "rule.event_late",
             Self::Tagged => "rule.event_tagged",
@@ -73,7 +76,10 @@ impl Event {
     }
 
     const fn has_task(self) -> bool {
-        matches!(self, Self::Status | Self::Late | Self::Tagged)
+        matches!(
+            self,
+            Self::Created | Self::Status | Self::Late | Self::Tagged
+        )
     }
 }
 
@@ -377,6 +383,7 @@ impl RuleForm {
         }
         let data = self.workspace.read(cx);
         let trigger = match event {
+            Event::Created => Trigger::Created,
             Event::Status => first_trigger(self.home, data),
             Event::Late => Trigger::Late,
             Event::Tagged => Trigger::Tagged(tags(data).first().map_or(TagId(0), |it| it.0)),

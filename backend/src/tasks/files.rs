@@ -13,14 +13,17 @@ use crate::{
     workspaces::{Change, Step, Stop, timestamp, visible},
 };
 
-/// Whether whoever changes something uploaded all of these for a task, and none
-/// of them is on one yet.
+/// Whether whoever changes something uploaded all of these for a task or a
+/// request for approval, and none of them belongs to one yet.
 pub async fn are_new(change: &mut Change<'_>, files: &[i64]) -> Result<bool> {
     let new = "
         SELECT count(*) = cardinality($3::bigint[]) FROM files f
         WHERE f.workspace_id = $1 AND f.uploader_id = $2 AND f.id = ANY($3)
             AND f.ready_for = 'task'
             AND NOT EXISTS (SELECT 1 FROM task_files WHERE workspace_id = $1 AND file_id = f.id)
+            AND NOT EXISTS (
+                SELECT 1 FROM approval_files WHERE workspace_id = $1 AND file_id = f.id
+            )
     ";
     let query = sqlx::query_scalar(new).bind(change.workspace_id());
     let query = query.bind(i64::from(change.me)).bind(files);

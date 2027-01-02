@@ -148,7 +148,7 @@ pub use inbox::{Arrival, InboxGroup, InboxItem, InboxReason, InboxSource, InboxS
 pub use inbox_window::{InboxList, InboxPart, Manner, RuleNews};
 pub use invites::{Invite, InviteDraft, InviteLink, InviteProblem};
 pub use keep::{Pin, Saved};
-pub use leave::{AWAY_DAYS, Away, work_days};
+pub use leave::{AWAY_DAYS, Away, Holiday};
 pub use links::SharedTask;
 pub use managing::ChannelSettings;
 pub use meetings::{LENGTHS, Meeting, MeetingPlan, MeetingProblem, REMINDER};

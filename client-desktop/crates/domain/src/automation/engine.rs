@@ -60,6 +60,7 @@ impl Workspace {
         self.hear(RuleSubject::Task(id), |data, rule| {
             rule.plan.home == RuleHome::Project(project)
                 && match (&rule.plan.trigger, change) {
+                    (Trigger::Created, ChangeKind::Created) => true,
                     (Trigger::Status(wanted), ChangeKind::Status { to, .. }) => {
                         data.living_stage(*wanted) == *to
                     }
@@ -339,6 +340,7 @@ impl Workspace {
                 tasks.sort_by_key(|task| std::cmp::Reverse(changed(task)));
                 let now = self.now();
                 let fits = |task: &Task| match &plan.trigger {
+                    Trigger::Created => true,
                     Trigger::Status(id) => task.stage() == self.living_stage(*id),
                     Trigger::Late => task.is_late(now),
                     Trigger::Tagged(tag) => {

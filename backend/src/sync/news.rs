@@ -429,6 +429,9 @@ pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Recor
                 it.profile.away.clear();
             }
             it.profile.sees_sales &= it.id == reader;
+            if it.id != reader && !visible.is_manager(reader) {
+                it.profile.leave_quota = None;
+            }
         }
         _ => {}
     }

@@ -36,6 +36,7 @@ use crate::{
 pub use changes::{latest, page as history_page};
 pub use comments::{load as load_comments, page as comment_page};
 pub use details::note_only;
+pub use files::are_new as are_new_files;
 pub use forget::forget;
 pub use lists::{List, Spot, rank_in};
 pub use moving::note_living;

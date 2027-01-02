@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 
 use inupm_protocol::{
-    Approval, ApprovalAnswer, ApprovalId, ApprovalKind, Approver, Day, MemberId, Record, limits,
+    Approval, ApprovalAnswer, ApprovalId, ApprovalKind, Approver, Day, File, MemberId, Record,
+    limits,
 };
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 
+use super::files::of_approvals;
 use crate::{
     Error, Result,
     own::Which,
@@ -67,6 +69,10 @@ pub async fn load(
             SELECT known.reader_id, q.id, sum(q.wire_size + (
                 SELECT coalesce(sum(p.wire_size), 0) FROM approval_people p
                 WHERE p.workspace_id = $1 AND p.approval_id = q.id
+            ) + (
+                -- As much as a file of a task takes at most.
+                SELECT 1400 * count(*) FROM approval_files h
+                WHERE h.workspace_id = $1 AND h.approval_id = q.id
             )) OVER (
                 PARTITION BY known.reader_id ORDER BY q.is_waiting DESC, q.asked_at DESC, q.id DESC
             ) AS bytes
@@ -89,12 +95,15 @@ pub async fn load(
     let rows = query.fetch_all(&mut *conn).await?;
     let ids: Vec<_> = rows.iter().map(|it| it.id).collect();
     let approvers = approvers(conn, workspace, &ids).await?;
+    let files = of_approvals(conn, workspace, &ids).await?;
     let by = rows.iter().filter_map(|it| it.rule_id);
     let names = rules::names(conn, workspace.try_into()?, by).await?;
     let records = rows.into_iter().map(|row| {
         let reader = row.reader_id.try_into()?;
         let approvers = approvers.get(&row.id).cloned().unwrap_or_default();
-        Ok((reader, Record::Approval(approval(row, approvers, &names)?)))
+        let files = files.get(&row.id).cloned().unwrap_or_default();
+        let approval = approval(row, approvers, files, &names)?;
+        Ok((reader, Record::Approval(approval)))
     });
     records.collect()
 }
@@ -131,7 +140,12 @@ async fn approvers(
     Ok(approvers)
 }
 
-fn approval(row: Row, approvers: Vec<Approver>, rules: &rules::Names) -> Result<Approval> {
+fn approval(
+    row: Row,
+    approvers: Vec<Approver>,
+    files: Vec<File>,
+    rules: &rules::Names,
+) -> Result<Approval> {
     let what = match (row.kind.as_str(), row.from_day, row.to_day, row.amount) {
         ("leave", Some(from), Some(to), None) => ApprovalKind::Leave {
             from: Day::try_from(from)?,
@@ -151,6 +165,7 @@ fn approval(row: Row, approvers: Vec<Approver>, rules: &rules::Names) -> Result<
         what,
         title: row.title,
         note: row.note,
+        files,
         approvers,
         is_in_order: row.is_in_order,
         task: row.task_id.map(TryInto::try_into).transpose()?,

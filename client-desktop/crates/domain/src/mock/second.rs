@@ -104,6 +104,7 @@ fn member((id, name, role, access, presence, look): Person) -> Member {
         is_quiet: false,
         away: Vec::new(),
         sees_sales: false,
+        leave_quota: None,
         look: Look {
             skin: look.0,
             hair: look.1,

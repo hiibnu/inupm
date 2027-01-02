@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 use crate::{
     Arrival, Attachment, AuditEntry, Call, Change, ChangeKind, Connection, Conversation,
     ConversationId, ConversationKind, Cue, CustomEmoji, Dates, DeletedComment, DeletedStep,
-    DeletedTask, Doc, Draft, Emoji, Floor, Group, InboxItem, Invite, InviteLink, Meeting,
+    DeletedTask, Doc, Draft, Emoji, Floor, Group, Holiday, InboxItem, Invite, InviteLink, Meeting,
     MeetingRoom, Member, MemberId, Message, MessageId, MessagePath, Moment, OtherWords, Placement,
     Priority, Project, ProjectId, Relation, Saved, Scheduled, Section, SharedTask, Tag, Task,
     TaskDraft, TaskId, TaskStatus, Team, WorkClock, WorkspaceId,
@@ -137,6 +137,8 @@ pub struct Workspace {
     /// Those that a company set up on its server, also deleted ones, so they can
     /// come back.
     pub(crate) rooms: Vec<MeetingRoom>,
+    /// Those of a company on a server, the earliest first.
+    pub(crate) holidays: Vec<Holiday>,
     /// The words searched for before, the newest first.
     pub(crate) recent_searches: Vec<Arc<str>>,
     pub(crate) robots: Robots,
@@ -368,6 +370,7 @@ impl Workspace {
         {
             self.hope_for(Cue::Gave(id));
         }
+        self.hear_task(id, &ChangeKind::Created);
         self.hear_task(
             id,
             &ChangeKind::Status {
@@ -668,7 +671,7 @@ stored! {
         robots, parked, account, owner, origin, opened, utc_offset = WIB,
     } except {
         clock = WorkClock::starting_at(Moment::new(0, 0, 0)), member_ix = HashMap::new(),
-        has_lost_call = false, link = None, wishes = Wishes::default(),
+        has_lost_call = false, holidays = Vec::new(), link = None, wishes = Wishes::default(),
         served = Served::default(),
         windows = Windows::default(), uploads = Uploads::default(), finds = Finds::default(),
     }

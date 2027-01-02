@@ -203,6 +203,14 @@ fn the_names_stay() {
     );
     let commands = [
         Command::RenameWorkspace { name: "A".into() },
+        Command::SetHoliday {
+            day: inupm_protocol::Day::FIRST_IN_APP,
+            name: Some("Nyepi".into()),
+        },
+        Command::SetLeaveQuota {
+            member: id(3),
+            days: None,
+        },
         Command::ChangeProfile {
             to: ProfileField::Job { value: "B".into() },
         },
@@ -218,6 +226,8 @@ fn the_names_stay() {
         to_value(commands).unwrap(),
         json!([
             { "command": "rename_workspace", "name": "A" },
+            { "command": "set_holiday", "day": 20_727, "name": "Nyepi" },
+            { "command": "set_leave_quota", "member": 3 },
             { "command": "change_profile", "to": { "field": "job", "value": "B" } },
             { "command": "set_access", "member": 3, "to": "admin" },
             { "command": "deactivate_member", "member": 3 },

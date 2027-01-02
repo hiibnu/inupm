@@ -1,6 +1,7 @@
 //! Requests for approval. The only place that writes them. Sections 85 to 87 of
 //! `docs/ARCHITECTURE.md`. Only whoever asked and the approvers hear of one.
 
+mod files;
 mod forget;
 mod leave;
 mod records;
@@ -8,18 +9,21 @@ mod records;
 use std::collections::BTreeSet;
 
 use inupm_protocol::{
-    ApprovalId, ApprovalKind, Leave, MemberId, NewApproval, RecordKey, Scope, limits,
+    ApprovalId, ApprovalKind, Command, Leave, MemberId, NewApproval, RecordKey, Scope, limits,
 };
 
 use crate::{
-    Result, chat, inbox,
+    Result, chat,
+    files::is_list,
+    inbox,
     projects::is_room,
+    rules,
     tasks::name_to_share,
     workspaces::{Change, Step, Stop, title},
 };
 
 pub use forget::{Gone, forget_of};
-pub use leave::{away, tell_away_again};
+pub use leave::{away, holidays, tell_away_again, tell_quotas_again};
 pub use records::load;
 
 /// The columns that say what one is about.
@@ -57,7 +61,30 @@ impl Kind {
     }
 }
 
-pub async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
+/// Every command about an approval, and the rules of leave.
+pub async fn run(change: &mut Change<'_>, command: &Command) -> Step {
+    match command {
+        Command::AskApproval(new) => ask(change, new).await,
+        Command::AnswerApproval {
+            approval,
+            is_yes,
+            reason,
+        } => answer(change, *approval, *is_yes, reason).await,
+        Command::TakeBackAnswer { approval } => take_back(change, *approval).await,
+        Command::WithdrawApproval {
+            approval,
+            is_withdrawn,
+        } => withdraw(change, *approval, *is_withdrawn).await,
+        Command::DeleteApproval { approval } => delete(change, *approval).await,
+        Command::SetHoliday { day, name } => {
+            leave::set_holiday(change, *day, name.as_deref()).await
+        }
+        Command::SetLeaveQuota { member, days } => leave::set_quota(change, *member, *days).await,
+        other => rules::run(change, other).await,
+    }
+}
+
+async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
     let kind = Kind::checked(new.what)?;
     let title = title(&new.title, limits::APPROVAL_TITLE)?;
     let note = limits::clean_text(&new.note);
@@ -66,6 +93,7 @@ pub async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
     if !limits::fits(note, limits::APPROVAL_NOTE)
         || !(1..=limits::APPROVERS).contains(&approvers.len())
         || different.len() < approvers.len()
+        || !is_list(&new.files)
         || different.contains(&change.me) && change.acting.is_none()
     {
         return Err(Stop::INVALID);
@@ -104,6 +132,7 @@ pub async fn ask(change: &mut Change<'_>, new: &NewApproval) -> Step {
     let query = query.bind(new.card.map(|it| i64::from(it.id)));
     let query = query.bind(change.rule_id()).bind(word);
     query.execute(&mut *change.conn).await?;
+    files::attach(change, new.id, &new.files).await?;
     let insert = "
         INSERT INTO approval_people (workspace_id, approval_id, member_id, place)
         SELECT $1, $2, asked.id, asked.nth

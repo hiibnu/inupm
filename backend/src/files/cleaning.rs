@@ -18,6 +18,7 @@ const IS_USED: &str = "(
     EXISTS (SELECT 1 FROM message_files WHERE workspace_id = $1 AND file_id = f.id)
     OR EXISTS (SELECT 1 FROM scheduled_files WHERE workspace_id = $1 AND file_id = f.id)
     OR EXISTS (SELECT 1 FROM task_files WHERE workspace_id = $1 AND file_id = f.id)
+    OR EXISTS (SELECT 1 FROM approval_files WHERE workspace_id = $1 AND file_id = f.id)
     OR EXISTS (SELECT 1 FROM members WHERE workspace_id = $1 AND photo_id = f.id)
     OR EXISTS (SELECT 1 FROM emoji WHERE workspace_id = $1 AND file_id = f.id)
 )";

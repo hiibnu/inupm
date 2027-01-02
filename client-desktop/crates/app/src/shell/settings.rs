@@ -8,8 +8,8 @@ use inupm_ui::Preferences;
 
 use super::{Place, Shell, later::Waiting};
 use crate::{
-    custom_emoji::EmojiManager, data::DataManager, panel::Panel, rooms::RoomManager,
-    shortcuts::SHORTCUTS, teams::TeamManager,
+    custom_emoji::EmojiManager, data::DataManager, holidays::HolidayManager, panel::Panel,
+    rooms::RoomManager, shortcuts::SHORTCUTS, teams::TeamManager,
 };
 
 impl Shell {
@@ -55,6 +55,9 @@ impl Shell {
                 tags: tags.into(),
                 teams: cx.new(|cx| TeamManager::new(workspace.clone(), cx)).into(),
                 rooms: cx.new(|cx| RoomManager::new(workspace.clone(), cx)).into(),
+                holidays: cx
+                    .new(|cx| HolidayManager::new(workspace.clone(), cx))
+                    .into(),
                 emoji: cx
                     .new(|cx| EmojiManager::new(workspace.clone(), window, cx))
                     .into(),

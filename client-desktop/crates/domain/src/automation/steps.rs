@@ -247,6 +247,7 @@ impl Workspace {
                     kind: ApprovalKind::Other,
                     title: title.to_string(),
                     note: String::new(),
+                    files: Vec::new(),
                     approvers: vec![*who],
                     is_in_order: false,
                     task,

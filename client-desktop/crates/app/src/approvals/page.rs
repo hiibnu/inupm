@@ -284,7 +284,7 @@ impl ApprovalsView {
         let by = Actor::of(approval.by, data).filter(|_| part != Part::Mine);
         let name = by.as_ref().map(Actor::name);
         let at = when_label(approval.last_change(), data.now());
-        let detail = approval_detail(approval.kind, data.now());
+        let detail = approval_detail(approval.kind, data);
         let below = [name, detail, Some(at)].into_iter().flatten();
         let below = below.collect::<Vec<_>>().join(" · ");
         let state = approval_state_label(approval, data);

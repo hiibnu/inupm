@@ -4,7 +4,7 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight,
+    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     assets::IconName as AppIcon,
@@ -12,6 +12,7 @@ use gpui_kit::{
         ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
+        input::{InputEvent, InputState},
         menu::{DropdownMenu, PopupMenuItem},
         scroll::ScrollableElement,
         spinner::Spinner,
@@ -21,11 +22,11 @@ use gpui_kit::{
     prelude::FluentBuilder,
     relative, rems,
 };
-use inupm_domain::{MemberId, Permission, Workspace, WorkspaceId};
+use inupm_domain::{MemberId, Permission, ProjectId, Query, Workspace, WorkspaceId};
 use inupm_protocol::{Deal, DealFacts, DealId, DealStage, Sales, sales::win_rate};
 use inupm_ui::{
-    Returns, Sight, TypeScale, app_tokens, choose, date_label, notice, text, text_count, text_with,
-    text_with_all, undo_button,
+    Returns, Sight, TypeScale, app_tokens, choose, date_label, notice, soft_input, text,
+    text_count, text_with, text_with_all, undo_button,
 };
 
 use super::{
@@ -47,6 +48,10 @@ const ROWS: usize = 100;
 struct Refused;
 struct Deleted;
 
+pub enum SalesEvent {
+    OpenProject(ProjectId),
+}
+
 pub struct SalesView {
     workspace: Entity<Workspace>,
     remote: Entity<Remote>,
@@ -54,6 +59,8 @@ pub struct SalesView {
     focus: FocusHandle,
     /// Only deals in this stage are listed.
     stage: Option<DealStage>,
+    /// Only deals with these words are listed.
+    search: Entity<InputState>,
     most: usize,
     /// Why what is shown may be old or missing.
     failure: Option<Failure>,
@@ -64,7 +71,7 @@ pub struct SalesView {
     turn: u64,
     /// Goes on asking while someone sees the page.
     looking: Option<Task<()>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 /// The deals of one stage together.
@@ -94,6 +101,8 @@ impl Focusable for SalesView {
     }
 }
 
+impl EventEmitter<SalesEvent> for SalesView {}
+
 /// The rows come from the server each time, so there is nothing to return to.
 impl Returns for SalesView {
     fn sights(&self, _: &App) -> Vec<Sight> {
@@ -107,11 +116,19 @@ impl SalesView {
     pub fn new(
         workspace: Entity<Workspace>,
         remote: Entity<Remote>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(text("sales.search")));
         let subscriptions = [
             cx.observe(&remote, |_, _, cx| cx.notify()),
             cx.observe(&workspace, |_, _, cx| cx.notify()),
+            cx.subscribe(&search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.most = ROWS;
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             workspace,
@@ -119,6 +136,7 @@ impl SalesView {
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             stage: None,
+            search,
             most: ROWS,
             failure: None,
             busy: Vec::new(),
@@ -126,6 +144,14 @@ impl SalesView {
             looking: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Updates text held outside `render`. Call after the language changes.
+    pub fn refresh_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            search.set_placeholder(text("sales.search"), window, cx);
+        });
+        cx.notify();
     }
 
     pub fn set_shown(&mut self, is_shown: bool, cx: &mut Context<Self>) {
@@ -431,8 +457,11 @@ impl SalesView {
     }
 
     fn render_deals(&self, deals: &[Deal], cx: &Context<Self>) -> impl IntoElement + use<> {
+        let data = self.workspace.read(cx);
+        let query = Query::new(&self.search.read(cx).value());
         let listed = deals.iter();
         let listed = listed.filter(|it| self.stage.is_none_or(|stage| it.facts.stage == stage));
+        let listed = listed.filter(|it| query.is_blank() || is_found(&query, &it.facts, data));
         let listed: Vec<_> = listed.collect();
         let rows = listed.iter().take(self.most);
         let rows: Vec<_> = rows.map(|deal| self.render_deal(deal, cx)).collect();
@@ -442,6 +471,7 @@ impl SalesView {
         };
         let none = listed.is_empty().then(|| {
             let words = match self.stage {
+                _ if !deals.is_empty() && !query.is_blank() => "sales.none_found",
                 Some(_) => "sales.none_here",
                 None => "sales.none",
             };
@@ -465,13 +495,34 @@ impl SalesView {
                     cx.notify();
                 }))
         });
-        v_flex()
+        let search = h_flex().px_3().pb_2().child(
+            div()
+                .id("sales-search")
+                .test_support()
+                .w(rems(24.))
+                .max_w_full()
+                .child(
+                    soft_input(&self.search, cx)
+                        .large()
+                        .cleanable(true)
+                        .aria_label(text("sales.search"))
+                        .prefix(
+                            Icon::new(IconName::Search)
+                                .small()
+                                .text_color(cx.theme().muted_foreground),
+                        ),
+                ),
+        );
+        let rows = v_flex()
             .id("deals")
             .role(Role::List)
             .aria_label(title.clone())
+            .children(rows);
+        v_flex()
             .child(heading(title))
+            .children((!deals.is_empty()).then_some(search))
             .children(none)
-            .children(rows)
+            .child(rows)
             .children(more.map(|more| h_flex().px_3().pt_2().child(more)))
     }
 
@@ -487,7 +538,12 @@ impl SalesView {
         let since = text_with("sales.since", "date", &since);
         let value = value_label(deal.facts.value);
         let stage = stage_label(deal.facts.stage);
-        let below = format!("{client} · {owner} · {since}");
+        let contact = SharedString::from(&deal.facts.contact);
+        let project = deal.facts.project.and_then(|it| data.project(it.into()));
+        let project = project.map_or_default(|it| SharedString::from(&it.name));
+        let below = [client, contact, project, owner, since].into_iter();
+        let below: Vec<_> = below.filter(|it| !it.is_empty()).collect();
+        let below = below.join(" · ");
         let label = format!("{title}, {below}, {value}, {stage}");
         h_flex()
             .id(("deal", id.get()))
@@ -534,7 +590,7 @@ impl SalesView {
                     .w(rems(9.))
                     .child(self.render_stage(deal, &title, cx)),
             )
-            .child(self.render_menu(id, &title, cx))
+            .child(self.render_menu(deal, &title, cx))
             .into_any_element()
     }
 
@@ -580,11 +636,14 @@ impl SalesView {
 
     fn render_menu(
         &self,
-        id: DealId,
+        deal: &Deal,
         title: &SharedString,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = cx.weak_entity();
+        let (id, view) = (deal.id, cx.weak_entity());
+        let data = self.workspace.read(cx);
+        let project = deal.facts.project;
+        let has_project = project.is_some_and(|it| data.project(it.into()).is_some());
         let label = text_with("channel.menu_of", "name", title);
         Button::new(("deal-menu", id.get()))
             .ghost()
@@ -611,6 +670,14 @@ impl SalesView {
                         this.open_form(Some(deal), window, cx);
                     }
                 }))
+                .when(has_project, |menu| {
+                    menu.item(item("sales.open_project", |this, id, _, cx| {
+                        let project = this.deal(id, cx).and_then(|it| it.facts.project);
+                        if let Some(project) = project {
+                            cx.emit(SalesEvent::OpenProject(project.into()));
+                        }
+                    }))
+                })
                 .separator()
                 .item(item("sales.delete", |this, id, window, cx| {
                     this.delete(id, window, cx);
@@ -641,6 +708,22 @@ impl SalesView {
                 .child(h_flex().child(again)),
         )
     }
+}
+
+/// Looks at everything that the row of a deal says in words.
+fn is_found(query: &Query, facts: &DealFacts, data: &Workspace) -> bool {
+    let project = facts.project.and_then(|it| data.project(it.into()));
+    let project: &str = project.map_or("", |it| &it.name);
+    let owner = data.member(MemberId::from(facts.owner));
+    let owner: &str = owner.map_or("", |it| &it.name);
+    let DealFacts {
+        title,
+        client,
+        contact,
+        ..
+    } = facts;
+    let all = format!("{title} {client} {contact} {project} {owner}");
+    query.score(&all).is_some()
 }
 
 /// Whether the server may have done it all the same.

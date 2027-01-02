@@ -17,12 +17,12 @@ use gpui_kit::{
     rems,
 };
 use inupm_chat::TaskSlip;
-use inupm_domain::{Approval, ApprovalId, ApprovalState, Approver, Moment, Workspace};
+use inupm_domain::{Approval, ApprovalId, ApprovalState, Approver, FilePlace, Moment, Workspace};
 use inupm_protocol::limits;
 use inupm_ui::{
     Actor, IconTile, PersonToken, Reach, TokenSize, TypeScale, actor_name, app_tokens,
     approval_detail, approval_icon, approval_kind_label, approval_state_label, approval_tint,
-    date_label, person_link, text, text_with, when_label,
+    date_label, files::FileGroup, person_link, text, text_with, when_label,
 };
 
 use crate::{
@@ -227,7 +227,7 @@ impl ApprovalPanel {
                 approval_kind_label(approval.kind),
                 cx,
             ))
-            .children(approval_detail(approval.kind, data.now()).map(|detail| {
+            .children(approval_detail(approval.kind, data).map(|detail| {
                 let label = match approval.kind {
                     inupm_domain::ApprovalKind::Leave { .. } => "approval.when",
                     _ => "approval.amount",
@@ -278,6 +278,34 @@ impl ApprovalPanel {
             .child(title(text("approval.about_task")))
             .child(slip);
         Some(section.into_any_element())
+    }
+
+    fn render_files(&self, approval: &Approval) -> Option<impl IntoElement + use<>> {
+        if approval.files.is_empty() {
+            return None;
+        }
+        let shell = self.shell.clone();
+        let files = FileGroup::new(
+            &self.workspace,
+            FilePlace::Approval(approval.id),
+            &approval.files,
+            move |place, file, window, cx| {
+                let shell = shell.clone();
+                window.defer(cx, move |window, cx| {
+                    // An error means the window closed.
+                    _ = shell.update(cx, |shell, cx| {
+                        shell.show_picture(place, file, window, cx);
+                    });
+                });
+            },
+        );
+        let section = v_flex()
+            .id("approval-files")
+            .test_support()
+            .gap_3()
+            .child(title(text("files.title")))
+            .child(files);
+        Some(section)
     }
 
     fn render_answers(approval: &Approval, data: &Workspace, cx: &App) -> impl IntoElement + use<> {
@@ -514,6 +542,7 @@ impl Render for ApprovalPanel {
             .gap_6()
             .child(Self::render_top(&approval, data, cx))
             .child(Self::render_facts(&approval, data, cx))
+            .children(self.render_files(&approval))
             .children(self.render_task(&approval, data))
             .child(Self::render_answers(&approval, data, cx))
             .children(can_withdraw.then(|| self.render_withdraw(cx)));

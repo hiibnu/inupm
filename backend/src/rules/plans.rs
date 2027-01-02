@@ -64,7 +64,10 @@ pub fn clean(plan: &RulePlan) -> Step<(String, Plan)> {
     let trigger = clean_trigger(&plan.trigger, plan.home)?;
     let mut has_task = matches!(
         trigger,
-        RuleTrigger::Stage { .. } | RuleTrigger::Late | RuleTrigger::Tagged { .. }
+        RuleTrigger::Created
+            | RuleTrigger::Stage { .. }
+            | RuleTrigger::Late
+            | RuleTrigger::Tagged { .. }
     );
     let fits = |it: &RuleCondition| match it {
         RuleCondition::Owner { .. } | RuleCondition::Tag { .. } => has_task,
@@ -94,7 +97,10 @@ fn clean_trigger(trigger: &RuleTrigger, home: RuleHome) -> Step<RuleTrigger> {
     let is_project = matches!(home, RuleHome::Project { .. });
     let is_channel = matches!(home, RuleHome::Channel { .. });
     Ok(match trigger {
-        RuleTrigger::Stage { .. } | RuleTrigger::Late | RuleTrigger::Tagged { .. }
+        RuleTrigger::Created
+        | RuleTrigger::Stage { .. }
+        | RuleTrigger::Late
+        | RuleTrigger::Tagged { .. }
             if is_project =>
         {
             trigger.clone()

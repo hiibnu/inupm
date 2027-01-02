@@ -2,8 +2,8 @@
 //! managers and whom they chose ever hear of one, so none makes an event.
 
 use inupm_protocol::{
-    Access, Audited, Deal, DealFacts, DealId, DealStage, DeleteDeal, MemberId, RecordKey, Sales,
-    SaveDeal, Scope, SetSalesPerson, WorkspaceId, limits,
+    Access, Audited, Deal, DealFacts, DealId, DealStage, DeleteDeal, MemberId, ProjectId,
+    RecordKey, Sales, SaveDeal, Scope, SetSalesPerson, WorkspaceId, limits,
 };
 use sqlx::{FromRow, PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -13,7 +13,7 @@ use crate::{
     api::{App, Reader, Refused},
     audit,
     sync::Events,
-    workspaces::{check_manager, is_manager, lock, moment, timestamp, word},
+    workspaces::{check_manager, is_manager, lock, moment, timestamp, visible, word},
 };
 
 #[derive(FromRow)]
@@ -24,6 +24,8 @@ struct Row {
     value: i64,
     stage: String,
     owner_id: i64,
+    contact: String,
+    project_id: Option<i64>,
     since: OffsetDateTime,
     is_deleted: bool,
 }
@@ -38,6 +40,8 @@ impl Row {
                 value: self.value,
                 stage: word(&self.stage)?,
                 owner: self.owner_id.try_into()?,
+                contact: self.contact,
+                project: self.project_id.map(TryInto::try_into).transpose()?,
             },
             since: timestamp(self.since),
         })
@@ -74,7 +78,9 @@ pub async fn list(app: &App, reader: Reader) -> Result<Sales, Refused> {
         .await?;
     check(&mut tx, reader).await?;
     let find = "
-        SELECT id, client, title, value, stage, owner_id, since, false AS is_deleted FROM deals
+        SELECT id, client, title, value, stage, owner_id, contact, project_id, since,
+            false AS is_deleted
+        FROM deals
         WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY since DESC, id DESC
     ";
     let query = sqlx::query_as::<_, Row>(find).bind(i64::from(reader.workspace));
@@ -117,7 +123,7 @@ fn clean(mut facts: DealFacts) -> Result<(DealFacts, &'static str), Refused> {
     };
     let line = |typed: &str, most: usize| {
         let line = limits::clean_title(typed);
-        let is_right = !line.is_empty() && limits::fits(&line, most);
+        let is_right = limits::fits(&line, most);
         let is_right = is_right && !line.chars().any(char::is_control);
         is_right.then_some(line).ok_or(Refused::MALFORMED)
     };
@@ -126,7 +132,18 @@ fn clean(mut facts: DealFacts) -> Result<(DealFacts, &'static str), Refused> {
     }
     facts.client = line(&facts.client, limits::DEAL_CLIENT)?;
     facts.title = line(&facts.title, limits::DEAL_TITLE)?;
+    if facts.client.is_empty() || facts.title.is_empty() {
+        return Err(Refused::MALFORMED);
+    }
+    facts.contact = line(&facts.contact, limits::DEAL_CONTACT)?;
     Ok((facts, stage))
+}
+
+async fn sees_project(conn: &mut PgConnection, reader: Reader, id: ProjectId) -> Result<bool> {
+    let scope = Scope::Project { id };
+    let (scopes, who) = ([scope].into(), [reader.member]);
+    let seen = visible(conn, reader.workspace, &who, Some(&scopes)).await?;
+    Ok(seen.sees(reader.member, scope))
 }
 
 /// What a deal is, or was before it was deleted, and whether it is there.
@@ -136,7 +153,7 @@ async fn known(
     id: DealId,
 ) -> Result<(Option<DealFacts>, bool)> {
     let find = "
-        SELECT id, client, title, value, stage, owner_id, since,
+        SELECT id, client, title, value, stage, owner_id, contact, project_id, since,
             deleted_at IS NOT NULL AS is_deleted
         FROM deals WHERE workspace_id = $1 AND id = $2
     ";
@@ -168,6 +185,12 @@ pub async fn save(
         if had != Some(to.owner) && !takes_part(&mut tx, reader.workspace, to.owner).await? {
             return Err(Refused::Changed);
         }
+        let had = before.as_ref().and_then(|it| it.project);
+        if let Some(project) = to.project.filter(|it| had != Some(*it))
+            && !sees_project(&mut tx, reader, project).await?
+        {
+            return Err(Refused::Changed);
+        }
         if !is_live {
             let count = "SELECT count(*) FROM deals WHERE workspace_id = $1 AND deleted_at IS NULL";
             let query = sqlx::query_scalar::<_, i64>(count).bind(workspace);
@@ -177,16 +200,19 @@ pub async fn save(
         }
         let now = moment(&mut tx).await?;
         let store = "
-            INSERT INTO deals AS d (workspace_id, id, client, title, value, stage, owner_id, since)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            INSERT INTO deals AS d (workspace_id, id, client, title, value, stage, owner_id, since,
+                contact, project_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             ON CONFLICT (workspace_id, id) DO UPDATE SET client = excluded.client,
                 title = excluded.title, value = excluded.value, stage = excluded.stage,
                 owner_id = excluded.owner_id, deleted_at = NULL,
+                contact = excluded.contact, project_id = excluded.project_id,
                 since = CASE WHEN d.stage = excluded.stage THEN d.since ELSE excluded.since END
         ";
         let query = sqlx::query(store).bind(workspace).bind(i64::from(id));
         let query = query.bind(&to.client).bind(&to.title).bind(to.value);
         let query = query.bind(stage).bind(i64::from(to.owner)).bind(now);
+        let query = query.bind(&to.contact).bind(to.project.map(i64::from));
         query.execute(&mut *tx).await?;
     }
     tx.commit().await?;

@@ -43,6 +43,7 @@ pub enum Section {
     Notifications,
     Teams,
     Rooms,
+    Holidays,
     Tags,
     Emoji,
     System,
@@ -50,13 +51,14 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Profile,
         Self::Status,
         Self::Appearance,
         Self::Notifications,
         Self::Teams,
         Self::Rooms,
+        Self::Holidays,
         Self::Tags,
         Self::Emoji,
         Self::System,
@@ -68,6 +70,7 @@ impl Section {
         let has_tags = data.may(Permission::SetUpProjects);
         let has_teams = data.may(Permission::ManageTeams);
         let has_rooms = data.can_manage_rooms();
+        let has_holidays = data.can_set_leave_rules();
         let has_emoji = data.may(Permission::ManageEmoji);
         let has_presence = data.offers(Capability::Presence);
         let has_profile = data.offers(Capability::Profile);
@@ -77,6 +80,7 @@ impl Section {
             Self::Tags => has_tags,
             Self::Teams => has_teams,
             Self::Rooms => has_rooms,
+            Self::Holidays => has_holidays,
             Self::Emoji => has_emoji,
             Self::Profile => has_profile || has_contact,
             Self::Status => has_presence,
@@ -93,6 +97,7 @@ impl Section {
             Self::Notifications => "notifications",
             Self::Teams => "teams",
             Self::Rooms => "rooms",
+            Self::Holidays => "holidays",
             Self::Tags => "tags",
             Self::Emoji => "emoji",
             Self::System => "system",
@@ -116,6 +121,7 @@ impl Section {
             Self::Notifications => AppIcon::Bell,
             Self::Teams => AppIcon::UsersRound,
             Self::Rooms => AppIcon::DoorOpen,
+            Self::Holidays => AppIcon::CalendarX,
             Self::Tags => AppIcon::Tag,
             Self::Emoji => AppIcon::FaceSlightlySmiling,
             Self::System => AppIcon::SlidersHorizontal,
@@ -137,6 +143,7 @@ pub struct Managers {
     pub tags: AnyView,
     pub teams: AnyView,
     pub rooms: AnyView,
+    pub holidays: AnyView,
     pub emoji: AnyView,
     pub data: AnyView,
 }
@@ -576,6 +583,7 @@ impl Render for SettingsView {
             }
             Section::Teams => manager(&self.managers.teams),
             Section::Rooms => manager(&self.managers.rooms),
+            Section::Holidays => manager(&self.managers.holidays),
             Section::Tags => manager(&self.managers.tags),
             Section::Emoji => manager(&self.managers.emoji),
             Section::System => {

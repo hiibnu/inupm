@@ -33,6 +33,7 @@ async fn answers_come_one_after_the_other(pool: PgPool) {
         what: new.what,
         title: new.title.clone(),
         note: String::new(),
+        files: Vec::new(),
         approvers: [budi.id, rani.id]
             .map(|member| Approver {
                 member,
@@ -561,6 +562,7 @@ async fn whatever_people_do_everyone_ends_the_same(pool: PgPool) {
                 what: new.what,
                 title: new.title,
                 note: new.note,
+                files: Vec::new(),
                 approvers: others
                     .into_iter()
                     .map(|member| Approver {

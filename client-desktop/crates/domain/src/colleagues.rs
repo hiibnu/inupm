@@ -612,6 +612,7 @@ mod tests {
             kind: ApprovalKind::Other,
             title: "Akses gudang".into(),
             note: String::new(),
+            files: Vec::new(),
             approvers: vec![RANI],
             is_in_order: false,
             task: None,

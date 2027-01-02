@@ -23,7 +23,7 @@ use crate::{
 };
 
 pub use clock::{look_at_clock, settle};
-pub use hearing::{hear_arrivals, hear_message, hear_stage, hear_tag};
+pub use hearing::{hear_arrivals, hear_message, hear_new, hear_stage, hear_tag};
 pub use records::{Names, load, named, names, runs, scope_of};
 pub use running::answer;
 

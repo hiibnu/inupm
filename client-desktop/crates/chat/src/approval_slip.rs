@@ -32,7 +32,7 @@ where
     let (hover, ring, muted) = (theme.list_hover, theme.ring, theme.muted_foreground);
     let id = approval.id;
     let state = approval_state_label(approval, data);
-    let detail = approval_detail(approval.kind, data.now());
+    let detail = approval_detail(approval.kind, data);
     let label = [
         Some(SharedString::from(&approval.title)),
         detail.clone(),

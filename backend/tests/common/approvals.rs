@@ -33,6 +33,7 @@ pub fn new_approval(approvers: &[MemberId]) -> NewApproval {
         what: ApprovalKind::Document,
         title: TITLE.to_owned(),
         note: String::new(),
+        files: Vec::new(),
         approvers: approvers.to_vec(),
         is_in_order: false,
         task: None,

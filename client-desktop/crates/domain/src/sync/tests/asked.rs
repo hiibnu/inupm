@@ -99,6 +99,7 @@ impl Asked {
             what: new.what,
             title: new.title.clone(),
             note: new.note.clone(),
+            files: Vec::new(),
             approvers: approvers.collect(),
             is_in_order: new.is_in_order,
             task: new.task,

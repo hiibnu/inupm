@@ -9,13 +9,13 @@ use gpui_kit::{
     App, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, component::ActiveTheme, div,
 };
-use inupm_domain::{Amount, MemberId, Permission, Workspace};
+use inupm_domain::{Amount, MemberId, Permission, ProjectId, Workspace};
 use inupm_protocol::{DealStage, Sales, limits};
 use inupm_ui::{Choices, TypeScale, rupiah_label, text, text_with};
 
 use crate::{members::request_words, remote::Failure};
 
-pub use page::SalesView;
+pub use page::{SalesEvent, SalesView};
 
 fn stage_label(stage: DealStage) -> SharedString {
     text(match stage {
@@ -54,6 +54,26 @@ fn owners(data: &Workspace, sales: &Sales) -> Choices<MemberId> {
         member.access.may(Permission::ManageMembers) || chosen.any(|id| id == member.id)
     });
     members.map(|it| (it.id, (&it.name).into())).collect()
+}
+
+/// Where the work of a deal can be done. `current` stays a choice although this
+/// person may not see it.
+fn projects(data: &Workspace, current: Option<ProjectId>) -> Choices<Option<ProjectId>> {
+    let mut choices: Choices<_> = vec![(None, text("sales.no_project"))];
+    let all = data.projects().into_iter().filter(|it| !it.is_private());
+    choices.extend(all.map(|it| (Some(it.id), (&it.name).into())));
+    if current.is_some() && choices.iter().all(|it| it.0 != current) {
+        choices.push((current, project_label(data, current)));
+    }
+    choices
+}
+
+fn project_label(data: &Workspace, project: Option<ProjectId>) -> SharedString {
+    let Some(id) = project else {
+        return text("sales.no_project");
+    };
+    let project = data.project(id);
+    project.map_or_else(|| text("sales.other_project"), |it| (&it.name).into())
 }
 
 /// Why a change did not work.

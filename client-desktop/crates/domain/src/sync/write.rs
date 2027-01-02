@@ -20,7 +20,9 @@ use super::{
     write_talk::write_chats,
     write_tasks::{write_order, write_tasks},
 };
-use crate::{Access, Contact, CustomEmoji, Member, MemberId, Picture, Presence, Workspace};
+use crate::{
+    Access, Contact, CustomEmoji, Holiday, Member, MemberId, Picture, Presence, Workspace,
+};
 
 /// Sets a value and tells whether it was another one.
 pub(super) fn put<T: PartialEq>(slot: &mut T, value: T) -> bool {
@@ -61,7 +63,7 @@ pub(super) fn write(screen: &mut Workspace, view: &View, here: &Here<'_>) -> boo
     is_changed |= write_docs(screen, view);
     is_changed |= write_chats(screen, view, here);
     is_changed |= screen.show_meetings(&view.meetings);
-    is_changed |= write_approvals(screen, view);
+    is_changed |= write_approvals(screen, view, here.files);
     is_changed |= write_goals(screen, view);
     is_changed |= write_rules(screen, view);
     is_changed |= write_calls(screen, view);
@@ -92,7 +94,14 @@ fn write_about(screen: &mut Workspace, view: &View) -> bool {
         screen.set_clock(screen.clock);
         is_changed = true;
     }
-    is_changed
+    // The calendar here begins later than that of the server.
+    let holidays = about.holidays.iter();
+    let holidays = holidays.filter(|it| it.day >= wire::Day::FIRST_IN_APP);
+    let holidays = holidays.map(|it| Holiday {
+        day: convert::day(it.day),
+        name: it.name.as_str().into(),
+    });
+    is_changed | put(&mut screen.holidays, holidays.collect())
 }
 
 // People
@@ -196,6 +205,7 @@ fn write_members(screen: &mut Workspace, view: &View, pictures: &Pictures) -> bo
             let away = away.map(|it| (convert::day(it.from), convert::day(it.to)));
             is_changed |= put(&mut shown.away, away.collect());
             is_changed |= put(&mut shown.sees_sales, profile.sees_sales);
+            is_changed |= put(&mut shown.leave_quota, profile.leave_quota);
         }
     }
     is_changed
@@ -213,6 +223,7 @@ fn stranger(id: MemberId) -> Member {
         is_quiet: false,
         away: Vec::new(),
         sees_sales: false,
+        leave_quota: None,
         look: convert::look(None, id),
         photo: None,
         contact: Contact::default(),

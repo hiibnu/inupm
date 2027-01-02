@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use inupm_protocol::Capability;
 use serde_json::{Value, json};
 
 use super::{Answer, NOW, World, refused};
@@ -10,6 +11,10 @@ use super::{Answer, NOW, World, refused};
 pub struct Book {
     /// What people said about each, by workspace and deal.
     pub deals: BTreeMap<(u64, u64), Value>,
+}
+
+pub fn capabilities() -> [Capability; 2] {
+    [Capability::Sales, Capability::DealDetails]
 }
 
 impl World {

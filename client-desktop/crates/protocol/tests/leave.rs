@@ -1,8 +1,8 @@
 //! The rules about leave, and what goes over the wire about it.
 
 use inupm_protocol::{
-    ApprovalKind, Availability, Away, Capability, Day, Leave, LeaveProblem, LeaveType, Profile,
-    annual_left, limits,
+    ApprovalKind, Availability, Away, Capability, Day, Leave, LeaveProblem, LeaveRules, LeaveType,
+    Profile, annual_left, limits,
 };
 use serde_json::{from_value, json, to_value};
 
@@ -38,7 +38,7 @@ fn only_work_days_count() {
         (6, 7, 1),
         (1, 0, 0),
     ] {
-        assert_eq!(annual(from, to).work_days(), days, "{from} to {to}");
+        assert_eq!(annual(from, to).work_days(&[]), days, "{from} to {to}");
     }
 }
 
@@ -59,9 +59,10 @@ fn a_leave_belongs_to_the_year_in_which_it_starts() {
 
 #[test]
 fn what_is_wrong_with_a_leave() {
+    let rules = LeaveRules::default();
     let taken = [annual(0, 11), leave(21, 22, LeaveType::Sick)];
-    assert_eq!(annual_left(2027, &taken), 2);
-    assert_eq!(annual_left(2028, &taken), limits::ANNUAL_LEAVE);
+    assert_eq!(annual_left(2027, &taken, rules), 2);
+    assert_eq!(annual_left(2028, &taken, rules), limits::ANNUAL_LEAVE);
     for (leave, problem) in [
         (annual(14, 15), None),
         (annual(14, 16), Some(LeaveProblem::NoneLeft)),
@@ -77,14 +78,39 @@ fn what_is_wrong_with_a_leave() {
             Some(LeaveProblem::TooLong),
         ),
     ] {
-        assert_eq!(leave.problem(&taken), problem, "{leave:?}");
+        assert_eq!(leave.problem(&taken, rules), problem, "{leave:?}");
     }
     // Nobody can count what has no type.
     let old = Leave {
         leave: None,
         ..annual(0, 25)
     };
-    assert_eq!(annual_left(2027, &[old]), limits::ANNUAL_LEAVE);
+    assert_eq!(annual_left(2027, &[old], rules), limits::ANNUAL_LEAVE);
+}
+
+#[test]
+fn holidays_and_ones_own_quota_count() {
+    // A Wednesday, a Saturday, and a day of another week.
+    let holidays = [day(2), day(5), day(9)];
+    assert_eq!(annual(0, 6).work_days(&holidays), 4);
+    assert_eq!(annual(2, 2).work_days(&holidays), 0);
+    assert_eq!(annual(0, 13).work_days(&holidays), 8);
+    let rules = LeaveRules {
+        holidays: &holidays,
+        quota: 5,
+    };
+    let problem = Some(LeaveProblem::NoWorkDay);
+    assert_eq!(annual(2, 2).problem(&[], rules), problem);
+    let taken = [annual(0, 6)];
+    assert_eq!(annual_left(2027, &taken, rules), 1);
+    assert_eq!(annual(8, 9).problem(&taken, rules), None);
+    let problem = Some(LeaveProblem::NoneLeft);
+    assert_eq!(annual(8, 10).problem(&taken, rules), problem);
+    // Someone may have taken more than they have since.
+    let fewer = LeaveRules { quota: 3, ..rules };
+    assert_eq!(annual_left(2027, &taken, fewer), 0);
+    let names = to_value(Capability::STEP_21).expect("JSON");
+    assert_eq!(names, json!(["leave_rules"]));
 }
 
 #[test]

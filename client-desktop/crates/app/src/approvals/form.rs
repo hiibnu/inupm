@@ -20,13 +20,13 @@ use gpui_kit::{
 use inupm_channels::PeoplePicker;
 use inupm_domain::{
     Amount, ApprovalDraft, ApprovalKind, ApprovalProblem, Capability, ConversationId, Dates, Due,
-    LeaveProblem, LeaveType, MessageId, Moment, TaskId, Workspace,
+    FileKind, LeaveProblem, LeaveType, MOST_FILES, MessageId, Moment, NewFile, TaskId, Workspace,
 };
-use inupm_protocol::limits;
 use inupm_tasks::{Calendar, DateField, Spot, menus::Floating, note_bounds};
 use inupm_ui::{
-    TypeScale, approval_icon, approval_kind_label, decimal_mark, full_date_label, switch_option,
-    text, text_with_all, work_days_label,
+    TypeScale, approval_icon, approval_kind_label, decimal_mark,
+    files::{Picked, attach_label, choose_files, file_tile, problem_words, size_label},
+    full_date_label, switch_option, text, text_with, text_with_all, work_days_label,
 };
 
 /// Where a request comes from, which it stays tied to.
@@ -51,6 +51,9 @@ pub struct ApprovalForm {
     title: Entity<InputState>,
     amount: Entity<InputState>,
     note: Entity<TextareaState>,
+    files: Vec<NewFile>,
+    /// Why some were not taken.
+    file_problems: Vec<SharedString>,
     people: Entity<PeoplePicker>,
     is_in_order: bool,
     problem: Option<ApprovalProblem>,
@@ -68,7 +71,7 @@ impl ApprovalForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let data = workspace.read(cx);
-        let (me, first) = (data.me(), next_work_day(data.now()));
+        let (me, first) = (data.me(), next_work_day(data));
         let title = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(text("approval.what"))
@@ -110,6 +113,8 @@ impl ApprovalForm {
             title,
             amount,
             note,
+            files: Vec::new(),
+            file_problems: Vec::new(),
             people,
             is_in_order: false,
             problem: None,
@@ -140,6 +145,7 @@ impl ApprovalForm {
             kind,
             title: self.title.read(cx).value().into(),
             note: self.note.read(cx).value().into(),
+            files: self.files.clone(),
             approvers: self.people.read(cx).picked().to_vec(),
             is_in_order: self.is_in_order,
             task: self.origin.task,
@@ -232,6 +238,103 @@ impl ApprovalForm {
         cx.notify();
     }
 
+    fn add_files(&mut self, picked: Picked, cx: &mut Context<Self>) {
+        let Picked {
+            mut files,
+            problems,
+        } = picked;
+        let room = MOST_FILES.saturating_sub(self.files.len());
+        let left = files.split_off(room.min(files.len()));
+        self.files.extend(files);
+        let problems = problems
+            .iter()
+            .map(|(name, problem)| problem_words(name, *problem));
+        let left = left
+            .iter()
+            .map(|file| text_with("approval.many_files", "name", &file.name));
+        self.file_problems = problems.chain(left).collect();
+        cx.notify();
+    }
+
+    fn render_files(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (muted, ground) = (theme.muted_foreground, theme.muted);
+        let files = self.files.iter().enumerate().map(|(ix, file)| {
+            let remove = text_with("files.remove_named", "name", &file.name);
+            h_flex()
+                .max_w_full()
+                .h(rems(2.75))
+                .pl_2()
+                .pr_1()
+                .gap_2()
+                .rounded(rems(0.75))
+                .bg(ground)
+                .child(file_tile(FileKind::of(&file.name), 1.75, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(rems(12.))
+                        .type_meta()
+                        .truncate()
+                        .child(SharedString::from(&file.name)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .type_micro()
+                        .tabular()
+                        .text_color(muted)
+                        .child(size_label(file.size)),
+                )
+                .child(
+                    Button::new(("remove-approval-file", ix))
+                        .ghost()
+                        .small()
+                        .icon(IconName::Close)
+                        .accessibility_label(remove.clone())
+                        .tooltip(remove)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if ix < this.files.len() {
+                                this.files.remove(ix);
+                            }
+                            this.file_problems.clear();
+                            cx.notify();
+                        })),
+                )
+        });
+        let files: Vec<_> = files.collect();
+        let problems = self.file_problems.join(" ");
+        v_flex()
+            .items_start()
+            .gap_2()
+            .when(!files.is_empty(), |section| {
+                section.child(h_flex().w_full().flex_wrap().gap_2().children(files))
+            })
+            .child(
+                Button::new("attach-approval-files")
+                    .ghost()
+                    .icon(AppIcon::Paperclip)
+                    .label(attach_label())
+                    .on_click(cx.listener(|_, _, window, cx| {
+                        choose_files(window, cx, |this: &mut Self, picked, _, cx| {
+                            this.add_files(picked, cx);
+                        });
+                    })),
+            )
+            .when(!problems.is_empty(), |section| {
+                section.child(
+                    div()
+                        .id("approval-file-problems")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(problems.clone())
+                        .type_meta()
+                        .text_color(muted)
+                        .child(problems),
+                )
+            })
+    }
+
     fn render_kinds(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let [from, to] = self.days;
         let amount = Amount::whole(0);
@@ -312,16 +415,21 @@ impl ApprovalForm {
     /// How long it is, what is left of the year, and who will see it.
     fn render_leave_facts(&self, cx: &App) -> impl IntoElement + use<> {
         let (kind, data) = (self.leave(cx), self.workspace.read(cx));
-        let length = work_days_label(kind);
+        let length = work_days_label(kind, data);
         let left = data.annual_leave_left(kind).map(|left| {
             let (month, _) = Moment::new(self.days[FIRST], 12, 0).date();
             let (year, left) = (month.year.to_string(), left.to_string());
-            let all = limits::ANNUAL_LEAVE.to_string();
+            let all = data.leave_quota(data.me()).to_string();
             let values = [("year", &*year), ("left", &*left), ("all", &*all)];
             text_with_all("approval.annual_left", &values)
         });
         let counted = [Some(length), left].into_iter().flatten();
         let counted = counted.collect::<Vec<_>>().join(" · ");
+        // One on a weekend makes no difference.
+        let is_free =
+            |day: u32| (self.days[FIRST]..=self.days[LAST]).contains(&day) && !is_weekend(day);
+        let free = data.holidays().iter().filter(|it| is_free(it.day));
+        let free = free.map(|it| &*it.name).collect::<Vec<_>>().join(", ");
         let is_told = data.offers(Capability::LeaveTypes);
         v_flex()
             .gap_0p5()
@@ -334,6 +442,13 @@ impl ApprovalForm {
                     .tabular()
                     .child(counted),
             )
+            .children((!free.is_empty()).then(|| {
+                div().id("leave-holidays").test_support().child(text_with(
+                    "approval.holidays_within",
+                    "names",
+                    &free,
+                ))
+            }))
             .children(is_told.then(|| text("approval.leave_told")))
     }
 
@@ -446,9 +561,13 @@ fn complaint(words: &str, cx: &App) -> impl IntoElement + use<> {
         .child(text(words))
 }
 
-fn next_work_day(now: Moment) -> u32 {
-    let mut day = now.day() + 1;
-    while Moment::new(day, 0, 0).weekday() > 4 {
+fn is_weekend(day: u32) -> bool {
+    Moment::new(day, 0, 0).weekday() > 4
+}
+
+fn next_work_day(data: &Workspace) -> u32 {
+    let mut day = data.now().day() + 1;
+    while is_weekend(day) || data.is_holiday(day) {
         day += 1;
     }
     day
@@ -468,6 +587,8 @@ impl Render for ApprovalForm {
         let muted = cx.theme().muted_foreground;
         let has_order = self.people.read(cx).picked().len() > 1;
         let label: SharedString = text("approval.in_order");
+        let takes_files = self.workspace.read(cx).offers(Capability::ApprovalFiles);
+        let files = takes_files.then(|| self.render_files(cx));
         v_flex()
             .id("approval-form")
             .test_support()
@@ -491,6 +612,7 @@ impl Render for ApprovalForm {
                     .child(Textarea::new(&self.note).aria_label(text("approval.note")))
                     .children(of_note.map(|words| complaint(words, cx))),
             )
+            .children(files)
             .child(
                 v_flex()
                     .gap_2()

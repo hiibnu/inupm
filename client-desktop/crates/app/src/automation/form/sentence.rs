@@ -16,7 +16,7 @@ use gpui_kit::{
 use inupm_domain::{
     Condition, Deed, Priority, ProjectId, RuleHome, RuleProblem, RuleWord, Trigger, Weekdays,
 };
-use inupm_protocol::limits;
+use inupm_protocol::{Capability, limits};
 use inupm_ui::{Choices, Locale, TypeScale, people, people_in, priority_label, text, text_with};
 
 use super::{
@@ -46,12 +46,23 @@ impl RuleForm {
     pub(super) fn render_trigger(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (form, data) = (cx.weak_entity(), self.workspace.read(cx));
         let events: &[Event] = match self.home {
-            RuleHome::Project(_) => &[Event::Status, Event::Late, Event::Tagged, Event::Time],
+            RuleHome::Project(_) => &[
+                Event::Created,
+                Event::Status,
+                Event::Late,
+                Event::Tagged,
+                Event::Time,
+            ],
             RuleHome::Channel(_) => &[Event::Words, Event::Joined, Event::Time],
         };
         let has_tags = !tags(data).is_empty();
         let current = Event::of(&self.trigger);
-        let events = events.iter().filter(|it| has_tags || **it != Event::Tagged);
+        let hears_new = data.offers(Capability::NewTaskRules);
+        let events = events.iter().filter(|it| match it {
+            Event::Created => hears_new,
+            Event::Tagged => has_tags,
+            _ => true,
+        });
         let events = events.map(|it| (*it, it.label())).collect();
         let events = with_current(events, current, || current.label());
         let event = pick(
@@ -128,7 +139,7 @@ impl RuleForm {
                     below.push(complaint(text_with("date.time_wrong", "time", &sample), cx));
                 }
             }
-            Trigger::Late | Trigger::Joined => {}
+            Trigger::Created | Trigger::Late | Trigger::Joined => {}
         }
         let mut all = vec![row(parts).into_any_element()];
         all.append(&mut below);

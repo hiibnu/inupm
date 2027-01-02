@@ -274,6 +274,7 @@ async fn a_plan_makes_sense(pool: PgPool) {
         rule_plan(chat, at_time(128, 0), say()),
         // Each trigger in the other home.
         rule_plan(chat, RuleTrigger::Late, say()),
+        rule_plan(chat, RuleTrigger::Created, say()),
         rule_plan(chat, RuleTrigger::Stage { stage: first }, say()),
         rule_plan(chat, RuleTrigger::Tagged { tag }, say()),
         rule_plan(project, on_word("rusak"), say()),

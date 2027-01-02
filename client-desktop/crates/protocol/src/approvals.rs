@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApprovalId, ByRule, ConversationId, Day, LeaveType, MemberId, MessageId, TaskId, Timestamp,
+    ApprovalId, ByRule, ConversationId, Day, File, FileId, LeaveType, MemberId, MessageId, TaskId,
+    Timestamp,
 };
 
 /// Personal: only whoever asked and the approvers ever get it, each the same.
@@ -21,6 +22,9 @@ pub struct Approval {
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// In the order they were chosen. They never change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
     /// In the order they were named. Never empty.
     pub approvers: Vec<Approver>,
     /// Whether they answer one after the other.
@@ -83,6 +87,10 @@ pub struct NewApproval {
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// At most [`limits::FILES`](crate::limits::FILES), each once and uploaded
+    /// for this alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileId>,
     /// At most [`limits::APPROVERS`](crate::limits::APPROVERS), each once, and
     /// never whoever asks.
     pub approvers: Vec<MemberId>,

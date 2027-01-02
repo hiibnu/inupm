@@ -336,7 +336,7 @@ impl Entry {
                         _ => String::new(),
                     };
                     let text = format!("{}\n{amount}{}", new.title, new.note);
-                    keep(place, &text.trim().to_owned());
+                    keep_all(place, &text.trim().to_owned(), self.files.clone());
                 }
                 Command::EditComment { comment, body } => {
                     keep(UnsentPlace::CommentText { comment: *comment }, body);

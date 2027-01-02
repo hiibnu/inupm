@@ -5,6 +5,7 @@
 mod attendance;
 mod calls;
 mod hooks;
+mod leave;
 mod meetings;
 mod sales;
 mod storage;
@@ -57,6 +58,7 @@ struct Company {
     seq: u64,
     events: Vec<(u64, Value)>,
     link: Option<String>,
+    holidays: BTreeMap<i64, Value>,
 }
 
 pub struct Offer {
@@ -108,6 +110,8 @@ pub struct World {
     /// Whether repositories at GitHub can be connected.
     pub has_apps: bool,
     hooks: Vec<Hook>,
+    /// Whether managers set holidays and quotas of leave.
+    pub has_leave_rules: bool,
     /// Whether people can check in.
     pub has_attendance: bool,
     /// The marks of a member, by their day.
@@ -164,6 +168,7 @@ impl World {
             seq: 5,
             events: Vec::new(),
             link: None,
+            holidays: BTreeMap::new(),
         };
         self.companies.insert(id, company);
         self.add_member(id, owner, person, "owner");
@@ -712,6 +717,7 @@ impl World {
                 self.obey_about_room(workspace, command);
                 return None;
             }
+            Some("set_holiday" | "set_leave_quota") => company.obey_about_leave(workspace, command),
             Some("rename_workspace") => {
                 command["name"]
                     .as_str()
@@ -760,11 +766,15 @@ fn epoch(workspace: u64) -> String {
 impl World {
     fn capabilities(&self) -> Value {
         if self.updates.is_some() {
-            return updates::capabilities();
+            return updates::capabilities(self.sales.is_some());
         }
         if self.sales.is_some() {
             let all = inupm_protocol::Capability::STEP_3.to_vec();
-            return json!([all, inupm_protocol::Capability::STEP_16.to_vec()].concat());
+            return json!([all, sales::capabilities().to_vec()].concat());
+        }
+        if self.has_leave_rules {
+            let all = inupm_protocol::Capability::STEP_3.to_vec();
+            return json!([all, inupm_protocol::Capability::STEP_21.to_vec()].concat());
         }
         if self.has_attendance {
             let all = inupm_protocol::Capability::STEP_3.to_vec();
@@ -818,7 +828,9 @@ impl World {
 }
 
 fn workspace_record(id: u64, company: &Company) -> Value {
-    json!({ "record": "workspace", "id": id, "name": company.name, "utc_offset_minutes": 420 })
+    let holidays: Vec<_> = company.holidays.values().collect();
+    json!({ "record": "workspace", "id": id, "name": company.name, "utc_offset_minutes": 420,
+        "holidays": holidays })
 }
 
 fn channel_record(company: &Company) -> Value {

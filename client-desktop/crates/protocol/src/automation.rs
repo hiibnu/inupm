@@ -65,11 +65,13 @@ impl RuleHome {
     }
 }
 
-/// What sets a rule off. The first three only in a project, `Words` and `Joined`
+/// What sets a rule off. The first four only in a project, `Words` and `Joined`
 /// only in a channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "when", rename_all = "snake_case")]
 pub enum RuleTrigger {
+    /// A task of the project is new.
+    Created,
     Stage {
         stage: StageId,
     },

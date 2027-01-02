@@ -38,7 +38,7 @@ pub enum LeaveProblem {
     /// It ends before it starts.
     WrongDays,
     TooLong,
-    /// Only a weekend.
+    /// Only weekends and holidays.
     NoWorkDay,
     /// The same person is away on one of the days, or asks to be.
     Clash,
@@ -46,15 +46,43 @@ pub enum LeaveProblem {
     NoneLeft,
 }
 
+/// A day on which nobody in a workspace works.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holiday {
+    pub day: Day,
+    pub name: String,
+}
+
+/// What a company and the person who asks have of their own.
+#[derive(Clone, Copy, Debug)]
+pub struct LeaveRules<'a> {
+    /// Each day once.
+    pub holidays: &'a [Day],
+    /// Work days of annual leave in a year.
+    pub quota: u32,
+}
+
+impl Default for LeaveRules<'_> {
+    fn default() -> Self {
+        Self {
+            holidays: &[],
+            quota: limits::ANNUAL_LEAVE,
+        }
+    }
+}
+
 impl Leave {
-    /// Monday to Friday. No holidays: nobody here knows them.
-    pub fn work_days(self) -> u32 {
+    /// Monday to Friday without the holidays, each of which is there once.
+    pub fn work_days(self, holidays: &[Day]) -> u32 {
         let (from, days) = (self.from.get(), self.to.get() - self.from.get() + 1);
         // Day 0 was a Thursday.
         let is_work_day = |day: &i32| (day + 3) % 7 < 5;
         let rest = (from..from + days.max(0) % 7).filter(is_work_day).count();
         let whole = days.max(0) / 7 * 5;
-        u32::try_from(whole).unwrap_or(0) + u32::try_from(rest).unwrap_or(0)
+        let is_free = |it: &&Day| (self.from..=self.to).contains(*it) && is_work_day(&it.get());
+        let free = holidays.iter().filter(is_free).count();
+        let days = u32::try_from(whole).unwrap_or(0) + u32::try_from(rest).unwrap_or(0);
+        days.saturating_sub(u32::try_from(free).unwrap_or(0))
     }
 
     /// The year in which it starts, which all of its days count for.
@@ -72,8 +100,8 @@ impl Leave {
 
     /// What is wrong with it beside the others of the same person, which are
     /// those that wait for an answer or are approved.
-    pub fn problem(self, others: &[Self]) -> Option<LeaveProblem> {
-        let days = self.work_days();
+    pub fn problem(self, others: &[Self], rules: LeaveRules<'_>) -> Option<LeaveProblem> {
+        let days = self.work_days(rules.holidays);
         let meets = |it: &Self| it.from <= self.to && self.from <= it.to;
         let is_annual = self.leave == Some(LeaveType::Annual);
         if self.to < self.from {
@@ -84,7 +112,7 @@ impl Leave {
             Some(LeaveProblem::NoWorkDay)
         } else if others.iter().any(meets) {
             Some(LeaveProblem::Clash)
-        } else if is_annual && days > annual_left(self.year(), others) {
+        } else if is_annual && days > annual_left(self.year(), others, rules) {
             Some(LeaveProblem::NoneLeft)
         } else {
             None
@@ -93,13 +121,13 @@ impl Leave {
 }
 
 /// The days of annual leave that someone with these leaves still has in a year.
-pub fn annual_left(year: i32, leaves: &[Leave]) -> u32 {
+pub fn annual_left(year: i32, leaves: &[Leave], rules: LeaveRules<'_>) -> u32 {
     let annual = leaves
         .iter()
         .filter(|it| it.leave == Some(LeaveType::Annual));
     let taken: u32 = annual
         .filter(|it| it.year() == year)
-        .map(|it| it.work_days())
+        .map(|it| it.work_days(rules.holidays))
         .sum();
-    limits::ANNUAL_LEAVE.saturating_sub(taken)
+    rules.quota.saturating_sub(taken)
 }

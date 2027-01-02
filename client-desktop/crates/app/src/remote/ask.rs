@@ -21,7 +21,7 @@ use super::{
 };
 
 /// Everything asked for here is small, except for a snapshot.
-const LARGEST: u64 = 1024 * 1024;
+const LARGEST: u64 = 2 * 1024 * 1024;
 const LARGEST_SNAPSHOT: u64 = 256 * 1024 * 1024;
 const SNAPSHOT: Duration = Duration::from_secs(60);
 const AT_ONCE: usize = 4;

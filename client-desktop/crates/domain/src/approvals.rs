@@ -6,10 +6,11 @@ use std::{collections::BTreeMap, sync::Arc};
 use inupm_protocol::{self as wire, InboxSubject as Subject, LeaveProblem, LeaveType, limits};
 
 use crate::{
-    Amount, ApprovalId, ConversationId, Cue, InboxReason, InboxSource, MemberId, MessageId,
-    MessagePath, Moment, NameProblem, Permission, SetupChange, TaskId, Workspace,
+    Amount, ApprovalId, Attachment, ConversationId, Cue, InboxReason, InboxSource, MOST_FILES,
+    MemberId, MessageId, MessagePath, Moment, NameProblem, NewFile, Permission, SetupChange,
+    TaskId, Workspace,
     setup::{Entry, check_name},
-    sync::convert::{actor, approval_kind},
+    sync::convert::{self, Sources, actor, approval_kind},
 };
 
 /// In characters. It has to fit on two lines of a card.
@@ -64,6 +65,8 @@ pub struct Approval {
     pub kind: ApprovalKind,
     pub title: Arc<str>,
     pub note: Arc<str>,
+    /// What goes with it. Only whoever asked and the approvers can read them.
+    pub files: Vec<Attachment>,
     pub by: MemberId,
     /// The person, if a rule on a server asked as them.
     pub(crate) ran_as: Option<MemberId>,
@@ -108,6 +111,8 @@ pub struct ApprovalDraft {
     pub kind: ApprovalKind,
     pub title: String,
     pub note: String,
+    /// At most [`MOST_FILES`], the others are left out.
+    pub files: Vec<NewFile>,
     pub approvers: Vec<MemberId>,
     pub is_in_order: bool,
     pub task: Option<TaskId>,
@@ -178,7 +183,7 @@ impl Entry for Approval {
 
 impl Approval {
     /// As a server tells it, without the place of its card.
-    fn told(it: &wire::Approval, offset: i64) -> Self {
+    fn told(it: &wire::Approval, offset: i64, sources: &Sources) -> Self {
         let approvers = it.approvers.iter().map(|it| Approver {
             member: it.member.into(),
             answer: it.answer.as_ref().map(|answer| Answer {
@@ -192,6 +197,7 @@ impl Approval {
             kind: approval_kind(it.what),
             title: it.title.as_str().into(),
             note: it.note.as_str().into(),
+            files: convert::files(&it.files, sources),
             by: actor(it.by, it.rule.as_ref()),
             ran_as: it.rule.is_some().then(|| it.by.into()),
             at: Moment::of(it.at, offset),
@@ -392,6 +398,9 @@ impl Workspace {
         if !limits::fits(note, limits::APPROVAL_NOTE) {
             return Err(ApprovalProblem::LongNote);
         }
+        let mut files = draft.files;
+        files.truncate(MOST_FILES);
+        let files = self.name_files(files);
         let id = self.mint_id();
         let id = ApprovalId(id.unwrap_or_else(|| self.setup.approvals.next_id()));
         let card = draft.chat.and_then(|(chat, parent)| {
@@ -406,6 +415,7 @@ impl Workspace {
             kind: draft.kind,
             title,
             note: note.into(),
+            files,
             by,
             ran_as: None,
             at,
@@ -563,6 +573,7 @@ impl Workspace {
     pub(crate) fn show_approvals(
         &mut self,
         told: &BTreeMap<wire::ApprovalId, wire::Approval>,
+        sources: &Sources,
         path_of: impl Fn(wire::MessageId) -> Option<MessagePath>,
     ) -> bool {
         let offset = self.utc_offset;
@@ -576,7 +587,7 @@ impl Workspace {
             let mut known: BTreeMap<_, _> = known.collect();
             let new = told.iter().zip(ids).map(|(told, id)| {
                 let shown = known.remove(&id);
-                shown.unwrap_or_else(|| Approval::told(told, offset))
+                shown.unwrap_or_else(|| Approval::told(told, offset, sources))
             });
             approvals.items = new.collect();
         }
@@ -584,7 +595,7 @@ impl Workspace {
             let card = told.card.and_then(&path_of);
             let wanted = Approval {
                 card,
-                ..Approval::told(told, offset)
+                ..Approval::told(told, offset, sources)
             };
             let shown = &mut approvals.items[ix];
             if *shown == wanted {
@@ -667,7 +678,7 @@ stored! {
     struct AskedFor { id, title }
     struct Approval {
         id, kind, title, note, by, at, approvers, is_in_order, task, card, is_withdrawn, is_gone,
-        ran_as,
+        ran_as, files,
     }
     struct Approver { member, answer }
     struct Answer { is_yes, reason, at }
@@ -691,6 +702,7 @@ mod tests {
             kind: ApprovalKind::Other,
             title: " Akses  gudang ".into(),
             note: String::new(),
+            files: Vec::new(),
             approvers: approvers.to_vec(),
             is_in_order: false,
             task: None,

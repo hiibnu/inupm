@@ -277,6 +277,41 @@ async fn a_purchase_asks_for_an_amount_and_a_person(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn files_go_with_a_request(cx: &mut TestAppContext) {
+    let name = format!("inupm-request-{}.csv", std::process::id());
+    let path = std::env::temp_dir().join(&name);
+    std::fs::write(&path, "a,b").expect("write a file");
+    let gone = path.with_extension("hilang");
+    let mut app = TestApp::open(cx).await;
+    app.shell(Shell::open_approvals);
+    app.press("c");
+    app.click("ask-document");
+    app.click("attach-approval-files");
+    assert!(app.cx.did_prompt_for_paths());
+    let paths = vec![path.clone(), path.clone(), gone];
+    app.cx.simulate_path_prompt_response(|_| Some(paths));
+    app.cx.run_until_parked();
+    app.settle();
+    assert!(app.is_shown("approval-file-problems"));
+    app.click(("remove-approval-file", 1_usize));
+    assert!(!app.is_shown("approval-file-problems"));
+    app.click("confirm-form");
+    // The keyboard is on the title now, then where people are found.
+    app.input("Kontrak gudang");
+    app.click("confirm-form");
+    app.input("Hendra");
+    app.press("enter");
+    app.click("confirm-form");
+    let id = app.mine()[0];
+    let files = app.approval(id).files;
+    let names: Vec<_> = files.iter().map(|it| &*it.name).collect();
+    assert_eq!(names, [&*name]);
+    app.shell(|shell, window, cx| shell.open_approval(id, false, window, cx));
+    assert!(app.is_shown("approval-files"));
+    std::fs::remove_file(&path).expect("remove the file");
+}
+
+#[gpui_kit::test]
 async fn a_leave_has_a_type_and_free_days(cx: &mut TestAppContext) {
     let mut app = TestApp::open(cx).await;
     app.shell(Shell::open_approvals);

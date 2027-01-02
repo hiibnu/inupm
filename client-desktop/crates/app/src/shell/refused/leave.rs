@@ -42,6 +42,7 @@ mod tests {
                 },
                 title: "Cuti".into(),
                 note: String::new(),
+                files: Vec::new(),
                 approvers: Vec::new(),
                 is_in_order: false,
                 task: None,

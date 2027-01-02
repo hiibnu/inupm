@@ -193,6 +193,7 @@ impl Workspace {
             calls: Vec::new(),
             meetings: Vec::new(),
             rooms: Vec::new(),
+            holidays: Vec::new(),
             recent_searches: Vec::new(),
             robots: Robots::default(),
             parked: Vec::new(),
@@ -418,6 +419,7 @@ impl Member {
             is_quiet: false,
             away: Vec::new(),
             sees_sales: false,
+            leave_quota: None,
             status: None,
             ..self
         }

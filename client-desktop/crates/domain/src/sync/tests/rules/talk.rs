@@ -335,6 +335,7 @@ fn a_rule_asks_and_changes_a_task_in_its_own_name() {
         kind: crate::ApprovalKind::Document,
         title: "Setujui".into(),
         note: String::new(),
+        files: Vec::new(),
         approvers: vec![MemberId(DEWI)],
         is_in_order: false,
         task: None,

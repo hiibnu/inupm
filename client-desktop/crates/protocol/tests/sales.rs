@@ -12,7 +12,8 @@ fn it_keeps_its_form() {
     let wire = json!({
         "deals": [{
             "id": 9, "client": "PT Maju", "title": "Gudang", "value": 25_000_000,
-            "stage": "negotiation", "owner": 2, "since": 1_800_000_000_000_i64,
+            "stage": "negotiation", "owner": 2, "contact": "Bu Rina", "project": 7,
+            "since": 1_800_000_000_000_i64,
         }],
         "people": [2],
     });
@@ -41,6 +42,8 @@ fn it_keeps_its_form() {
     assert_eq!(later, DealStage::Unknown);
     let names = to_value(Capability::STEP_16).expect("JSON");
     assert_eq!(names, json!(["sales"]));
+    let names = to_value(Capability::STEP_24).expect("JSON");
+    assert_eq!(names, json!(["deal_details"]));
 }
 
 #[test]

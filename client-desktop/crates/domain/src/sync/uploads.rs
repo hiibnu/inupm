@@ -176,6 +176,7 @@ pub(super) fn files_of(command: &Command) -> Vec<FileId> {
             to: ProfileField::Photo { file: Some(file) },
         } => vec![*file],
         Command::AddComment(comment) => comment.files.clone(),
+        Command::AskApproval(new) => new.files.clone(),
         Command::AddTaskFiles { files, .. } => files.clone(),
         Command::CreateTask(task) => task.details.files.clone(),
         Command::CreateTasks { tasks } => {
@@ -540,7 +541,8 @@ impl Replica {
             self.bin.forget(wire::RecordKey::Message { id });
             is_any = true;
         }
-        self.withdraw_from_tasks(commands) || is_any
+        is_any |= self.withdraw_from_tasks(commands);
+        self.withdraw_approvals(commands) || is_any
     }
 
     /// The same for comments, and for files of tasks.
@@ -554,7 +556,7 @@ impl Replica {
         commands.len() < count
     }
 
-    fn is_on_its_way(&self, entry: &Entry) -> bool {
+    pub(super) fn is_on_its_way(&self, entry: &Entry) -> bool {
         let is_free = entry.progress == Progress::Waiting && Some(entry.batch.id) != self.leaving;
         is_free && entry.files.iter().any(|it| !it.is_whole)
     }
@@ -784,6 +786,8 @@ impl Replica {
         let tasks = self.base.tasks.values().flat_map(|it| &it.details.files);
         named.extend(tasks.map(|it| it.file.id));
         named.extend(self.base.comments.files());
+        let asked = self.base.personal.approvals.values();
+        named.extend(asked.flat_map(|it| &it.files).map(|it| it.id));
         let waiting = self.base.personal.scheduled.values();
         named.extend(waiting.flat_map(|it| &it.files).map(|it| it.id));
         named

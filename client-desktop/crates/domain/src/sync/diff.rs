@@ -371,6 +371,7 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
         Command::SendMessage(message) => !message.files.is_empty(),
         Command::Schedule(new) => !new.message.files.is_empty(),
         Command::AddComment(comment) => !comment.files.is_empty(),
+        Command::AskApproval(new) => !new.files.is_empty(),
         Command::RemoveFile { .. }
         | Command::RestoreFile { .. }
         | Command::AddTaskFiles { .. }
@@ -400,6 +401,9 @@ fn needs(command: &Command) -> impl Iterator<Item = Capability> + use<> {
             (Some(Capability::Threads), None)
         }
         Command::TakeOver(_) => (Some(Capability::OwnSidebar), Some(Capability::SavedViews)),
+        Command::AskApproval(_) if has_files => {
+            (Some(Capability::Approvals), Some(Capability::ApprovalFiles))
+        }
         _ => (own_needs(command).or_else(|| work_needs(command)), None),
     };
     let third = has_files.then_some(Capability::Files);

@@ -521,6 +521,7 @@ fn a_task_that_people_were_asked_about_cannot_become_private() {
         kind: ApprovalKind::Other,
         title: "Laptop baru".into(),
         note: String::new(),
+        files: Vec::new(),
         approvers: vec![MemberId(2)],
         is_in_order: false,
         task: Some(id),

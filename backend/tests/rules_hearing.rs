@@ -279,6 +279,54 @@ async fn a_status_is_heard_when_a_task_gets_it(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn a_new_task_is_heard_once(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi) = (&world.rani, &world.dewi);
+    let gudang = rani.project("Gudang").await;
+    let kantor = rani.make_project("Kantor", "KT").await;
+    let old = rani.plan(gudang, "Lama").await;
+    let plan = rule_plan(
+        in_project_home(gudang),
+        RuleTrigger::Created,
+        vec![tells(rani.id, "{tugas}"), makes(gudang, "Cek", rani.id)],
+    );
+    let rule = rani.makes_rule(&plan).await;
+    let urgent = rani.makes_rule(&only_if(plan, vec![is_urgent()])).await;
+
+    // Moved in, changed, and brought back: none of these is new.
+    let task = rani.plan(kantor, "Meja").await;
+    for command in [
+        moves(task, kantor, gudang),
+        ranks(old, Priority::Urgent),
+        Command::DeleteTask { task: old },
+        Command::RestoreTask { task: old },
+    ] {
+        rani.act(command).await;
+    }
+    world.answered().await;
+    assert_eq!(rani.heard(rule).await, []);
+
+    // What it makes itself is no news to it. What follows in the same batch
+    // counts.
+    let new = new_task(gudang, "Rak", dewi.id);
+    let made = new.id;
+    let sent = batch(vec![
+        Command::CreateTask(new),
+        ranks(made, Priority::Urgent),
+    ]);
+    assert_eq!(dewi.send(&sent).await.outcome, Outcome::Accepted);
+    world.answered().await;
+    assert_eq!(rani.heard(rule).await[0], of_task(made));
+    assert_eq!(rani.heard(urgent).await, [of_task(made)]);
+
+    // The next one of a series is new as well.
+    rani.act(repeats(made, Some(Repeat::Day))).await;
+    rani.finish(made).await;
+    world.answered().await;
+    assert_eq!(rani.heard(urgent).await.len(), 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_tag_is_heard_when_a_task_gets_it(pool: PgPool) {
     let world = World::new(pool).await;
     let (rani, dewi) = (&world.rani, &world.dewi);

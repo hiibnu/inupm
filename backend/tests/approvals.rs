@@ -7,7 +7,7 @@ mod common;
 use common::{approvals::*, inbox::*, work::*, *};
 use inupm_protocol::{
     Access, ApprovalCard, ApprovalId, ApprovalKind, ChannelField, Command, CommentSearch,
-    ConversationId, Day, FileSearch, InboxReason, Load, MemberId, Message, MessageContent,
+    ConversationId, Day, FileId, FileSearch, InboxReason, Load, MemberId, Message, MessageContent,
     MessageSearch, NewApproval, Outcome, Posting, Record, ReplyPlace, limits, search,
 };
 use inupm_server::MIGRATOR;
@@ -227,6 +227,42 @@ async fn an_admin_learns_nothing(pool: PgPool) {
     };
     rani.act(access).await;
     nothing_leaks(&world, rani, &world.budi, dewi).await;
+}
+
+/// Section 120.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn files_of_a_request_are_for_those_who_have_it(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi, budi) = (&world.rani, &world.dewi, &world.budi);
+    let of_message = dewi.upload_text("pesan.txt").await;
+    let of_budi = budi.task_file("budi.pdf").await;
+    let (one, other) = (
+        dewi.task_file("satu.pdf").await,
+        dewi.task_file("dua.pdf").await,
+    );
+    let with = |files: &[FileId]| NewApproval {
+        files: files.to_vec(),
+        ..new_approval(&[rani.id])
+    };
+    for strange in [of_message, of_budi] {
+        dewi.cannot(asks(&with(&[one, strange]))).await;
+    }
+    dewi.refused(asks(&with(&[one, one])), INVALID).await;
+    dewi.refused(asks(&with(&[one; 11])), INVALID).await;
+    assert!(!rani.may_read(one).await);
+
+    let new = with(&[other, one]);
+    dewi.act(asks(&new)).await;
+    for person in [rani, dewi] {
+        let copy = person.copy().await;
+        let files = copy.approval(new.id).unwrap().files.iter();
+        assert_eq!(files.map(|it| it.id).collect::<Vec<_>>(), [other, one]);
+        assert!(person.may_read(one).await);
+    }
+    // The owner of the file is nobody else, and a file belongs to one request.
+    assert!(!budi.may_read(one).await);
+    dewi.cannot(asks(&with(&[one]))).await;
+    dewi.act(deletes(new.id)).await;
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

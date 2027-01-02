@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Access, ApprovalId, Attention, Availability, CheckInId, CommandId, CommentId, Contact,
-    ConversationId, DocCommentId, DocHome, DocId, DocText, DraftPlace, Emoji, EmojiId, Epoch,
+    ConversationId, Day, DocCommentId, DocHome, DocId, DocText, DraftPlace, Emoji, EmojiId, Epoch,
     FieldId, FieldTrait, FileId, GoalChange, GoalId, GoalStatus, GuessedKey, InboxItemId,
     InboxSubject, Kept, KeyResult, LabelField, LinkIs, Look, MeetingPlan, MemberId, MessageId,
     NewApproval, NewComment, NewField, NewMeeting, NewOption, NewProject, NewScheduled, NewStage,
@@ -153,6 +153,19 @@ pub enum Command {
     /// Of the workspace.
     RenameWorkspace {
         name: String,
+    },
+    /// Gives a day another name too. Without one it is a work day again.
+    SetHoliday {
+        day: Day,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// How many work days of annual leave someone has in a year. Nothing means
+    /// as many as everybody else.
+    SetLeaveQuota {
+        member: MemberId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        days: Option<u32>,
     },
     /// Exactly one field of the member themselves.
     ChangeProfile {

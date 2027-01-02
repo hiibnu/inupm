@@ -84,6 +84,32 @@ fn a_status_sets_off_a_message_in_the_name_of_the_rule() {
 }
 
 #[test]
+fn a_new_task_sets_off_a_rule_once() {
+    let mut data = workspace();
+    let more = Deed::MakeTask {
+        project: PORTAL,
+        title: "Periksa {tugas}".into(),
+        owner: RANI,
+    };
+    let deeds = vec![Deed::Assign(RANI), more];
+    let (id, _) = make(
+        &mut data,
+        &plan(RuleHome::Project(PORTAL), Trigger::Created, deeds),
+    );
+    data.set_task_status(TASK, TaskStatus::InReview);
+    assert!(!data.has_rules_to_run());
+    let draft = TaskDraft {
+        title: "Beli rak".into(),
+        ..TaskDraft::blank(PORTAL, MemberId(3))
+    };
+    let task = data.create_task(&draft).expect("a title");
+    data.run_rules();
+    assert_eq!(data.task(task).map(|it| it.owner), Some(RANI));
+    // The one that it made is no news to it.
+    assert_eq!(data.runs_of(id).count(), 1);
+}
+
+#[test]
 fn what_a_rule_changes_carries_its_name() {
     let mut data = workspace();
     let done = stage(&data, TaskStatus::Done);

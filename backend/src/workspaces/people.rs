@@ -22,6 +22,7 @@ struct MemberRow {
     status_until: Option<OffsetDateTime>,
     is_quiet: bool,
     sees_sales: bool,
+    leave_quota: Option<i32>,
 }
 
 /// The workspace and its members: all of them, or only some.
@@ -40,6 +41,7 @@ pub async fn load(
             id: workspace,
             name,
             utc_offset_minutes,
+            holidays: approvals::holidays(conn, workspace).await?,
         }));
     }
     if members.is_some_and(<[_]>::is_empty) {
@@ -51,7 +53,7 @@ pub async fn load(
                 SELECT 1 FROM member_settings s
                 WHERE s.workspace_id = members.workspace_id AND s.member_id = members.id
                     AND s.quiet_until IS NOT NULL
-            ) AS is_quiet, sees_sales
+            ) AS is_quiet, sees_sales, leave_quota
         FROM members
         WHERE workspace_id = $1 AND ($2::bigint[] IS NULL OR id = ANY($2))
     ";
@@ -76,6 +78,7 @@ pub async fn load(
                 is_quiet: row.is_quiet,
                 away: away.remove(&row.id).unwrap_or_default(),
                 sees_sales: row.sees_sales,
+                leave_quota: row.leave_quota.map(u32::try_from).transpose()?,
             },
         }));
     }

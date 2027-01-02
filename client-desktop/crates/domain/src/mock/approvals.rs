@@ -13,6 +13,7 @@ fn draft(kind: ApprovalKind, title: &str, note: &str, approvers: &[u64]) -> Appr
         kind,
         title: title.into(),
         note: note.into(),
+        files: Vec::new(),
         approvers: approvers.iter().copied().map(MemberId).collect(),
         is_in_order: false,
         task: None,

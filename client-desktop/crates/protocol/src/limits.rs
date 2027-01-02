@@ -224,8 +224,13 @@ pub const APPROVAL_DAYS: i64 = 365;
 pub const APPROVALS: usize = 1_000;
 /// From the first to the last day of one leave.
 pub const LEAVE_DAYS: i32 = 366;
-/// Work days of annual leave that everyone has in a year.
+/// Work days of annual leave in a year, unless a manager gave someone others.
 pub const ANNUAL_LEAVE: u32 = 12;
+/// The most that a manager can give.
+pub const LEAVE_QUOTA: u32 = 366;
+/// Those that a workspace keeps, of every year.
+pub const HOLIDAYS: usize = 200;
+pub const HOLIDAY_NAME: usize = 80;
 /// Leaves of one person that others are told of, the next ones.
 pub const AWAY: usize = 20;
 
@@ -303,12 +308,14 @@ pub const ATTENDANCE_MONTHS: u32 = 12;
 pub const ATTENDANCE_MARKS: usize = 50;
 
 /// Deals of one workspace, also those that were won or lost. An application
-/// reads at most 1 MiB in one answer.
+/// reads at most 2 MiB in one answer, and one from before contacts 1 MiB.
 pub const DEALS: usize = 1_000;
 /// Whom a deal is with, in characters.
 pub const DEAL_CLIENT: usize = 80;
 /// What it is about, in characters.
 pub const DEAL_TITLE: usize = 120;
+/// Whom to speak to, in characters.
+pub const DEAL_CONTACT: usize = 80;
 /// In rupiah. All deals together still fit into the amounts of the application.
 pub const DEAL_VALUE: i64 = 1_000_000_000_000;
 

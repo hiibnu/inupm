@@ -12,6 +12,7 @@ mod data;
 mod frames;
 mod goals;
 mod heading;
+mod holidays;
 mod icons;
 mod meetings;
 mod members;

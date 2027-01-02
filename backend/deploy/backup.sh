@@ -82,13 +82,19 @@ last_good() {
 # Only of files that something needs, as in src/files/cleaning.rs: an upload that
 # is cancelled is gone at once.
 missing() {
-  query -d "$1" -c '
+  local requests
+  # A database from before an update, or of an older backup, has no such table yet.
+  requests=$(query -d "$1" -c "
+    SELECT 'UNION SELECT workspace_id, file_id FROM approval_files'
+    WHERE to_regclass('approval_files') IS NOT NULL") || return
+  query -d "$1" -c "
     SELECT p.blob FROM file_parts p WHERE (p.workspace_id, p.file_id) IN (
       SELECT workspace_id, file_id FROM message_files
       UNION SELECT workspace_id, file_id FROM scheduled_files
       UNION SELECT workspace_id, file_id FROM task_files
+      $requests
       UNION SELECT workspace_id, photo_id FROM members
-      UNION SELECT workspace_id, file_id FROM emoji)' |
+      UNION SELECT workspace_id, file_id FROM emoji)" |
     sort > "$TMPDIR/wanted" || return
   find "$2" -type f -printf '%f\n' | sort | comm -23 "$TMPDIR/wanted" - | wc -l
 }

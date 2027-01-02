@@ -419,13 +419,14 @@ Attendance, "Absensi", is the one exception, and only what people say themselves
 "Persetujuan", asked from a task, from a message, or on its own page.
 
 - Four types: leave with its first and last day, a purchase with an amount in rupiah, a document, and anything else. All take a note.
-- Leave is annual leave, sick leave, a permit, or unpaid leave. Only Monday to Friday count; national holidays are not known. Everyone has 12 days of annual leave a year, from which requests that still wait are taken too. A leave counts for the year in which it starts. The form says how many days are left.
+- Leave is annual leave, sick leave, a permit, or unpaid leave. Only Monday to Friday count, without the holidays that managers of a company on a server enter in the settings. Everyone has 12 days of annual leave a year unless a manager gives someone another number, from which requests that still wait are taken too. A leave counts for the year in which it starts. The form says how many days are left.
 - Nobody can have two leaves on one day. An approver sees which projects are due during the leave or up to three days after it, if that person still has work there.
 - The page shows who is away in the next 30 days. Colleagues see the dates of approved leave, never the type or the reason, and the form says so. Guests see nothing of it.
 - One or several people approve, all at once or one after the other. One no declines the request, and a no needs a reason. Nobody answers before their turn, and nobody asks themselves.
 - The card in the chat, the section in the task, and the page read the same request, so all show the same state.
 - The page lists what waits for you, what you asked for, and what you answered. The sidebar counts what waits for you.
 - Whoever asked can withdraw a request while it waits. Sending, answering, and withdrawing offer undo.
+- Up to 10 files can go with a request. Only whoever asked and the approvers can open them, and they stay as they were sent.
 - A private task cannot ask for approval, because nobody else sees it.
 - All of it also works in a workspace on a server, where only whoever asked and the approvers can read a request, not even the owner of the workspace. Only the dates of approved leave are for everyone but guests. Everybody else in the chat sees a card that says "Permintaan persetujuan" and nothing about it: it opens nothing, and threads, pins, saved messages, and notices say the same words.
 - On a server an answer counts when the server takes it. A request that somebody answered can no longer be undone, and what the server refuses gives the typed words back.
@@ -517,7 +518,7 @@ In a workspace on this computer alone calls are only played: no camera is opened
 ### 6.19 Automation
 
 - **Otomatisasi** lists rules by place: a channel or a project. It opens from the menu of the workspace, the details of a channel, the settings of a project, or Cmd+K.
-- A rule is one sentence: "Ketika … kalau … maka …". In a project it starts when a task reaches a status, is late, or gets a tag. In a channel it starts when a message contains words or someone joins. Both can start at a time on chosen days, by the clock of the company.
+- A rule is one sentence: "Ketika … kalau … maka …". In a project it starts when a task is made, reaches a status, is late, or gets a tag. In a channel it starts when a message contains words or someone joins. Both can start at a time on chosen days, by the clock of the company.
 - It can post a message, make a task, assign, change the status, add a tag, ask for approval, or tell someone. A text may hold the task, its owner, the place, or the person.
 - Four recipes fill the form. **Coba dulu** shows what would happen with a real task or message and changes nothing.
 - A rule acts under its own name: messages, lines in a channel, and the history of a task say which rule it was. Its panel lists every run and why a step did not work.
@@ -600,6 +601,8 @@ All of it is an interface on mock data.
 - A deal has a client, the work, a value in rupiah, someone in charge, and one of five stages: lead, proposal, negotiation, won, and lost.
 - The top of the page says the value of the open pipeline, the value won, the win rate, and how many deals are open. The win rate is won deals as a share of all that were won or lost.
 - Below is the value of each stage. A click on one lists only its deals.
+- A deal can also have a contact, in one line, and a project, which opens from the menu of the row. Somebody who cannot open the project does not see its name.
+- A search above the list finds the words of a deal, its client, its contact, its project, and who is in charge.
 - The stage changes from the row. Deleting asks nothing and offers undo.
 - Owners and admins see and change all deals, and choose which members do as well. Nobody else finds the page, and a guest cannot be chosen.
 - Deals need a connection, and nothing of them is kept on the computer.

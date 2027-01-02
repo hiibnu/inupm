@@ -6,8 +6,8 @@ use crate::codec::stored;
 use std::{borrow::Cow, cmp::Reverse, collections::HashSet, path::Path, sync::Arc};
 
 use crate::{
-    CommentId, ConversationId, DraftPlace, FileId, MemberId, Message, MessagePath, Moment,
-    ProjectId, Query, Task, TaskId, Workspace,
+    ApprovalId, CommentId, ConversationId, DraftPlace, FileId, MemberId, Message, MessagePath,
+    Moment, ProjectId, Query, Task, TaskId, Workspace,
 };
 
 /// What one file may weigh.
@@ -116,7 +116,7 @@ impl FileProblem {
     }
 }
 
-/// A file that belongs to a message, a comment, a task, or a draft.
+/// A file that belongs to a message, a comment, a task, a request, or a draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
     pub id: FileId,
@@ -145,6 +145,7 @@ pub enum FilePlace {
     Message(MessagePath),
     Comment(TaskId, CommentId),
     Task(TaskId),
+    Approval(ApprovalId),
     /// Not sent yet.
     Draft(DraftPlace),
 }
@@ -268,6 +269,8 @@ impl Workspace {
             FilePlace::Task(task) => {
                 self.can_change_task(task) && self.file_at(place, id).is_some()
             }
+            // People agreed to the request as it was.
+            FilePlace::Approval(_) => false,
             FilePlace::Draft(_) => self.file_at(place, id).is_some(),
         }
     }
@@ -304,6 +307,7 @@ impl Workspace {
                 let ix = files.iter().position(|it| it.file.id == id)?;
                 files.remove(ix)
             }
+            FilePlace::Approval(_) => return None,
         };
         Some(RemovedFile { place, file })
     }
@@ -324,6 +328,7 @@ impl Workspace {
                 .comment_files(task, comment)
                 .is_some_and(|files| insert(files, file)),
             FilePlace::Draft(draft) => self.put_in_draft(draft, vec![file.clone()]),
+            FilePlace::Approval(_) => false,
             FilePlace::Task(task) => {
                 let Some(task) = self.tasks.get_mut(task) else {
                     return false;
@@ -369,6 +374,10 @@ impl Workspace {
                 let files = self.task(task).map(|task| task.files.iter());
                 files.map_or_default(|files| files.map(|it| &it.file).collect())
             }
+            FilePlace::Approval(approval) => {
+                let approval = self.approval(approval);
+                approval.map_or_default(|approval| approval.files.iter().collect())
+            }
             FilePlace::Draft(draft) => {
                 let draft = self.draft(draft);
                 draft.map_or_default(|draft| draft.files.iter().collect())
@@ -401,6 +410,10 @@ impl Workspace {
                 let mut files = self.task(task)?.files.iter();
                 let file = files.find(|it| it.file.id == id)?;
                 (file.by, file.at)
+            }
+            FilePlace::Approval(approval) => {
+                let approval = self.approval(approval)?;
+                (approval.by, approval.at)
             }
             FilePlace::Draft(_) => return None,
         };

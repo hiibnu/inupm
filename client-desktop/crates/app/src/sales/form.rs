@@ -13,11 +13,11 @@ use gpui_kit::{
     },
     div, rems,
 };
-use inupm_domain::{Amount, MemberId, Workspace, WorkspaceId};
+use inupm_domain::{Amount, Capability, MemberId, ProjectId, Workspace, WorkspaceId};
 use inupm_protocol::{Deal, DealFacts, DealId, DealStage, limits};
 use inupm_ui::{Choices, TypeScale, choose, decimal_mark, text};
 
-use super::{change_words, owners, problem_line, stage_label, stages};
+use super::{change_words, owners, problem_line, project_label, projects, stage_label, stages};
 use crate::{
     goals::{end_at, full_note},
     remote::{Remote, new_deal},
@@ -42,13 +42,15 @@ pub struct DealForm {
     client: Entity<InputState>,
     title: Entity<InputState>,
     value: Entity<InputState>,
+    contact: Entity<InputState>,
     stage: DealStage,
     owner: MemberId,
+    project: Option<ProjectId>,
     lack: Option<Lack>,
     problem: Option<SharedString>,
     /// The server is asked. Dropping it drops the answer.
     pub asking: Option<Task<()>>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl DealForm {
@@ -82,9 +84,14 @@ impl DealForm {
             facts.map_or_default(|it| it.title.clone()),
         );
         let value = field("sales.value_hint", facts.map_or_default(value));
+        let contact = field(
+            "sales.contact_hint",
+            facts.map_or_default(|it| it.contact.clone()),
+        );
         let subscriptions = [
             end_at(&client, limits::DEAL_CLIENT, window, cx),
             end_at(&title, limits::DEAL_TITLE, window, cx),
+            end_at(&contact, limits::DEAL_CONTACT, window, cx),
             heed(&client, Lack::Client, cx),
             heed(&title, Lack::Title, cx),
             heed(&value, Lack::Value, cx),
@@ -95,6 +102,7 @@ impl DealForm {
             of: data.id(),
             stage: facts.map_or(DealStage::Lead, |it| it.stage),
             owner: facts.map_or_else(|| data.me(), |it| it.owner.into()),
+            project: facts.and_then(|it| it.project).map(Into::into),
             workspace,
             remote,
             id,
@@ -102,6 +110,7 @@ impl DealForm {
             client,
             title,
             value,
+            contact,
             lack: None,
             problem: None,
             asking: None,
@@ -132,6 +141,8 @@ impl DealForm {
             stage: self.stage,
             // Everybody in a workspace on a server has an ID of it.
             owner: self.owner.on_wire().ok_or(Lack::Client)?,
+            contact: limits::clean_title(&self.contact.read(cx).value()),
+            project: self.project.and_then(ProjectId::on_wire),
         })
     }
 
@@ -215,6 +226,37 @@ impl DealForm {
             })
         })
     }
+
+    fn render_project(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let data = self.workspace.read(cx);
+        let (current, form) = (self.project, cx.weak_entity());
+        let choices = projects(data, current);
+        let value = project_label(data, current);
+        choice("deal-form-project", "sales.project", value, cx).dropdown_menu(move |menu, _, _| {
+            let form = form.clone();
+            choose(menu, &choices, current, move |project, _, cx| {
+                // An error means that the dialog closed.
+                _ = form.update(cx, |form, cx| {
+                    form.project = project;
+                    cx.notify();
+                });
+            })
+        })
+    }
+
+    fn render_contact(&self, cx: &App) -> impl IntoElement + use<> {
+        let contact = self.contact.read(cx).value();
+        v_flex()
+            // Tells its note about the length from the others.
+            .id("deal-form-contact")
+            .gap_1p5()
+            .child(
+                Input::new(&self.contact)
+                    .large()
+                    .aria_label(text("sales.contact")),
+            )
+            .children(full_note(&contact, limits::DEAL_CONTACT, cx))
+    }
 }
 
 /// What was wrong may be right once somebody types.
@@ -262,6 +304,11 @@ impl Render for DealForm {
         let client = self.client.read(cx).value();
         let title = self.title.read(cx).value();
         let problem = self.problem.clone();
+        // An older server would forget them.
+        let has_details = self.workspace.read(cx).offers(Capability::DealDetails);
+        let contact = has_details.then(|| self.render_contact(cx));
+        let project = has_details.then(|| self.render_project(cx));
+        let project = project.map(|it| line("sales.project", it, cx));
         v_flex()
             .id("deal-form")
             .pt_2()
@@ -301,10 +348,12 @@ impl Render for DealForm {
                     )
                     .children(self.complaint(Lack::Value, "sales.value_wrong", cx)),
             )
+            .children(contact)
             .child(
                 v_flex()
                     .child(line("sales.stage", self.render_stage(cx), cx))
-                    .child(line("sales.owner", self.render_owner(cx), cx)),
+                    .child(line("sales.owner", self.render_owner(cx), cx))
+                    .children(project),
             )
             .children(problem.map(|words| problem_line("deal-problem", words, cx)))
     }

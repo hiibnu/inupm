@@ -55,6 +55,11 @@ pub struct Profile {
     /// A manager chose them to see the deals. Only they themselves hear of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sees_sales: bool,
+    /// Work days of annual leave in a year, where a manager chose others than
+    /// [`limits::ANNUAL_LEAVE`](crate::limits::ANNUAL_LEAVE). Only they
+    /// themselves and the managers hear of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave_quota: Option<u32>,
 }
 
 /// How a character is drawn. The numbers pick from palettes of the application,

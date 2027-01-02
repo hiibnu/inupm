@@ -976,7 +976,7 @@ pub enum EnterProblem { Offline, Failing, TooMany { wait: u32 }, Unavailable, Si
 
 | New file in `crates/app/src/remote/` | Holds |
 | --- | --- |
-| `ask.rs` | one request of sections 13 to 17: a thread of its own, at most 4 at a time, 5 s to connect, 30 s in all, no redirects, at most 1 MiB. `Failure` as in `network.rs`, with `TooMany(u32)` |
+| `ask.rs` | one request of sections 13 to 17: a thread of its own, at most 4 at a time, 5 s to connect, 30 s in all, no redirects, at most 2 MiB. `Failure` as in `network.rs`, with `TooMany(u32)` |
 | `loopback.rs` | the port for the browser |
 | `keys.rs` | the token: `keyring`, or a 0600 file `keys.json` in the folder of `INUPM_DATA` in debug builds unless `INUPM_KEYCHAIN=1`. Always on a background thread |
 | `account.rs` | `account.json`, 0600: server, address, name, memberships, which one was open last, `is_leaving`. Never a token |
@@ -1323,7 +1323,7 @@ Every answer has `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `
 
 Every hour and at the start, in one owned task, in small steps, for each workspace under its lock:
 
-1. **Unused files.** Not in `message_files`, `task_files`, or `scheduled_files`, no photo, no emoji: `unused_at` = now if it was empty. Used again: empty. `unused_at` older than 24 hours: delete the row. So an unfinished upload, a file that never made it into a message, and an old photo all go between 24 and 26 hours after nobody needed them. `POST files` for an existing ID clears `unused_at`, which gives another day.
+1. **Unused files.** Not in `message_files`, `task_files`, `scheduled_files`, or `approval_files`, no photo, no emoji: `unused_at` = now if it was empty. Used again: empty. `unused_at` older than 24 hours: delete the row. So an unfinished upload, a file that never made it into a message, and an old photo all go between 24 and 26 hours after nobody needed them. `POST files` for an existing ID clears `unused_at`, which gives another day.
 2. **What was deleted 30 days ago.** Messages: a reply, or a message without replies: the row is deleted, and with it files, reactions, pins, marks. A message that still has any row replying to it: body and quote emptied, its rows in `message_files`, `reactions`, `pins`, and `saved_messages` deleted, `emptied_at` set. Replies come first in each run. Rows in `message_files` and `task_files` with `removed_at` older than 30 days. Emoji that no reaction shows, on a message or a comment. The files that nothing holds any more go with 1. No events but for tasks and comments (section 45): it cannot be restored by then, and nothing shows a deleted emoji that a copy still has. A workspace that fails does not hold up the others.
 3. **Orphans.** For blobs older than an hour: lock the row with `SKIP LOCKED`, and **then, in a second statement**, look whether a part has it. One statement would look with a picture from before it had the lock. Without a part: set `condemned_at`, commit, delete the object, delete the row. A missing object is as good as a deleted one. One that cannot be deleted stays condemned for the next run, and does not hold up the others.
 4. **Objects without a row** cannot come to be. Once at the start the folder is listed, and objects without a row that are older than a day are counted in a warning and left alone: they are not ours.
@@ -3390,6 +3390,7 @@ Rules are looked up and heard **in the transaction of whatever happened**, also 
 
 | Trigger | Heard when |
 | --- | --- |
+| `created` | a task of the project is made, also as a copy, from a template, as the next one of a series, by another rule, or by an application. Not when it is moved into the project or brought back. The server offers it as the capability `new_task_rules` |
 | `stage` | a task of the project gets this status from another one. Not when it is made, copied, repeated, moved into the project, or brought back |
 | `tagged` | a task of the project gets this tag. Not when it is made |
 | `words` | somebody says a message in the channel, also a reply, a message that waited, and one that a rule posts, with one of the words as `has_word` in the domain finds them. Not an edit, a forward without words, or a line |
@@ -3572,10 +3573,10 @@ A leave is a request for approval (sections 85 to 88) with a first and a last da
 | It does not end before it starts, takes at most `LEAVE_DAYS` from the first to the last day, and has a work day | `invalid` |
 | The type is known | `unsupported` |
 | The person has no other leave on one of the days | `taken` |
-| Annual leave: enough of the `ANNUAL_LEAVE` work days of the year are left | `full` |
+| Annual leave: enough work days of the year are left: `ANNUAL_LEAVE`, or the number of this person (section 119) | `full` |
 
 - **The others that count** are those of the same person that wait or are approved. One that was declined or withdrawn does not.
-- **Work days** are Monday to Friday. Nobody here knows the national holidays, so they count as work days.
+- **Work days** are Monday to Friday. The holidays of the workspace are none (section 119).
 - **All days belong to the year of the first one,** also if the leave ends in the next. Unused days do not move on.
 - A leave without a type blocks its days, but takes none of the year.
 - A first day in the past is fine: people report being ill afterwards.
@@ -3623,7 +3624,7 @@ Everybody else gets `unavailable`.
 
 ## 115. Sales
 
-Columns: `migrations/0017_sales.sql`. Form and addresses: `protocol/src/sales.rs`. Code: `sales.rs`.
+Columns: `migrations/0017_sales.sql` and `0025_deal_details.sql`. Form and addresses: `protocol/src/sales.rs`. Code: `sales.rs`.
 
 A deal is work that a company wants to win: a client, what it is, a value in whole rupiah, a stage, and who takes care of it. The stages are `lead`, `proposal`, `negotiation`, `won`, and `lost`, and any of them can follow any other.
 
@@ -3646,7 +3647,12 @@ A deal is work that a company wants to win: a client, what it is, a value in who
 | `from` is not what it is now | `changed`: someone else was faster |
 | no `from`, and the ID is new or that of a deleted deal | it is written down, or comes back |
 | a new owner who does not take part | `changed`. Whoever had it before may keep it |
+| a new project that whoever saves does not see | `changed`. The one it had may stay |
 | more than `DEALS` in a workspace | `over_quota` |
+
+**Contact and project.** `contact` is one line about whom to speak to, or empty. `project` is where the work is done. Whoever takes part gets its ID even if the project is closed to them, and the application then only says so: no name, and nothing of the project. Both are offered as the capability `deal_details`. An older application does not know them, so what it saves for a deal that has one is `changed`, and it takes nothing away.
+
+**Searching** happens in the application, which has all deals.
 
 `since` moves only with the stage. A deleted deal goes for good after 30 days.
 
@@ -3723,3 +3729,32 @@ Both, and `SetAccess` to or from owner and admin for every restricted project, a
 - **Aloud** it is told like any other item. A muted conversation stays silent and has no badge for it, and during do not disturb, when a call does not ring either, it waits for the notice at the end.
 
 An older application leaves out the item, but `InboxCounts.all` and `ReadMark.mentions` have it, until the conversation is read. `RECORDS` is 18, so that an application which kept the reason as unknown loads it again.
+
+## 119. Holidays and quotas of leave
+
+Columns: `migrations/0022_leave_rules.sql`. Rules: `LeaveRules` in `protocol/src/leave.rs`. Code: `approvals/leave.rs`.
+
+| Command | Who | Does | Event |
+| --- | --- | --- | --- |
+| `SetHoliday { day, name }` | owners and admins | the day is a holiday with this name, at most `HOLIDAYS` in a workspace, or without a name a work day again | `workspace` |
+| `SetLeaveQuota { member, days }` | owners and admins, for somebody active | their work days of annual leave in every year, at most `LEAVE_QUOTA`. Nothing means `ANNUAL_LEAVE` | `member` |
+
+- **The company enters the holidays itself.** The government moves and adds some every year, so none come with the server.
+- **Both are read when something is checked,** never kept with a request. A new holiday gives back a day of every leave that has it. What was asked for before stays if days go missing, but it cannot return once it was withdrawn or declined.
+- **Everyone sees the holidays,** in `Workspace.holidays`, the earliest first.
+- **A quota is for the person and for managers.** `for_reader` takes `Profile.leave_quota` out for everybody else, and `SetAccess` to or from owner and admin notes everyone who has one.
+
+**Offered** as the capability `leave_rules`, always. `RECORDS` is 19. An older application skips both fields, so it counts other days than the server, which decides. A workspace on one computer has no holidays, and everybody has `ANNUAL_LEAVE`.
+
+## 120. Files on requests for approval
+
+Table: `migrations/0024_approval_files.sql`. Code: `approvals/files.rs`.
+
+`NewApproval.files` names at most `FILES` files that whoever asks uploaded with `FilePurpose::Task`. Each belongs to one request and to nothing else: twice in the list or too many is `invalid`, and anybody else's file, one for a message, or one that is used already is `unavailable`. `Approval.files` has them in the same order.
+
+- **They never change,** because people agree to the request as it was.
+- **Who may read one:** whoever asked and the approvers, also after the request was withdrawn or declined. Nobody else, not even an owner. No search finds them.
+- **They go with the request.** Nothing of a deleted one holds its files, so cleaning takes them (section 24).
+- **In the application** the request waits in the queue until its files are there, and nothing else waits for it but its answers and its card. Undone before that, the server never hears of it.
+
+**Offered** as the capability `approval_files`, always. `RECORDS` stays 19, which no released application has yet. An older application shows a request without its files.

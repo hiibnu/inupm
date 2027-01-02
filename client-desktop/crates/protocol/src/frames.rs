@@ -264,6 +264,14 @@ pub enum Capability {
     ProjectMembers,
     /// Reading one's own attendance of earlier months.
     AttendanceMonths,
+    /// Holidays, and how much annual leave each person has.
+    LeaveRules,
+    /// Rules that wait for a new task.
+    NewTaskRules,
+    /// Files that go with a request for approval.
+    ApprovalFiles,
+    /// The contact and the project of a deal.
+    DealDetails,
     #[serde(other)]
     Unknown,
 }
@@ -392,4 +400,8 @@ impl Capability {
     pub const STEP_18: [Self; 1] = [Self::ProjectUpdates];
     pub const STEP_19: [Self; 1] = [Self::ProjectMembers];
     pub const STEP_20: [Self; 1] = [Self::AttendanceMonths];
+    pub const STEP_21: [Self; 1] = [Self::LeaveRules];
+    pub const STEP_22: [Self; 1] = [Self::NewTaskRules];
+    pub const STEP_23: [Self; 1] = [Self::ApprovalFiles];
+    pub const STEP_24: [Self; 1] = [Self::DealDetails];
 }

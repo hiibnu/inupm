@@ -337,7 +337,7 @@ impl Shell {
         let scope = match place {
             FilePlace::Message(path) => Some(FileScope::Chat(path.chat)),
             FilePlace::Comment(task, _) | FilePlace::Task(task) => Some(FileScope::Task(task)),
-            FilePlace::Draft(_) => None,
+            FilePlace::Approval(_) | FilePlace::Draft(_) => None,
         };
         // The newest comes first in a list, but the right arrow goes on in time.
         let sent = scope.map_or_default(|scope| data.files(scope));
@@ -402,6 +402,7 @@ impl Shell {
             FilePlace::Comment(task, _) | FilePlace::Task(task) => {
                 self.open_task(task, false, window, cx);
             }
+            FilePlace::Approval(approval) => self.open_approval(approval, false, window, cx),
             FilePlace::Draft(place) => self.open_draft(place, window, cx),
         }
     }

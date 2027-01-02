@@ -262,6 +262,8 @@ Hanya ada di ruang kerja pada server.
    Anda perlu menulis alasannya dulu.
 4. Klik **Permintaan baru**, lalu pilih **Lainnya**. Tulis yang perlu disetujui, pilih Rani Anggraini, dan klik **Kirim permintaan**.
    Beberapa detik kemudian Rani menjawab. Kadang jawabannya penolakan.
+5. Buat permintaan lagi, dan kali ini klik **Lampirkan file** sebelum mengirim.
+   Filenya tampil di panel permintaan itu. Satu permintaan memuat paling banyak 10 file.
 
 ### Cuti
 
@@ -273,6 +275,10 @@ Hanya ada di ruang kerja pada server.
    Permintaan kedua ditolak, karena tanggalnya sudah terpakai.
 4. Gulir halaman **Persetujuan** ke bawah.
    **Yang cuti 30 hari ke depan** hanya berisi cuti yang sudah disetujui.
+5. Sebagai pemilik atau admin, buka **Pengaturan**, lalu **Hari libur**, dan klik **Tambah hari libur…**
+   Hari itu tidak lagi dihitung sebagai hari kerja saat seseorang meminta cuti.
+6. Buka **Anggota dan peran**, lalu pilih **Kuota cuti tahunan…** dari menu seorang anggota.
+   Sisa cuti orang itu mengikuti angka yang baru.
 
 ### Absensi
 
@@ -292,12 +298,14 @@ Hanya ada di ruang kerja pada server.
 Hanya ada di ruang kerja pada server.
 
 1. Sebagai pemilik atau admin, klik **Sales** di sidebar, lalu **Deal baru**.
-   Isi klien, pekerjaan, dan nilainya, lalu simpan.
+   Isi klien, pekerjaan, dan nilainya. Kontak dan proyek boleh kosong. Lalu simpan.
 2. Ubah tahapnya dari baris deal menjadi **Menang**.
    Nilai per tahap, pipeline terbuka, dan win rate ikut berubah.
 3. Buka menu di ujung baris, lalu pilih **Hapus**.
    Deal hilang, dan **Urungkan** mengembalikannya.
-4. Klik **Atur akses**, pilih satu anggota, lalu simpan.
+4. Ketik nama klien, kontak, atau proyek di kolom pencarian.
+   Hanya deal yang cocok yang tampil. **Buka proyek** di menu baris membuka proyeknya.
+5. Klik **Atur akses**, pilih satu anggota, lalu simpan.
    Menu Sales langsung muncul di aplikasi anggota itu, dan hilang lagi saat aksesnya dicabut.
 
 ## Inbox dan notifikasi
@@ -392,6 +400,8 @@ Perintah lain: `/ingatkan`, `/persetujuan`, `/rapat`, `/panggil`, `/bisukan`, `/
    Aplikasi menunjukkan yang akan terjadi tanpa mengubah apa pun.
 5. Klik **Buat aturan**. Lalu ubah status tugas PG-216 menjadi **Terblokir**.
    Aturan mengirim pesan ke **#peluncuran-q1**.
+6. Buat aturan lain dengan pemicu **tugas baru dibuat**, lalu buat tugas di proyeknya.
+   Aturan langsung berjalan untuk tugas itu.
 
 ### Aplikasi
 

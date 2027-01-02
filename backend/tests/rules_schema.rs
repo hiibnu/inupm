@@ -90,6 +90,10 @@ async fn a_rule_makes_sense(pool: PgPool) {
                 "a_plan_has_a_trigger",
             ),
             (
+                r#"UPDATE rules SET plan = '{"trigger": {"when": "created"}}' WHERE id = 1"#,
+                "a_plan_has_a_trigger",
+            ),
+            (
                 r#"UPDATE rules SET plan = '{"trigger": {"when": "stage"}}' WHERE id = 1"#,
                 "a_plan_has_a_trigger",
             ),

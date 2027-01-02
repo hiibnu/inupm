@@ -17,7 +17,8 @@ fn id() -> ApprovalId {
 fn a_request_goes_over_the_wire_flat() {
     let wire = json!({ "record": "approval", "id": 31, "by": 1, "at": AT,
         "what": { "kind": "leave", "from": 20_000, "to": 20_002 }, "title": "Cuti",
-        "note": "Tiga hari", "is_in_order": true, "task": 12, "card": 20, "is_withdrawn": true,
+        "note": "Tiga hari",
+        "files": [{ "id": 40, "name": "surat.pdf", "size": 9 }], "is_in_order": true, "task": 12, "card": 20, "is_withdrawn": true,
         "approvers": [
             { "member": 2, "answer": { "is_yes": false, "reason": "Terlalu ramai", "at": AT } },
             { "member": 3 },
@@ -57,6 +58,7 @@ fn commands_are_written_like_this() {
     for wire in [
         json!({ "command": "ask_approval", "id": 31,
             "what": { "kind": "purchase", "amount": 2_500_000 }, "title": "Rak", "note": "Dua",
+            "files": [40, 41],
             "approvers": [2, 3], "is_in_order": true, "task": 12,
             "card": { "id": 20, "conversation": 5, "thread": 19 } }),
         json!({ "command": "ask_approval", "id": 31, "what": { "kind": "document" },
@@ -122,5 +124,7 @@ fn an_older_application_does_not_know_the_capability() {
     for older in [&Capability::STEP_5[..], &Capability::STEP_6[..]] {
         assert!(!older.contains(&Capability::Approvals));
     }
-    assert_eq!(RECORDS, 18);
+    let name = to_value(Capability::STEP_23).expect("a name");
+    assert_eq!(name, json!(["approval_files"]));
+    assert_eq!(RECORDS, 19);
 }

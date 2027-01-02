@@ -4,14 +4,14 @@
 use std::collections::HashMap;
 
 use inupm_protocol::{
-    ApprovalId, Away, Day, Leave, LeaveProblem, LeaveType, MemberId, RecordKey, Scope, WorkspaceId,
-    limits,
+    ApprovalId, Away, Day, Holiday, Leave, LeaveProblem, LeaveRules, LeaveType, MemberId,
+    RecordKey, Scope, WorkspaceId, limits,
 };
 use sqlx::PgConnection;
 
 use crate::{
     Result,
-    workspaces::{Change, Step, Stop, word},
+    workspaces::{Change, Step, Stop, is_manager, title, word},
 };
 
 /// As the columns `from_day`, `to_day`, and `leave_type` have them.
@@ -39,7 +39,11 @@ pub fn type_word(leave: LeaveType) -> Step<&'static str> {
 
 /// What is wrong with it whatever else the person has.
 pub fn is_possible(leave: Leave) -> Step {
-    refuse(leave.problem(&[]))
+    let rules = LeaveRules {
+        quota: u32::MAX,
+        ..LeaveRules::default()
+    };
+    refuse(leave.problem(&[], rules))
 }
 
 fn refuse(problem: Option<LeaveProblem>) -> Step {
@@ -71,7 +75,105 @@ pub async fn check(change: &mut Change<'_>, of: MemberId, id: ApprovalId, leave:
     let rows = rows.await?.into_iter();
     let others = rows.filter_map(|(from, to, word)| read(from, to, word.as_deref()).transpose());
     let others = others.collect::<Result<Vec<_>>>()?;
-    refuse(leave.problem(&others))
+    let quota = "SELECT leave_quota FROM members WHERE workspace_id = $1 AND id = $2";
+    let query = sqlx::query_scalar::<_, Option<i32>>(quota).bind(change.workspace_id());
+    let quota = query
+        .bind(i64::from(of))
+        .fetch_one(&mut *change.conn)
+        .await?;
+    let quota = quota.map(u32::try_from).transpose()?;
+    let days = holidays(change.conn, change.workspace).await?;
+    let days: Vec<_> = days.iter().map(|it| it.day).collect();
+    let rules = LeaveRules {
+        holidays: &days,
+        quota: quota.unwrap_or(limits::ANNUAL_LEAVE),
+    };
+    refuse(leave.problem(&others, rules))
+}
+
+/// The days on which nobody works, the earliest first.
+pub async fn holidays(conn: &mut PgConnection, workspace: WorkspaceId) -> Result<Vec<Holiday>> {
+    let find = "SELECT day, name FROM holidays WHERE workspace_id = $1 ORDER BY day";
+    let query = sqlx::query_as::<_, (i32, String)>(find).bind(i64::from(workspace));
+    let rows = query.fetch_all(conn).await?.into_iter();
+    rows.map(|(day, name)| {
+        let day = Day::try_from(day)?;
+        Ok(Holiday { day, name })
+    })
+    .collect()
+}
+
+pub async fn set_holiday(change: &mut Change<'_>, day: Day, name: Option<&str>) -> Step {
+    let name = name.map(|it| title(it, limits::HOLIDAY_NAME)).transpose()?;
+    if !is_manager(change.access) {
+        return Err(Stop::UNAVAILABLE);
+    }
+    let Some(name) = name else {
+        let delete = "DELETE FROM holidays WHERE workspace_id = $1 AND day = $2";
+        let query = sqlx::query(delete).bind(change.workspace_id());
+        let done = query.bind(day.get()).execute(&mut *change.conn).await?;
+        note_rules(change, done.rows_affected());
+        return Ok(());
+    };
+    let others = "SELECT count(*) FROM holidays WHERE workspace_id = $1 AND day <> $2";
+    let query = sqlx::query_scalar::<_, i64>(others).bind(change.workspace_id());
+    let others = query.bind(day.get()).fetch_one(&mut *change.conn).await?;
+    if usize::try_from(others)? >= limits::HOLIDAYS {
+        return Err(Stop::FULL);
+    }
+    let write = "
+        INSERT INTO holidays (workspace_id, day, name) VALUES ($1, $2, $3)
+        ON CONFLICT (workspace_id, day) DO UPDATE SET name = excluded.name
+            WHERE holidays.name <> excluded.name
+    ";
+    let query = sqlx::query(write).bind(change.workspace_id());
+    let query = query.bind(day.get()).bind(name);
+    let done = query.execute(&mut *change.conn).await?;
+    note_rules(change, done.rows_affected());
+    Ok(())
+}
+
+fn note_rules(change: &mut Change<'_>, changed: u64) {
+    if changed > 0 {
+        change.changed(RecordKey::Workspace, Scope::Workspace);
+    }
+}
+
+pub async fn set_quota(change: &mut Change<'_>, member: MemberId, days: Option<u32>) -> Step {
+    if days.is_some_and(|it| it > limits::LEAVE_QUOTA) {
+        return Err(Stop::INVALID);
+    }
+    if !is_manager(change.access) {
+        return Err(Stop::UNAVAILABLE);
+    }
+    let known = "
+        SELECT leave_quota FROM members WHERE workspace_id = $1 AND id = $2 AND is_active
+    ";
+    let query = sqlx::query_scalar::<_, Option<i32>>(known).bind(change.workspace_id());
+    let query = query.bind(i64::from(member));
+    let known = query.fetch_optional(&mut *change.conn).await?;
+    let known = known.ok_or(Stop::UNAVAILABLE)?;
+    let days = days.map(i32::try_from).transpose()?;
+    if days != known {
+        let update = "UPDATE members SET leave_quota = $3 WHERE workspace_id = $1 AND id = $2";
+        let query = sqlx::query(update).bind(change.workspace_id());
+        let query = query.bind(i64::from(member)).bind(days);
+        query.execute(&mut *change.conn).await?;
+        change.changed(RecordKey::Member { id: member }, Scope::Workspace);
+    }
+    Ok(())
+}
+
+/// Sends everyone again who has a quota of their own, after somebody began or
+/// ceased to run the workspace. They learn or forget it that way.
+pub async fn tell_quotas_again(change: &mut Change<'_>) -> Step {
+    let find = "SELECT id FROM members WHERE workspace_id = $1 AND leave_quota IS NOT NULL";
+    let query = sqlx::query_scalar::<_, i64>(find).bind(change.workspace_id());
+    for id in query.fetch_all(&mut *change.conn).await? {
+        let id = MemberId::try_from(id)?;
+        change.changed(RecordKey::Member { id }, Scope::Workspace);
+    }
+    Ok(())
 }
 
 /// The next days on which members are away: all of them, or only some.

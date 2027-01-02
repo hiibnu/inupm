@@ -197,6 +197,13 @@ impl View {
                     workspace.name.clone_from(name);
                 }
             }
+            Command::SetHoliday { day, name } => self.set_holiday(*day, name.as_ref()),
+            Command::SetLeaveQuota { member, days } => {
+                let mut members = self.members.iter_mut();
+                if let Some(member) = members.find(|it| it.id == *member) {
+                    member.profile.leave_quota = *days;
+                }
+            }
             Command::ChangeProfile { to } => self.change_me(to),
             Command::AddEmoji { id, name, file } => self.add_emoji(*id, name, *file),
             Command::DeleteEmoji { emoji } => self.set_deleted(*emoji, true),
@@ -228,6 +235,18 @@ impl View {
             && let Some(task) = self.task_mut(id)
         {
             task.details.finished_at = is_done.then_some(made);
+        }
+    }
+
+    fn set_holiday(&mut self, day: wire::Day, name: Option<&String>) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let holidays = &mut workspace.holidays;
+        holidays.retain(|it| it.day != day);
+        if let Some(name) = name.cloned() {
+            holidays.push(wire::Holiday { day, name });
+            holidays.sort_by_key(|it| it.day);
         }
     }
 

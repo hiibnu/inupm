@@ -123,6 +123,9 @@ pub struct Member {
     /// A server says it only of the current member. Ask
     /// [`crate::Workspace::sees_sales`].
     pub(crate) sees_sales: bool,
+    /// A server says it only of the current member, and to managers. Ask
+    /// [`crate::Workspace::leave_quota`].
+    pub(crate) leave_quota: Option<u32>,
     pub look: Look,
     /// Shown instead of the character wherever there is no figure. A small
     /// square; see [`crate::Workspace::set_my_photo`].
@@ -146,7 +149,7 @@ impl Member {
 }
 
 stored! {
-    struct Member { id, name, role, access, presence, status, quiet_until, look, photo, contact } except { is_quiet = false, away = Vec::new(), sees_sales = false }
+    struct Member { id, name, role, access, presence, status, quiet_until, look, photo, contact } except { is_quiet = false, away = Vec::new(), sees_sales = false, leave_quota = None }
     struct Status { text, until }
     struct Look { skin, hair, hair_color, outfit, glasses }
     struct Contact { team, phone, email, zone }

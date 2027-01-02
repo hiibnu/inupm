@@ -327,6 +327,7 @@ fn wire_plan(of: &crate::RulePlan) -> Option<RulePlan> {
             },
         },
         trigger: match &of.trigger {
+            Trigger::Created => RuleTrigger::Created,
             Trigger::Status(stage) => RuleTrigger::Stage {
                 stage: stage.on_wire()?,
             },
@@ -457,6 +458,7 @@ fn shown_plan(of: &RulePlan) -> Option<crate::RulePlan> {
             RuleHome::Unknown => return None,
         },
         trigger: match &of.trigger {
+            RuleTrigger::Created => Trigger::Created,
             RuleTrigger::Stage { stage } => Trigger::Status((*stage).into()),
             RuleTrigger::Late => Trigger::Late,
             RuleTrigger::Tagged { tag } => Trigger::Tagged((*tag).into()),

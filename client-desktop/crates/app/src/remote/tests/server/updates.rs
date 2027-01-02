@@ -16,10 +16,13 @@ pub struct Log {
     gone: Vec<Value>,
 }
 
-pub fn capabilities() -> Value {
+pub fn capabilities(has_sales: bool) -> Value {
     let mut all = Capability::STEP_3.to_vec();
     all.extend([Capability::Projects, Capability::ProjectFacts]);
     all.extend(Capability::STEP_18);
+    if has_sales {
+        all.extend(super::sales::capabilities());
+    }
     json!(all)
 }
 

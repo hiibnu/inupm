@@ -532,6 +532,7 @@ async fn what_others_ask_does_not_fill_a_snapshot(pool: PgPool) {
         what: ApprovalKind::Purchase { amount: i64::MAX },
         title: String::new(),
         note: "a".to_owned(),
+        files: vec![],
         approvers: vec![],
         is_in_order: true,
         task: Some(last!(TaskId)),

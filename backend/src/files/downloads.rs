@@ -51,7 +51,8 @@ async fn find(conn: &mut PgConnection, reader: Reader, id: FileId) -> Result<Opt
         return Ok(None);
     };
     // Everyone sees all members and all emoji. What someone uploaded is theirs
-    // alone until they send it.
+    // alone until they send it. One of a request is for whoever asked and the
+    // approvers.
     let is_open = "
         SELECT EXISTS (SELECT 1 FROM members WHERE workspace_id = $1 AND photo_id = $2)
             OR EXISTS (SELECT 1 FROM emoji WHERE workspace_id = $1 AND file_id = $2)
@@ -62,6 +63,12 @@ async fn find(conn: &mut PgConnection, reader: Reader, id: FileId) -> Result<Opt
                 ) AND NOT EXISTS (
                     SELECT 1 FROM task_files WHERE workspace_id = $1 AND file_id = $2
                 )
+            )
+            OR EXISTS (
+                SELECT 1 FROM approval_files h
+                JOIN approval_people p
+                    ON p.workspace_id = h.workspace_id AND p.approval_id = h.approval_id
+                WHERE h.workspace_id = $1 AND h.file_id = $2 AND p.member_id = $3
             )
     ";
     let query = sqlx::query_scalar(is_open).bind(i64::from(workspace));

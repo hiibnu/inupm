@@ -3,6 +3,7 @@
 use inupm_ui::decimal_mark;
 
 use super::*;
+use crate::remote::tests::server::updates::PROJECT;
 use crate::switcher::{Choice, Command};
 
 const SALES: &str = "/v1/workspaces/2147483655/sales";
@@ -152,6 +153,41 @@ async fn a_deal_goes_from_its_first_note_to_won(cx: &mut TestAppContext) {
     run.sign_out();
     run.until("nobody is in", Run::is_out);
     assert!(run.remote(|remote, _| remote.sales(company(RAKIT)).is_none()));
+}
+
+#[gpui_kit::test]
+async fn a_deal_is_found_by_its_contact_and_leads_to_its_project(cx: &mut TestAppContext) {
+    let (folder, server) = (Folder::new("sales-details"), FakeServer::start());
+    _ = server.world().updates.get_or_insert_default();
+    let mut run = sit_down(cx, &folder, &server, RANI).await;
+    run.open_sales();
+    run.until("an empty list", |run| run.is_shown("no-deals"));
+    run.click("new-deal");
+    run.describe(CLIENT, "Rak", "1");
+    run.press("tab");
+    run.write("Bu Rina 0812");
+    run.click("deal-form-project");
+    // No project comes first.
+    run.press("down");
+    run.press("down");
+    run.press("enter");
+    run.click("confirm-form");
+    run.until("the row", |run| !run.has_form());
+    let (id, facts) = server.world().deal(RAKIT).expect("a deal");
+    assert_eq!(facts["contact"], "Bu Rina 0812");
+    assert_eq!(facts["project"], json!(PROJECT));
+    assert!(run.label(("deal", id)).contains("Gudang"));
+
+    for (words, is_there) in [("rina", true), ("gudang maju", true), ("budi", false)] {
+        run.click("sales-search");
+        run.write(words);
+        assert_eq!(run.is_shown(("deal", id)), is_there, "{words}");
+    }
+    assert_eq!(run.label("no-deals"), *text("sales.none_found"));
+    run.press(cmd!("a"));
+    run.press("backspace");
+    run.pick("deal-menu", id, 2);
+    assert!(!run.is_shown("sales-page"));
 }
 
 #[gpui_kit::test]

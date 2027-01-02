@@ -74,7 +74,7 @@ pub enum FilePurpose {
     Photo,
     /// Of the workspace.
     Emoji,
-    /// On a task, or in a comment on one.
+    /// On a task, in a comment on one, or with a request for approval.
     Task,
     #[serde(other)]
     Unknown,

@@ -15,7 +15,7 @@ use super::{
 use crate::{
     Result,
     inbox::{self, Whose},
-    projects,
+    projects, rules,
     workspaces::{Change, Step, Stop},
 };
 
@@ -186,6 +186,7 @@ pub async fn create(change: &mut Change<'_>, new: &NewTask) -> Step {
         note_part(change, new.id, &whole).await?;
     }
     inbox::assigned(change, new.id, new.owner).await?;
+    rules::hear_new(change, new.project.into(), &[id]).await?;
     change.has_dated(&[id]);
     Ok(inbox::settle(change, Whose::Tasks(&[id])).await?)
 }

@@ -8,9 +8,9 @@ use wire::{ApprovalId, Command, InboxReason, Timestamp};
 use super::{
     Replica, UnsentPlace,
     bin::Bin,
-    convert,
+    convert::{self, Sources},
     diff::Diff,
-    queue::{Entry, Unsent},
+    queue::{self, Entry, Unsent},
     view::View,
     write_talk::path_of,
 };
@@ -29,7 +29,9 @@ impl Diff<'_> {
                 (false, true) => continue,
                 (true, true) => self.push(Command::DeleteApproval { approval }),
                 (false, false) if shown.by == self.view.me => {
-                    if let Some(new) = new_approval(shown, approval) {
+                    let files = shown.files.iter();
+                    let files = files.filter_map(|it| self.bring_file(it)).collect();
+                    if let Some(new) = new_approval(shown, approval, files) {
                         self.push(Command::AskApproval(new));
                     }
                 }
@@ -74,7 +76,11 @@ impl Diff<'_> {
     }
 }
 
-fn new_approval(shown: &Approval, id: ApprovalId) -> Option<wire::NewApproval> {
+fn new_approval(
+    shown: &Approval,
+    id: ApprovalId,
+    files: Vec<wire::FileId>,
+) -> Option<wire::NewApproval> {
     let approvers = shown.approvers.iter().map(|it| it.member.on_wire());
     let card = match shown.card {
         Some(path) => Some(wire::ApprovalCard {
@@ -92,6 +98,7 @@ fn new_approval(shown: &Approval, id: ApprovalId) -> Option<wire::NewApproval> {
         what: convert::wire_approval_kind(shown.kind)?,
         title: shown.title.to_string(),
         note: shown.note.to_string(),
+        files,
         approvers: approvers.collect::<Option<_>>()?,
         is_in_order: shown.is_in_order,
         task: match shown.task {
@@ -187,6 +194,8 @@ impl View {
         let Some(by) = self.me.on_wire() else {
             return;
         };
+        let files = new.files.iter().filter_map(|id| self.file(*id, bin));
+        let files = files.collect();
         let approvers = new.approvers.iter().map(|member| wire::Approver {
             member: *member,
             answer: None,
@@ -199,6 +208,7 @@ impl View {
             what: new.what,
             title: new.title.clone(),
             note: new.note.clone(),
+            files,
             approvers: approvers.collect(),
             is_in_order: new.is_in_order,
             task: new.task,
@@ -230,10 +240,58 @@ impl View {
     }
 }
 
+impl Replica {
+    /// A request that waits for its files is taken back together with its card, as
+    /// if it was never asked. Returns whether any was.
+    pub(super) fn withdraw_approvals(&mut self, commands: &mut Vec<Command>) -> bool {
+        let gone = commands.iter().filter_map(|command| match command {
+            Command::DeleteApproval { approval } => Some(*approval),
+            _ => None,
+        });
+        let mut is_any = false;
+        for id in gone.collect::<Vec<_>>() {
+            let asks = |command: &Command| match command {
+                Command::AskApproval(new) if new.id == id => Some(new.card.map(|it| it.id)),
+                _ => None,
+            };
+            let mut entries = self.queue.iter().enumerate();
+            let found = entries.find_map(|(ix, entry)| {
+                let card = entry.batch.commands.iter().find_map(asks)?;
+                Some((ix, card))
+            });
+            let Some((ix, card)) = found.filter(|(ix, _)| self.is_on_its_way(&self.queue[*ix]))
+            else {
+                continue;
+            };
+            let is_about_card =
+                |command: &Command| card.is_some() && queue::messages_of(command).contains(&card);
+            let mut others = self.queue.iter().flat_map(|it| &it.batch.commands);
+            if others.any(is_about_card) {
+                continue;
+            }
+            commands.retain(|it| {
+                let is_it = matches!(it, Command::DeleteApproval { approval } if *approval == id);
+                !is_it && !is_about_card(it)
+            });
+            for entry in queue::take_out(&mut self.queue, ix, self.revision) {
+                for file in entry.files {
+                    self.bin.forget_file(file.id);
+                    self.dropped.push(file.id);
+                }
+            }
+            if let Some(id) = card {
+                self.bin.forget(wire::RecordKey::Message { id });
+            }
+            is_any = true;
+        }
+        is_any
+    }
+}
+
 /// Also takes away what the server did not tell of, so that nothing from before
 /// ever goes out.
-pub(super) fn write_approvals(screen: &mut Workspace, view: &View) -> bool {
-    screen.show_approvals(&view.personal.approvals, |card| {
+pub(super) fn write_approvals(screen: &mut Workspace, view: &View, files: &Sources) -> bool {
+    screen.show_approvals(&view.personal.approvals, files, |card| {
         let line = view.line(card.into())?;
         Some(path_of(line.record.conversation.into(), card, Some(line)))
     })

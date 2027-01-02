@@ -2,9 +2,7 @@
 //! colours.
 
 use gpui_kit::{App, SharedString, assets::IconName as AppIcon, component::ActiveTheme};
-use inupm_domain::{
-    Amount, Approval, ApprovalKind, ApprovalState, LeaveType, Moment, Workspace, work_days,
-};
+use inupm_domain::{Amount, Approval, ApprovalKind, ApprovalState, LeaveType, Moment, Workspace};
 
 use crate::{Tint, date_label, days_label, decimal_mark, text, text_count, text_with};
 
@@ -48,18 +46,18 @@ pub fn leave_days_label(from: u32, to: u32, now: Moment) -> SharedString {
 }
 
 /// Such as "3 hari kerja".
-pub fn work_days_label(leave: ApprovalKind) -> SharedString {
-    let count = u64::from(work_days(leave));
+pub fn work_days_label(leave: ApprovalKind, data: &Workspace) -> SharedString {
+    let count = u64::from(data.work_days(leave));
     text_count("approval.one_day", "approval.days", count)
 }
 
 /// What the approvers need to know at a glance: how much, or which days.
-pub fn approval_detail(kind: ApprovalKind, now: Moment) -> Option<SharedString> {
+pub fn approval_detail(kind: ApprovalKind, data: &Workspace) -> Option<SharedString> {
     match kind {
         ApprovalKind::Purchase { amount } => Some(rupiah_label(amount)),
         ApprovalKind::Leave { from, to, .. } => {
-            let days = leave_days_label(from, to, now);
-            Some(format!("{days} · {}", work_days_label(kind)).into())
+            let days = leave_days_label(from, to, data.now());
+            Some(format!("{days} · {}", work_days_label(kind, data)).into())
         }
         ApprovalKind::Document | ApprovalKind::Other => None,
     }

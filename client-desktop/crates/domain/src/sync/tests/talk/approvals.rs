@@ -85,6 +85,7 @@ impl Team {
             kind: ApprovalKind::Document,
             title: format!(" {TITLE}\0 "),
             note: format!("{NOTE}\n"),
+            files: Vec::new(),
             approvers: approvers.iter().copied().map(MemberId).collect(),
             is_in_order,
             task: None,

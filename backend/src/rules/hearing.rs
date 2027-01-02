@@ -59,6 +59,13 @@ pub async fn hear_arrivals(
     store(change, heard.collect()).await
 }
 
+/// These tasks of one project are new.
+pub async fn hear_new(change: &mut Change<'_>, project: i64, tasks: &[i64]) -> Result<()> {
+    let rules = listening(change, in_project(project)?, "created").await?;
+    let heard = hear_tasks(&rules, tasks, |_| true)?;
+    store(change, heard).await
+}
+
 /// These living tasks of one project got this status from another one.
 pub async fn hear_stage(
     change: &mut Change<'_>,

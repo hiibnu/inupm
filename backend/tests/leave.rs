@@ -8,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::{approvals::*, goals::gives, work::*, *};
 use inupm_protocol::{
-    Access, ApprovalKind, Away, Day, LeaveType, MemberId, NewApproval, Record, RecordKey,
+    Access, ApprovalKind, Away, Command, Day, Holiday, LeaveType, MemberId, NewApproval, Record,
+    RecordKey, limits,
 };
 use inupm_server::MIGRATOR;
 use sqlx::PgPool;
@@ -179,4 +180,101 @@ async fn a_leave_that_is_over_is_not_told(pool: PgPool) {
         .run("UPDATE approvals SET asked_at = asked_at - interval '400 days'")
         .await;
     assert!(dewi.has(id).await);
+}
+
+fn names_day(day: Day, name: Option<&str>) -> Command {
+    Command::SetHoliday {
+        day,
+        name: name.map(Into::into),
+    }
+}
+
+fn holidays(copy: &Copy) -> Vec<Holiday> {
+    match &copy.records[&RecordKey::Workspace] {
+        Record::Workspace(it) => it.holidays.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn holidays_are_no_work_days(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi) = (&world.rani, &world.dewi);
+    let mut copy = dewi.copy().await;
+    let mut live = dewi.follow(&copy).await;
+    let [monday, tuesday] = [day(MONDAY), day(MONDAY + 1)];
+    dewi.refused(names_day(monday, Some("Nyepi")), UNAVAILABLE)
+        .await;
+    let long = "a".repeat(limits::HOLIDAY_NAME + 1);
+    for name in [" ", &long] {
+        rani.refused(names_day(monday, Some(name)), INVALID).await;
+    }
+    for (day, name) in [
+        (tuesday, "Cuti bersama"),
+        (monday, "Nyepi"),
+        (monday, " Hari raya "),
+    ] {
+        rani.act(names_day(day, Some(name))).await;
+    }
+    let only = leave(rani.id, [MONDAY, MONDAY + 1], Some(LeaveType::Sick));
+    dewi.refused(asks(&only), INVALID).await;
+    // Fourteen days without the two, and no more.
+    let whole = leave(rani.id, [MONDAY, MONDAY + 17], Some(LeaveType::Annual));
+    let whole = dewi.asks(whole).await;
+    let more = leave(rani.id, [MONDAY + 21; 2], Some(LeaveType::Annual));
+    dewi.refused(asks(&more), FULL).await;
+
+    let seq = rani.act(names_day(tuesday, None)).await;
+    copy.follow_to(&mut live, seq).await;
+    let left = Holiday {
+        day: monday,
+        name: "Hari raya".into(),
+    };
+    assert_eq!(holidays(&copy), [left]);
+    copy.must_match(dewi).await;
+    // What was asked for before stays, but it takes too many days to return.
+    dewi.act(withdraws(whole, true)).await;
+    dewi.refused(withdraws(whole, false), FULL).await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn only_managers_and_oneself_know_a_quota(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi, budi) = (&world.rani, &world.dewi, &world.budi);
+    let quota = |member, days| Command::SetLeaveQuota { member, days };
+    let known = |copy: &Copy| match &copy.records[&RecordKey::Member { id: dewi.id }] {
+        Record::Member(it) => it.profile.leave_quota,
+        other => panic!("{other:?}"),
+    };
+    let mut copy = budi.copy().await;
+    let mut live = budi.follow(&copy).await;
+    dewi.refused(quota(dewi.id, Some(20)), UNAVAILABLE).await;
+    let most = limits::LEAVE_QUOTA;
+    rani.refused(quota(dewi.id, Some(most + 1)), INVALID).await;
+    rani.act(quota(dewi.id, Some(3))).await;
+    assert_eq!(known(&dewi.copy().await), Some(3));
+    assert_eq!(known(&rani.copy().await), Some(3));
+
+    let ask = |from, to| {
+        leave(
+            rani.id,
+            [MONDAY + from, MONDAY + to],
+            Some(LeaveType::Annual),
+        )
+    };
+    dewi.refused(asks(&ask(0, 3)), FULL).await;
+    let seq = rani.act(quota(dewi.id, Some(15))).await;
+    dewi.asks(ask(0, 18)).await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(known(&copy), None);
+
+    // Whoever begins to run the workspace learns it, and forgets it after that.
+    let seq = rani.act(gives(budi.id, Access::Admin)).await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(known(&copy), Some(15));
+    copy.must_match(budi).await;
+    let seq = rani.act(gives(budi.id, Access::Member)).await;
+    copy.follow_to(&mut live, seq).await;
+    assert_eq!(known(&copy), None);
+    copy.must_match(budi).await;
 }

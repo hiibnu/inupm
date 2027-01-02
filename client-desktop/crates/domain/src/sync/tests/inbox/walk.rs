@@ -107,6 +107,7 @@ impl Walk {
                     kind: ApprovalKind::Document,
                     title: self.text(),
                     note: String::new(),
+                    files: Vec::new(),
                     approvers,
                     is_in_order: self.dice.roll(3) > 0,
                     task: self.dice.pick(&tasks).filter(|_| self.dice.roll(3) == 0),

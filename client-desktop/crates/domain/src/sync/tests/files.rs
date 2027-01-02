@@ -249,6 +249,7 @@ fn deleting_a_message_keeps_what_was_asked_or_planned_below_it() {
         kind: ApprovalKind::Document,
         title: "Kasbon".into(),
         note: "Untuk sekolah".into(),
+        files: Vec::new(),
         approvers: vec![MemberId(DEWI)],
         is_in_order: false,
         task: None,
@@ -279,6 +280,47 @@ fn deleting_a_message_keeps_what_was_asked_or_planned_below_it() {
     rani.act(|it| it.delete_message(path)).expect("its own");
     let waiting = rani.waiting();
     assert!(waiting.iter().any(|it| matches!(it, Command::Schedule(_))));
+}
+
+#[test]
+fn a_request_waits_for_its_files_and_can_be_undone_before_they_are_there() {
+    let (_, mut rani) = owner();
+    let more = [Capability::Approvals, Capability::ApprovalFiles];
+    rani.replica.capabilities.extend(more);
+    rani.notice();
+    let draft = ApprovalDraft {
+        kind: ApprovalKind::Document,
+        title: "Kontrak".into(),
+        note: String::new(),
+        files: vec![report(20)],
+        approvers: vec![MemberId(DEWI)],
+        is_in_order: false,
+        task: None,
+        chat: Some((chat(GENERAL), None)),
+    };
+    let (_, undo) = rani
+        .act(|it| it.ask_approval(draft.clone()))
+        .expect("complete");
+    rani.see(20);
+    assert_eq!(rani.next(), None);
+    let file = rani.replica.uploads()[0].id;
+    let undo = undo.expect("it can be undone");
+    rani.act(|it| it.undo_setup(undo));
+    assert!(rani.waiting().is_empty(), "{:?}", rani.waiting());
+    assert!(rani.replica.uploads().is_empty());
+    assert_eq!(rani.replica.take_dropped(), [file]);
+
+    let (id, _) = rani.act(|it| it.ask_approval(draft)).expect("complete");
+    rani.say(MONEY, "di tempat lain");
+    rani.see(20);
+    assert_eq!(rani.next().as_deref(), Some("di tempat lain"));
+    rani.arrive();
+    let waiting = rani.waiting();
+    assert!(matches!(&waiting[0], Command::AskApproval(new) if new.files.len() == 1));
+    let place = FilePlace::Approval(id);
+    let shown = rani.root.files_at(place);
+    assert_eq!(&*shown[0].name, "laporan.pdf");
+    assert!(!rani.root.can_remove_file(place, shown[0].id));
 }
 
 #[test]

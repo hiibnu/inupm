@@ -14,6 +14,7 @@ use crate::{
     Error, Result,
     inbox::{self, Whose},
     projects::{StageRow, meanings},
+    rules,
     workspaces::{Change, Step, visible, word},
 };
 
@@ -141,6 +142,7 @@ async fn make_next(change: &mut Change<'_>, task: &TaskRow, stored: &str, stage:
         whole.note(change)?;
     }
     let ids: Vec<_> = ids.into_iter().map(i64::from).collect();
+    rules::hear_new(change, task.project_id, &ids).await?;
     change.has_dated(&ids);
     Ok(inbox::settle(change, Whose::Tasks(&ids)).await?)
 }

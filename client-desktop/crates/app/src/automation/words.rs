@@ -81,6 +81,7 @@ fn time_words(days: Weekdays, minute: u32) -> SharedString {
 pub fn trigger_words(trigger: &Trigger, data: &Workspace) -> SharedString {
     match trigger {
         Trigger::Status(to) => text_with("rule.when_status", "status", &stage_name(*to, data)),
+        Trigger::Created => text("rule.when_created"),
         Trigger::Late => text("rule.when_late"),
         Trigger::Tagged(tag) => text_with("rule.when_tagged", "tag", &tag_name(*tag, data)),
         Trigger::Words(words) => {

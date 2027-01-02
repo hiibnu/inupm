@@ -5,6 +5,7 @@ mod audit;
 mod invite;
 mod page;
 mod people;
+mod quota;
 mod requests;
 mod roles;
 mod server_audit;

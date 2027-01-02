@@ -179,6 +179,7 @@ impl Viewer {
         let spoken = format!("{}, {detail}", file.name);
         let go = match place {
             FilePlace::Message(_) => "files.go",
+            FilePlace::Approval(_) => "files.go_approval",
             _ => "files.go_task",
         };
         h_flex()

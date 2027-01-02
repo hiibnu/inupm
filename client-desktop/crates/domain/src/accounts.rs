@@ -165,6 +165,7 @@ impl Member {
             is_quiet: false,
             away: Vec::new(),
             sees_sales: false,
+            leave_quota: None,
             look,
             photo,
             contact: Contact {
@@ -396,6 +397,7 @@ impl Workspace {
                 is_quiet: false,
                 away: Vec::new(),
                 sees_sales: false,
+                leave_quota: None,
                 ..me.clone()
             });
         }

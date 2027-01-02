@@ -20,7 +20,7 @@ use inupm_ui::{
     text_with_all, undo_button,
 };
 
-use super::{access_label, page::MembersView};
+use super::{access_label, page::MembersView, quota::open_quota};
 use crate::shell::Warning;
 
 /// Identifies the notification about a change of someone.
@@ -216,6 +216,7 @@ impl MembersView {
     fn render_menu(&self, id: MemberId, cx: &Context<Self>) -> impl IntoElement + use<> {
         let data = self.workspace.read(cx);
         let can_end = data.can_deactivate(id);
+        let can_set_quota = data.can_set_leave_rules();
         let name = data.member(id).map_or_default(|it| it.name.to_string());
         let label = text_with("channel.menu_of", "name", &name);
         let view = cx.weak_entity();
@@ -229,7 +230,17 @@ impl MembersView {
                 let view = view.clone();
                 let profile = PopupMenuItem::new(text("channel.view_profile"))
                     .on_click(move |_, window, cx| show_person(id, window, cx));
-                menu.item(profile).when(can_end, |menu| {
+                let quota = view.clone();
+                let menu = menu.item(profile).when(can_set_quota, |menu| {
+                    let item = PopupMenuItem::new(text("member.quota"));
+                    menu.item(item.on_click(move |_, window, cx| {
+                        // An error means the window closed.
+                        _ = quota.update(cx, |view, cx| {
+                            open_quota(&view.workspace, id, window, cx);
+                        });
+                    }))
+                });
+                menu.when(can_end, |menu| {
                     let end = PopupMenuItem::new(text("member.deactivate"));
                     menu.separator().item(end.on_click(move |_, window, cx| {
                         // An error means the window closed.

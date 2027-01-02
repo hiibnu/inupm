@@ -452,19 +452,7 @@ impl Change<'_> {
             }
             Command::CancelMeeting { meeting } => meetings::cancel(self, *meeting).await,
             Command::RestoreMeeting { meeting } => meetings::restore(self, *meeting).await,
-            Command::AskApproval(new) => approvals::ask(self, new).await,
-            Command::AnswerApproval {
-                approval,
-                is_yes,
-                reason,
-            } => approvals::answer(self, *approval, *is_yes, reason).await,
-            Command::TakeBackAnswer { approval } => approvals::take_back(self, *approval).await,
-            Command::WithdrawApproval {
-                approval,
-                is_withdrawn,
-            } => approvals::withdraw(self, *approval, *is_withdrawn).await,
-            Command::DeleteApproval { approval } => approvals::delete(self, *approval).await,
-            other => rules::run(self, other).await,
+            other => approvals::run(self, other).await,
         }
     }
 

@@ -12,7 +12,7 @@ use common::{
 };
 use inupm_protocol::{
     Access, AuditPage, Audited, Command, DealFacts, DealId, DealStage, DeleteDeal, ErrorCode,
-    MemberId, Record, RecordKey, Sales, SaveDeal, SetSalesPerson,
+    MemberId, ProjectField, ProjectId, Record, RecordKey, Sales, SaveDeal, SetSalesPerson,
     audit::audit,
     limits,
     sales::{deal, deal_delete, sales, sales_people},
@@ -31,6 +31,8 @@ fn facts(owner: MemberId) -> DealFacts {
         value: 25_000_000,
         stage: DealStage::Lead,
         owner,
+        contact: String::new(),
+        project: None,
     }
 }
 
@@ -270,6 +272,10 @@ async fn what_makes_no_sense_is_refused(pool: PgPool) {
             ..good.clone()
         },
         DealFacts {
+            contact: long(limits::DEAL_CONTACT),
+            ..good.clone()
+        },
+        DealFacts {
             stage: DealStage::Unknown,
             ..good.clone()
         },
@@ -307,6 +313,53 @@ async fn what_makes_no_sense_is_refused(pool: PgPool) {
     delete(rani, one, &first.facts).await.unwrap();
     assert!(save(rani, more, &good, None).await.is_ok());
     assert_eq!(save(rani, one, &good, None).await, Err(FULL));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deal_has_a_contact_and_a_project_that_its_writer_sees(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (rani, dewi) = (&world.rani, &world.dewi);
+    choose(rani, dewi.id, true).await.unwrap();
+    let gudang = rani.project("Gudang").await;
+    let restrict = Command::ChangeProject {
+        project: gudang,
+        to: ProjectField::Restricted {
+            is_restricted: true,
+        },
+        only_if: None,
+    };
+    rani.act(restrict).await;
+    let (id, plain) = (content().into(), facts(rani.id));
+    let linked = DealFacts {
+        contact: "Bu Rina, 0812 000".to_owned(),
+        project: Some(gudang),
+        ..plain.clone()
+    };
+    assert_eq!(save(dewi, id, &linked, None).await, Err(CHANGED));
+    save(rani, id, &linked, None).await.unwrap();
+    // Whoever does not see the project still changes the rest.
+    let richer = DealFacts {
+        value: 30_000_000,
+        ..linked.clone()
+    };
+    let told = save(dewi, id, &richer, Some(&linked)).await.unwrap();
+    assert_eq!(told.deals[0].facts, richer);
+    let strange = DealFacts {
+        project: ProjectId::new(77),
+        ..plain.clone()
+    };
+    let told = save(rani, content().into(), &strange, None).await;
+    assert_eq!(told, Err(CHANGED));
+
+    // An application that knows neither takes nothing away.
+    let older = DealFacts {
+        value: 30_000_000,
+        ..plain.clone()
+    };
+    assert_eq!(save(dewi, id, &plain, Some(&older)).await, Err(CHANGED));
+    let told = save(dewi, id, &older, Some(&richer)).await.unwrap();
+    assert_eq!(told.deals[0].facts, older);
+    assert_eq!(save(dewi, id, &linked, Some(&older)).await, Err(CHANGED));
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

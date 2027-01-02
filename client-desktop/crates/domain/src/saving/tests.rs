@@ -342,6 +342,7 @@ impl Walk {
                     },
                     title: text,
                     note: String::new(),
+                    files: Vec::new(),
                     approvers: vec![person],
                     is_in_order: false,
                     task: Some(task),

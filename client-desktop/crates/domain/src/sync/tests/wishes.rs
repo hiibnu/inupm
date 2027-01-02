@@ -105,6 +105,44 @@ fn names_show_at_once_and_only_a_change_is_sent() {
 }
 
 #[test]
+fn leave_rules_show_at_once_and_only_managers_set_them() {
+    let (_, mut rani) = owner();
+    assert!(!rani.root.can_set_leave_rules(), "an older server");
+    rani.replica.capabilities.push(Capability::LeaveRules);
+    rani.notice();
+    let first = rani.root.now().day() + 40;
+    for (day, name) in [
+        (first + 1, "Kedua"),
+        (first, " Nyepi "),
+        (first, "Hari raya"),
+    ] {
+        assert_eq!(rani.act(|it| it.set_holiday(day, name)), Ok(true));
+    }
+    assert!(rani.act(|it| it.set_holiday(first, " ")).is_err());
+    assert!(rani.act(|it| it.remove_holiday(first + 1)));
+    assert!(!rani.act(|it| it.remove_holiday(first + 1)));
+    let names = |it: &crate::Workspace| {
+        let holidays = it.holidays().iter();
+        holidays.map(|it| it.name.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&rani.root), ["Hari raya"]);
+
+    assert_eq!(rani.root.leave_quota(DEWI_HERE), 12);
+    assert!(!rani.act(|it| it.set_leave_quota(DEWI_HERE, 12)));
+    assert!(!rani.act(|it| it.set_leave_quota(DEWI_HERE, 400)));
+    assert!(rani.act(|it| it.set_leave_quota(DEWI_HERE, 18)));
+    assert_eq!(rani.root.leave_quota(DEWI_HERE), 18);
+    assert!(rani.act(|it| it.set_leave_quota(DEWI_HERE, 12)));
+    let waiting = rani.waiting();
+    assert_eq!(waiting.len(), 6);
+    let back = Command::SetLeaveQuota {
+        member: wire::MemberId::new(DEWI).expect("an ID"),
+        days: None,
+    };
+    assert_eq!(waiting.last(), Some(&back));
+}
+
+#[test]
 fn signing_out_takes_only_what_is_on_a_server() {
     let (_, mut rani) = owner();
     let before = rani.root.all().filter(|it| !it.is_on_server()).count();

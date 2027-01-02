@@ -130,6 +130,7 @@ pub fn workspace() -> Workspace {
             is_quiet: false,
             away: Vec::new(),
             sees_sales: false,
+            leave_quota: None,
             contact: contact(id, name),
             look: Look {
                 skin: look.0,

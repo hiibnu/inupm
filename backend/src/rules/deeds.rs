@@ -261,6 +261,7 @@ impl Run<'_> {
             what: ApprovalKind::Other,
             title: title.clone(),
             note: String::new(),
+            files: Vec::new(),
             approvers: vec![member],
             is_in_order: false,
             task: task.map(TryInto::try_into).transpose()?,

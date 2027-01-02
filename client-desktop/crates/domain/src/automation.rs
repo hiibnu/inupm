@@ -35,6 +35,8 @@ pub enum RuleHome {
 /// What sets a rule off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trigger {
+    /// A task of the project is new.
+    Created,
     /// A task of the project gets a status.
     Status(StageId),
     /// A task of the project was not finished in time.
@@ -54,13 +56,18 @@ pub enum Trigger {
 impl Trigger {
     /// Whether a task sets it off.
     pub fn has_task(&self) -> bool {
-        matches!(self, Self::Status(_) | Self::Late | Self::Tagged(_))
+        matches!(
+            self,
+            Self::Created | Self::Status(_) | Self::Late | Self::Tagged(_)
+        )
     }
 
     /// Whether it can happen there.
     fn fits(&self, home: RuleHome) -> bool {
         match self {
-            Self::Status(_) | Self::Late | Self::Tagged(_) => matches!(home, RuleHome::Project(_)),
+            Self::Created | Self::Status(_) | Self::Late | Self::Tagged(_) => {
+                matches!(home, RuleHome::Project(_))
+            }
             Self::Words(_) | Self::Joined => matches!(home, RuleHome::Channel(_)),
             Self::Time { .. } => true,
         }
@@ -232,7 +239,7 @@ impl RuleWord {
     /// Those that a trigger can fill in.
     pub fn of(trigger: &Trigger) -> &'static [Self] {
         match trigger {
-            Trigger::Status(_) | Trigger::Late | Trigger::Tagged(_) => {
+            Trigger::Created | Trigger::Status(_) | Trigger::Late | Trigger::Tagged(_) => {
                 &[Self::Task, Self::Owner, Self::Place]
             }
             Trigger::Words(_) => &[Self::Message, Self::Person, Self::Place],
@@ -401,7 +408,7 @@ stored! {
 stored! {
     enum RuleHome { Channel(it), Project(it) }
     enum Trigger {
-        Status(it), Late, Tagged(it), Words(it), Joined, Time { days, minute },
+        Created, Status(it), Late, Tagged(it), Words(it), Joined, Time { days, minute },
     } if (|it| !matches!(it, Trigger::Time { minute, .. } if *minute >= 24 * 60))
     enum Condition { Owner(it), Priority(it), Tag(it), Author(it) }
     enum Deed {

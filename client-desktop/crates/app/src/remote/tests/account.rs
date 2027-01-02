@@ -7,6 +7,7 @@ mod audit;
 mod calls;
 mod files;
 mod late;
+mod leave;
 mod live;
 mod sales;
 mod search;

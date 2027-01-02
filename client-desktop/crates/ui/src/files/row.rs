@@ -30,6 +30,9 @@ pub fn file_place_label(place: FilePlace, data: &Workspace) -> SharedString {
         FilePlace::Task(task) | FilePlace::Comment(task, _) => data
             .task(task)
             .map_or_default(|task| format!("{} {}", task.key, task.title).into()),
+        FilePlace::Approval(approval) => data
+            .approval(approval)
+            .map_or_default(|approval| SharedString::from(&approval.title)),
         FilePlace::Draft(_) => SharedString::default(),
     }
 }

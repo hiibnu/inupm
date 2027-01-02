@@ -164,6 +164,7 @@ fn profile() -> Profile {
             to: inupm_protocol::Day::LAST,
         }],
         sees_sales: true,
+        leave_quota: Some(18),
     }
 }
 

@@ -94,6 +94,10 @@ fn records() -> Vec<Record> {
             id: id(WorkspaceId::LIMIT - 1),
             name: "Rakit".into(),
             utc_offset_minutes: 420,
+            holidays: vec![inupm_protocol::Holiday {
+                day: inupm_protocol::Day::FIRST_IN_APP,
+                name: "Cuti bersama".into(),
+            }],
         }),
         Record::Member(Member {
             id: id(1),

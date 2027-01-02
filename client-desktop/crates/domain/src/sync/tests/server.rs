@@ -520,6 +520,7 @@ impl Data {
                 id: wire::WorkspaceId::new(COMPANY)?,
                 name: "Rakit".into(),
                 utc_offset_minutes: 420,
+                holidays: Vec::new(),
             }),
             RecordKey::Member { id } => Record::Member(self.members.get(&id)?.clone()),
             RecordKey::Conversation { id } => {

@@ -587,6 +587,7 @@ impl Data {
             id: wire::WorkspaceId::new(COMPANY).expect("an ID"),
             name: "Rakit".into(),
             utc_offset_minutes: 420,
+            holidays: Vec::new(),
         }));
         for (id, chat) in self.chats.iter().filter(|(id, _)| self.sees_chat(me, **id)) {
             all.push(Record::Conversation(chat.clone()));

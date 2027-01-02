@@ -12,6 +12,7 @@ pub struct Visible {
     active: HashSet<MemberId>,
     /// Active and no guests.
     insiders: HashSet<MemberId>,
+    managers: HashSet<MemberId>,
     scopes: HashSet<(MemberId, Scope)>,
 }
 
@@ -20,6 +21,7 @@ impl Visible {
     pub fn extend(&mut self, more: Self) {
         self.active.extend(more.active);
         self.insiders.extend(more.insiders);
+        self.managers.extend(more.managers);
         self.scopes.extend(more.scopes);
     }
 
@@ -36,6 +38,10 @@ impl Visible {
 
     pub fn is_insider(&self, member: MemberId) -> bool {
         self.insiders.contains(&member)
+    }
+
+    pub fn is_manager(&self, member: MemberId) -> bool {
+        self.managers.contains(&member)
     }
 
     /// Every scope that anyone here sees, with those that everyone has.
@@ -59,15 +65,18 @@ pub async fn visible(
 
     let with_goals = scopes.is_none_or(|it| it.contains(&Scope::Goals));
     let active = "
-        SELECT id, access <> 'guest' FROM members
+        SELECT id, access <> 'guest', access IN ('owner', 'admin') FROM members
         WHERE workspace_id = $1 AND id = ANY($2) AND is_active
     ";
-    let query = sqlx::query_as::<_, (i64, bool)>(active).bind(workspace);
-    for (id, is_insider) in query.bind(&members).fetch_all(&mut *conn).await? {
+    let query = sqlx::query_as::<_, (i64, bool, bool)>(active).bind(workspace);
+    for (id, is_insider, is_manager) in query.bind(&members).fetch_all(&mut *conn).await? {
         let id = id.try_into()?;
         visible.active.insert(id);
         if is_insider {
             visible.insiders.insert(id);
+        }
+        if is_manager {
+            visible.managers.insert(id);
         }
         if with_goals && is_insider {
             visible.scopes.insert((id, Scope::Goals));
