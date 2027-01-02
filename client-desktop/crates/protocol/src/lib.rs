@@ -32,6 +32,7 @@ pub mod own;
 pub mod people;
 pub mod projects;
 pub mod records;
+pub mod sales;
 pub mod search;
 pub mod sign_in;
 pub mod tasks;
@@ -69,10 +70,11 @@ pub use github::{GithubConnected, GithubHook, GithubHooks, HookSetup, NewGithubH
 pub use goals::{CheckIn, Goal, GoalChange, GoalStatus, KeyResult, Measure, Quarter, ResultValue};
 pub use http::{AccountInfo, ErrorBody, ErrorCode, Membership, SessionInfo, Snapshot};
 pub use ids::{
-    ApprovalId, AuditId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DocCommentId,
-    DocId, EmojiId, Epoch, FieldId, FileId, GoalId, HookId, IdMint, InboxItemId, InviteId,
-    MemberId, MessageId, NotAnId, OptionId, ProjectId, ResultId, ReturnTag, RoomId, RuleId, RunId,
-    Secret, SectionId, StageId, StepId, TagId, TaskId, TeamId, TemplateId, ViewId, WorkspaceId,
+    ApprovalId, AuditId, CheckInId, CommandId, CommentId, ContentId, ConversationId, DealId,
+    DocCommentId, DocId, EmojiId, Epoch, FieldId, FileId, GoalId, HookId, IdMint, InboxItemId,
+    InviteId, MemberId, MessageId, NotAnId, OptionId, ProjectId, ResultId, ReturnTag, RoomId,
+    RuleId, RunId, Secret, SectionId, StageId, StepId, TagId, TaskId, TeamId, TemplateId, ViewId,
+    WorkspaceId,
 };
 pub use inbox::{
     InboxCount, InboxCounts, InboxFilter, InboxItem, InboxPlace, InboxReason, InboxSource,
@@ -97,6 +99,7 @@ pub use projects::{
 pub use records::{
     Conversation, ConversationKind, Posting, Record, RecordKey, Scope, ScopeContent, Workspace,
 };
+pub use sales::{Deal, DealFacts, DealStage, DeleteDeal, Sales, SaveDeal, SetSalesPerson};
 pub use search::{
     CommentFileSearch, CommentSearch, FileSearch, FoundCommentPlace, FoundComments, FoundFile,
     FoundFilePlace, FoundFiles, FoundMessages, FoundPlace, FoundTaskFile, FoundTaskFilePlace,
@@ -134,7 +137,7 @@ pub const PROTOCOL: u32 = 2;
 
 /// Goes up whenever a record gains a kind or a field. An application that kept
 /// records with a lower one has holes in them, so it loads everything again.
-pub const RECORDS: u32 = 14;
+pub const RECORDS: u32 = 15;
 
 /// Records from this version of [`RECORDS`] on can be shown until everything is
 /// loaded again. Whatever they lack has a value that hides something, and never

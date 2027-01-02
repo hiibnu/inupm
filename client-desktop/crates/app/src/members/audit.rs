@@ -135,6 +135,14 @@ pub fn audit_words(entry: &AuditEntry, data: &Workspace) -> SharedString {
         AuditKind::GithubRemoved(chat) => {
             say("member.did_drop_github", &[("place", &place(*chat, data))])
         }
+        AuditKind::SalesAccess(who, is_on) => {
+            let key = if *is_on {
+                "member.did_sales_on"
+            } else {
+                "member.did_sales_off"
+            };
+            say(key, &[("who", &person(*who, data))])
+        }
     }
 }
 

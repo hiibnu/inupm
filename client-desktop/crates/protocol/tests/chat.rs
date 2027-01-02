@@ -163,6 +163,7 @@ fn profile() -> Profile {
             from: inupm_protocol::Day::FIRST_IN_APP,
             to: inupm_protocol::Day::LAST,
         }],
+        sees_sales: true,
     }
 }
 

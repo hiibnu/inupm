@@ -110,6 +110,15 @@ impl Amount {
         self.0
     }
 
+    /// The whole number, if it is one.
+    pub const fn as_whole(self) -> Option<i64> {
+        if self.0 % Self::UNIT == 0 {
+            Some(self.0 / Self::UNIT)
+        } else {
+            None
+        }
+    }
+
     /// Reads what someone typed. The other mark of the language only groups the
     /// digits: 1.250,5 with a decimal comma is one thousand and some.
     pub fn parse(typed: &str, decimal: char) -> Option<Self> {

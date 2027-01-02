@@ -300,6 +300,16 @@ pub const ATTENDANCE_DAYS: i32 = 31;
 /// So often somebody can come, pause, and go on one day.
 pub const ATTENDANCE_MARKS: usize = 50;
 
+/// Deals of one workspace, also those that were won or lost. An application
+/// reads at most 1 MiB in one answer.
+pub const DEALS: usize = 1_000;
+/// Whom a deal is with, in characters.
+pub const DEAL_CLIENT: usize = 80;
+/// What it is about, in characters.
+pub const DEAL_TITLE: usize = 120;
+/// In rupiah. All deals together still fit into the amounts of the application.
+pub const DEAL_VALUE: i64 = 1_000_000_000_000;
+
 /// Repositories at GitHub that a workspace is connected to.
 pub const HOOKS: usize = 20;
 /// `owner/name` at GitHub, in characters.

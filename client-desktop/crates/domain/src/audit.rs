@@ -46,6 +46,8 @@ pub enum AuditKind {
     GithubConnected(Option<ConversationId>),
     GithubRenewed(Option<ConversationId>),
     GithubRemoved(Option<ConversationId>),
+    /// Whether someone sees the deals from now on.
+    SalesAccess(MemberId, bool),
 }
 
 /// The part of the audit of a server that was asked for, the newest first. It
@@ -107,6 +109,9 @@ impl AuditEntry {
             }
             Audited::GithubRenewed { channel } => AuditKind::GithubRenewed(channel.map(Into::into)),
             Audited::GithubRemoved { channel } => AuditKind::GithubRemoved(channel.map(Into::into)),
+            Audited::SalesAccess { member, is_on } => {
+                AuditKind::SalesAccess((*member).into(), *is_on)
+            }
             Audited::Unknown => return None,
         };
         Some(Self {
@@ -214,6 +219,6 @@ stored! {
         InviteWithdrawn(it), Link(it), LinkRenewed, RuleMade(it), RuleChanged(it),
         RuleSwitched(one, two), RuleDeleted(it), AppAdded(it), AppRemoved(it),
         InviteDeclined(it), Joined(one, two), GithubConnected(it), GithubRenewed(it),
-        GithubRemoved(it),
+        GithubRemoved(it), SalesAccess(one, two),
     }
 }

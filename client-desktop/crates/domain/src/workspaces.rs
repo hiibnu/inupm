@@ -417,6 +417,7 @@ impl Member {
             quiet_until: None,
             is_quiet: false,
             away: Vec::new(),
+            sees_sales: false,
             status: None,
             ..self
         }

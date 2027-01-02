@@ -425,8 +425,13 @@ pub fn for_reader(record: &Record, reader: MemberId, visible: &Visible) -> Recor
         }
         // A guest may be the client, and how it goes is for the company.
         Record::Project(it) if !visible.is_insider(reader) => it.facts = ProjectFacts::default(),
-        // Nor is it for them who of the company is away.
-        Record::Member(it) if !visible.is_insider(reader) => it.profile.away.clear(),
+        Record::Member(it) => {
+            // Nor is it for them who of the company is away.
+            if !visible.is_insider(reader) {
+                it.profile.away.clear();
+            }
+            it.profile.sees_sales &= it.id == reader;
+        }
         _ => {}
     }
     record
@@ -493,7 +498,7 @@ impl News {
                     RecordKey::Saved { message } => {
                         wanted.saved.insert(message);
                     }
-                    RecordKey::Task { .. } => {
+                    RecordKey::Task { .. } | RecordKey::Member { .. } => {
                         wanted.keys.insert(key);
                     }
                     RecordKey::InboxItem { .. } => {

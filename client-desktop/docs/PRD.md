@@ -588,6 +588,17 @@ All of it is an interface on mock data.
 - **What became due meanwhile:** at the start, scheduled messages go out in their order and one notice says how many. Snoozed news return, and do not disturb, muting, and statuses end when they should. A rule for a time of day runs once, however many days have passed. A meeting that is over is not announced. Your own call ends when the application does; a call among others ends after two hours without it. While the computer sleeps, a call that rings ends, and so does any call after two hours.
 - **Settings > System > Data** shows the folder, and offers an export, an import, and the way back to the sample. An export is one file with the workspaces of every account and the pasted pictures. After a question, an import replaces everything, and the sample replaces only what the sample account has. Whoever is signed in stays so if the new data knows them. They cannot be undone, so the data before stays as a copy in the folder, which can be imported.
 
+### 6.23 Sales
+
+"Sales", reached from the sidebar and Cmd+K. It exists in a workspace on a server.
+
+- A deal has a client, the work, a value in rupiah, someone in charge, and one of five stages: lead, proposal, negotiation, won, and lost.
+- The top of the page says the value of the open pipeline, the value won, the win rate, and how many deals are open. The win rate is won deals as a share of all that were won or lost.
+- Below is the value of each stage. A click on one lists only its deals.
+- The stage changes from the row. Deleting asks nothing and offers undo.
+- Owners and admins see and change all deals, and choose which members do as well. Nobody else finds the page, and a guest cannot be chosen.
+- Deals need a connection, and nothing of them is kept on the computer.
+
 ## 7. Keyboard
 
 | Action | Key |

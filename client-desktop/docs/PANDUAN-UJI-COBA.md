@@ -253,6 +253,19 @@ Hanya ada di ruang kerja pada server.
 3. Buka halaman yang sama sebagai pemilik atau admin.
    **Hari ini** menampilkan semua orang kecuali tamu. Riwayat orang lain tidak tampil.
 
+### Sales
+
+Hanya ada di ruang kerja pada server.
+
+1. Sebagai pemilik atau admin, klik **Sales** di sidebar, lalu **Deal baru**.
+   Isi klien, pekerjaan, dan nilainya, lalu simpan.
+2. Ubah tahapnya dari baris deal menjadi **Menang**.
+   Nilai per tahap, pipeline terbuka, dan win rate ikut berubah.
+3. Buka menu di ujung baris, lalu pilih **Hapus**.
+   Deal hilang, dan **Urungkan** mengembalikannya.
+4. Klik **Atur akses**, pilih satu anggota, lalu simpan.
+   Menu Sales langsung muncul di aplikasi anggota itu, dan hilang lagi saat aksesnya dicabut.
+
 ## Inbox dan notifikasi
 
 1. Klik **Inbox** di sisi kiri.

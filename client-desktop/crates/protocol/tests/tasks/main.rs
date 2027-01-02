@@ -608,7 +608,7 @@ fn what_step_3_wrote_is_still_read() {
     // Its copy stays readable until everything is loaded again, and nobody is told
     // to be outdated.
     assert!((SHOWN_FROM..RECORDS).contains(&3));
-    assert_eq!((PROTOCOL, RECORDS), (2, 14));
+    assert_eq!((PROTOCOL, RECORDS), (2, 15));
 }
 
 /// Newer servers say things that this application does not know.

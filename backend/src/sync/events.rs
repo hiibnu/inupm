@@ -299,6 +299,7 @@ fn own(kind: &str, id: i64) -> Result<RecordKey> {
         "settings" => RecordKey::Settings,
         // Only for them is something in it that others do not have.
         "task" => RecordKey::Task { id: id.try_into()? },
+        "member" => RecordKey::Member { id: id.try_into()? },
         "section" => RecordKey::Section { id: id.try_into()? },
         "saved_view" => RecordKey::SavedView { id: id.try_into()? },
         "chat_draft" => draft(DraftPlace::Conversation { id: id.try_into()? }),

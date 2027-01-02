@@ -23,6 +23,7 @@ pub(super) fn set_staff(data: &mut Workspace) {
         quiet_until: None,
         is_quiet: false,
         away: Vec::new(),
+        sees_sales: false,
         look: Look {
             skin: 1,
             hair: Hair::Bob,

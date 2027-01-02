@@ -26,6 +26,7 @@ use super::{
     mailbox::mailbox,
     pause::Pauses,
     places::info,
+    sales::Heard,
 };
 use crate::{APP_NAME, store};
 
@@ -764,6 +765,7 @@ impl Remote {
         self.asked = Asked::default();
         self.hooks = Hooks::default();
         self.attended = Attended::default();
+        self.sales = Heard::default();
         let left = self.workspace.update(cx, |data: &mut Workspace, cx| {
             data.forget_servers();
             cx.notify();

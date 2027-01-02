@@ -195,6 +195,7 @@ fn write_members(screen: &mut Workspace, view: &View, pictures: &Pictures) -> bo
             let away = profile.away.iter();
             let away = away.map(|it| (convert::day(it.from), convert::day(it.to)));
             is_changed |= put(&mut shown.away, away.collect());
+            is_changed |= put(&mut shown.sees_sales, profile.sees_sales);
         }
     }
     is_changed
@@ -211,6 +212,7 @@ fn stranger(id: MemberId) -> Member {
         quiet_until: None,
         is_quiet: false,
         away: Vec::new(),
+        sees_sales: false,
         look: convert::look(None, id),
         photo: None,
         contact: Contact::default(),

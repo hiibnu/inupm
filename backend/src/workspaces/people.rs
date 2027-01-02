@@ -21,6 +21,7 @@ struct MemberRow {
     status: Option<String>,
     status_until: Option<OffsetDateTime>,
     is_quiet: bool,
+    sees_sales: bool,
 }
 
 /// The workspace and its members: all of them, or only some.
@@ -50,7 +51,7 @@ pub async fn load(
                 SELECT 1 FROM member_settings s
                 WHERE s.workspace_id = members.workspace_id AND s.member_id = members.id
                     AND s.quiet_until IS NOT NULL
-            ) AS is_quiet
+            ) AS is_quiet, sees_sales
         FROM members
         WHERE workspace_id = $1 AND ($2::bigint[] IS NULL OR id = ANY($2))
     ";
@@ -74,6 +75,7 @@ pub async fn load(
                 photo: row.photo_id.map(TryInto::try_into).transpose()?,
                 is_quiet: row.is_quiet,
                 away: away.remove(&row.id).unwrap_or_default(),
+                sees_sales: row.sees_sales,
             },
         }));
     }

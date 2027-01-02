@@ -230,7 +230,11 @@ pub async fn set_access(
         return Err(Stop::UNAVAILABLE);
     }
     note_everything(change, member).await?;
-    let update = "UPDATE members SET access = $3 WHERE workspace_id = $1 AND id = $2";
+    // Whoever was chosen to see the deals has to be chosen again after this.
+    let update = "
+        UPDATE members SET access = $3, sees_sales = sees_sales AND $3 <> 'guest'
+        WHERE workspace_id = $1 AND id = $2
+    ";
     let query = sqlx::query(update).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(member)).bind(access_word(to)?);
     query.execute(&mut *change.conn).await?;
@@ -287,7 +291,10 @@ pub async fn restore(change: &mut Change<'_>, member: MemberId) -> Step {
 }
 
 async fn set_active(change: &mut Change<'_>, member: MemberId, is_active: bool) -> Step {
-    let update = "UPDATE members SET is_active = $3 WHERE workspace_id = $1 AND id = $2";
+    let update = "
+        UPDATE members SET is_active = $3, sees_sales = sees_sales AND $3
+        WHERE workspace_id = $1 AND id = $2
+    ";
     let query = sqlx::query(update).bind(i64::from(change.workspace));
     let query = query.bind(i64::from(member)).bind(is_active);
     query.execute(&mut *change.conn).await?;

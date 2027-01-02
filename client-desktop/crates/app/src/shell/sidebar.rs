@@ -156,6 +156,10 @@ impl Shell {
                 )
             }))
             .children(
+                is_there(Place::Sales)
+                    .then(|| Reveal::new("sales-place", &self.sidebar_scroll, self.sales_row(cx))),
+            )
+            .children(
                 is_there(Place::Goals)
                     .then(|| Reveal::new("goals-place", &self.sidebar_scroll, self.goals_row(cx))),
             );
@@ -385,6 +389,20 @@ impl Shell {
             text("attendance.title"),
             IconTile::new(Icon::new(AppIcon::Clock), app_tokens(cx).pastel(1), 1.75),
             Place::Attendance,
+            cx,
+        )
+    }
+
+    fn sales_row(&self, cx: &Context<Self>) -> NavRow {
+        self.nav_row(
+            "sales",
+            text("sales.title"),
+            IconTile::new(
+                Icon::new(AppIcon::TrendingUp),
+                app_tokens(cx).pastel(2),
+                1.75,
+            ),
+            Place::Sales,
             cx,
         )
     }

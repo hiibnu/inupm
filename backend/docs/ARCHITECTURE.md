@@ -137,6 +137,7 @@ An event says that a record changed, and who could see it. It never holds conten
 - `pin` names the message, `emoji` the emoji. The scope of an emoji is the workspace.
 - Deleting a message also notes `pin` if it is pinned and `saved` for each person who saved it, all with `after` none, and restoring it notes them with `before` none. The rows stay.
 - `team` names the team, in the workspace. `chat_choice`, `settings`, `section`, `saved_view`, `chat_draft`, `thread_draft`, `task_draft`, `scheduled`, and `inbox_item` have the owner in `member_id`, and only the owner hears of them (section 48). `approval` has one event for each person who may read it (section 85). `settings` has the member as its record. Counts have no events.
+- `member` names the member, in the workspace. With `member_id` only that person hears of it: a manager chose whether they see the deals (section 115).
 - `tag`, `comment`, and `template` name what they say. A tag is in the workspace, or in the private project of its keeper; one that becomes shared moves from there to the workspace.
 - `doc` and `doc_comment` are in the scope of the channel or project of the document. Deleting a document notes only the document, bringing it back also its living comments (section 90).
 - `goal` and `check_in` are in the scope `goals`, which has the number of the workspace in `events`. Deleting a goal and bringing it back also note its living check-ins (section 96).
@@ -3612,3 +3613,38 @@ Everybody else gets `unavailable`.
 **What managers see is today, and no more.** The history is only for whom it is about, and the page says both to everybody. An application forgets an answer at the midnight that follows it, also without a connection. The cleaning deletes a mark when nobody can see it any more.
 
 **Offered** as the capability `attendance`, always. `RECORDS` stays 14. A workspace on one computer has no attendance.
+
+## 115. Sales
+
+Columns: `migrations/0017_sales.sql`. Form and addresses: `protocol/src/sales.rs`. Code: `sales.rs`.
+
+A deal is work that a company wants to win: a client, what it is, a value in whole rupiah, a stage, and who takes care of it. The stages are `lead`, `proposal`, `negotiation`, `won`, and `lost`, and any of them can follow any other.
+
+| Request | Who | Answer |
+| --- | --- | --- |
+| `GET …/sales` | whoever takes part | `Sales`: all deals, the one that changed its stage last first, and whom managers chose |
+| `POST …/sales/deals/{id}` with `SaveDeal { to, from }` | the same | the same, as it is afterwards |
+| `POST …/sales/deals/{id}/delete` with `DeleteDeal { from }` | the same | the same |
+| `POST …/sales/people` with `SetSalesPerson { member, is_in }` | owners and admins | the same |
+
+**Who takes part:** owners and admins always, and members whom they chose (`members.sees_sales`). A guest never does. Being chosen ends when somebody becomes a guest or is deactivated, and does not come back by itself. Everybody else gets `unavailable`.
+
+**Requests, not commands.** Deals are for a few people, so there is no event, no record, and nothing on the disk of an application. It asks again every 30 seconds while somebody sees the page.
+
+**Saving and deleting** name what the deal was when somebody began. A deal that is not there any more is deleted already, which is no mistake.
+
+| Asked for | Answer |
+| --- | --- |
+| what it is already | nothing happens, so a repeated request does no harm |
+| `from` is not what it is now | `changed`: someone else was faster |
+| no `from`, and the ID is new or that of a deleted deal | it is written down, or comes back |
+| a new owner who does not take part | `changed`. Whoever had it before may keep it |
+| more than `DEALS` in a workspace | `over_quota` |
+
+`since` moves only with the stage. A deleted deal goes for good after 30 days.
+
+**Who was chosen** is the only part that is synchronized, so that the page appears and closes at once: `Profile::sees_sales`, which only the member themselves gets. Its event is one of kind `member` that names them, so nobody else hears of it. The change is in the audit as `sales_access`.
+
+**The win rate** is won deals as a share of all that were won or lost, `win_rate` in the protocol. Before the first one there is none.
+
+**Offered** as the capability `sales`, always. An older application skips the field. `RECORDS` is 15. A workspace on one computer has no deals.

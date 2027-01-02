@@ -29,6 +29,7 @@ mod remote;
 mod reveal;
 mod room_panel;
 mod rooms;
+mod sales;
 mod section_form;
 mod shell;
 mod shortcuts;

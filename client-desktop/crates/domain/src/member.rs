@@ -120,6 +120,9 @@ pub struct Member {
     /// The first and the last day of each leave, as a server says it. Read it
     /// through [`crate::Workspace::away`].
     pub(crate) away: Vec<(u32, u32)>,
+    /// A server says it only of the current member. Ask
+    /// [`crate::Workspace::sees_sales`].
+    pub(crate) sees_sales: bool,
     pub look: Look,
     /// Shown instead of the character wherever there is no figure. A small
     /// square; see [`crate::Workspace::set_my_photo`].
@@ -143,7 +146,7 @@ impl Member {
 }
 
 stored! {
-    struct Member { id, name, role, access, presence, status, quiet_until, look, photo, contact } except { is_quiet = false, away = Vec::new() }
+    struct Member { id, name, role, access, presence, status, quiet_until, look, photo, contact } except { is_quiet = false, away = Vec::new(), sees_sales = false }
     struct Status { text, until }
     struct Look { skin, hair, hair_color, outfit, glasses }
     struct Contact { team, phone, email, zone }

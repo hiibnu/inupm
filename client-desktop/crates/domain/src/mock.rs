@@ -129,6 +129,7 @@ pub fn workspace() -> Workspace {
             quiet_until: quiet_until(MemberId(id)),
             is_quiet: false,
             away: Vec::new(),
+            sees_sales: false,
             contact: contact(id, name),
             look: Look {
                 skin: look.0,

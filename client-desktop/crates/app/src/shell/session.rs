@@ -42,7 +42,7 @@ const LAYOUTS: [(&str, Layout); 5] = [
 ];
 
 /// Pages that say nothing else about what they show.
-const PAGES: [(&str, Place); 14] = [
+const PAGES: [(&str, Place); 15] = [
     ("inbox", Place::Inbox),
     ("settings", Place::Settings),
     ("search", Place::Search),
@@ -57,6 +57,7 @@ const PAGES: [(&str, Place); 14] = [
     ("members", Place::Members),
     ("projects", Place::Projects),
     ("attendance", Place::Attendance),
+    ("sales", Place::Sales),
 ];
 
 /// The last state of the windows. What a file does not say stays empty.
@@ -405,6 +406,7 @@ pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
         Place::Apps => Some(Capability::Apps),
         Place::Members => Some(Capability::Members),
         Place::Attendance => Some(Capability::Attendance),
+        Place::Sales => Some(Capability::Sales),
         Place::Files(_) | Place::ChatFiles(_) => Some(Capability::Files),
         Place::Docs(_) | Place::Doc(_) | Place::ChatDocs(_) => Some(Capability::Documents),
         _ => None,
@@ -421,6 +423,7 @@ pub(super) fn is_there(place: Place, data: &Workspace) -> bool {
         Place::Apps if data.is_on_server() => data.may(Permission::ConnectApps),
         // The clock of a server counts.
         Place::Attendance => data.is_on_server() && data.may(Permission::SeeOpenPlaces),
+        Place::Sales => data.sees_sales(),
         Place::Automation
         | Place::Apps
         | Place::Members

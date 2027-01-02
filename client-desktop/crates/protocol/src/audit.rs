@@ -102,6 +102,11 @@ pub enum Audited {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<ConversationId>,
     },
+    /// Whether someone sees the deals from now on.
+    SalesAccess {
+        member: MemberId,
+        is_on: bool,
+    },
     /// The application leaves out the entry.
     #[serde(other)]
     Unknown,

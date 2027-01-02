@@ -394,7 +394,8 @@ impl Shell {
             | Place::Apps
             | Place::Members
             | Place::Projects
-            | Place::Attendance => page(self.render_manage()),
+            | Place::Attendance
+            | Place::Sales => page(self.render_manage()),
             Place::Call => page(self.call_view().cloned()),
             Place::Threads => page(self.threads.clone()),
             Place::Settings => page(self.settings.clone()),

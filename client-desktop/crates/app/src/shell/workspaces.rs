@@ -31,6 +31,7 @@ use crate::{
     members::{MembersView, Side, access_label, open_invite},
     projects::ProjectsView,
     remote,
+    sales::SalesView,
     welcome::{Arrival, NewWorkspace, NewWorkspaceEvent, PasteLink, SignIn, SignInEvent, initial},
 };
 
@@ -42,6 +43,7 @@ pub(super) struct Manage {
     pub members: Option<Entity<MembersView>>,
     pub projects: Option<Entity<ProjectsView>>,
     pub attendance: Option<Entity<AttendanceView>>,
+    pub sales: Option<Entity<SalesView>>,
     pub cover: Option<Cover>,
     /// The server is asked to open a workspace. Dropping it drops the answer.
     pub entering: Option<Task<()>>,
@@ -85,6 +87,10 @@ impl Shell {
         self.go(Place::Attendance, window, cx);
     }
 
+    pub fn open_sales(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(Place::Sales, window, cx);
+    }
+
     pub(super) fn invite_people(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drop_command();
         open_invite(
@@ -117,6 +123,11 @@ impl Shell {
                 self.manage.attendance = remote::current(cx)
                     .map(|remote| cx.new(|cx| AttendanceView::new(workspace, remote, cx)));
             }
+            Place::Sales if self.manage.sales.is_none() => {
+                let workspace = self.workspace.clone();
+                self.manage.sales = remote::current(cx)
+                    .map(|remote| cx.new(|cx| SalesView::new(workspace, remote, cx)));
+            }
             _ => {}
         }
         self.show_manage(cx);
@@ -136,6 +147,9 @@ impl Shell {
                 page.set_shown(is_shown(Place::Attendance), cx);
             });
         }
+        if let Some(page) = &self.manage.sales {
+            page.update(cx, |page, cx| page.set_shown(is_shown(Place::Sales), cx));
+        }
     }
 
     /// Moves the keyboard to one of these pages, if it is the one on screen.
@@ -149,6 +163,7 @@ impl Shell {
                 let page = self.manage.attendance.as_ref();
                 page.map(|it| it.focus_handle(cx))
             }
+            Place::Sales => self.manage.sales.as_ref().map(|it| it.focus_handle(cx)),
             _ => None,
         };
         let is_there = focus.is_some();
@@ -165,6 +180,7 @@ impl Shell {
             Place::Members => self.manage.members.clone()?.into_any_element(),
             Place::Projects => self.manage.projects.clone()?.into_any_element(),
             Place::Attendance => self.manage.attendance.clone()?.into_any_element(),
+            Place::Sales => self.manage.sales.clone()?.into_any_element(),
             _ => return None,
         };
         Some(div().size_full().child(page).into_any_element())

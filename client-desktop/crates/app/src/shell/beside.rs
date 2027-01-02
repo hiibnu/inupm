@@ -336,7 +336,7 @@ impl Shell {
             self.turn_from(id, window, cx);
         }
         // Whoever is a guest from now on sees no goals, no rules, no apps, no list
-        // of projects, and no attendance.
+        // of projects, and no attendance. Deals are only for some people.
         if self.mode == Mode::Work
             && matches!(
                 self.place,
@@ -345,6 +345,7 @@ impl Shell {
                     | Place::Apps
                     | Place::Projects
                     | Place::Attendance
+                    | Place::Sales
             )
             && !self.is_open_to_me(self.place, cx)
         {

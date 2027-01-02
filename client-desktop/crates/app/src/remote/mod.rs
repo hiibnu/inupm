@@ -24,6 +24,7 @@ mod mailbox;
 mod network;
 mod pause;
 mod places;
+mod sales;
 mod sha256;
 mod talk;
 #[cfg(test)]
@@ -51,6 +52,7 @@ pub use address::Address;
 pub use calls::{CallNews, CallPlace, REACTION, Stay};
 pub use network::Failure;
 pub use places::{LinkProblem, new_key, workspaces};
+pub use sales::new_deal;
 
 /// Why this copy does not go on by itself. Everything stays as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +199,7 @@ pub struct Remote {
     asked: invites::Asked,
     hooks: hooks::Hooks,
     attended: attendance::Attended,
+    sales: sales::Heard,
     /// Someone proved who they are, and the view that asked has not said yet
     /// whether that counts.
     proved: Option<SignedIn>,
@@ -367,6 +370,7 @@ impl Remote {
             asked: invites::Asked::default(),
             hooks: hooks::Hooks::default(),
             attended: attendance::Attended::default(),
+            sales: sales::Heard::default(),
             proved: None,
             errands: HashMap::new(),
             next_errand: 0,

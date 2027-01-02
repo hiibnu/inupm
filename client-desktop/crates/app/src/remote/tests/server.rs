@@ -6,6 +6,7 @@ mod attendance;
 mod calls;
 mod hooks;
 mod meetings;
+mod sales;
 mod storage;
 mod wire;
 
@@ -110,6 +111,8 @@ pub struct World {
     pub has_attendance: bool,
     /// The marks of a member, by their day.
     attended: BTreeMap<(u64, u64), BTreeMap<i32, Vec<Value>>>,
+    /// Deals, if it has any.
+    pub sales: Option<sales::Book>,
     talks: Vec<Talk>,
     /// The latest stay of anyone in a call.
     stays: u64,
@@ -592,6 +595,7 @@ impl World {
             }
             ["attendance", rest @ ..] => self.answer_attendance(id, me, rest, body),
             ["hooks", rest @ ..] => self.answer_hook(id, me, rest, body),
+            ["sales", rest @ ..] => self.answer_sales(id, me, rest, body),
             ["invitations", rest @ ..] => {
                 let access = &company.members[usize::try_from(me - 1).expect("small")]["access"];
                 if !matches!(access.as_str(), Some("owner" | "admin")) {
@@ -745,6 +749,10 @@ fn epoch(workspace: u64) -> String {
 
 impl World {
     fn capabilities(&self) -> Value {
+        if self.sales.is_some() {
+            let all = inupm_protocol::Capability::STEP_3.to_vec();
+            return json!([all, inupm_protocol::Capability::STEP_16.to_vec()].concat());
+        }
         if self.has_attendance {
             let all = inupm_protocol::Capability::STEP_3.to_vec();
             return json!([all, inupm_protocol::Capability::STEP_15.to_vec()].concat());

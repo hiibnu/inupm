@@ -52,6 +52,9 @@ pub struct Profile {
     /// guest, who is not told of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<Away>,
+    /// A manager chose them to see the deals. Only they themselves hear of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sees_sales: bool,
 }
 
 /// How a character is drawn. The numbers pick from palettes of the application,

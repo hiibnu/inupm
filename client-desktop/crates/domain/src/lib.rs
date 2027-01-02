@@ -63,6 +63,7 @@ mod relations;
 mod repeat;
 mod robots;
 mod rooms;
+mod sales;
 mod saving;
 mod scheduled;
 mod search;

@@ -29,6 +29,7 @@ mod patience;
 mod projects;
 mod rules;
 mod running;
+mod sales;
 mod search;
 mod shares;
 mod sync;
