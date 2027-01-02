@@ -81,7 +81,8 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee clippy.log
+        shell: bash
       - name: Test
         # Without --no-fail-fast, one run shows only the first broken test file.
         # What `domain` and `protocol` do is the same on every system, so Linux alone tests them.
@@ -91,13 +92,9 @@ jobs:
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
           SKIP: ${{ runner.os != 'Linux' && '--exclude inupm-domain --exclude inupm-protocol' || '' }}
         shell: bash
-      - name: Show which tests failed, and why
+      - name: Say what failed, and why
         if: failure()
-        run: |
-          [ -f test.log ] || exit 0
-          why=$(sed -n '/^failures:$/,/^test result:/p' test.log | tail -c 60000)
-          echo "$why"
-          { echo '```'; echo "$why"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        run: bash ../.github/say_why.sh clippy.log test.log
         shell: bash
       # Windows writes a PDB beside every test program, whatever the profile says.
       - name: Say how much room is left on the disk

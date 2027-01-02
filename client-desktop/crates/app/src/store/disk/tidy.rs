@@ -133,8 +133,8 @@ fn is_old_and_ours(entry: &fs::DirEntry, name: &str, now: SystemTime) -> bool {
         let age = time.ok().and_then(|time| now.duration_since(time).ok());
         age.is_some_and(|age| age >= YOUNGEST)
     };
-    // This does not follow links.
-    entry.metadata().is_ok_and(|file| {
+    // This does not follow links. On Windows `entry` itself can hold an old time.
+    fs::symlink_metadata(entry.path()).is_ok_and(|file| {
         file.is_file()
             && is_pasted_name(name, file.len())
             && is_old(file.modified())

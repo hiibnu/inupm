@@ -196,8 +196,8 @@ async fn a_session_that_is_not_kept_is_told_where_someone_sees_it(cx: &mut TestA
     let (folder, server) = (Folder::new("unkept"), FakeServer::start());
     offices(&mut server.world());
     let mut run = Run::open(cx, &folder, &server).await;
-    // Nothing can take the place of a folder.
-    fs::create_dir(folder.0.join("keys.json")).expect("a folder");
+    // Nothing can take the place of a folder that holds something.
+    fs::create_dir_all(folder.0.join("keys.json/isi")).expect("a folder");
     run.prove(DEWI);
     run.arrive(RAKIT);
     assert_eq!(run.notices(), 1, "opening the workspace took it away");

@@ -64,7 +64,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-The tests of the interface are one program, `crates/app/tests/app.rs`, because linking each file by itself took CI most of an hour. Name a new file there. `cargo test -p inupm --test app news::` runs one of them. CI tests `domain` and `protocol` only on Linux. Random walks that take minutes are ignored: run them with `-- --ignored walk` after a change of `sync/`.
+The tests of the interface are one program, `crates/app/tests/app.rs`, because linking each file by itself took CI most of an hour. Name a new file there. `cargo test -p inupm --test app news::` runs one of them. CI tests `domain` and `protocol` only on Linux. What failed there stands on the page of the run as annotations, which `.github/say_why.sh` writes. Random walks that take minutes are ignored: run them with `-- --ignored walk` after a change of `sync/`.
 
 Start cargo in this folder: `.cargo/config.toml` is read only here, and without it nothing links on Windows. On Linux, LiveKit needs clang 21 or newer, named in `CC` and `CXX`, and `libglib2.0-dev`. Libraries that only some computers have are loaded when they are needed and never linked; `client-release.yml` checks that.
 
