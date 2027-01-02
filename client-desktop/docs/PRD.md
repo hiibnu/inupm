@@ -298,13 +298,13 @@ Kinds of status: not started, in progress, in review, blocked, done. A project s
 
 ### 6.6 Inbox
 
-Holds mentions, replies in threads you follow, tasks given to you, due and overdue tasks, comments on your tasks and documents, reactions, approvals, and check-ins of goals, newest first. Items arise when something happens in the workspace. Direct messages stay in the sidebar.
+Holds mentions, replies in threads you follow, tasks given to you, due and overdue tasks, comments on your tasks and documents, reactions, approvals, check-ins of goals, and missed calls, newest first. Items arise when something happens in the workspace. Direct messages stay in the sidebar.
 
 - What concerns the same object is one row, with the newest on top and the number of others.
 - Filters: all, mentions, tasks, put off.
 - **Ingatkan nanti** (H) puts a row off for an hour, until tomorrow or Monday morning, or until a chosen time. It waits under **Ditunda**, comes back by itself, and can be brought back sooner.
 - "Read" means seen, "cleared" means done. Clearing keeps the read state, so undo restores the item exactly.
-- An item only points at its object. Reading either one anywhere marks the item as read, and the mention badge in the sidebar counts the same items.
+- An item only points at its object. Reading either one anywhere marks the item as read, and the mention badge in the sidebar counts the same items, and missed calls.
 - Opening shows the thread or task in the right panel, scrolled to the reply in question, without leaving the inbox.
 - Clearing selects the next item, and an open panel follows. An unsent reply waits in its thread.
 
@@ -491,7 +491,7 @@ In a workspace on this computer alone calls are only played: no camera is opened
 - What to share is asked by the system on macOS and Wayland. On Windows and X11 the app shows a list of screens and windows. If the chosen one is gone by then, nothing is shared, and the page says so.
 - Limits of the systems: on X11 a shared screen has no pointer, Windows 10 draws a yellow frame around what is shared, and on Linux a camera that only the portal offers is not listed.
 - A menu beside the controls chooses the microphone, the speaker, and the camera. This device remembers it.
-- A direct call rings for 30 seconds, and only in an application that runs. A missed one is told by its line, not as unread or in the inbox.
+- A direct call rings for 30 seconds, and only in an application that runs. Whoever missed it finds it in the inbox, and reads it by opening the conversation. A declined call is no news.
 - Leaving never ends the call of a channel or a group for the others. A direct call ends with either of the two.
 - A person is in a call with one device. Joining with another one takes it over there, and the first one says so.
 - Losing the server does not end a call. Losing the call itself shows that it reconnects, on the page and in the title bar. If that fails, a notice offers **Sambungkan lagi**. Signing out or opening another workspace leaves the call.

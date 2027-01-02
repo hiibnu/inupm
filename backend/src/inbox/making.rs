@@ -72,11 +72,25 @@ async fn tell_from(
     let from = i64::from(from);
     let is_by_rule = change.acting.is_some();
     let others = people.iter().filter(|(id, _)| is_by_rule || **id != from);
-    let (who, why): (Vec<i64>, Vec<&str>) = others.unzip();
-    if who.is_empty() {
+    let others: Vec<_> = others.map(|(id, why)| (*id, *why)).collect();
+    if others.is_empty() {
         return Ok(());
     }
     change.may_tell()?;
+    // At once, so that a batch which is taken back costs as much.
+    let told = put(change, from, others, source).await?;
+    change.owe_items(told);
+    Ok(())
+}
+
+/// Writes them down and returns how many there are, without asking any limit.
+async fn put(
+    change: &mut Change<'_>,
+    from: i64,
+    people: Vec<(i64, &str)>,
+    source: Source,
+) -> Result<u32> {
+    let (who, why): (Vec<i64>, Vec<&str>) = people.into_iter().unzip();
     let [mut message, mut task, mut comment, mut approval] = [None::<i64>; 4];
     let [mut doc, mut doc_comment, mut goal, mut check_in] = [None::<i64>; 4];
     match source {
@@ -114,9 +128,22 @@ async fn tell_from(
     let query = query.bind(goal).bind(check_in);
     let query = query.bind(change.rule_id());
     let done = query.execute(&mut *change.conn).await?;
-    // At once, so that a batch which is taken back costs as much.
-    let told = u32::try_from(done.rows_affected())?;
-    change.owe_items(told);
+    Ok(u32::try_from(done.rows_affected())?)
+}
+
+/// Nobody answered when `by` called the others there. No limit refuses it: the
+/// call is over in any case, and how often someone rings has a limit of its own.
+pub async fn missed(
+    change: &mut Change<'_>,
+    call: MessageId,
+    conversation: ConversationId,
+    by: MemberId,
+) -> Result<()> {
+    let by = i64::from(by);
+    let mut people = people_in(change, conversation).await?;
+    people.retain(|it| it.id != by);
+    let people = people.iter().map(|it| (it.id, "missed_call")).collect();
+    put(change, by, people, Source::Message(call)).await?;
     Ok(())
 }
 

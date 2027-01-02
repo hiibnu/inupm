@@ -1,6 +1,7 @@
 //! Faults that a review of chats, threads, documents, and calls found, in the
 //! real interface.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{fs, time::Duration};

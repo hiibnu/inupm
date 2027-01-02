@@ -15,7 +15,7 @@ use super::{
 use crate::{
     Error, Result,
     chat::{self, Room},
-    meetings,
+    inbox, meetings,
     workspaces::{Change, Step, Stop, timestamp},
 };
 
@@ -345,7 +345,8 @@ async fn defer(change: &mut Change<'_>) -> Result<()> {
 }
 
 /// Ends a call for everyone. Its line stays if anybody else ever came, if
-/// something hangs on it, or if it `must_tell`.
+/// something hangs on it, or if it `must_tell`. Then whoever missed it hears of it
+/// in their inbox as well.
 async fn finish(change: &mut Change<'_>, call: &Row, state: &str, must_tell: bool) -> Step {
     defer(change).await?;
     let leave = "
@@ -364,6 +365,9 @@ async fn finish(change: &mut Change<'_>, call: &Row, state: &str, must_tell: boo
     query.execute(&mut *change.conn).await?;
     change.tools.calls.look(room_name(&call.room));
     let ended = write_down(change, call.id).await?;
+    if must_tell && ended.state == CallState::Unanswered {
+        inbox::missed(change, ended.id, ended.conversation, ended.by).await?;
+    }
     if must_tell || ended.guests.len() > 1 {
         return Ok(());
     }

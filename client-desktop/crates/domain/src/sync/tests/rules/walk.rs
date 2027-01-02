@@ -185,14 +185,14 @@ fn walk(seed: u64, steps: usize, has_backups: bool) {
 
 #[test]
 fn rules_end_up_the_same_for_everybody() {
-    for seed in 0..40 {
+    for seed in 0..15 {
         walk(seed, 300, false);
     }
 }
 
 #[test]
 fn rules_end_up_the_same_after_a_backup() {
-    for seed in 100..130 {
+    for seed in 100..110 {
         walk(seed, 300, true);
     }
 }

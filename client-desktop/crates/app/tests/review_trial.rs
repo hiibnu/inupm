@@ -1,5 +1,6 @@
 //! Faults that long journeys through the whole application found.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

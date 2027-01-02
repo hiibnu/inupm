@@ -261,8 +261,12 @@ impl Workspace {
     }
 
     /// The member looks at a conversation. The line above the news stays until
-    /// they leave it.
+    /// they leave it. Of a missed call they know from now on.
     pub fn enter(&mut self, id: ConversationId) {
+        let missed: Vec<_> = self.missed_calls(id).map(|it| it.id).collect();
+        for item in missed {
+            self.set_inbox_read(item, true);
+        }
         if let Some(chat) = self.conversation_mut(id) {
             chat.mine.is_kept_unread = false;
         }

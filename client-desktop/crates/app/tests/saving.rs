@@ -1,5 +1,6 @@
 //! What stays after the application ended: the data, and what was on screen.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{
@@ -421,7 +422,7 @@ async fn without_a_folder_nothing_is_kept(cx: &mut TestAppContext, bare: &mut Te
     }
 }
 
-/// Run it in a release build: `cargo test --release -p inupm --test saving --
+/// Run it in a release build: `cargo test --release -p inupm --test app --
 /// --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore = "measures"]

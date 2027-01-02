@@ -2,6 +2,7 @@
 //! windows for someone who signed out, or lose everything to one bad byte.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{

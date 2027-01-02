@@ -490,7 +490,8 @@ fn who_is_there_is_never_written_down_and_ends_by_itself() {
     assert_eq!(dewi.root.typing_in(place), None);
     // The frame took longer than the message that it was about.
     let now = crate::clock::real_time().unix_millis();
-    server.set_clock(now);
+    // Not at the edge of a second, which a fast computer would miss.
+    server.set_clock(now - 500);
     rani.act(|it| it.post(id, "Sekarang"));
     rani.settle(&mut server);
     dewi.settle(&mut server);

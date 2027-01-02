@@ -1,6 +1,7 @@
 //! Faults in keeping data that were found by review, and stay fixed.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{

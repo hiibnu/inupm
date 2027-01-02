@@ -34,6 +34,8 @@ pub enum InboxReason {
     CheckIn,
     /// A rule has something to tell the reader.
     Rule,
+    /// Someone called the reader, and nobody answered.
+    MissedCall,
     /// The application leaves out the item.
     #[serde(other)]
     Unknown,

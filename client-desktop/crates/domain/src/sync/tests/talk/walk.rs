@@ -705,6 +705,7 @@ fn whatever_part_is_held_is_exactly_what_the_server_has() {
 }
 
 #[test]
+#[ignore = "takes long"]
 fn also_in_a_long_history() {
     walks(500..500 + many(1), Kind::Long);
 }

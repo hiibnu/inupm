@@ -1,5 +1,6 @@
 //! Commands that start with a `/` in the composer.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

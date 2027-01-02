@@ -206,15 +206,15 @@ pub async fn put_off(
     Ok(note(change, &places, changed)?)
 }
 
-/// Whoever reads a conversation has read who called them in its timeline. Those
-/// of replies are read in their threads. They must be in it.
+/// Whoever reads a conversation has read who called them in its timeline, by
+/// name or for a call that they missed. Those of replies are read in their threads. They must be in it.
 pub async fn read_mentions(change: &mut Change<'_>, id: ConversationId) -> Step {
     let find = "
         SELECT k.* FROM known_items k JOIN conversation_members i
             ON i.workspace_id = k.workspace_id AND i.conversation_id = k.conversation_id
                 AND i.member_id = k.member_id
         WHERE k.workspace_id = $1 AND k.member_id = $2 AND k.conversation_id = $3
-            AND k.reason = 'mention' AND k.thread_id IS NULL AND NOT k.is_read AND k.is_living
+            AND k.reason IN ('mention', 'missed_call') AND k.thread_id IS NULL AND NOT k.is_read AND k.is_living
             AND k.position <= i.seen_position
     ";
     let query = sqlx::query_as::<_, Row>(find).bind(change.workspace_id());

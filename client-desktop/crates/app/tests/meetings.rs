@@ -1,6 +1,7 @@
 //! Planned meetings: their form.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

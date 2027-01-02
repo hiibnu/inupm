@@ -29,6 +29,8 @@ pub enum InboxReason {
     DocComment,
     /// A rule was made to tell about this.
     Rule,
+    /// Someone called the current member, and nobody answered.
+    MissedCall,
 }
 
 impl InboxReason {
@@ -182,7 +184,7 @@ stored! {
 stored! {
     enum InboxReason {
         Mention, Reply, Assigned, Approval, Answered, Reaction, Due, Overdue, Comment, CheckIn,
-        DocComment, Rule,
+        DocComment, Rule, MissedCall,
     }
     enum InboxSource {
         Message { chat, message, parent }, Task(it), Comment(one, two), Approval(it),

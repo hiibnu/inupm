@@ -1,6 +1,7 @@
 //! What happens while the application is open: answers, notices, the inbox,
 //! people, and being left alone.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -176,6 +177,31 @@ async fn news_arrives_after_the_window_was_closed(cx: &mut TestAppContext) {
         .update(|cx| Preferences::change(cx, |it| it.news = News::Nothing));
     app.settle();
     assert_eq!(waiting.get(), 0);
+}
+
+#[gpui_kit::test]
+async fn a_missed_call_counts_once_until_someone_sees_it(cx: &mut TestAppContext) {
+    let waiting = Rc::new(Cell::new(0));
+    let counts = waiting.clone();
+    cx.update(|cx| inupm::let_count_show(cx, move |count| counts.set(count)));
+    let mut app = TestApp::open(cx).await;
+    let rani = app.with_rani();
+    app.step(|window, _| window.activate_window());
+    app.visit(rani);
+    app.visit(LAUNCH);
+    let count = waiting.get();
+    let miss = |data: &mut Workspace| {
+        let id = data.ring_by(RANI).expect("a call");
+        assert!(data.stop_ringing(id));
+    };
+    app.change(miss);
+    assert_eq!((waiting.get(), app.notices()), (count + 1, 1));
+    app.click("open-news");
+    assert_eq!(app.here(), rani);
+    assert_eq!(waiting.get(), count);
+    // Whoever has the conversation in front of them sees the line at once.
+    app.change(miss);
+    assert_eq!((waiting.get(), app.notices()), (count, 0));
 }
 
 #[gpui_kit::test]

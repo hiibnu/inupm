@@ -326,16 +326,36 @@ impl Workspace {
         self.message_at(item.source.path()?)
     }
 
-    /// Unread mentions in a conversation itself. Those in its threads are not
+    /// Unread mentions in a conversation itself, and missed calls. Those in its threads are not
     /// visible there, so they do not count.
     pub fn unread_mentions(&self, chat: ConversationId) -> usize {
         if self.is_on_server() {
             return self.told_mentions(chat).unwrap_or_default();
         }
         let items = self.inbox.iter();
+        let is_new = |item: &&InboxItem| item.is_unread() && !item.is_snoozed(self.now());
         items
-            .filter(|item| item.is_unread() && is_mention_in(item, chat) && !self.is_muted(item))
+            .filter(is_new)
+            .filter(|item| is_mention_in(item, chat) && !self.is_muted(item))
             .count()
+    }
+
+    /// The unread items about calls in a conversation that the current member missed.
+    pub(crate) fn missed_calls(&self, chat: ConversationId) -> impl Iterator<Item = &InboxItem> {
+        let items = self.inbox.iter();
+        items.filter(move |item| {
+            item.reason == InboxReason::MissedCall
+                && item.source.path().is_some_and(|it| it.chat == chat)
+                && item.is_unread()
+                && !item.is_snoozed(self.now())
+        })
+    }
+
+    /// Whether words call the current member in a conversation, and not only someone whose
+    /// call they missed.
+    pub fn is_mentioned_in(&self, chat: ConversationId) -> bool {
+        let calls = self.missed_calls(chat).filter(|it| !self.is_muted(it));
+        self.unread_mentions(chat) > calls.count()
     }
 
     pub fn set_inbox_read(&mut self, id: InboxId, is_read: bool) -> bool {
@@ -508,7 +528,7 @@ impl Workspace {
 
 /// Whether an item is a mention in the conversation itself, not in a thread.
 fn is_mention_in(item: &InboxItem, id: ConversationId) -> bool {
-    item.reason == InboxReason::Mention
+    matches!(item.reason, InboxReason::Mention | InboxReason::MissedCall)
         && matches!(item.source, InboxSource::Message { chat, parent: None, .. } if chat == id)
 }
 

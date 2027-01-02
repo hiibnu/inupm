@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use common::{calls::*, *};
 use inupm_protocol::{
-    Access, Call, CallAnswer, CallPass, CallState, ChannelField, Command, ConversationId, Load,
-    MessageId, limits, sign_in::SIGN_OUT,
+    Access, Call, CallAnswer, CallPass, CallState, ChannelField, Command, ConversationId,
+    InboxReason, InboxSource, Load, MessageId, Position, limits, sign_in::SIGN_OUT,
 };
 use inupm_server::{MIGRATOR, run_due};
 use reqwest::Method;
@@ -209,6 +209,67 @@ async fn a_call_between_two_rings(pool: PgPool) {
     let seq = dewi.snapshot().await.seq;
     copy.follow_to(&mut live, seq).await;
     copy.calls_agree();
+    copy.must_match(dewi).await;
+}
+
+/// Only a call that nobody answered is news, and only to whoever was called.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_missed_call_waits_in_the_inbox(pool: PgPool) {
+    let _turn = turn().await;
+    let world = world(pool).await;
+    let (rani, dewi) = (&world.rani, &world.dewi);
+    let chat = rani.start(&[dewi.id]).await;
+    let mut copy = dewi.full_copy().await;
+    let mut live = dewi.follow(&copy).await;
+
+    // Answered, then declined.
+    let calls = rani.call(chat).await;
+    dewi.join(calls.call.id).await;
+    rani.leave(calls.call.id, calls.seat).await;
+    let calls = rani.call(chat).await;
+    assert_eq!(dewi.decline(calls.call.id).await, 200);
+    copy.follow_to(&mut live, dewi.snapshot().await.seq).await;
+    assert_eq!(copy.items().count(), 0);
+
+    // Given up, then not answered in time.
+    let given_up = rani.call(chat).await;
+    rani.leave(given_up.call.id, given_up.seat).await;
+    let in_vain = rani.call(chat).await;
+    let late = OffsetDateTime::now_utc() + time::Duration::seconds(31);
+    run_due(&world.pool, late).await.unwrap();
+    copy.follow_to(&mut live, dewi.snapshot().await.seq).await;
+    let mut missed: Vec<_> = copy.items().collect();
+    missed.sort_by_key(|it| it.raised);
+    let wanted = [given_up.call.id, in_vain.call.id].map(|message| InboxSource::Message {
+        conversation: chat,
+        message,
+        thread: None,
+    });
+    assert_eq!(
+        missed.iter().map(|it| it.source).collect::<Vec<_>>(),
+        wanted
+    );
+    for it in missed {
+        assert_eq!((it.reason, it.from), (InboxReason::MissedCall, rani.id));
+        assert!(!it.is_read);
+    }
+    assert_eq!(
+        (copy.counts().all.unread, copy.counts().mentions.unread),
+        (2, 0)
+    );
+    let count = "SELECT count(*) FROM inbox_items";
+    assert_eq!(world.number(count).await, 2, "none for the caller");
+
+    // Whoever reads the conversation has read it.
+    let seen = Position(u64::MAX);
+    dewi.act(Command::MarkRead {
+        conversation: chat,
+        seen,
+    })
+    .await;
+    copy.follow_to(&mut live, dewi.snapshot().await.seq).await;
+    assert!(copy.items().all(|it| it.is_read));
+    assert_eq!(copy.counts().all.unread, 0);
     copy.must_match(dewi).await;
 }
 

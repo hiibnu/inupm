@@ -74,15 +74,17 @@ pub(super) fn waits(item: &InboxItem, now: Option<Timestamp>) -> bool {
         .is_some_and(|later| now.is_none_or(|now| later > now))
 }
 
-/// Something that everyone in a conversation sees calls the reader. Mentions in
-/// threads are read there.
+/// Something in the timeline of a conversation calls the reader: words, or someone
+/// whose call they missed. Mentions in threads are read there.
 pub(super) fn mention_in(item: &InboxItem) -> Option<ConversationId> {
     match item.source {
         InboxSource::Message {
             conversation,
             thread: None,
             ..
-        } if item.reason == InboxReason::Mention => Some(conversation),
+        } if matches!(item.reason, InboxReason::Mention | InboxReason::MissedCall) => {
+            Some(conversation)
+        }
         _ => None,
     }
 }

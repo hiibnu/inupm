@@ -320,6 +320,13 @@ impl Server {
         self.data.note(RecordKey::Conversation { id }, scope, scope);
     }
 
+    /// Someone called someone else in a conversation, and nobody answered.
+    pub fn miss_call(&mut self, by: u64, of: u64, chat: u64) {
+        let (by, of) = (member(by), member(of));
+        self.data.seq += 1;
+        self.data.miss_call(by, of, conversation(chat));
+    }
+
     /// Puts something into it that no command makes.
     pub fn put(&mut self, record: Record) {
         let key = record.key();

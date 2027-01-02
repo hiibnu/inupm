@@ -1,5 +1,6 @@
 //! Faults that a review of the shell found, each with what should happen.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

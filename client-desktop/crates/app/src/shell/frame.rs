@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, rems,
 };
-use inupm_domain::{Capability, Conversation, InboxList, InboxReason, Member, Presence, Workspace};
+use inupm_domain::{Capability, InboxList, InboxReason, Member, Presence, Workspace};
 use inupm_settings::Section;
 use inupm_tasks::Scope;
 use inupm_ui::{
@@ -184,9 +184,9 @@ impl Shell {
             data.joined_conversations()
                 .filter(|chat| !self.is_reading(chat.id, cx))
         };
-        let chat_news = if elsewhere().any(|chat| data.unread_mentions(chat.id) > 0) {
+        let chat_news = if elsewhere().any(|chat| data.is_mentioned_in(chat.id)) {
             Some(Dot::Mention)
-        } else if elsewhere().any(Conversation::has_news) {
+        } else if elsewhere().any(|chat| chat.has_news() || data.unread_mentions(chat.id) > 0) {
             Some(Dot::Other)
         } else {
             None
@@ -470,7 +470,8 @@ pub(super) fn inbox_news(data: &Workspace, wanted: News) -> Option<Dot> {
             | InboxReason::Comment
             | InboxReason::CheckIn
             | InboxReason::DocComment
-            | InboxReason::Rule => Dot::Other,
+            | InboxReason::Rule
+            | InboxReason::MissedCall => Dot::Other,
         })
         .filter(|dot| is_wanted(*dot, wanted))
         .min_by_key(|dot| *dot != Dot::Mention)

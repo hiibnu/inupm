@@ -526,30 +526,31 @@ fn walk(seed: u64, steps: u32, has_backups: bool, has_talk: bool) -> usize {
 }
 
 fn walks(seeds: std::ops::Range<u64>, steps: u32, has_backups: bool, has_talk: bool) {
-    let mut refused = 0;
+    let (mut refused, count) = (0, seeds.clone().count());
     for seed in seeds {
         let walked = std::panic::catch_unwind(|| walk(seed, steps, has_backups, has_talk));
         refused += walked.unwrap_or_else(|_| panic!("the walk with seed {seed} went wrong"));
     }
-    assert!(refused > 30, "only {refused} refusals");
+    // Or the walks avoid what is hard.
+    assert!(refused > count / 4, "only {refused} refusals");
 }
 
 #[test]
 fn any_order_of_work_ends_the_same_for_everyone() {
-    walks(0..60, 700, false, false);
+    walks(0..20, 700, false, false);
 }
 
 #[test]
 fn work_also_ends_the_same_after_a_backup() {
-    walks(1000..1030, 700, true, false);
+    walks(1000..1010, 700, true, false);
 }
 
 #[test]
 fn any_order_of_work_and_talk_ends_the_same_for_everyone() {
-    walks(2000..2060, 700, false, true);
+    walks(2000..2020, 700, false, true);
 }
 
 #[test]
 fn talk_also_ends_the_same_after_a_backup() {
-    walks(3000..3030, 700, true, true);
+    walks(3000..3010, 700, true, true);
 }

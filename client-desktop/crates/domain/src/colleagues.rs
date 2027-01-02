@@ -7,9 +7,9 @@ use inupm_protocol::Timestamp;
 
 use crate::codec::stored;
 use crate::{
-    ApprovalId, CommentId, ConversationId, ConversationKind, DocCommentId, DocId, MemberId,
-    Mentioned, Message, MessageId, MessagePath, Presence, ReactionKind, TaskId, Workspace,
-    calls::asks_for_call,
+    ApprovalId, CommentId, ConversationId, ConversationKind, DocCommentId, DocId, InboxItem,
+    InboxReason, MemberId, Mentioned, Message, MessageId, MessagePath, Presence, ReactionKind,
+    TaskId, Workspace, calls::asks_for_call,
 };
 
 /// Something the current member did that a colleague may answer.
@@ -428,9 +428,14 @@ impl Workspace {
                 {
                     (chat.first_unread, chat.unread) = (None, 0);
                 }
-                self.read_inbox(true, |item| {
-                    item.source.path().is_some_and(|it| Some(it.id) == id)
-                });
+                let is_this =
+                    |item: &InboxItem| item.source.path().is_some_and(|it| Some(it.id) == id);
+                self.read_inbox(true, is_this);
+                // Nothing unread is there to tell the server that they saw it.
+                let mut items = self.inbox.iter();
+                if items.any(|it| it.reason == InboxReason::MissedCall && is_this(it)) {
+                    self.wish_mentions_read(chat);
+                }
             }
             TalkPlace::Thread(chat, parent) => _ = self.read_thread(chat, parent),
             TalkPlace::Task(task) => _ = self.read_task(task),

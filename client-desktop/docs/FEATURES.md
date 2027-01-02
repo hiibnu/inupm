@@ -53,7 +53,7 @@ Of 78 features, inupm has 68 and has 10 in part. What is wanted but not started 
 
 | Feature | Slack | Swit | inupm | Backend | Notes |
 |---|---|---|---|---|---|
-| One inbox for mentions, replies and assigned tasks | Yes | Yes | Done |  | Also comments, reactions, dates, approvals, goals, and documents, one row per object. Filters, read/unread, clear, remind later, undo, and full keyboard use. Items arise from what happens in the workspace. Slack's Activity view does not list assigned tasks. |
+| One inbox for mentions, replies and assigned tasks | Yes | Yes | Done |  | Also comments, reactions, dates, approvals, goals, documents, and missed calls, one row per object. Filters, read/unread, clear, remind later, undo, and full keyboard use. Items arise from what happens in the workspace. Slack's Activity view does not list assigned tasks. |
 
 ## Search
 

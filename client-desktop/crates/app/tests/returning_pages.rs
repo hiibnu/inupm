@@ -2,6 +2,7 @@
 //! whole pages are scrolled to, in the main window and in the others.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{

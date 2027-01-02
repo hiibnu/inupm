@@ -131,7 +131,9 @@ impl Workspace {
             .conversation(chat)
             .is_some_and(|it| it.attention() == Attention::Nothing);
         let count = known.mentions.get(&chat).filter(|_| !is_silent);
-        Some(count.copied().unwrap_or_default())
+        // The server counts them for a muted conversation as well.
+        let muted = self.missed_calls(chat).filter(|it| self.is_muted(it));
+        Some(count.map_or(0, |it| it.saturating_sub(muted.count())))
     }
 
     /// What a rule told this person in a run, for an item of the inbox. Without
@@ -276,7 +278,7 @@ impl Workspace {
     /// Takes in what a server told since this device heard of it last.
     pub(crate) fn hear_news(&mut self, news: Vec<Arrival>, is_late: bool, is_missed: bool) {
         for news in news {
-            self.note_fresh(news.source);
+            self.note_fresh(&news);
             if !self.is_kept_quiet(&news) {
                 self.arrive(news);
             }
@@ -289,8 +291,16 @@ impl Workspace {
     /// Whoever looks at the panel has read it, see `see_fresh`.
     /// shortcut: two windows with a panel each, and news for both in one
     /// delivery: one stays unread until it is opened again, until that matters.
-    fn note_fresh(&mut self, source: InboxSource) {
-        let (place, look) = match source {
+    fn note_fresh(&mut self, news: &Arrival) {
+        let mut line = None;
+        let (place, look) = match news.source {
+            // The conversation itself has nothing unread then.
+            InboxSource::Message { chat, message, .. }
+                if news.reason == Some(InboxReason::MissedCall) =>
+            {
+                line = Some(message);
+                (TalkPlace::Chat(chat), OnScreen::Chat(chat))
+            }
             InboxSource::Message {
                 chat,
                 parent: Some(parent),
@@ -305,7 +315,7 @@ impl Workspace {
             _ => return,
         };
         if self.windows.looks.contains(&look) {
-            self.company.fresh = Some((place, None));
+            self.company.fresh = Some((place, line));
         }
     }
 

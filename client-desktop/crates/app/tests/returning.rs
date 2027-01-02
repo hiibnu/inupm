@@ -2,6 +2,7 @@
 //! are scrolled to, and the windows that were open besides the main one.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{

@@ -4,6 +4,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+# `tests/app.rs` names the files, so that they are one program.
+autotests = false
+
+[[test]]
+name = "app"
+
+# The language belongs to the process.
+[[test]]
+name = "language"
 
 [dependencies]
 getrandom.workspace = true

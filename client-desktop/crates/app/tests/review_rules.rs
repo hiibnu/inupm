@@ -1,6 +1,7 @@
 //! What a role takes away is gone everywhere, not only on one page.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

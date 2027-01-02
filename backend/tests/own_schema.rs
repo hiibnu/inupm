@@ -105,6 +105,12 @@ async fn an_item_is_about_one_thing_and_there_once(pool: PgPool) {
                     raised, shown_at) VALUES (2147483648, 1, 'praise', 101, 2, now(), 1, now())",
                 "an_item_is_about_one_thing",
             ),
+            (
+                "INSERT INTO inbox_items (workspace_id, member_id, reason, task_id, from_id, at,
+                    raised, shown_at)
+                    VALUES (2147483648, 1, 'missed_call', 101, 2, now(), 1, now())",
+                "an_item_is_about_one_thing",
+            ),
         ],
     )
     .await;
@@ -113,6 +119,7 @@ async fn an_item_is_about_one_thing_and_there_once(pool: PgPool) {
         INSERT INTO inbox_items (workspace_id, member_id, reason, message_id, task_id, comment_id,
             from_id, at, raised, shown_at, for_day) VALUES
             (2147483648, 1, 'reaction', 301, NULL, NULL, 2, now(), 1, now(), NULL),
+            (2147483648, 1, 'missed_call', 301, NULL, NULL, 2, now(), 1, now(), NULL),
             (2147483648, 1, 'comment', NULL, 101, 71, 2, now(), 1, now(), NULL),
             (2147483648, 1, 'assigned', NULL, 101, NULL, 2, now(), 1, now(), NULL),
             (2147483648, 1, 'due', NULL, 101, NULL, 1, now(), 1, now(), '2026-12-24')

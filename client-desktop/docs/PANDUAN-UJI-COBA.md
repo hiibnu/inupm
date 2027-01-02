@@ -335,6 +335,7 @@ Mikrofon dan kamera Anda tidak dipakai. Semua orang di panggilan hanyalah contoh
    Rani mengangkat dalam beberapa detik.
 6. Akhiri panggilan, lalu tulis `Boleh telepon balik?`
    Rani menelepon Anda. Klik **Jawab** atau **Tolak**.
+   Ulangi dari kanal lain dan biarkan berdering sekitar 25 detik. Di **Inbox** muncul "Panggilan tak terjawab", yang terbaca begitu percakapannya Anda buka.
 7. Panggil **Tio Pranata**, yang sedang offline.
    Setelah sekitar 10 detik muncul keterangan bahwa panggilan tidak dijawab.
 8. Di **desain**, klik ikon telepon, lalu **Rencanakan rapat…** Isi judul dan klik **Rencanakan**.

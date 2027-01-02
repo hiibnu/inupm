@@ -2165,6 +2165,7 @@ A removal that takes away a record which the reader can hold notes a personal ev
 | the same | the author of the comment that it answers, if they still see the project and are not called | `reply` | |
 | the same | who owns, helps with, made, or commented on the task, sees the project, and has none of the two above. Whoever a rule ran as when it made the task did not make it | `comment` | `takes_part_in` |
 | a reaction to a message or a comment | its author, if they see it. Nobody for a message of a rule | `reaction` | `note_reaction` |
+| a direct call is over that nobody answered (section 118) | the other one, from whoever called | `missed_call` | `stop_ringing` |
 | `CreateTask`, `CreateTasks` with another owner; `ChangeTask` with `Owner` and without `only_if` | the new owner | `assigned` | the notice of `handoff` |
 | 08:00 of the day of an open task | its owner | `due` | `note_due`, `due_reason` |
 | 08:00 of the day after it | its owner | `overdue` | the same |
@@ -2184,7 +2185,7 @@ None of these makes an item: a line of the conversation, a quote (its words were
 
 ### One item, although several reasons fit
 
-`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment, doc_comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, `answered`, `check_in`, and `rule`, where each run is a source. In `words` the first reason wins in the order mention, reply, comment. A comment on a document is raised again by each answer (section 92). So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
+`one_item_for_one_thing`: for one member there is one item for each source and class. The classes are `words` (mention, reply, comment, doc_comment), `reaction`, `assigned`, `date` (due, overdue), `approval`, `answered`, `check_in`, `missed_call`, and `rule`, where each run is a source. In `words` the first reason wins in the order mention, reply, comment. A comment on a document is raised again by each answer (section 92). So one message that names someone, their team, and `@kanal`, in a thread that they follow, is one mention.
 
 ### What later changes do
 
@@ -2235,7 +2236,7 @@ A row of the inbox is an `InboxSubject`: a message with its replies, a task with
 
 | What the person does | Command, as it is | Also marks as read, in the same transaction |
 | --- | --- | --- |
-| reads a conversation | `MarkRead` | mentions in its timeline at positions up to the new `seen`. Not those of replies, also not of echoed ones: they are read in the thread, as `is_mention_in` says |
+| reads a conversation | `MarkRead` | mentions and missed calls in its timeline at positions up to the new `seen`. Not those of replies, also not of echoed ones: they are read in the thread, as `is_mention_in` says |
 | reads a thread | `MarkThreadRead` | all items of the thread and its first message, at positions up to `seen` |
 | opens a task | `ReadInbox` with the task | |
 | opens an item | `ReadInbox` with its subject | |
@@ -2288,7 +2289,7 @@ An event of its own is written only where no event of the source tells it: `assi
 
 ## 52. Counts and badges
 
-`InboxCounts` has `rows` and `unread` rows for each filter, for what R sees now, up to `COUNTED`. `ReadMark.mentions` is the number of unread mentions in the timeline that are not cleared and do not wait. The server counts them whether the conversation is muted or not. The application leaves the badge out if `is_muted` says so.
+`InboxCounts` has `rows` and `unread` rows for each filter, for what R sees now, up to `COUNTED`. `ReadMark.mentions` is the number of unread mentions and missed calls in the timeline that are not cleared and do not wait. The server counts them whether the conversation is muted or not. The application leaves the badge out if `is_muted` says so.
 
 They are told along, with one query for all readers of a pass, when a delivery
 
@@ -2879,7 +2880,7 @@ LiveKit is one more container. Only its media ports are public (7881/tcp, 7882/u
 
 **Records and events.** `Record::Call` is in the scope of its conversation and there only while the call lives. Every change makes two events in one number: `message` (the line changed) and `call` (created, changed, or removed). So whoever loads a conversation finds a live call without its line being near, and an old one is told by its line alone. The record and the line are written from the same rows and are never different at one number. `RECORDS` is 5. An application of version 4 skips the record and shows nothing for the line.
 
-Not in this version: a missed call does not count as unread, and makes no item in the inbox.
+A missed call does not count as an unread text, and makes an item in the inbox (section 118).
 
 ## 73. Requests
 
@@ -3711,3 +3712,14 @@ Both, and `SetAccess` to or from owner and admin for every restricted project, a
 **What others can still learn** of a restricted project, and no more than that: that a name or a prefix is taken, its number in a goal, a request for approval, or a rule that they see, and what its people say elsewhere, also by a rule that posts into a channel.
 
 **Offered** as the capability `project_members`, always. `RECORDS` is 17, so that every application loads both fields. An older application cannot change them.
+
+## 118. Missed calls
+
+`calls::seats::finish` makes one item, reason and class `missed_call`, when a direct call ends as `unanswered`: nobody answered for 30 seconds, whoever called gave up, or lost their access. It is in the transaction that ends the call, about the line of the call, from whoever called, and for the other one if they still work here. None for a call that was answered or declined, that LiveKit could not begin, or of a meeting, which never rings.
+
+- **No limit refuses it,** because a call must always be able to end. How often someone rings has its own limit (section 73).
+- **Each call is a row of its own,** because a row is about one message.
+- **Reading the conversation reads it,** like a mention (section 50), and so does its thread. The application reads it as soon as somebody opens the conversation (`enter`), and a mention when they leave it. `ReadMark.mentions` counts it, so the conversation has a badge and the application knows that there is something to read. The filter for mentions and `InboxCounts.mentions` leave it out.
+- **Aloud** it is told like any other item. A muted conversation stays silent and has no badge for it, and during do not disturb, when a call does not ring either, it waits for the notice at the end.
+
+An older application leaves out the item, but `InboxCounts.all` and `ReadMark.mentions` have it, until the conversation is read. `RECORDS` is 18, so that an application which kept the reason as unknown loads it again.

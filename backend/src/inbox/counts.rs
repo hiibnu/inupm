@@ -105,7 +105,7 @@ pub async fn load(
     Ok(counts)
 }
 
-/// How many unread mentions are in the timelines of these conversations. Those
+/// How many unread mentions and missed calls are in the timelines of these conversations. Those
 /// of replies are not seen there.
 pub async fn load_mentions(
     conn: &mut PgConnection,
@@ -116,7 +116,7 @@ pub async fn load_mentions(
     let count = "
         SELECT member_id, conversation_id, count(*) FROM known_items
         WHERE workspace_id = $1 AND member_id = ANY($2) AND NOT is_read AND NOT is_cleared
-            AND later_until IS NULL AND reason = 'mention' AND thread_id IS NULL
+            AND later_until IS NULL AND reason IN ('mention', 'missed_call') AND thread_id IS NULL
             AND message_id IS NOT NULL
             AND conversation_id = ANY($3) AND is_living
         GROUP BY member_id, conversation_id

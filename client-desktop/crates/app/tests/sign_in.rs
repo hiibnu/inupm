@@ -1,6 +1,7 @@
 //! The one way in: an address, a code, and what the address leads to.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use std::{

@@ -1,6 +1,7 @@
 //! Faults that a review of calls, meetings, and commands found.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use std::time::Duration;

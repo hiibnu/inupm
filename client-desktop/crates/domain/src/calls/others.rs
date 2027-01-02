@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use super::{COMING, COMING_TO_MEETING, Call, CallEnd, CallState};
-use crate::{CallId, Conversation, ConversationKind, MemberId, Presence, TalkPlace, Workspace};
+use crate::{
+    CallId, Conversation, ConversationKind, InboxReason, InboxSource, MemberId, Presence,
+    TalkPlace, Workspace,
+};
 
 impl Workspace {
     /// Lets a colleague call. Nobody calls someone who wants to be left alone,
@@ -98,7 +101,7 @@ impl Workspace {
         let Some(call) = self.call(id) else {
             return false;
         };
-        let (state, path) = (call.state, call.path());
+        let (state, path, by) = (call.state, call.path(), call.by);
         if !matches!(state, CallState::Ringing | CallState::Coming) {
             return false;
         }
@@ -110,6 +113,12 @@ impl Workspace {
             // A missed call is news.
             chat.first_unread.get_or_insert(path.id);
             self.company.fresh = Some((TalkPlace::Chat(path.chat), Some(path.id)));
+            let source = InboxSource::Message {
+                chat: path.chat,
+                message: path.id,
+                parent: None,
+            };
+            self.note_news(InboxReason::MissedCall, source, by, self.now());
         }
         true
     }

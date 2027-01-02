@@ -1,6 +1,7 @@
 //! Work and memory that must not grow without an end.
 
 #[expect(dead_code, reason = "this file needs only a part of it")]
+#[path = "common/mod.rs"]
 mod common;
 
 use std::sync::Arc;

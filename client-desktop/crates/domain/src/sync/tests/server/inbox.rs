@@ -23,6 +23,7 @@ pub(super) enum Class {
     Answered,
     CheckIn,
     Told,
+    Missed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,6 +83,11 @@ fn subject(source: InboxSource) -> InboxSubject {
         InboxSource::Rule { rule, .. } => InboxSubject::Rule { rule },
         InboxSource::Unknown => unreachable!("the server makes none"),
     }
+}
+
+/// By name, or for a call that they missed.
+fn calls_them(it: &InboxItem) -> bool {
+    matches!(it.reason, InboxReason::Mention | InboxReason::MissedCall)
 }
 
 fn is_in(filter: InboxFilter, it: &InboxItem) -> bool {
@@ -497,7 +503,7 @@ impl Data {
             let is_there = matches!(it.source, InboxSource::Message {
                 conversation, thread: None, ..
             } if conversation == chat);
-            is_there && is_in(InboxFilter::Mentions, it) && !it.is_read
+            is_there && calls_them(it) && it.later.is_none() && !it.is_read
         });
         u32::try_from(items.count()).expect("few")
     }
@@ -558,6 +564,26 @@ impl Data {
         self.post.raises.push((of, about));
         self.note_item(ix);
         ix
+    }
+
+    pub(super) fn miss_call(&mut self, by: MemberId, of: MemberId, chat: ConversationId) {
+        let id = MessageId::new((1 << 53) + self.messages.len() as u64).expect("below the limit");
+        let now = real_time();
+        let call = wire::Call {
+            id,
+            conversation: chat,
+            by,
+            meeting: None,
+            state: wire::CallState::Unanswered,
+            started: now,
+            ended: Some(now),
+            people: Vec::new(),
+            guests: vec![by],
+        };
+        let line = wire::ChatLine::Call { call };
+        self.say(by, id, chat, MessageContent::Line { line });
+        let about = (About::Message(id), Class::Missed);
+        self.raise(of, about, InboxReason::MissedCall, by, now);
     }
 
     /// Whom words call among some people.
@@ -849,9 +875,7 @@ impl Data {
                 message,
                 thread: None,
             } => {
-                conversation == chat
-                    && it.reason == InboxReason::Mention
-                    && positions[&message].it.position.0 <= seen
+                conversation == chat && calls_them(it) && positions[&message].it.position.0 <= seen
             }
             _ => false,
         };

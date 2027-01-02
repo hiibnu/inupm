@@ -52,6 +52,47 @@ fn what_someone_reads_is_read_on_their_other_device() {
 }
 
 #[test]
+fn a_missed_call_is_read_with_its_conversation() {
+    let (mut server, mut clients) = company();
+    for client in &mut clients {
+        client.told();
+    }
+    for way in ["leave", "enter", "look"] {
+        server.miss_call(DEWI, RANI, GENERAL);
+        meet(&mut server, &mut clients);
+        assert_eq!(clients[2].unread(), 0, "not for the caller");
+        assert_eq!((clients[1].unread(), mentions(&clients[1])), (1, 1));
+        assert_eq!(clients[1].root.inbox_part(InboxList::Mentions).rows, 0);
+        if way == "look" {
+            clients[0].act(|it| it.look_at(vec![OnScreen::Chat(chat(GENERAL))]));
+        }
+        let (_, told) = clients[0].told();
+        let reasons: Vec<_> = told.iter().map(|it| it.reason).collect();
+        assert_eq!(reasons, [Some(InboxReason::MissedCall)]);
+        assert!(!clients[0].root.is_mentioned_in(chat(GENERAL)));
+        clients[0].act(|it| match way {
+            "leave" => it.leave(chat(GENERAL)),
+            "enter" => it.enter(chat(GENERAL)),
+            _ => assert!(it.see_fresh()),
+        });
+        assert_eq!((clients[0].unread(), mentions(&clients[0])), (0, 0));
+        meet(&mut server, &mut clients);
+        assert_eq!((clients[1].unread(), mentions(&clients[1])), (0, 0));
+    }
+}
+
+#[test]
+fn a_muted_conversation_has_no_badge_for_a_missed_call() {
+    let (mut server, mut clients) = company();
+    clients[0].act(|it| it.set_muted(chat(GENERAL), true));
+    clients[2].say(GENERAL, "@Rani tolong cek");
+    server.miss_call(DEWI, RANI, GENERAL);
+    meet(&mut server, &mut clients);
+    assert_eq!((clients[0].unread(), mentions(&clients[0])), (2, 1));
+    assert!(clients[0].root.is_mentioned_in(chat(GENERAL)));
+}
+
+#[test]
 fn marks_and_clearing_go_to_the_other_device_and_can_be_taken_back() {
     let (mut server, mut clients) = with_news();
     let all = ids(&clients[0]);

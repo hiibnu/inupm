@@ -1,6 +1,7 @@
 //! Arranging the sidebar, two conversations beside each other, and windows of
 //! their own, in the real interface.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

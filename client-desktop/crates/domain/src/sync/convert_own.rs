@@ -170,6 +170,7 @@ pub(super) fn inbox_reason(of: wire::InboxReason) -> Option<InboxReason> {
         wire::InboxReason::DocComment => InboxReason::DocComment,
         wire::InboxReason::CheckIn => InboxReason::CheckIn,
         wire::InboxReason::Rule => InboxReason::Rule,
+        wire::InboxReason::MissedCall => InboxReason::MissedCall,
         wire::InboxReason::Unknown => return None,
     })
 }

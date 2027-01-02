@@ -820,7 +820,7 @@ inbox:
   cleared: "%{count} kabar selesai"
   one_cleared: "1 kabar selesai"
   empty: "Inbox kosong"
-  empty_hint: "Sebutan, balasan, tugas, dan tenggat Anda muncul di sini."
+  empty_hint: "Sebutan, balasan, tugas, tenggat, dan panggilan tak terjawab muncul di sini."
   no_mentions: "Tidak ada sebutan."
   filter_tasks: "Tugas"
   filter_later: "Ditunda"
@@ -842,6 +842,8 @@ inbox:
   others: "+%{count} kabar lain"
   more: "Tampilkan kabar yang lebih lama"
   told: "mengabari Anda"
+  called: "menelepon Anda"
+  missed: "Panggilan tak terjawab"
 keep:
   pin: "Sematkan"
   unpin: "Lepas sematan"

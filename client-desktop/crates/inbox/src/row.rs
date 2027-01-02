@@ -176,6 +176,9 @@ fn describe(
     data: &Workspace,
 ) -> (SharedString, SharedString) {
     match source {
+        InboxSource::Message { .. } if reason == InboxReason::MissedCall => {
+            (text("inbox.called"), text("inbox.missed"))
+        }
         InboxSource::Message { chat, .. } => {
             let key = match reason {
                 InboxReason::Reply => "inbox.replied",
@@ -354,6 +357,22 @@ mod tests {
     use inupm_ui::goal_status_label;
 
     use super::*;
+
+    #[test]
+    fn a_missed_call_says_so() {
+        let mut data = mock::workspace();
+        let caller = MemberId(2);
+        let id = data.ring_by(caller).expect("a call");
+        assert!(data.stop_ringing(id));
+        let rows = data.inbox_rows(|it| it.reason == InboxReason::MissedCall);
+        let words = RowWords::of(&rows[0], &data);
+        let name = Actor::of(caller, &data).map_or_default(|it| it.name());
+        assert_eq!(words.name, name);
+        assert_eq!(
+            (words.event, words.preview),
+            (text("inbox.called"), text("inbox.missed"))
+        );
+    }
 
     #[test]
     fn a_check_in_without_a_note_says_how_it_goes() {

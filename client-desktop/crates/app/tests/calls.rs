@@ -1,5 +1,6 @@
 //! Calls, planned meetings, and the moving pictures beside the emoji.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use std::time::Duration;

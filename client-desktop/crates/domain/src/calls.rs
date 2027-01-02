@@ -668,7 +668,7 @@ stored! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProjectId, TaskDraft, WorkClock, mock};
+    use crate::{InboxReason, ProjectId, TaskDraft, WorkClock, mock};
 
     const LAUNCH: ConversationId = ConversationId(1);
     const OPERATIONS: ConversationId = ConversationId(2);
@@ -866,6 +866,16 @@ mod tests {
         let chat = data.conversation(WITH_RANI).expect("the chat");
         let line = data.call(id).and_then(|call| call.line);
         assert_eq!(chat.first_unread, line, "a missed call is news");
+        let missed = |data: &Workspace| {
+            let items = data
+                .inbox()
+                .filter(|it| it.reason == InboxReason::MissedCall);
+            items.map(|it| (it.from, it.is_read)).collect::<Vec<_>>()
+        };
+        assert_eq!(missed(&data), [(RANI, false)], "but not a declined one");
+        assert_eq!(data.unread_mentions(WITH_RANI), 1);
+        data.mark_read(WITH_RANI);
+        assert_eq!(missed(&data), [(RANI, true)]);
     }
 
     #[test]

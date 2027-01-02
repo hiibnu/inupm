@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Every test program holds a WebRTC of its own, and there are about fifty.
+      # Every test program holds a WebRTC of its own.
       - name: Make room on the disk
         if: runner.os == 'Linux'
         run: |
@@ -75,6 +75,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: client-desktop
+          # Otherwise a run with one broken test lets the next one build everything again.
+          cache-on-failure: true
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
@@ -82,7 +84,12 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         # Without --no-fail-fast, one run shows only the first broken test file.
-        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log
+        # What `domain` and `protocol` do is the same on every system, so Linux alone tests them.
+        run: cargo test --workspace $SKIP --locked --no-fail-fast 2>&1 | tee test.log
+        env:
+          # The tests then take about a third of the time.
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+          SKIP: ${{ runner.os != 'Linux' && '--exclude inupm-domain --exclude inupm-protocol' || '' }}
         shell: bash
       - name: Show which tests failed, and why
         if: failure()

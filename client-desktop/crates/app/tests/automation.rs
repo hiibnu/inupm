@@ -1,5 +1,6 @@
 //! Rules that act by themselves, and the apps that post messages.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

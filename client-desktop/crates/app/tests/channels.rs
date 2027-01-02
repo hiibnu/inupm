@@ -1,6 +1,7 @@
 //! Looking after channels and groups, and messages on their way, in the real
 //! interface.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

@@ -1,5 +1,6 @@
 //! Roles, invitations, several workspaces, and signing in.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::TestApp;

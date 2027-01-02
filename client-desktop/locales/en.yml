@@ -820,7 +820,7 @@ inbox:
   cleared: "%{count} items done"
   one_cleared: "1 item done"
   empty: "Your inbox is empty"
-  empty_hint: "Mentions, replies, tasks, and due dates show up here."
+  empty_hint: "Mentions, replies, tasks, due dates, and missed calls show up here."
   no_mentions: "No mentions."
   filter_tasks: "Tasks"
   filter_later: "Snoozed"
@@ -842,6 +842,8 @@ inbox:
   others: "+%{count} more"
   more: "Show older news"
   told: "told you"
+  called: "called you"
+  missed: "Missed call"
 keep:
   pin: "Pin"
   unpin: "Unpin"
